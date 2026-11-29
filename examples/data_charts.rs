@@ -13,7 +13,7 @@ use threers::marks::{
     LabelAnchor, Mark, MarkRenderer, MarkView, Origin, PointMarks, SegmentMarks, ShapeMarks,
     TextLabel, TextLabels,
 };
-use threers::math::{ColorRamp, ColorScale, Palette};
+use threers::math::{tick_decimals, ColorRamp, ColorScale, Palette, ScaleLinear};
 use threers::prelude::*;
 
 const W: u32 = 600;
@@ -51,6 +51,11 @@ fn label(at: [f64; 3], text: impl Into<String>, anchor: LabelAnchor) -> TextLabe
     l.anchor = anchor;
     l.color = [214, 220, 232, 255];
     l
+}
+
+/// A tick's label, to the places its step needs (d3's `tickFormat`).
+fn tick_text(v: f32, step: f32) -> String {
+    format!("{v:.*}", tick_decimals(step))
 }
 
 /// A deterministic hash in `[0, 1)`, for data that looks measured.
@@ -125,6 +130,22 @@ fn bar_chart() -> Vec<u8> {
             LabelAnchor::Left,
         ));
     }
+    // A value axis on the back wall: gridlines at d3's round ticks, behind
+    // the bars, labelled at the left (0 is the floor, and needs none).
+    let axis = ScaleLinear::new([0.0, max], [0.0, max]).nice(5);
+    let back = -3.75;
+    let (mut from, mut to) = (vec![], vec![]);
+    let ticks = axis.ticks(5);
+    let step = ticks[1] - ticks[0];
+    for &t in ticks.iter().filter(|&&t| t > 0.0) {
+        from.push([-6.2, t as f64, back]);
+        to.push([6.2, t as f64, back]);
+        rows.push(label([-6.35, t as f64, back], tick_text(t, step), LabelAnchor::Left));
+    }
+    let mut grid = SegmentMarks::new();
+    grid.set_segments(&from, &to);
+    grid.set_widths(&vec![1.0; from.len()]);
+    grid.set_colors(&vec![[58, 66, 84, 255]; from.len()]);
     let mut text = labels(13.0, rows);
 
     let mut scene = Scene::new();
@@ -148,7 +169,7 @@ fn bar_chart() -> Vec<u8> {
         &mut scene,
         &camera,
         &view,
-        &mut [&mut bars, &mut text],
+        &mut [&mut grid, &mut bars, &mut text],
         |_, _, _| {},
     )
 }
@@ -189,36 +210,80 @@ fn scatter() -> Vec<u8> {
     points.stroke_width = 0.6;
     points.stroke_color = [10, 12, 18, 160];
 
-    // Axes, with a tick every unit.
-    let (mut from, mut to) = (
-        vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
-        vec![[10.0, 0.0, 0.0], [0.0, 6.5, 0.0]],
+    // The axes on d3's scales: the data's extent rounded out to round
+    // numbers, ticks at round values inside it.
+    let extent = |k: usize| {
+        pos.iter().fold([f32::MAX, f32::MIN], |[lo, hi], p| {
+            [lo.min(p[k] as f32), hi.max(p[k] as f32)]
+        })
+    };
+    let (xs, ys) = (
+        ScaleLinear::new(extent(0), [0.0, 1.0]).nice(10),
+        ScaleLinear::new(extent(1), [0.0, 1.0]).nice(6),
     );
+    let ([x0, x1], [y0, y1]) = (xs.domain(), ys.domain());
+    let (xt, yt) = (xs.ticks(10), ys.ticks(6));
+    let (xstep, ystep) = (xt[1] - xt[0], yt[1] - yt[0]);
+    let (x0, x1, y0, y1) = (x0 as f64, x1 as f64, y0 as f64, y1 as f64);
+    // A tick is 6 pixels out from its axis, its label 3 past that, as in
+    // d3-axis; in data units at this panel's scale.
+    let (px_x, px_y) = ((x1 - x0) / 520.0, (y1 - y0) / 400.0);
+    let (mut from, mut to) = (vec![[x0, y0, 0.0], [x0, y0, 0.0]], vec![[x1, y0, 0.0], [x0, y1, 0.0]]);
+    let (mut grid_from, mut grid_to) = (vec![], vec![]);
     let mut ticks = Vec::new();
-    for k in 0..=10 {
-        from.push([k as f64, 0.0, 0.0]);
-        to.push([k as f64, -0.12, 0.0]);
-        ticks.push(label(
-            [k as f64, -0.2, 0.0],
-            k.to_string(),
-            LabelAnchor::Below,
-        ));
+    for &t in &xt {
+        let x = t as f64;
+        from.push([x, y0, 0.0]);
+        to.push([x, y0 - 6.0 * px_y, 0.0]);
+        grid_from.push([x, y0, 0.0]);
+        grid_to.push([x, y1, 0.0]);
+        ticks.push(label([x, y0 - 9.0 * px_y, 0.0], tick_text(t, xstep), LabelAnchor::Below));
     }
-    for k in 0..=6 {
-        from.push([0.0, k as f64, 0.0]);
-        to.push([-0.12, k as f64, 0.0]);
-        ticks.push(label(
-            [-0.2, k as f64, 0.0],
-            k.to_string(),
-            LabelAnchor::Left,
-        ));
+    for &t in &yt {
+        let y = t as f64;
+        from.push([x0, y, 0.0]);
+        to.push([x0 - 6.0 * px_x, y, 0.0]);
+        grid_from.push([x0, y, 0.0]);
+        grid_to.push([x1, y, 0.0]);
+        ticks.push(label([x0 - 9.0 * px_x, y, 0.0], tick_text(t, ystep), LabelAnchor::Left));
     }
     let mut axes = SegmentMarks::new();
     axes.set_segments(&from, &to);
-    axes.set_widths(&vec![1.5; from.len()]);
+    axes.set_widths(&vec![1.0; from.len()]);
     axes.set_colors(&vec![[150, 158, 175, 255]; from.len()]);
+    // Gridlines under everything, recessive: one step off the background.
+    let mut grid = SegmentMarks::new();
+    grid.set_segments(&grid_from, &grid_to);
+    grid.set_widths(&vec![1.0; grid_from.len()]);
+    grid.set_colors(&vec![[34, 39, 50, 255]; grid_from.len()]);
 
-    let mut camera = OrthographicCamera::new(-0.9, 10.5, 7.0, -1.0, 0.1, 10.0);
+    // A key per cluster: identity is never colour alone.
+    let mut key = PointMarks::new();
+    let mut key_text = Vec::new();
+    let (mut kp, mut kc) = (vec![], vec![]);
+    for c in 0..5 {
+        let at = [x1 - 95.0 * px_x, y1 - (8.0 + 18.0 * c as f64) * px_y, 0.0];
+        kp.push(at);
+        kc.push(bytes(palette.at(c)));
+        let mut l = label([at[0] + 9.0 * px_x, at[1], 0.0], format!("Cluster {}", c + 1), LabelAnchor::Right);
+        l.color = [190, 196, 210, 255];
+        key_text.push(l);
+    }
+    key.set_positions(&kp);
+    key.set_radii(&[5.0; 5]);
+    key.set_colors(&kc);
+    key.stroke_width = 2.0;
+    key.stroke_color = [16, 19, 26, 255];
+
+    // Room left and under for the labels, as d3's margin convention.
+    let mut camera = OrthographicCamera::new(
+        (x0 - 50.0 * px_x) as f32,
+        (x1 + 18.0 * px_x) as f32,
+        (y1 + 18.0 * px_y) as f32,
+        (y0 - 38.0 * px_y) as f32,
+        0.1,
+        10.0,
+    );
     camera.position = Vector3::new(0.0, 0.0, 5.0);
     let mut scene = Scene::new();
     scene.background = Color::from_hex(0x10131a);
@@ -228,6 +293,8 @@ fn scatter() -> Vec<u8> {
     let view = view_of(&camera, (W, H));
     let mut ticks = labels(12.0, ticks);
     ticks.place(&view);
+    let mut key_text = labels(12.0, key_text);
+    key_text.place(&view);
     let mut hr = HeadlessRenderer::builder()
         .size(W, H)
         .build()
@@ -266,8 +333,11 @@ fn scatter() -> Vec<u8> {
         &mut marks,
         &view,
         &mut [
+            &mut grid,
             &mut points,
             &mut axes,
+            &mut key,
+            &mut key_text,
             &mut callout,
             &mut callout_text,
             &mut ticks,

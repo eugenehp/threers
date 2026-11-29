@@ -51,6 +51,9 @@
 //! ```
 
 mod atlas;
+/// Charts in three dimensions; their labels need `captions`.
+#[cfg(feature = "captions")]
+pub mod chart3d;
 mod clear;
 mod collision;
 mod columns;

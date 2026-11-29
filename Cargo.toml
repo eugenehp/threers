@@ -523,6 +523,10 @@ name = "data_charts"
 required-features = ["captions"]
 
 [[example]]
+name = "charts_3d"
+required-features = ["captions"]
+
+[[example]]
 name = "fluid_render"
 required-features = ["fluid"]
 
@@ -605,6 +609,10 @@ required-features = ["ui"]
 
 [[example]]
 name = "ui_fills"
+required-features = ["ui"]
+
+[[example]]
+name = "ui_charts"
 required-features = ["ui"]
 
 [[example]]

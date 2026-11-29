@@ -91,6 +91,9 @@ pub struct TouchConfig {
     pub drag_caret: bool,
     /// A finger held still takes the caret.
     pub hold_caret: bool,
+    /// A finger held still selects the word under it instead (text that's
+    /// only read, as iOS's: there's no caret to take).
+    pub hold_selects_word: bool,
     /// A firm press selects the word.
     pub firm_press_selects: bool,
     /// The edit menu's built-in actions, in order: over a selection, at a
@@ -116,6 +119,7 @@ impl Default for TouchConfig {
             triple_tap: true,
             drag_caret: true,
             hold_caret: true,
+            hold_selects_word: false,
             firm_press_selects: true,
             selection_actions: vec![
                 Cut, Copy, Paste, SelectAll, LookUp, Translate, Share, Uppercase, Lowercase,
@@ -561,26 +565,37 @@ impl TouchSelection {
     /// the caret, which goes where the finger is and then follows it.
     /// Returns whether the field changed.
     pub fn tick(&mut self, field: &mut TextField, time: f64) -> bool {
-        if let Some(Press::Text {
-            time: t0,
-            index,
-            moved: false,
-            long,
-            words: None,
-            ..
-        }) = &mut self.press
-            && !*long
-            && self.config.hold_caret
-            && time - *t0 >= self.config.long_press
-        {
+        let Some(Press::Text { time: t0, index, moved: false, long: false, words: None, .. }) = self.press else { return false };
+        if !(self.config.hold_caret || self.config.hold_selects_word) || time - t0 < self.config.long_press {
+            return false;
+        }
+        if let Some(Press::Text { long, .. }) = &mut self.press {
             *long = true;
-            self.menu = false;
-            let changed = (field.anchor, field.caret) != (*index, *index);
-            field.anchor = *index;
-            field.caret = *index;
+        }
+        if self.config.hold_selects_word {
+            // read, not edited: the word held on, with the menu; dragged on
+            // from here, by words
+            let chars: Vec<char> = field.text.chars().collect();
+            let (a, b) = if chars.is_empty() { (0, 0) } else { word_at(&chars, index.min(chars.len() - 1)) };
+            let changed = (field.anchor, field.caret) != (a, b);
+            (field.anchor, field.caret) = (a, b);
+            if let Some(Press::Text { words, .. }) = &mut self.press {
+                *words = Some((a, b));
+            }
+            self.menu = true;
             return changed;
         }
-        false
+        self.menu = false;
+        let changed = (field.anchor, field.caret) != (index, index);
+        field.anchor = index;
+        field.caret = index;
+        changed
+    }
+
+    /// Whether the finger down is the selection's: on a handle, or held
+    /// (or tapped twice) and selecting — not one to scroll with.
+    pub fn engaged(&self) -> bool {
+        matches!(self.press, Some(Press::Handle { .. }) | Some(Press::Text { long: true, .. }) | Some(Press::Text { words: Some(_), .. }))
     }
 
     /// How firmly the finger is pressing, 0 to 1 (a touch's `force`, where

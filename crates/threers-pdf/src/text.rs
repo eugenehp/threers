@@ -159,6 +159,42 @@ impl PageText {
         (d < 60.0).then(|| if after { self.start.get(g + 1).copied().unwrap_or(self.owner.len()) } else { self.start[g] })
     }
 
+    /// How many characters `string` has.
+    pub fn len(&self) -> usize {
+        self.owner.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.owner.is_empty()
+    }
+
+    /// The caret's box before character `i` of `string` (at its end: after
+    /// the last glyph): its glyph's left edge (a part of the way across one
+    /// that's several characters, a ligature's), else the edge of the glyph
+    /// beside it.
+    pub fn caret(&self, i: usize) -> Option<[f32; 4]> {
+        let bar = |x: f32, r: &[f32; 4]| [x, r[1], x + 1.0, r[3]];
+        match self.owner.get(i).copied().flatten() {
+            Some(g) => {
+                let r = &self.chars[g].rect;
+                // (how far into its glyph: a ligature's later letters)
+                let first = self.start[g];
+                let n = self.chars[g].text.chars().count().max(1) as f32;
+                Some(bar(r[0] + (r[2] - r[0]) * (i - first) as f32 / n, r))
+            }
+            None => {
+                // a space or a break put in: after the glyph before it, else before the next
+                if let Some(g) = self.owner[..i.min(self.owner.len())].iter().rev().flatten().next() {
+                    let r = &self.chars[*g].rect;
+                    return Some(bar(r[2], r));
+                }
+                let g = self.owner.get(i..)?.iter().flatten().next()?;
+                let r = &self.chars[*g].rect;
+                Some(bar(r[0], r))
+            }
+        }
+    }
+
     /// The word round a character (letters and digits; else the character).
     pub fn word(&self, at: usize) -> (usize, usize) {
         let cs: Vec<char> = self.string.chars().collect();
@@ -211,5 +247,9 @@ mod tests {
         // a point on "w": its start; past the word's middle letter: after it
         assert_eq!(t.at(51.0, 15.0), Some(6));
         assert_eq!(t.word(8), (6, 11));
+        // carets: before "w", after "world" (the break put in), at the end
+        assert_eq!(t.caret(6).map(|r| r[0]), Some(50.0));
+        assert_eq!(t.caret(11).map(|r| r[0]), Some(80.0));
+        assert_eq!(t.caret(t.len()).map(|r| r[0]), Some(34.0));
     }
 }

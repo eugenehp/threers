@@ -19,6 +19,7 @@ mod color_scale;
 mod color_schemes;
 mod color_space;
 mod cylindrical;
+mod density;
 pub mod ellipse;
 pub mod easing;
 mod euler;
@@ -41,6 +42,7 @@ mod quaternion;
 mod ray;
 mod rng;
 mod scale;
+mod treemap;
 mod sphere;
 mod spherical;
 pub mod srgb;
@@ -59,6 +61,7 @@ pub use color_ramp::{ColorRamp, Palette, RampSpace, SchemeKind};
 pub use color_scale::{ColorScale, ScaleKind};
 pub use color_space::{ColorParseError, ColorSpace};
 pub use cylindrical::Cylindrical;
+pub use density::{kde, silverman};
 pub use euler::{Euler, EulerOrder};
 pub use frustum::Frustum;
 pub use line3::Line3;
@@ -71,10 +74,11 @@ pub use ray::intersect_triangle_f64;
 pub use ray::Ray;
 pub use rng::Rng;
 pub use scale::{
-    inverse_lerp, lerp, map_range, map_range_clamped, smootherstep, smoothstep, tick_step, ticks,
-    ScaleLinear, ScaleLog, ScalePow,
+    inverse_lerp, lerp, map_range, map_range_clamped, smootherstep, smoothstep, tick_decimals,
+    tick_step, ticks, ScaleBand, ScaleLinear, ScaleLog, ScalePow,
 };
 pub use sphere::Sphere;
+pub use treemap::squarify;
 pub use spherical::Spherical;
 pub use tone_mapping::ToneMapping;
 pub use triangle::Triangle;

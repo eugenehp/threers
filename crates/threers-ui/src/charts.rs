@@ -25,6 +25,9 @@ use crate::style::Rgba;
 use crate::tree::{NodeId, Ui};
 use crate::{style, Length, Role, Semantics};
 
+mod plot;
+pub use plot::{chart, Chart, ChartKind, ChartStyle, Series, StackOffset, ValueLabels};
+
 /// How a gauge shows its value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GaugeKind {
@@ -731,7 +734,8 @@ fn summary(label: &str, points: &[(String, f32)]) -> String {
 /// values beside them. The bars grow in when first shown (at once, under
 /// reduced motion). To assistive technology a list, named for its values
 /// in order and their highest and lowest, its items each a bar's name and
-/// value, to step through.
+/// value, to step through. A [`chart`] of one series; that, for more, and
+/// for a readout on hover.
 pub fn bar_chart(
     ui: &mut Ui,
     parent: NodeId,
@@ -739,98 +743,14 @@ pub fn bar_chart(
     data: &[(&str, f32)],
     height: f32,
 ) -> NodeId {
-    let points: Vec<(String, f32)> = data.iter().map(|(n, v)| (n.to_string(), *v)).collect();
-    let node = ui.add_box(
-        parent,
-        style! { display: flex; flex-direction: column; gap: 3px; },
-    );
-    ui.set_semantics(
-        node,
-        Semantics::new(Role::List).label(summary(label, &points)),
-    );
-    let (step, top) = nice_scale(data.iter().map(|d| d.1).fold(0.0f32, f32::max));
-    // Room for the axis's values on the left, and a value over the tallest bar.
-    let axis = 28.0;
-    let plot = ui.add_box(node, style! { position: relative; });
-    ui.update_style(plot, |s| s.height = Length::Px(height + 14.0));
-    let mut v = 0.0;
-    while v <= top + step * 0.01 {
-        let y = 14.0 + height * (1.0 - v / top);
-        let line = ui.add_box(
-            plot,
-            style! { position: absolute; right: 0px; height: 1px; },
-        );
-        ui.update_style(line, |s| {
-            s.left = Length::Px(axis);
-            s.top = Length::Px(y);
-        });
-        ui.token_style(line, &[("background", Token::Separator)]);
-        let tick = ui.add_box(plot, style! { position: absolute; left: 0px; width: 24px; font-size: 10px; text-align: right; });
-        ui.update_style(tick, |s| s.top = Length::Px(y - 6.0));
-        ui.token_style(tick, &[("color", Token::SecondaryText)]);
-        ui.add_text(tick, format_value(v, None, ""));
-        for n in [line, tick] {
-            ui.semantics_mut(n).hidden = true;
-        }
-        v += step;
-    }
-    let bars = ui.add_box(plot, style! { position: absolute; top: 0px; right: 0px; bottom: 0px; display: flex; align-items: flex-end; gap: 6px; });
-    ui.update_style(bars, |s| s.left = Length::Px(axis + 4.0));
-    let names = ui.add_box(node, style! { display: flex; gap: 6px; });
-    ui.update_style(names, |s| s.padding.left = axis + 4.0);
-    ui.semantics_mut(names).hidden = true;
-    for (i, &(name, v)) in data.iter().enumerate() {
-        let col = ui.add_box(bars, style! { display: flex; flex-direction: column; align-items: center; gap: 2px; flex-grow: 1; flex-basis: 0px; min-width: 14px; });
-        ui.set_semantics(
-            col,
-            Semantics::new(Role::ListItem).label(format!("{name}, {}", format_value(v, None, ""))),
-        );
-        let shown = text_box(
-            ui,
-            col,
-            &format_value(v, None, ""),
-            "font-size: 10px",
-            Token::SecondaryText,
-        );
-        ui.semantics_mut(shown).hidden = true;
-        let bar = ui.add_box(col, style! { width: 100%; border-radius: 3px; });
-        ui.token_style(bar, &[("background", Token::Accent)]);
-        let h = (v.max(0.0) / top * height).max(1.0);
-        ui.update_style(bar, |s| s.height = Length::Px(h));
-        // Grown in, one after another.
-        let mut grow = crate::animation::Animation::new(
-            crate::animation::Property::Height,
-            crate::animation::Value::Number(1.0),
-            crate::animation::Value::Number(h),
-            0.45,
-        );
-        grow.easing = threers_math::easing::Easing::CubicOut;
-        grow.delay = 0.04 * i as f32;
-        ui.animate(bar, grow);
-        let n = ui.add_box(names, style! { flex-grow: 1; flex-basis: 0px; min-width: 14px; font-size: 10px; text-align: center; });
-        ui.token_style(n, &[("color", Token::SecondaryText)]);
-        ui.add_text(n, name);
-    }
-    node
-}
-
-/// A round step for gridlines under `top` (1, 2, 2.5 or 5 times a power of
-/// ten, three or four of them), and the scale's top: `top` rounded up to a
-/// step.
-fn nice_scale(top: f32) -> (f32, f32) {
-    let top = if top.is_finite() && top > 0.0 {
-        top
-    } else {
-        1.0
+    let names: Vec<&str> = data.iter().map(|d| d.0).collect();
+    let values: Vec<f32> = data.iter().map(|d| d.1).collect();
+    let style = ChartStyle {
+        // Room over the bars for their values, and under them for names.
+        height: height + plot::BAR_TOP + plot::BOTTOM,
+        ..Default::default()
     };
-    let raw = top / 3.0;
-    let pow = 10f32.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
-        .into_iter()
-        .map(|m| m * pow)
-        .find(|&s| s >= raw)
-        .unwrap_or(10.0 * pow);
-    (step, (top / step).ceil().max(1.0) * step)
+    chart(ui, parent, label, &names, &[Series::new(label, values)], &style).node
 }
 
 /// A box of text under `parent`, styled by `css`, coloured by `token`.
@@ -978,62 +898,134 @@ fn thin(values: &[f32], most: usize) -> Vec<f32> {
     out
 }
 
-/// SVG path data for a curve through `points` (in order along x): cubic
-/// pieces with slopes that keep it monotone between points (Fritsch and
-/// Carlson), so it never swings past a peak or below a trough the data do
-/// not have. One point is a point; two, a line; many, straight pieces.
-fn smooth_line(points: &[(f32, f32)]) -> String {
+/// How a line goes from point to point: d3's curves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Curve {
+    /// Cubic pieces that never swing past a peak or below a trough the
+    /// data do not have (`curveMonotoneX`).
+    #[default]
+    Smooth,
+    /// Straight (`curveLinear`).
+    Linear,
+    /// Level, stepping halfway between points (`curveStep`): a value that
+    /// holds until the next.
+    Step,
+}
+
+/// A piece of a path, from where the last ended: a line, or a cubic with
+/// its two control points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Piece {
+    Line((f32, f32)),
+    Cubic((f32, f32), (f32, f32), (f32, f32)),
+}
+
+impl Piece {
+    fn end(&self) -> (f32, f32) {
+        match *self {
+            Piece::Line(p) | Piece::Cubic(_, _, p) => p,
+        }
+    }
+}
+
+/// The pieces of `curve` through `points` (in order along x), from the
+/// first. One point is a point; two, a line; a crowded smooth one (past
+/// 64), straight pieces: a pixel or two each, curved they look the same
+/// and draw many times the pieces.
+pub(crate) fn pieces(points: &[(f32, f32)], curve: Curve) -> Vec<Piece> {
     let n = points.len();
-    let mut d = format!("M{:.2} {:.2}", points[0].0, points[0].1);
-    // (a crowded one's pieces are a pixel or two each: curved, they look the
-    // same and are drawn in many times the pieces)
-    if !(3..=64).contains(&n) {
-        for p in &points[1..] {
-            d.push_str(&format!(" L{:.2} {:.2}", p.0, p.1));
-        }
-        return d;
+    if n < 2 {
+        return vec![];
     }
-    // Each piece's slope, then each point's tangent.
-    let slope: Vec<f32> = points
-        .windows(2)
-        .map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0).max(1e-6))
-        .collect();
-    let mut m = vec![0.0f32; n];
-    m[0] = slope[0];
-    m[n - 1] = slope[n - 2];
-    for i in 1..n - 1 {
-        m[i] = if slope[i - 1] * slope[i] <= 0.0 {
-            0.0
-        } else {
-            (slope[i - 1] + slope[i]) / 2.0
-        };
-    }
-    for i in 0..n - 1 {
-        if slope[i] == 0.0 {
-            m[i] = 0.0;
-            m[i + 1] = 0.0;
-            continue;
+    match curve {
+        Curve::Step => {
+            let mut out = vec![];
+            for w in points.windows(2) {
+                let mid = (w[0].0 + w[1].0) / 2.0;
+                out.push(Piece::Line((mid, w[0].1)));
+                out.push(Piece::Line((mid, w[1].1)));
+                out.push(Piece::Line(w[1]));
+            }
+            out
         }
-        let (a, b) = (m[i] / slope[i], m[i + 1] / slope[i]);
-        let t = a * a + b * b;
-        if t > 9.0 {
-            let k = 3.0 / t.sqrt();
-            m[i] = k * a * slope[i];
-            m[i + 1] = k * b * slope[i];
+        Curve::Smooth if (3..=64).contains(&n) => {
+            // Each piece's slope, then each point's tangent (Fritsch and
+            // Carlson).
+            let slope: Vec<f32> = points
+                .windows(2)
+                .map(|w| (w[1].1 - w[0].1) / (w[1].0 - w[0].0).max(1e-6))
+                .collect();
+            let mut m = vec![0.0f32; n];
+            m[0] = slope[0];
+            m[n - 1] = slope[n - 2];
+            for i in 1..n - 1 {
+                m[i] = if slope[i - 1] * slope[i] <= 0.0 {
+                    0.0
+                } else {
+                    (slope[i - 1] + slope[i]) / 2.0
+                };
+            }
+            for i in 0..n - 1 {
+                if slope[i] == 0.0 {
+                    m[i] = 0.0;
+                    m[i + 1] = 0.0;
+                    continue;
+                }
+                let (a, b) = (m[i] / slope[i], m[i + 1] / slope[i]);
+                let t = a * a + b * b;
+                if t > 9.0 {
+                    let k = 3.0 / t.sqrt();
+                    m[i] = k * a * slope[i];
+                    m[i + 1] = k * b * slope[i];
+                }
+            }
+            (0..n - 1)
+                .map(|i| {
+                    let ((x0, y0), (x1, y1)) = (points[i], points[i + 1]);
+                    let dx = (x1 - x0) / 3.0;
+                    Piece::Cubic((x0 + dx, y0 + m[i] * dx), (x1 - dx, y1 - m[i + 1] * dx), (x1, y1))
+                })
+                .collect()
         }
+        _ => points[1..].iter().map(|&p| Piece::Line(p)).collect(),
     }
-    for i in 0..n - 1 {
-        let ((x0, y0), (x1, y1)) = (points[i], points[i + 1]);
-        let dx = (x1 - x0) / 3.0;
-        d.push_str(&format!(
-            " C{:.2} {:.2} {:.2} {:.2} {x1:.2} {y1:.2}",
-            x0 + dx,
-            y0 + m[i] * dx,
-            x1 - dx,
-            y1 - m[i + 1] * dx
-        ));
+}
+
+/// SVG path data for `pieces` from `start`.
+pub(crate) fn forward(start: (f32, f32), pieces: &[Piece]) -> String {
+    let mut d = format!("M{:.2} {:.2}", start.0, start.1);
+    for p in pieces {
+        match *p {
+            Piece::Line((x, y)) => d.push_str(&format!(" L{x:.2} {y:.2}")),
+            Piece::Cubic(a, b, (x, y)) => d.push_str(&format!(
+                " C{:.2} {:.2} {:.2} {:.2} {x:.2} {y:.2}",
+                a.0, a.1, b.0, b.1
+            )),
+        }
     }
     d
+}
+
+/// SVG path data going back along `pieces` from their end to `start`,
+/// carrying on a path already at their end: an area's lower edge.
+pub(crate) fn backward(start: (f32, f32), pieces: &[Piece]) -> String {
+    let mut d = String::new();
+    for (k, p) in pieces.iter().enumerate().rev() {
+        let to = if k == 0 { start } else { pieces[k - 1].end() };
+        match *p {
+            Piece::Line(_) => d.push_str(&format!(" L{:.2} {:.2}", to.0, to.1)),
+            Piece::Cubic(a, b, _) => d.push_str(&format!(
+                " C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}",
+                b.0, b.1, a.0, a.1, to.0, to.1
+            )),
+        }
+    }
+    d
+}
+
+/// SVG path data for a smooth curve through `points` (see [`Curve::Smooth`]).
+fn smooth_line(points: &[(f32, f32)]) -> String {
+    forward(points[0], &pieces(points, Curve::Smooth))
 }
 
 #[cfg(test)]
@@ -1260,12 +1252,6 @@ mod tests {
         };
         assert_eq!(label(bars), "Steps: Mon 4, Tue 8. Highest 8, lowest 4.");
         assert_eq!(label(spark), "Price: 3, 1, 4, 1.5. Highest 4, lowest 1.");
-        // The bars grown in, the taller twice the shorter, on a scale
-        // rounded up to 10 (gridlines at 0, 5 and 10).
-        for _ in 0..40 {
-            ui.step(0.05);
-        }
-        ui.layout(400.0, 300.0, &mut FixedWidthText(7.0));
         let items: Vec<_> = ui
             .accessibility_tree()
             .into_iter()
@@ -1275,10 +1261,5 @@ mod tests {
             items.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             ["Mon, 4", "Tue, 8"]
         );
-        let h = |c: NodeId| ui.rect(ui.children(c)[1]).height;
-        assert_eq!((h(items[0].id), h(items[1].id)), (32.0, 64.0));
-        assert_eq!(nice_scale(8.0), (5.0, 10.0));
-        assert_eq!(nice_scale(11.0), (5.0, 15.0));
-        assert_eq!(nice_scale(0.0), (0.5, 1.0));
     }
 }

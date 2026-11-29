@@ -151,21 +151,32 @@ impl ScaleLinear {
     }
 
     /// Round the domain outwards to the nearest round numbers, so the ends of
-    /// an axis land somewhere a human would have chosen.
+    /// an axis land somewhere a human would have chosen. As d3 does, until
+    /// the step settles: widening the domain can change the step, which
+    /// moves the ends again (`[0.3, 9.4]` by 5 rounds to `[0, 10]`, its
+    /// step 2; once more, still 2).
     pub fn nice(mut self, count: usize) -> Self {
-        let step = tick_step(self.domain[0], self.domain[1], count);
-        if step > 0.0 && step.is_finite() {
-            let (lo, hi) = (
-                self.domain[0].min(self.domain[1]),
-                self.domain[0].max(self.domain[1]),
+        let (mut lo, mut hi) = (
+            self.domain[0].min(self.domain[1]),
+            self.domain[0].max(self.domain[1]),
+        );
+        let mut before = 0.0;
+        for _ in 0..10 {
+            let step = tick_step(lo, hi, count);
+            if !(step > 0.0 && step.is_finite()) || step == before {
+                break;
+            }
+            (lo, hi) = (
+                round_by(lo, step, f64::floor),
+                round_by(hi, step, f64::ceil),
             );
-            let (nlo, nhi) = ((lo / step).floor() * step, (hi / step).ceil() * step);
-            self.domain = if self.domain[0] <= self.domain[1] {
-                [nlo, nhi]
-            } else {
-                [nhi, nlo]
-            };
+            before = step;
         }
+        self.domain = if self.domain[0] <= self.domain[1] {
+            [lo, hi]
+        } else {
+            [hi, lo]
+        };
         self
     }
 
@@ -281,9 +292,8 @@ pub fn tick_step(lo: f32, hi: f32, count: usize) -> f32 {
     }
     let raw = span / count;
     let power = raw.log10().floor();
-    let base = 10f32.powf(power);
-    let err = raw / base;
-    base * if err >= 7.071 {
+    let err = raw / 10f32.powf(power);
+    let factor = if err >= 7.071 {
         10.0
     } else if err >= 3.162 {
         5.0
@@ -291,6 +301,13 @@ pub fn tick_step(lo: f32, hi: f32, count: usize) -> f32 {
         2.0
     } else {
         1.0
+    };
+    // Under 1, divided by a whole power of ten, as d3 does: `2 / 10` is the
+    // f32 nearest 0.2, where `2 * 10^-1` can be a step off it.
+    if power < 0.0 {
+        (factor / 10f64.powi(-power as i32)) as f32
+    } else {
+        (factor * 10f64.powi(power as i32)) as f32
     }
 }
 
@@ -298,22 +315,159 @@ pub fn tick_step(lo: f32, hi: f32, count: usize) -> f32 {
 ///
 /// The count is approximate on purpose: forcing exactly N ticks means they land
 /// on values like 3.33, which is worse than having six of them instead of five.
+/// A step under 1 divides by its inverse, as d3 does, so `0.1 × 3` comes out
+/// `0.3` and not `0.30000001` — a tick's label is read from it.
 pub fn ticks(lo: f32, hi: f32, count: usize) -> Vec<f32> {
     let step = tick_step(lo, hi, count);
     if step <= 0.0 || !step.is_finite() {
         return Vec::new();
     }
     let (a, b) = (lo.min(hi), lo.max(hi));
-    let first = (a / step).ceil() as i64;
-    let last = (b / step).floor() as i64;
+    let first = (a / step - 1e-4).ceil() as i64;
+    let last = (b / step + 1e-4).floor() as i64;
     if last < first {
         return Vec::new();
     }
-    let mut out: Vec<f32> = (first..=last).map(|i| i as f32 * step).collect();
+    let mut out: Vec<f32> = (first..=last).map(|i| at_step(i, step)).collect();
     if lo > hi {
         out.reverse();
     }
     out
+}
+
+/// `i` steps of `step` from zero, exact where the step is a power of ten's
+/// fraction.
+fn at_step(i: i64, step: f32) -> f32 {
+    if step < 1.0 {
+        let inv = (1.0 / step as f64).round();
+        (i as f64 / inv) as f32
+    } else {
+        (i as f64 * step as f64) as f32
+    }
+}
+
+/// `v` rounded by `f` (floor or ceil) to a multiple of `step`, exactly.
+fn round_by(v: f32, step: f32, f: fn(f64) -> f64) -> f32 {
+    let k = if step < 1.0 {
+        v as f64 * (1.0 / step as f64).round()
+    } else {
+        v as f64 / step as f64
+    };
+    // An f32 a hair off a multiple (0.3 is 0.30000001) is on it.
+    let near = k.round();
+    let k = if (k - near).abs() <= 1e-5 * near.abs().max(1.0) {
+        near
+    } else {
+        k
+    };
+    at_step(f(k) as i64, step)
+}
+
+/// The decimal places that tell ticks `step` apart: none for 1 or more,
+/// one for 0.5 or 0.1, two for 0.25 or 0.05. d3-format's `precisionFixed`.
+pub fn tick_decimals(step: f32) -> usize {
+    if !(step > 0.0 && step.is_finite()) {
+        return 0;
+    }
+    // The shortest decimal that is this f32 (0.02, not 0.0199999995),
+    // and its places: 2.5 and 0.25 need one more than their power of ten.
+    let s = format!("{step}");
+    s.split_once('.').map_or(0, |(_, f)| f.len()).min(8)
+}
+
+/// Bands for categories along a range: d3's `scaleBand`. Each of `count`
+/// categories gets a band [`bandwidth`](Self::bandwidth) wide starting at
+/// [`get`](Self::get); `padding_inner` of each [`step`](Self::step) is the
+/// gap between bands, `padding_outer` steps are left before the first and
+/// after the last.
+///
+/// ```
+/// use threers_math::ScaleBand;
+///
+/// let x = ScaleBand::new(4, [0.0, 400.0]).padding(0.2);
+/// assert_eq!(x.step(), 400.0 / 4.2);
+/// assert!((x.get(0) - x.step() * 0.2).abs() < 1e-4);
+/// assert!((x.bandwidth() - x.step() * 0.8).abs() < 1e-4);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScaleBand {
+    count: usize,
+    range: [f32; 2],
+    padding_inner: f32,
+    padding_outer: f32,
+    align: f32,
+}
+
+impl ScaleBand {
+    pub fn new(count: usize, range: [f32; 2]) -> Self {
+        Self {
+            count,
+            range,
+            padding_inner: 0.0,
+            padding_outer: 0.0,
+            align: 0.5,
+        }
+    }
+
+    /// The same padding inside and out.
+    pub fn padding(self, p: f32) -> Self {
+        self.padding_inner(p).padding_outer(p)
+    }
+
+    /// The gap between bands, as a fraction of a step (0 to 1).
+    pub fn padding_inner(mut self, p: f32) -> Self {
+        self.padding_inner = p.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Room before the first band and after the last, in steps.
+    pub fn padding_outer(mut self, p: f32) -> Self {
+        self.padding_outer = p.max(0.0);
+        self
+    }
+
+    /// Where leftover room goes: 0 all after, 1 all before, 0.5 (the
+    /// default) shared.
+    pub fn align(mut self, a: f32) -> Self {
+        self.align = a.clamp(0.0, 1.0);
+        self
+    }
+
+    /// From one band's start to the next's.
+    pub fn step(&self) -> f32 {
+        let n = self.count as f32;
+        let span = (self.range[1] - self.range[0]).abs();
+        span / (n - self.padding_inner + self.padding_outer * 2.0).max(1.0)
+    }
+
+    pub fn bandwidth(&self) -> f32 {
+        self.step() * (1.0 - self.padding_inner)
+    }
+
+    /// Where band `i` starts (its low edge, whichever way the range runs).
+    pub fn get(&self, i: usize) -> f32 {
+        let (a, b) = (
+            self.range[0].min(self.range[1]),
+            self.range[0].max(self.range[1]),
+        );
+        let step = self.step();
+        let n = self.count as f32;
+        let start = a + (b - a - step * (n - self.padding_inner)) * self.align;
+        let i = if self.range[1] < self.range[0] {
+            self.count.saturating_sub(1 + i)
+        } else {
+            i
+        };
+        start + step * i as f32
+    }
+
+    /// The band under `x`, if any: the inverse a pointer needs.
+    pub fn index_at(&self, x: f32) -> Option<usize> {
+        (0..self.count).find(|&i| {
+            let s = self.get(i);
+            x >= s && x < s + self.bandwidth()
+        })
+    }
 }
 
 #[cfg(test)]
@@ -406,7 +560,48 @@ mod tests {
     }
 
     #[test]
+    fn ticks_under_one_are_exact() {
+        assert_eq!(ticks(0.0, 1.0, 10)[3], 0.3);
+        assert_eq!(ticks(0.0, 0.05, 5), vec![0.0, 0.01, 0.02, 0.03, 0.04, 0.05]);
+        assert_eq!(ticks(-1.0, 1.0, 4), vec![-1.0, -0.5, 0.0, 0.5, 1.0]);
+        assert_eq!(tick_decimals(1.0), 0);
+        assert_eq!(tick_decimals(5000.0), 0);
+        assert_eq!(tick_decimals(0.5), 1);
+        assert_eq!(tick_decimals(0.25), 2);
+        assert_eq!(tick_decimals(2.5), 1);
+        assert_eq!(tick_decimals(0.02), 2);
+        for count in 1..40 {
+            for span in [0.0007f32, 0.013, 0.9, 3.3, 77.0, 12345.0] {
+                let d = tick_decimals(tick_step(0.0, span, count));
+                assert!(d <= 5, "{span} by {count}: {d} places");
+            }
+        }
+    }
+
+    #[test]
+    fn bands_share_their_range() {
+        let x = ScaleBand::new(3, [0.0, 300.0]);
+        assert_eq!((x.step(), x.bandwidth()), (100.0, 100.0));
+        assert_eq!([x.get(0), x.get(1), x.get(2)], [0.0, 100.0, 200.0]);
+        assert_eq!(x.index_at(150.0), Some(1));
+        let x = x.padding_inner(0.5);
+        // Two and a half steps: the last band has no gap after it.
+        assert_eq!(x.step(), 120.0);
+        assert_eq!(x.bandwidth(), 60.0);
+        assert_eq!(x.get(0), 0.0);
+        assert_eq!(x.index_at(70.0), None, "in a gap");
+        let r = ScaleBand::new(3, [300.0, 0.0]);
+        assert_eq!(r.get(0), 200.0, "a reversed range runs right to left");
+    }
+
+    #[test]
     fn nice_rounds_the_domain_outwards() {
+        // d3: scaleLinear().domain([0.201479, 0.996679]).nice() is [0.2, 1].
+        let s = ScaleLinear::new([0.201479, 0.996679], [0.0, 1.0]).nice(10);
+        assert_eq!(s.domain(), [0.2, 1.0]);
+        // Rounding out changed the step, so it rounds again (d3 iterates).
+        let s = ScaleLinear::new([0.0, 1.03], [0.0, 1.0]).nice(5);
+        assert_eq!(s.domain(), [0.0, 1.2]);
         let s = ScaleLinear::new([0.3, 9.4], [0.0, 1.0]).nice(5);
         let [lo, hi] = s.domain();
         assert!(lo <= 0.3 && hi >= 9.4, "nice must not shrink the domain");

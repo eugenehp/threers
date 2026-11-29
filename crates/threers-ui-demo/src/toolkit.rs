@@ -7,7 +7,8 @@
 use threers_math::easing::Easing;
 use threers_ui::animation::{Property, Repeat};
 use threers_ui::charts::{
-    bar_chart, gauge_styled, line_chart, Gauge, GaugeKind, GaugeStyle, GaugeTint,
+    bar_chart, chart, gauge_styled, line_chart, ChartKind, ChartStyle, Gauge, GaugeKind,
+    GaugeStyle, GaugeTint, Series,
 };
 use threers_ui::content_transition::{crossfade_text, rolling_text, FadingText, RollingText};
 use threers_ui::environment::Token;
@@ -264,7 +265,7 @@ pub fn build(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId)
     caption(ui, g, "Shaders, masks, blending and materials need the GPU renderer; the 2D canvas draws gradients and shapes too, and the rest plainly.");
 
     // Gauges and charts.
-    let g = group(ui, page, "Gauges and charts", "Four gauges following the slider: a bar that turns amber then red as it fills, a marker on a scale, a dial with a needle and a ring, each gliding to its value; bars on gridlines, growing in, and a smooth line. Each is read out as its value or values to assistive technology, the bars one by one.");
+    let g = group(ui, page, "Gauges and charts", "Four gauges following the slider: a bar that turns amber then red as it fills, a marker on a scale, a dial with a needle and a ring, each gliding to its value; bars on gridlines, growing in, and a smooth line; lines and stacked bars with axes and a legend, read out on hover, or from the arrow keys once Tab reaches them. Each is read out as its value or values to assistive technology, the bars one by one.");
     let s = boxed(ui, g, "width: 260px");
     slider(
         ui,
@@ -368,6 +369,44 @@ pub fn build(ui: &mut Ui, input: &mut Input<State>, state: &State, page: NodeId)
         ],
         (220.0, 60.0),
     );
+    // With axes, several series, and a readout on hover or from the keys.
+    let r = boxed(ui, g, "display: flex; gap: 24px; flex-wrap: wrap");
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun"];
+    let visitors = chart(
+        ui,
+        r,
+        "Visitors by platform",
+        &months,
+        &[
+            Series::new("Web", [12_400.0, 15_100.0, 14_200.0, 18_900.0, 21_300.0, 24_800.0]),
+            Series::new("iOS", [8_200.0, 9_000.0, 11_800.0, 12_100.0, 14_900.0, 15_600.0]),
+            Series::new("Android", [5_100.0, 6_300.0, 6_000.0, 8_800.0, 9_400.0, 11_200.0]),
+        ],
+        &ChartStyle {
+            kind: ChartKind::Lines,
+            width: Some(340.0),
+            ..Default::default()
+        },
+    );
+    visitors.interact(input);
+    let cash = chart(
+        ui,
+        r,
+        "Cash flow",
+        &months,
+        &[
+            Series::new("Sales", [42.0, 38.0, 51.0, 47.0, 55.0, 61.0]),
+            Series::new("Services", [12.0, 15.0, 14.0, 18.0, 17.0, 21.0]),
+            Series::new("Costs", [-30.0, -41.0, -35.0, -38.0, -44.0, -40.0]),
+        ],
+        &ChartStyle {
+            kind: ChartKind::StackedBars,
+            width: Some(340.0),
+            unit: "K".into(),
+            ..Default::default()
+        },
+    );
+    cash.interact(input);
 
     // Search.
     let g = group(ui, page, "Search", "Type to narrow the list: letters in order, word starts first, matches in bold; arrows move, Enter picks.");

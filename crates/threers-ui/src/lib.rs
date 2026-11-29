@@ -151,6 +151,7 @@ pub mod scroll_snap;
 pub mod scroll_transition;
 pub mod scrolling;
 pub mod search;
+pub mod selectable;
 pub mod shader;
 pub mod shader_lib;
 pub mod sheet;
@@ -183,8 +184,10 @@ pub mod transitions;
 mod tree;
 pub mod undo;
 pub mod view;
+pub mod viewer;
 pub mod virtual_keyboard;
 pub mod virtual_list;
+pub mod zoom;
 pub mod window_drag;
 
 pub use a11y::{contrast_ratio, AccessNode, ContrastIssue, Role, Semantics};
