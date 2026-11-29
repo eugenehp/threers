@@ -59,12 +59,12 @@ use super::camera::RtCamera;
 use super::film::{Film, Pixel};
 use super::scene::{RaytraceScene, RtLight, RtMaterial};
 use super::settings::{BackgroundMode, RaytraceSettings};
-use super::texture::CpuTexture;
+use crate::textures::CpuTexture;
 
 /// Floats per material record in the `data` buffer.
 const MAT_STRIDE: usize = 88;
 /// Floats per analytic light.
-const LIGHT_STRIDE: usize = 20;
+const LIGHT_STRIDE: usize = 32;
 /// Floats per triangle: 3 positions, 3 normals, 3 UVs.
 /// Floats per triangle in the packed scene buffer.
 ///
@@ -72,8 +72,11 @@ const LIGHT_STRIDE: usize = 20;
 /// `pathtrace.wgsl`; the two index the same buffer and a mismatch reads
 /// neighbouring triangles' data as geometry.
 const TRI_STRIDE: usize = 33;
-/// Floats per emissive entry: area and cumulative weight.
-const EMIT_STRIDE: usize = 2;
+/// Floats per emissive entry: area, cumulative weight, and the copy it stands
+/// for (as bits; `NO_INSTANCE` for a world-space triangle). The instanced
+/// geometries' emitters follow the entries at the same stride, their
+/// cumulative weight within their geometry in the middle float.
+const EMIT_STRIDE: usize = 3;
 /// Floats per pixel in the accumulation buffer.
 const ACCUM_STRIDE: usize = 14;
 /// Side of the texture atlas when the device allows it. Packing and upload
@@ -282,6 +285,16 @@ struct Uniforms {
     albedo_lut: [[f32; 4]; 256],
     /// Diffuse, glossy, transmission bounce limits (`RaytraceSettings`).
     bounce_limits: [u32; 4],
+    /// Into `idx`: each triangle's Cryptomatte entry, the entries' IDs (two
+    /// a entry, object then asset, as float bits); 1 when the film keeps
+    /// Cryptomatte ranks; 1 when the tables are there.
+    crypto: [u32; 4],
+    /// `Scene::medium`: density (0 for none), anisotropy, 1 if
+    /// bounded; albedo; the box's corners.
+    medium: [f32; 4],
+    medium_albedo: [f32; 4],
+    medium_min: [f32; 4],
+    medium_max: [f32; 4],
 }
 
 /// The packed scene, ready to upload.
@@ -290,6 +303,10 @@ struct Packed {
     data: Vec<f32>,
     idx: Vec<u32>,
     tri_base: u32,
+    /// Into `data`: the instances (`INSTANCE_STRIDE` floats each, after a
+    /// four-float header); and how many.
+    instance_base: u32,
+    instance_count: u32,
     emissive_base: u32,
     material_base: u32,
     light_base: u32,
@@ -297,6 +314,7 @@ struct Packed {
     tri_material_base: u32,
     emissive_slot_base: u32,
     emissive_tri_base: u32,
+    crypto_base: u32,
     atlas: Atlas,
     env_func_base: u32,
     env_cond_base: u32,
@@ -315,6 +333,9 @@ struct Packed {
 struct SceneResources {
     bind_group: wgpu::BindGroup,
     accum: wgpu::Buffer,
+    /// Floats of light-path AOV sums after the pixels in `accum`
+    /// (`LIGHT_STRIDE_AOV` a pixel), 0 when the film keeps none.
+    light_len: usize,
     uniform: wgpu::Buffer,
     /// The packed scene: BVH nodes, geometry, indices, texture atlas.
     ///
@@ -626,6 +647,7 @@ impl GpuBackend {
             return Err(RaytraceError::NoDevice("scene was not prepared".into()));
         };
         readback_full(&self.device, &self.queue, &res.accum, film)?;
+        readback_light(&self.device, &self.queue, &res.accum, res.accum_len, film)?;
         self.readback_pending = false;
         Ok(())
     }
@@ -641,6 +663,12 @@ impl GpuBackend {
             return Err(RaytraceError::NoDevice("scene was not prepared".into()));
         };
         readback_full_async(&self.device, &self.queue, &res.accum, film).await?;
+        let n = film.extra().len();
+        if n > 0 {
+            let staging = copy_light_to_staging(&self.device, &self.queue, &res.accum, res.accum_len, n);
+            let values = map_staging_f32_async(&self.device, &staging).await?;
+            film.extra_mut().copy_from_slice(&values[..n]);
+        }
         self.readback_pending = false;
         Ok(())
     }
@@ -667,14 +695,15 @@ impl GpuBackend {
         let Some(old) = self.resources.take() else {
             return Err(RaytraceError::NoDevice("scene was not prepared".into()));
         };
+        let light_len = light_len_for(film);
         let accum_len = film.width() as usize * film.height() as usize * ACCUM_STRIDE;
         self.caps.check_film(film.width(), film.height())?;
         self.caps
-            .check_storage((accum_len * 4) as u64, "film accum")?;
+            .check_storage(((accum_len + light_len) * 4) as u64, "film accum")?;
 
         let accum = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pathtrace accum"),
-            size: (accum_len * 4) as u64,
+            size: ((accum_len + light_len) * 4) as u64,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -713,6 +742,7 @@ impl GpuBackend {
         self.resources = Some(SceneResources {
             bind_group,
             accum,
+            light_len,
             film_size: (film.width(), film.height()),
             accum_len,
             // The new accumulator is empty, so the host film must be re-uploaded.
@@ -738,8 +768,9 @@ impl GpuBackend {
             scene.materials.len() << 20 | scene.lights.len() << 8 | scene.emissive.len().min(255),
         );
         let film_size = (film.width(), film.height());
+        let light_len = light_len_for(film);
         if let Some(r) = &self.resources {
-            if r.signature == signature && r.film_size == film_size {
+            if r.signature == signature && r.film_size == film_size && r.light_len == light_len {
                 return Ok(());
             }
             // Same scene, different film: rebuild only what the film sizes and
@@ -764,7 +795,7 @@ impl GpuBackend {
         self.caps.check_film(film.width(), film.height())?;
 
         let accum_len = film.width() as usize * film.height() as usize * ACCUM_STRIDE;
-        let accum_bytes = (accum_len * 4) as u64;
+        let accum_bytes = ((accum_len + light_len) * 4) as u64;
         self.caps.check_storage(accum_bytes, "film accum")?;
 
         let mk = |label: &str, contents: &[u8], usage: wgpu::BufferUsages| {
@@ -812,7 +843,7 @@ impl GpuBackend {
 
         let accum = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pathtrace accum"),
-            size: (accum_len * 4) as u64,
+            size: accum_bytes,
             // COPY_DST as well as COPY_SRC: the film may already hold samples
             // from an earlier batch, and those are written in before tracing.
             usage: wgpu::BufferUsages::STORAGE
@@ -865,6 +896,7 @@ impl GpuBackend {
         self.resources = Some(SceneResources {
             bind_group,
             accum,
+            light_len,
             uniform,
             node_buf,
             data_buf,
@@ -886,6 +918,8 @@ impl GpuBackend {
             tri_material_base: packed.tri_material_base,
             emissive_slot_base: packed.emissive_slot_base,
             emissive_tri_base: packed.emissive_tri_base,
+            crypto_base: packed.crypto_base,
+            crypto_on: !scene.tri_crypto.is_empty(),
             env_func_base: packed.env_func_base,
             env_cond_base: packed.env_cond_base,
             env_marg_base: packed.env_marg_base,
@@ -896,6 +930,8 @@ impl GpuBackend {
             env_packed: packed.env_packed,
             hemi: packed.hemi,
             hemi_count: packed.hemi_count,
+            instance_base: packed.instance_base,
+            instance_count: packed.instance_count,
         });
         Ok(())
     }
@@ -905,6 +941,8 @@ impl GpuBackend {
 #[derive(Clone, Copy)]
 struct Offsets {
     tri_base: u32,
+    instance_base: u32,
+    instance_count: u32,
     emissive_base: u32,
     material_base: u32,
     light_base: u32,
@@ -912,6 +950,8 @@ struct Offsets {
     tri_material_base: u32,
     emissive_slot_base: u32,
     emissive_tri_base: u32,
+    crypto_base: u32,
+    crypto_on: bool,
     env_func_base: u32,
     env_cond_base: u32,
     env_marg_base: u32,
@@ -1075,6 +1115,13 @@ impl GpuBackend {
             }
             self.queue
                 .write_buffer(&res.accum, 0, bytemuck::cast_slice(&seed_accum));
+            if !film.extra().is_empty() {
+                self.queue.write_buffer(
+                    &res.accum,
+                    (res.accum_len * 4) as u64,
+                    bytemuck::cast_slice(film.extra()),
+                );
+            }
         }
 
         let epsilon = super::integrator::ray_epsilon(scene, settings);
@@ -1167,6 +1214,7 @@ impl GpuBackend {
             self.readback_pending = true;
         } else {
             readback_film(&self.device, &self.queue, &res.accum, film, scope)?;
+            readback_light(&self.device, &self.queue, &res.accum, res.accum_len, film)?;
             self.readback_pending = false;
         }
 
@@ -1192,6 +1240,59 @@ fn apply_accum_pixel(p: &mut Pixel, values: &[f32], b: usize) {
     p.depth_samples = values[b + 11] as u32;
     p.samples = values[b + 12] as u32;
     p.lum_sq = values[b + 13];
+}
+
+/// Floats of light-path AOV sums `accum` holds after the pixels: none when
+/// the film keeps none. After rather than in each pixel's record, so every
+/// path that reads or writes the records is untouched; and in `accum` rather
+/// than a buffer of their own because a downlevel device has four storage
+/// buffers a stage and the kernel uses them all.
+fn light_len_for(film: &Film) -> usize {
+    film.pixels().len() * film.extras().stride()
+}
+
+/// The light-path AOV sums, from `accum_len` floats into `accum`, copied to a
+/// mappable buffer.
+fn copy_light_to_staging(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    accum: &wgpu::Buffer,
+    accum_len: usize,
+    floats: usize,
+) -> wgpu::Buffer {
+    let bytes = (floats * 4) as u64;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("pathtrace light-path AOV readback"),
+        size: bytes.max(4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("pathtrace light-path AOV readback"),
+    });
+    encoder.copy_buffer_to_buffer(accum, (accum_len * 4) as u64, &staging, 0, bytes);
+    queue.submit(Some(encoder.finish()));
+    staging
+}
+
+/// The light-path AOV sums into the film, whole — the parts are read back
+/// with every readback, whatever its scope, which costs a copy of the buffer
+/// but keeps the region paths untouched. Nothing when the film keeps none.
+fn readback_light(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    accum: &wgpu::Buffer,
+    accum_len: usize,
+    film: &mut Film,
+) -> Result<(), RaytraceError> {
+    let n = film.extra().len();
+    if n == 0 {
+        return Ok(());
+    }
+    let staging = copy_light_to_staging(device, queue, accum, accum_len, n);
+    let values = map_staging_f32(device, &staging)?;
+    film.extra_mut().copy_from_slice(&values[..n]);
+    Ok(())
 }
 
 fn readback_film(
@@ -1445,6 +1546,11 @@ fn build_uniforms(
     if settings.caustic_glass_shadows {
         flags |= 4;
     }
+    // Light-path AOVs, when the film has room for them.
+    let extras = film.extras();
+    if extras.light_aovs {
+        flags |= 8;
+    }
 
     let motion_fields = motion_uniforms(camera);
     let motion_shutter = if camera.motion_shutter() > 0.0 && camera.motion_previous().is_some() {
@@ -1531,7 +1637,7 @@ fn build_uniforms(
             off.hemi_count,
             flags,
         ],
-        env_offsets: [off.env_func_base, off.env_cond_base, off.env_marg_base, 0],
+        env_offsets: [off.env_func_base, off.env_cond_base, off.env_marg_base, off.instance_base],
         env_dims: [
             off.env_dist_width,
             off.env_dist_height,
@@ -1539,7 +1645,8 @@ fn build_uniforms(
             // importance-sampling a sky the kernel cannot read would aim every
             // sample at radiance of zero.
             u32::from(off.env_dist_width > 0 && (flags & 1) != 0),
-            0,
+            // Instances (`instance_base` above); 0 for none.
+            off.instance_count,
         ],
         env_rect: off.env_rect,
         hemi: off.hemi,
@@ -1574,8 +1681,21 @@ fn build_uniforms(
             settings.diffuse_max_bounces,
             settings.glossy_max_bounces,
             settings.transmission_max_bounces,
-            0,
+            // The light groups and mattes the film keeps.
+            extras.light_groups as u32 | (extras.mattes as u32) << 8,
         ],
+        crypto: [
+            off.crypto_base,
+            off.crypto_base + scene.tris.len() as u32,
+            extras.cryptomatte as u32,
+            off.crypto_on as u32,
+        ],
+        medium: scene.medium.map_or([0.0; 4], |m| {
+            [m.density.max(0.0), m.anisotropy, m.bounds.is_some() as u32 as f32, 0.0]
+        }),
+        medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
+        medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
+        medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
     }
 }
 
@@ -1780,20 +1900,45 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         ));
     }
 
-    // --- nodes: two vec4 each, with the child links bitcast into `w`.
-    let mut nodes = Vec::with_capacity(scene.bvh.node_count() * 8);
-    for i in 0..scene.bvh.node_count() {
-        let n = scene.bvh.node(i);
-        nodes.extend_from_slice(&[
-            n.min[0],
-            n.min[1],
-            n.min[2],
-            f32::from_bits(n.left_or_first),
-            n.max[0],
-            n.max[1],
-            n.max[2],
-            f32::from_bits(n.count),
-        ]);
+    // --- nodes: two vec4 each, with the child links bitcast into `w`. The
+    // world-space tree first, then each instanced geometry's, then the tree
+    // over the instances — each moved to where it lands, its child links by
+    // its first node and its leaves by where its order lands in `idx`.
+    let mut tree_bases: Vec<(u32, u32)> = Vec::new(); // (node, order) per BLAS
+    let (mut node_at, mut order_at) = (scene.bvh.node_count() as u32, scene.bvh.order().len() as u32);
+    for b in &scene.blases {
+        tree_bases.push((node_at, order_at));
+        node_at += b.bvh.node_count() as u32;
+        order_at += b.bvh.order().len() as u32;
+    }
+    let (tlas_node, tlas_order) = (node_at, order_at);
+    let mut nodes = Vec::with_capacity((tlas_node as usize + scene.tlas.node_count()) * 8);
+    let mut push_tree = |bvh: &super::bvh::RtBvh, node_base: u32, order_base: u32| {
+        for i in 0..bvh.node_count() {
+            let n = bvh.node(i);
+            let link = if n.count > 0 {
+                n.left_or_first + order_base
+            } else {
+                n.left_or_first + node_base
+            };
+            nodes.extend_from_slice(&[
+                n.min[0],
+                n.min[1],
+                n.min[2],
+                f32::from_bits(link),
+                n.max[0],
+                n.max[1],
+                n.max[2],
+                f32::from_bits(n.count),
+            ]);
+        }
+    };
+    push_tree(&scene.bvh, 0, 0);
+    for (b, &(node_base, order_base)) in scene.blases.iter().zip(&tree_bases) {
+        push_tree(&b.bvh, node_base, order_base);
+    }
+    if !scene.instances.is_empty() {
+        push_tree(&scene.tlas, tlas_node, tlas_order);
     }
 
     // --- data: triangles, then emissive, then materials, then lights.
@@ -1821,6 +1966,12 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         data.resize(start + EMIT_STRIDE, 0.0);
         data[start] = e.area;
         data[start + 1] = e.cdf;
+        data[start + 2] = f32::from_bits(e.instance);
+    }
+    for l in &scene.emissive.local {
+        let start = data.len();
+        data.resize(start + EMIT_STRIDE, 0.0);
+        data[start + 1] = l.cdf;
     }
 
     let material_base = data.len() as u32;
@@ -1897,10 +2048,12 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
     }
 
     let light_base = data.len() as u32;
-    for l in &scene.lights {
+    for (li, l) in scene.lights.iter().enumerate() {
         let start = data.len();
         data.resize(start + LIGHT_STRIDE, 0.0);
         let s = &mut data[start..start + LIGHT_STRIDE];
+        // Its light group (`RaytraceScene::light_groups`), 255 for none.
+        s[30] = scene.light_groups.get(li).copied().unwrap_or(255) as f32;
         match *l {
             RtLight::Directional {
                 direction,
@@ -1935,6 +2088,7 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
                 decay,
                 cos_outer,
                 cos_inner,
+                cookie,
             } => {
                 s[0] = 2.0;
                 write3(s, 1, position);
@@ -1945,6 +2099,33 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
                 s[15] = decay;
                 s[16] = cos_outer;
                 s[17] = cos_inner;
+                // The cookie: projection at 12–14 and 18, then a map slot laid
+                // out as a material's (rect, offset, repeat, rotation) at
+                // 20–28 and its wrap bits at 29. No rect is no cookie.
+                if let Some(c) = cookie
+                    && let Some(tex) = scene.cookies.get(c.texture as usize)
+                {
+                    match atlas.insert_shared(tex) {
+                        Some(rect) => {
+                            write3(s, 12, c.right);
+                            s[18] = c.inv_tan;
+                            s[20..24].copy_from_slice(&rect);
+                            let (offset, repeat, rotation) = tex.uv_transform();
+                            s[24] = offset.x;
+                            s[25] = offset.y;
+                            s[26] = repeat.x;
+                            s[27] = repeat.y;
+                            s[28] = rotation;
+                            let (wrap_s, wrap_t) = tex.wrap_modes();
+                            s[29] = (wrap_code(wrap_s) | (wrap_code(wrap_t) << 2)) as f32;
+                        }
+                        None => notes.push(format!(
+                            "spot light cookie {}x{} does not fit the atlas; the light is drawn without it",
+                            tex.width(),
+                            tex.height()
+                        )),
+                    }
+                }
             }
             RtLight::Rect {
                 position,
@@ -1987,8 +2168,21 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
     let order_base = 0u32;
     let mut idx: Vec<u32> = Vec::with_capacity(n_tris * 3 + scene.emissive.len());
     idx.extend_from_slice(scene.bvh.order());
+    // Each instanced geometry's order, as global triangle numbers; then the
+    // instance tree's, as instance numbers.
+    for b in &scene.blases {
+        idx.extend(b.bvh.order().iter().map(|&t| t + b.first));
+    }
+    if !scene.instances.is_empty() {
+        idx.extend_from_slice(scene.tlas.order());
+    }
     let tri_material_base = idx.len() as u32;
-    idx.extend(scene.shading.iter().map(|s| s.material));
+    // The material in the low 16 bits; the triangle's light group and matte
+    // (`RaytraceScene::tri_tags`) above them.
+    idx.extend(scene.shading.iter().enumerate().map(|(i, s)| {
+        let tag = scene.tri_tags.get(i).copied().unwrap_or(super::scene::NO_TAG) as u32;
+        (s.material & 0xffff) | (tag << 16)
+    }));
     let emissive_slot_base = idx.len() as u32;
     // The scene already keeps this mapping; searching the emitter list per
     // triangle would be O(triangles x emitters), which on a scene with a
@@ -2001,6 +2195,13 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
     }
     let emissive_tri_base = idx.len() as u32;
     idx.extend(scene.emissive.tris.iter().map(|e| e.triangle));
+    idx.extend(scene.emissive.local.iter().map(|l| l.triangle));
+    // Each triangle's Cryptomatte entry, then each entry's two IDs.
+    let crypto_base = idx.len() as u32;
+    if !scene.tri_crypto.is_empty() {
+        idx.extend((0..n_tris).map(|i| scene.tri_crypto.get(i).copied().unwrap_or(super::scene::NO_CRYPTO)));
+        idx.extend(scene.crypto_ids.iter().flat_map(|ids| ids.map(f32::to_bits)));
+    }
 
     // --- environment, packed into the same atlas.
     let mut env_rect = [[0.0f32; 4]; 6];
@@ -2039,11 +2240,41 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         ));
     }
 
+    // --- instances: a header (the instance tree's root, how many triangles
+    // are in world space), then each instance's world and inverse transforms
+    // as three rows of four, its geometry's root node and its tint.
+    let instance_base = data.len() as u32;
+    if !scene.instances.is_empty() {
+        data.extend_from_slice(&[f32::from_bits(tlas_node), f32::from_bits(scene.flat_count), 0.0, 0.0]);
+        let rows = |m: &crate::math::Matrix4| {
+            let e = &m.elements;
+            [e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14]]
+        };
+        for (k, inst) in scene.instances.iter().enumerate() {
+            let c = scene.emissive.copies[k];
+            data.extend_from_slice(&rows(&inst.world));
+            data.extend_from_slice(&rows(&inst.inv));
+            data.extend_from_slice(&[
+                f32::from_bits(tree_bases[inst.blas as usize].0),
+                inst.color.x,
+                inst.color.y,
+                inst.color.z,
+                // Its emitter entry, and its geometry's emitters.
+                f32::from_bits(c.entry),
+                f32::from_bits(c.first),
+                f32::from_bits(c.count),
+                0.0,
+            ]);
+        }
+    }
+
     Packed {
         nodes,
         data,
         idx,
         tri_base,
+        instance_base,
+        instance_count: scene.instances.len() as u32,
         emissive_base,
         material_base,
         light_base,
@@ -2051,6 +2282,7 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         tri_material_base,
         emissive_slot_base,
         emissive_tri_base,
+        crypto_base,
         atlas,
         env_func_base,
         env_cond_base,

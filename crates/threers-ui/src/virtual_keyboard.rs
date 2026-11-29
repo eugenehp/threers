@@ -1357,7 +1357,22 @@ impl VirtualKeyboard {
             });
             ui.add_text(h, sh.clone());
         }
-        let label = ui.add_text(face, label_text.clone());
+        // 🌐 and ⌨ drawn, not set as text: a font's glyph for them (a
+        // fallback face's, taller than the line) was cut off.
+        let icon = key_icon(&label_text);
+        if let Some(markup) = icon {
+            let side = size * 1.15;
+            let b = crate::svg::add_icon(ui, face, style! {}, markup, 1.6);
+            ui.update_style(b, |s| {
+                s.width = Length::Px(side);
+                s.height = Length::Px(side);
+                s.flex_shrink = 0.0;
+            });
+        }
+        let label = ui.add_text(face, if icon.is_some() { String::new() } else { label_text.clone() });
+        if icon.is_some() {
+            ui.update_style(label, |s| s.display = Display::None);
+        }
         if let Some(c) = &key.caption {
             let h = ui.add_box(face, style! { font-weight: bold; });
             ui.update_style(h, |s| {
@@ -2235,7 +2250,10 @@ impl VirtualKeyboard {
         ui.update_style(self.popup, |s| {
             s.display = Display::Flex;
             s.left = Length::Px(left);
-            s.top = Length::Px(r.y - panel.y - r.height - 18.0);
+            // over the key, but not above the keyboard's top (nothing is
+            // drawn there: a keyboard extension's view ends at it), so for
+            // the top row it covers the bar
+            s.top = Length::Px((r.y - panel.y - r.height - 18.0).max(0.0));
             s.border_radius = Length::Px(theme.key_radius + 2.0);
             s.box_shadow = vec![BoxShadow {
                 x: 0.0,
@@ -2803,4 +2821,24 @@ impl VirtualKeyboard {
             },
         );
     }
+}
+
+/// The drawing (SVG markup, 24 × 24, stroked) for a key labelled `label`,
+/// where it is an icon rather than text.
+fn key_icon(label: &str) -> Option<&'static str> {
+    Some(match label {
+        // a globe: its rim, a meridian, the equator and two parallels
+        "🌐" => concat!(
+            r#"<circle cx="12" cy="12" r="9.5"/>"#,
+            r#"<ellipse cx="12" cy="12" rx="4.25" ry="9.5"/>"#,
+            r#"<path d="M2.5 12h19M4 7h16M4 17h16"/>"#,
+        ),
+        // a keyboard, and under it a chevron: put it away
+        "⌨" => concat!(
+            r#"<rect x="2.5" y="3.5" width="19" height="12" rx="2"/>"#,
+            r#"<path d="M6 7.5h1.5M10 7.5h1.5M14 7.5h1.5M17.5 7.5h1M6 11.5h1M8.5 11.5h7M17 11.5h1"/>"#,
+            r#"<path d="M9 18.5l3 3 3-3"/>"#,
+        ),
+        _ => return None,
+    })
 }

@@ -635,3 +635,263 @@ pub(crate) fn bounds(p: &Path) -> Option<(f64, f64, f64, f64)> {
     }
     Some(b)
 }
+
+/// A bare CFF font program, as PDFs embed them (`FontFile3`, `/Type1C` or
+/// `/CIDFontType0C`), with no sfnt round it: its glyphs' outlines, and how
+/// they're found (by name through the charset, by CID, by the built-in
+/// encoding's codes).
+#[derive(Clone, Debug)]
+pub struct CffFont {
+    data: Vec<u8>,
+    /// Each glyph's SID (a name font) or CID (CID-keyed).
+    charset: Vec<u16>,
+    cid: bool,
+    /// The built-in encoding: a code's glyph (0 for none).
+    encoding: Vec<u16>,
+    /// Font units to text space.
+    pub matrix: [f64; 6],
+}
+
+impl CffFont {
+    /// The font program in `data`; `None` where it isn't one read.
+    pub fn new(data: Vec<u8>) -> Option<CffFont> {
+        Cff::new(&data)?;
+        let r = Reader::new(&data);
+        let hdr = r.u8(2).ok()? as usize;
+        let (_, after_names) = Index::read(r, hdr)?;
+        let (top, _) = Index::read(r, after_names)?;
+        let (ts, te) = top.get(r, 0)?;
+        let td = dict(r, ts, te);
+        let charstrings = Index::read(r, *op(&td, 17)?.first()? as usize)?.0;
+        let n = charstrings.count;
+        let cid = op(&td, 1230).is_some();
+        let mut charset = vec![0u16; n];
+        match op(&td, 15).and_then(|v| v.first()).copied().unwrap_or(0.0) as usize {
+            // ISOAdobe: SIDs in order (the expert sets aren't kept)
+            0..=2 => charset.iter_mut().enumerate().for_each(|(g, s)| *s = g.min(228) as u16),
+            at => {
+                let format = r.u8(at).unwrap_or(0);
+                let (mut g, mut i) = (1usize, at + 1);
+                while g < n {
+                    match format {
+                        0 => {
+                            charset[g] = r.u16(i).unwrap_or(0);
+                            (g, i) = (g + 1, i + 2);
+                        }
+                        1 | 2 => {
+                            let first = r.u16(i).unwrap_or(0);
+                            let left = if format == 1 { r.u8(i + 2).unwrap_or(0) as usize } else { r.u16(i + 2).unwrap_or(0) as usize };
+                            i += if format == 1 { 3 } else { 4 };
+                            for k in 0..=left {
+                                if g >= n {
+                                    break;
+                                }
+                                charset[g] = first.wrapping_add(k as u16);
+                                g += 1;
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
+        let mut encoding = vec![0u16; 256];
+        if !cid {
+            match op(&td, 16).and_then(|v| v.first()).copied().unwrap_or(0.0) as usize {
+                0 => {
+                    for (g, &sid) in charset.iter().enumerate().skip(1) {
+                        if let Some(c) = STANDARD_ENCODING.iter().position(|&s| s == sid && s != 0) {
+                            encoding[c] = g as u16;
+                        }
+                    }
+                }
+                1 => {}
+                at => {
+                    let format = r.u8(at).unwrap_or(0);
+                    let mut i = at + 1;
+                    match format & 0x7f {
+                        0 => {
+                            let count = r.u8(i).unwrap_or(0) as usize;
+                            for g in 1..=count {
+                                if let Ok(c) = r.u8(i + g) {
+                                    encoding[c as usize] = g as u16;
+                                }
+                            }
+                            i += 1 + count;
+                        }
+                        1 => {
+                            let ranges = r.u8(i).unwrap_or(0) as usize;
+                            let mut g = 1u16;
+                            for k in 0..ranges {
+                                let (first, left) = (r.u8(i + 1 + 2 * k).unwrap_or(0) as usize, r.u8(i + 2 + 2 * k).unwrap_or(0) as usize);
+                                for c in first..=(first + left).min(255) {
+                                    encoding[c] = g;
+                                    g += 1;
+                                }
+                            }
+                            i += 1 + 2 * ranges;
+                        }
+                        _ => {}
+                    }
+                    if format & 0x80 != 0 {
+                        let sups = r.u8(i).unwrap_or(0) as usize;
+                        for k in 0..sups {
+                            let (c, sid) = (r.u8(i + 1 + 3 * k).unwrap_or(0), r.u16(i + 2 + 3 * k).unwrap_or(0));
+                            if let Some(g) = charset.iter().position(|&s| s == sid) {
+                                encoding[c as usize] = g as u16;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let matrix = match op(&td, 1207) {
+            Some(m) if m.len() == 6 => [m[0], m[1], m[2], m[3], m[4], m[5]],
+            _ => [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
+        };
+        Some(CffFont { data, charset, cid, encoding, matrix })
+    }
+
+    pub fn num_glyphs(&self) -> usize {
+        self.charset.len()
+    }
+
+    /// Whether glyphs are found by CID (`CIDFontType0C`).
+    pub fn is_cid(&self) -> bool {
+        self.cid
+    }
+
+    /// Glyph `gid`'s outline in font units (16.16, cubic: tags 1 on the
+    /// curve, 2 a control): walked with [`Outline::decompose`](crate::Outline::decompose).
+    pub fn outline(&self, gid: u16) -> Option<crate::Outline> {
+        let p = Cff::new(&self.data)?.path(gid)?;
+        Some(crate::Outline { points: p.points, tags: p.tags, contours: p.contours })
+    }
+
+    /// The glyph named `name` (a name-keyed font's).
+    pub fn glyph_named(&self, name: &str) -> Option<u16> {
+        if self.cid {
+            return None;
+        }
+        let r = Reader::new(&self.data);
+        let strings = || -> Option<Index> {
+            let hdr = r.u8(2).ok()? as usize;
+            let (_, a) = Index::read(r, hdr)?;
+            let (_, b) = Index::read(r, a)?;
+            Some(Index::read(r, b)?.0)
+        };
+        let sid = match STANDARD_STRINGS.iter().position(|&s| s == name) {
+            Some(s) => s as u16,
+            None => {
+                let ix = strings()?;
+                let k = (0..ix.count).find(|&k| ix.get(r, k).and_then(|(s, e)| self.data.get(s..e)) == Some(name.as_bytes()))?;
+                (STANDARD_STRINGS.len() + k) as u16
+            }
+        };
+        self.charset.iter().position(|&s| s == sid).filter(|&g| g > 0 || sid == 0).map(|g| g as u16)
+    }
+
+    /// Glyph `gid`'s name (a name-keyed font's).
+    pub fn glyph_name(&self, gid: u16) -> Option<String> {
+        if self.cid {
+            return None;
+        }
+        let sid = *self.charset.get(gid as usize)? as usize;
+        if let Some(n) = STANDARD_STRINGS.get(sid) {
+            return Some((*n).to_owned());
+        }
+        let r = Reader::new(&self.data);
+        let hdr = r.u8(2).ok()? as usize;
+        let (_, a) = Index::read(r, hdr)?;
+        let (_, b) = Index::read(r, a)?;
+        let ix = Index::read(r, b)?.0;
+        let (st, en) = ix.get(r, sid - STANDARD_STRINGS.len())?;
+        Some(String::from_utf8_lossy(self.data.get(st..en)?).into_owned())
+    }
+
+    /// The glyph of CID `cid` (a CID-keyed font's; else the glyph `cid`).
+    pub fn glyph_of_cid(&self, cid: u16) -> u16 {
+        if !self.cid {
+            return cid;
+        }
+        self.charset.iter().position(|&c| c == cid).map_or(0, |g| g as u16)
+    }
+
+    /// The built-in encoding's glyph for `code` (0 for none).
+    pub fn glyph_of_code(&self, code: u8) -> u16 {
+        self.encoding[code as usize]
+    }
+}
+
+/// The Standard Encoding's SID at each code.
+pub const STANDARD_ENCODING: [u16; 256] = {
+    let mut e = [0u16; 256];
+    let mut c = 32;
+    while c <= 126 {
+        e[c] = (c - 31) as u16;
+        c += 1;
+    }
+    let high: [u16; 95] = [
+        96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 0, 111, 112, 113, 114, 0, 115, 116, 117, 118, 119, 120, 121, 122, 0, 123, 0, 124, 125,
+        126, 127, 128, 129, 130, 131, 0, 132, 133, 0, 134, 135, 136, 137, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 138, 0, 139, 0, 0, 0, 0, 140, 141, 142, 143, 0,
+        0, 0, 0, 0, 144, 0, 0, 0, 145, 0, 0, 146, 147, 148, 149, 0, 0, 0, 0,
+    ];
+    let mut k = 0;
+    while k < 95 {
+        e[161 + k] = high[k];
+        k += 1;
+    }
+    e
+};
+
+/// CFF's standard strings (SIDs 0–390).
+pub const STANDARD_STRINGS: [&str; 391] = [
+    ".notdef", "space", "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand", "quoteright", "parenleft", "parenright", "asterisk", "plus", "comma", "hyphen",
+    "period", "slash", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "colon", "semicolon", "less", "equal", "greater", "question", "at",
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "bracketleft", "backslash",
+    "bracketright", "asciicircum", "underscore", "quoteleft", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v",
+    "w", "x", "y", "z", "braceleft", "bar", "braceright", "asciitilde", "exclamdown", "cent", "sterling", "fraction", "yen", "florin", "section", "currency", "quotesingle",
+    "quotedblleft", "guillemotleft", "guilsinglleft", "guilsinglright", "fi", "fl", "endash", "dagger", "daggerdbl", "periodcentered", "paragraph", "bullet",
+    "quotesinglbase", "quotedblbase", "quotedblright", "guillemotright", "ellipsis", "perthousand", "questiondown", "grave", "acute", "circumflex", "tilde", "macron",
+    "breve", "dotaccent", "dieresis", "ring", "cedilla", "hungarumlaut", "ogonek", "caron", "emdash", "AE", "ordfeminine", "Lslash", "Oslash", "OE", "ordmasculine", "ae",
+    "dotlessi", "lslash", "oslash", "oe", "germandbls", "onesuperior", "logicalnot", "mu", "trademark", "Eth", "onehalf", "plusminus", "Thorn", "onequarter", "divide",
+    "brokenbar", "degree", "thorn", "threequarters", "twosuperior", "registered", "minus", "eth", "multiply", "threesuperior", "copyright", "Aacute", "Acircumflex",
+    "Adieresis", "Agrave", "Aring", "Atilde", "Ccedilla", "Eacute", "Ecircumflex", "Edieresis", "Egrave", "Iacute", "Icircumflex", "Idieresis", "Igrave", "Ntilde",
+    "Oacute", "Ocircumflex", "Odieresis", "Ograve", "Otilde", "Scaron", "Uacute", "Ucircumflex", "Udieresis", "Ugrave", "Yacute", "Ydieresis", "Zcaron", "aacute",
+    "acircumflex", "adieresis", "agrave", "aring", "atilde", "ccedilla", "eacute", "ecircumflex", "edieresis", "egrave", "iacute", "icircumflex", "idieresis", "igrave",
+    "ntilde", "oacute", "ocircumflex", "odieresis", "ograve", "otilde", "scaron", "uacute", "ucircumflex", "udieresis", "ugrave", "yacute", "ydieresis", "zcaron",
+    "exclamsmall", "Hungarumlautsmall", "dollaroldstyle", "dollarsuperior", "ampersandsmall", "Acutesmall", "parenleftsuperior", "parenrightsuperior", "twodotenleader",
+    "onedotenleader", "zerooldstyle", "oneoldstyle", "twooldstyle", "threeoldstyle", "fouroldstyle", "fiveoldstyle", "sixoldstyle", "sevenoldstyle", "eightoldstyle",
+    "nineoldstyle", "commasuperior", "threequartersemdash", "periodsuperior", "questionsmall", "asuperior", "bsuperior", "centsuperior", "dsuperior", "esuperior",
+    "isuperior", "lsuperior", "msuperior", "nsuperior", "osuperior", "rsuperior", "ssuperior", "tsuperior", "ff", "ffi", "ffl", "parenleftinferior", "parenrightinferior",
+    "Circumflexsmall", "hyphensuperior", "Gravesmall", "Asmall", "Bsmall", "Csmall", "Dsmall", "Esmall", "Fsmall", "Gsmall", "Hsmall", "Ismall", "Jsmall", "Ksmall",
+    "Lsmall", "Msmall", "Nsmall", "Osmall", "Psmall", "Qsmall", "Rsmall", "Ssmall", "Tsmall", "Usmall", "Vsmall", "Wsmall", "Xsmall", "Ysmall", "Zsmall", "colonmonetary",
+    "onefitted", "rupiah", "Tildesmall", "exclamdownsmall", "centoldstyle", "Lslashsmall", "Scaronsmall", "Zcaronsmall", "Dieresissmall", "Brevesmall", "Caronsmall",
+    "Dotaccentsmall", "Macronsmall", "figuredash", "hypheninferior", "Ogoneksmall", "Ringsmall", "Cedillasmall", "questiondownsmall", "oneeighth", "threeeighths",
+    "fiveeighths", "seveneighths", "onethird", "twothirds", "zerosuperior", "foursuperior", "fivesuperior", "sixsuperior", "sevensuperior", "eightsuperior", "ninesuperior",
+    "zeroinferior", "oneinferior", "twoinferior", "threeinferior", "fourinferior", "fiveinferior", "sixinferior", "seveninferior", "eightinferior", "nineinferior",
+    "centinferior", "dollarinferior", "periodinferior", "commainferior", "Agravesmall", "Aacutesmall", "Acircumflexsmall", "Atildesmall", "Adieresissmall", "Aringsmall",
+    "AEsmall", "Ccedillasmall", "Egravesmall", "Eacutesmall", "Ecircumflexsmall", "Edieresissmall", "Igravesmall", "Iacutesmall", "Icircumflexsmall", "Idieresissmall",
+    "Ethsmall", "Ntildesmall", "Ogravesmall", "Oacutesmall", "Ocircumflexsmall", "Otildesmall", "Odieresissmall", "OEsmall", "Oslashsmall", "Ugravesmall", "Uacutesmall",
+    "Ucircumflexsmall", "Udieresissmall", "Yacutesmall", "Thornsmall", "Ydieresissmall", "001.000", "001.001", "001.002", "001.003", "Black", "Bold", "Book", "Light",
+    "Medium", "Regular", "Roman", "Semibold",
+];
+
+#[cfg(test)]
+mod bare_tests {
+    use super::*;
+
+    #[test]
+    fn the_standard_strings_are_where_the_spec_has_them() {
+        let at = |n: &str| STANDARD_STRINGS.iter().position(|&s| s == n);
+        assert_eq!((at("A"), at("a"), at("zcaron"), at("exclamsmall"), at("001.000")), (Some(34), Some(66), Some(228), Some(229), Some(379)));
+        // the Standard Encoding: 'A', 'quoteleft' at 96, 'fi' at 174, 'oe' at 250
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[65] as usize], "A");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[96] as usize], "quoteleft");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[174] as usize], "fi");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[250] as usize], "oe");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[251] as usize], "germandbls");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[208] as usize], "emdash");
+        assert_eq!(STANDARD_STRINGS[STANDARD_ENCODING[225] as usize], "AE");
+    }
+}

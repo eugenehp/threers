@@ -183,6 +183,10 @@ impl MetalUi {
                 true
             }
             Damage::Regions(regions) => {
+                // each holding whole the glyphs of the lines that paint in
+                // it (their reach past their boxes: kept, a repaint left the
+                // tops of a line's letters as they were)
+                let regions = damage::widen_for_text(&self.last, regions, w, h);
                 for r in merged(regions) {
                     self.repaint(ui, r);
                 }
@@ -716,6 +720,180 @@ mod tests {
         hud.update(&mut ui, 120, 240, 2.0);
         let whole = crate::ui::paint_to_rgba(&ui, 2.0, 120, 240);
         assert_eq!(hud.pixels(), &whole[..], "still again: painted where it is");
+    }
+
+    /// A page of rows (text on cards) in a box that scrolls; rows `hidden`
+    /// taken out of it (`display: none`).
+    fn page(top: f32, hidden: &[usize]) -> Ui {
+        let mut ui = Ui::new();
+        let root = ui.root();
+        let page = ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 160px; height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px; });
+        ui.update_style(page, |s| s.scroll_top = top);
+        for i in 0..30 {
+            let row = ui.add_box(page, style! { flex-shrink: 0; padding: 4px; border-radius: 6px; font-size: 13px; });
+            ui.update_style(row, |s| {
+                s.background = Some(if i % 3 == 0 { [0.95, 0.95, 0.97, 1.0] } else { [1.0, 1.0, 1.0, 1.0] });
+                s.color = [0.1, 0.1, 0.1, 1.0];
+                if hidden.contains(&i) {
+                    s.display = crate::ui::Display::None;
+                }
+            });
+            ui.add_text(row, format!("Row {i}: some words"));
+        }
+        ui
+    }
+
+    /// Rows above what shows taken out of a scrolled page: what is under
+    /// them moves up (and, scrolled to the end, the scroll with it), and is
+    /// painted as a whole paint would — no slices of text left behind.
+    #[test]
+    fn rows_taken_out_of_a_scrolled_page_leave_nothing_behind() {
+        for (top, hide) in [(120.0, vec![2usize, 3, 4]), (10_000.0, vec![2, 3, 4]), (10_000.0, vec![8]), (60.0, vec![12, 13])] {
+            let mut hud = MetalUi::new();
+            let mut ui = page(top, &[]);
+            hud.update(&mut ui, 320, 400, 2.0);
+            let mut ui = page(top, &hide);
+            hud.update(&mut ui, 320, 400, 2.0);
+            let whole = crate::ui::paint_to_rgba(&ui, 2.0, 320, 400);
+            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "scrolled to {top}, rows {hide:?} hidden: {off} pixels not as a whole paint");
+            // and shown again
+            let mut ui = page(top, &[]);
+            hud.update(&mut ui, 320, 400, 2.0);
+            let whole = crate::ui::paint_to_rgba(&ui, 2.0, 320, 400);
+            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "scrolled to {top}, rows {hide:?} shown again: {off} pixels off");
+        }
+    }
+
+    /// As the app's: one tree, changed in place; cards of rows (17px text,
+    /// lines a fraction of a pixel tall), one card's rows (text, and a path
+    /// each) hidden and shown while the page is scrolled.
+    #[test]
+    fn rows_hidden_in_place_in_a_scrolled_page_leave_nothing_behind() {
+        use crate::ui::{Display, Length};
+        for top in [0.0f32, 90.0, 333.0, 10_000.0] {
+            let mut ui = Ui::new();
+            let root = ui.root();
+            let page = ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 300px; height: 400px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px; background: #f2f2f7; });
+            let mut hidden = vec![];
+            for c in 0..5 {
+                let card = ui.add_box(page, style! { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: #ffffff; flex-shrink: 0; });
+                let h = ui.add_box(card, style! { font-size: 20px; font-weight: 600; });
+                ui.add_text(h, format!("Card {c}"));
+                for r in 0..4 {
+                    let row = ui.add_box(card, style! { display: flex; justify-content: space-between; gap: 12px; font-size: 17px; });
+                    ui.add_text(row, format!("Row {r} of {c}"));
+                    ui.add_text(row, "value");
+                    if c == 1 {
+                        hidden.push(row);
+                        let trace = ui.add_box(card, style! { display: flex; align-items: center; gap: 8px; height: 54px; });
+                        ui.add_text(trace, "TP9");
+                        let mut st = style! { flex-grow: 1; height: 54px; };
+                        st.min_width = Length::Px(0.0);
+                        ui.add_path(trace, st, vec!["M0 0L50 30L100 -20L150 10".into()], [0.0, -100.0, 150.0, 200.0], Some(1.0), false);
+                        hidden.push(trace);
+                    }
+                }
+            }
+            let page_id = page;
+            ui.update_style(page_id, |s| s.scroll_top = top);
+            let mut hud = MetalUi::new();
+            hud.update(&mut ui, 600, 800, 2.0);
+            for (step, display) in [Display::None, Display::Flex, Display::None].into_iter().enumerate() {
+                for &n in &hidden {
+                    ui.update_style(n, |s| s.display = display);
+                }
+                hud.update(&mut ui, 600, 800, 2.0);
+                let whole = crate::ui::paint_to_rgba(&ui, 2.0, 600, 800);
+                let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+                assert_eq!(off, 0, "scrolled to {top}, step {step}: {off} pixels not as a whole paint");
+            }
+            // scrolling by fractions of a pixel a frame (a finger's fling),
+            // the rows going and coming back mid-scroll; then still
+            let mut at = ui.style(page_id).scroll_top;
+            for frame in 0..40 {
+                at += if frame < 20 { 3.37 } else { -2.71 };
+                let a = at.max(0.0);
+                ui.update_style(page_id, |s| s.scroll_top = a);
+                if frame % 13 == 5 {
+                    let d = if frame % 2 == 0 { Display::Flex } else { Display::None };
+                    for &n in &hidden {
+                        ui.update_style(n, |s| s.display = d);
+                    }
+                }
+                hud.update(&mut ui, 600, 800, 2.0);
+            }
+            hud.update(&mut ui, 600, 800, 2.0);
+            let whole = crate::ui::paint_to_rgba(&ui, 2.0, 600, 800);
+            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "scrolled from {top}, flung, rows changing: {off} pixels not as a whole paint once still");
+        }
+    }
+
+    /// Rows of text whose glyphs reach past their boxes (a face taller than
+    /// its line), moved up by whole pixels when a row above them goes: what
+    /// they draw outside their boxes moves with them, nothing of the old
+    /// left above them.
+    #[test]
+    fn text_reaching_past_its_box_moves_whole() {
+        use crate::ui::Display;
+        let mut ui = Ui::new();
+        let root = ui.root();
+        let col = ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 200px; display: flex; flex-direction: column; background: #ffffff; });
+        let mut rows = vec![];
+        for i in 0..10 {
+            // a 10px line for 20px glyphs: they reach past it, above and below
+            let r = ui.add_box(col, style! { height: 10px; line-height: 10px; font-size: 20px; flex-shrink: 0; margin-bottom: 14px; color: #000000; });
+            ui.add_text(r, format!("Hg{i} gyp"));
+            rows.push(r);
+        }
+        let mut hud = MetalUi::new();
+        hud.update(&mut ui, 400, 600, 2.0);
+        for (step, display) in [Display::None, Display::Flex].into_iter().enumerate() {
+            ui.update_style(rows[1], |s| s.display = display);
+            hud.update(&mut ui, 400, 600, 2.0);
+            let whole = crate::ui::paint_to_rgba(&ui, 2.0, 400, 600);
+            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "step {step}: {off} pixels not as a whole paint");
+        }
+    }
+
+    /// A page that scrolls under a band at the top, holding a trace (a
+    /// path) and lines of text: scrolled so that they cross its edge, what
+    /// they draw is cut there (as a browser's overflow cuts it), and nothing
+    /// of them is left over the band as its pixels move.
+    #[test]
+    fn paths_and_text_crossing_a_scrolled_edge_are_cut_there() {
+        let build = |top: f32| {
+            let mut ui = Ui::new();
+            let root = ui.root();
+            ui.add_box(root, style! { position: absolute; left: 0px; top: 0px; width: 200px; height: 30px; background: #222222; });
+            let page = ui.add_box(root, style! { position: absolute; left: 0px; top: 30px; width: 200px; height: 170px; overflow-y: auto; display: flex; flex-direction: column; background: #ffffff; });
+            ui.update_style(page, |s| s.scroll_top = top);
+            for i in 0..12 {
+                let row = ui.add_box(page, style! { height: 40px; flex-shrink: 0; display: flex; align-items: center; font-size: 30px; color: #000000; });
+                ui.add_text(row, format!("Hg{i}"));
+                let st = style! { flex-grow: 1; height: 40px; color: #0050ff; };
+                // a trace from edge to edge of its box
+                ui.add_path(row, st, vec!["M0 -58L20 58L40 -58L60 58L80 -58L100 58".into()], [0.0, -60.0, 100.0, 120.0], Some(2.0), false);
+            }
+            ui
+        };
+        let mut hud = MetalUi::new();
+        let mut ui = build(0.0);
+        hud.update(&mut ui, 400, 400, 2.0);
+        for top in [7.0, 19.0, 33.0, 52.5, 61.0, 40.0, 12.0] {
+            let mut ui = build(top);
+            hud.update(&mut ui, 400, 400, 2.0);
+            hud.update(&mut ui, 400, 400, 2.0);
+            let whole = crate::ui::paint_to_rgba(&ui, 2.0, 400, 400);
+            let off = hud.pixels().chunks(4).zip(whole.chunks(4)).filter(|(a, b)| a != b).count();
+            assert_eq!(off, 0, "scrolled to {top}: {off} pixels not as a whole paint");
+            // nothing of the page over the band above it
+            let band = &whole[..400 * 60 * 4];
+            assert!(band.chunks(4).all(|p| p[0] == 0x22 && p[1] == 0x22 && p[2] == 0x22), "scrolled to {top}: the page drew over the band");
+        }
     }
 
     /// What is over a box that scrolls stays where it is as the box's

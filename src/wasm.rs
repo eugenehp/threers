@@ -2025,7 +2025,7 @@ impl WebScene {
             LightInner::Ambient(l) => self.inner.add_light(*l),
             LightInner::Directional(l) => self.inner.add_light(*l),
             LightInner::Point(l) => self.inner.add_light(*l),
-            LightInner::Spot(l) => self.inner.add_light(*l),
+            LightInner::Spot(l) => self.inner.add_light(l.clone()),
             LightInner::Hemisphere(l) => self.inner.add_light(*l),
             LightInner::RectArea(l) => self.inner.add_light(*l),
         };
@@ -2048,7 +2048,7 @@ impl WebScene {
             LightInner::Ambient(l) => (*l).into(),
             LightInner::Directional(l) => (*l).into(),
             LightInner::Point(l) => (*l).into(),
-            LightInner::Spot(l) => (*l).into(),
+            LightInner::Spot(l) => l.clone().into(),
             LightInner::Hemisphere(l) => (*l).into(),
             LightInner::RectArea(l) => (*l).into(),
         };
@@ -4200,6 +4200,14 @@ pub struct WebLight {
     inner: LightInner,
 }
 
+impl WebLight {
+    fn set_map_arc(&mut self, map: Option<Arc<crate::Texture>>) {
+        if let LightInner::Spot(s) = &mut self.inner {
+            s.map = map;
+        }
+    }
+}
+
 enum LightInner {
     Ambient(crate::AmbientLight),
     Directional(crate::DirectionalLight),
@@ -4235,6 +4243,26 @@ impl WebLight {
             LightInner::Spot(s) => s.direction = v,
             _ => {}
         }
+    }
+
+    /// three.js `SpotLight.map`: a cookie (gobo) projected through a spot
+    /// light's cone, multiplying its colour (`SpotLight::map`). Nothing for
+    /// any other kind of light.
+    #[wasm_bindgen(js_name = setMap)]
+    pub fn set_map(&mut self, tex: &WebTexture) {
+        self.set_map_arc(Some(tex.inner.clone()));
+    }
+
+    /// `setMap` for a texture made from raw data (three.js `DataTexture`).
+    #[wasm_bindgen(js_name = setMapData)]
+    pub fn set_map_data(&mut self, tex: &WebDataTexture) {
+        self.set_map_arc(Some(tex.inner.clone()));
+    }
+
+    /// three.js `spotLight.map = null`.
+    #[wasm_bindgen(js_name = clearMap)]
+    pub fn clear_map(&mut self) {
+        self.set_map_arc(None);
     }
 
     /// Diagnostic: dump kind + key state as a string. Lets parity tests assert

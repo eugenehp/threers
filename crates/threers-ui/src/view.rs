@@ -59,6 +59,12 @@ type Handler<S> = Rc<dyn Fn(&mut S, &mut Ui)>;
 type KeyHandler<S> = Rc<dyn Fn(&mut S, &mut Ui, &str, NodeId, &mut EventCx) -> bool>;
 /// What fills a [`El::host`]'s box when it is made.
 type Build<S> = Rc<dyn Fn(&mut Ui, &mut Input<S>, &S, NodeId)>;
+/// What a tap on a control does.
+type Action<S> = Box<dyn Fn(&mut S)>;
+/// What choosing a value (an index, a number) does.
+type Choose<S, T> = Rc<dyn Fn(&mut S, T)>;
+/// The same, owned by one control.
+type ChooseOnce<S, T> = Box<dyn Fn(&mut S, T)>;
 
 /// What a node should be.
 pub struct El<S> {
@@ -117,7 +123,7 @@ impl<S: 'static> El<S> {
         }
     }
 
-    /// A row: in a card ([`inset_group`](super::view::inset_group)) there is
+    /// A row: in a card ([`inset_group`]) there is
     /// a line between it and the row after it.
     pub fn as_row(mut self) -> Self {
         self.row = true;

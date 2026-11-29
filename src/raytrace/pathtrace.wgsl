@@ -37,10 +37,12 @@ const INF: f32 = 0x1.fffffep+127;
 const SMOOTH_ALPHA: f32 = 1e-3;
 const MIN_ALPHA: f32 = 1e-4;
 const MAT_STRIDE: u32 = 88u;
-const LIGHT_STRIDE: u32 = 20u;
+const LIGHT_STRIDE: u32 = 32u;
 // 9 position + 9 normal + 6 uv + 9 colour. MUST match `TRI_STRIDE` in gpu.rs.
 const TRI_STRIDE: u32 = 33u;
-const EMIT_STRIDE: u32 = 2u;
+const EMIT_STRIDE: u32 = 3u;
+// Cryptomatte ranks a pixel keeps per kind (`cryptomatte::CRYPTO_SLOTS`).
+const CRYPTO_SLOTS: u32 = 8u;
 const ACCUM_STRIDE: u32 = 14u;
 // The builder caps tree depth at 64, and traversal defers at most one sibling
 // per level, so 64 entries is exactly enough. It was 32, which silently dropped
@@ -109,6 +111,16 @@ struct Uniforms {
     albedo_lut: array<vec4<f32>, 256>,
     // diffuse, glossy, transmission bounce limits; unused
     bounce_limits: vec4<u32>,
+    // into `idx`: each triangle's Cryptomatte entry, the entries' IDs (object,
+    // asset, as float bits); 1 when the film keeps Cryptomatte ranks; 1 when
+    // the tables are there
+    crypto: vec4<u32>,
+    // The participating medium (`Scene::medium`): density (0 for
+    // none), anisotropy, 1 if bounded, unused; albedo; the box's corners.
+    medium: vec4<f32>,
+    medium_albedo: vec4<f32>,
+    medium_min: vec4<f32>,
+    medium_max: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> uni: Uniforms;
@@ -118,7 +130,9 @@ struct Uniforms {
 @group(0) @binding(2) var<storage, read> data: array<f32>;
 // Triangle order, per-triangle material, emissive slot, emissive triangle.
 @group(0) @binding(3) var<storage, read> idx: array<u32>;
-// The film: 12 floats a pixel.
+// The film: `ACCUM_STRIDE` floats a pixel, then — with the light-path AOVs
+// (`RaytraceSettings::light_aovs`) — 21 more a pixel, `LightAov::ALL`'s seven
+// RGB sums, after every pixel's record.
 @group(0) @binding(4) var<storage, read_write> accum: array<f32>;
 @group(0) @binding(5) var atlas: texture_2d<f32>;
 
@@ -745,7 +759,16 @@ fn tri_color_at(tri: u32, i: u32) -> vec3<f32> {
 }
 
 fn tri_material(tri: u32) -> u32 {
-    return idx[uni.idx_offsets.y + tri];
+    return idx[uni.idx_offsets.y + tri] & 0xffffu;
+}
+
+// The triangle's light group and matte (`RaytraceScene::tri_tags`), 255 for
+// none: packed above its material.
+fn tri_group(tri: u32) -> u32 {
+    return (idx[uni.idx_offsets.y + tri] >> 16u) & 0xffu;
+}
+fn tri_matte(tri: u32) -> u32 {
+    return idx[uni.idx_offsets.y + tri] >> 24u;
 }
 
 struct Hit {
@@ -754,7 +777,67 @@ struct Hit {
     u: f32,
     v: f32,
     hit: bool,
+    // The instance the triangle was hit through, `NO_INSTANCE` for one in
+    // world space (`RtHit::instance`).
+    inst: u32,
 };
+
+const NO_INSTANCE: u32 = 0xffffffffu;
+// Floats an instance takes in `data`: world rows, inverse rows, its geometry's
+// root node and its tint (gpu.rs `pack_scene`).
+// World rows (12), inverse rows (12), BLAS root, tint (3), emitter entry, its
+// geometry's first emitter and how many, and one spare.
+const INSTANCE_STRIDE: u32 = 32u;
+
+fn instance_count() -> u32 {
+    return uni.env_dims.w;
+}
+
+// How many triangles are in world space: all of them without instances.
+fn flat_count() -> u32 {
+    if (instance_count() == 0u) {
+        return uni.counts.x;
+    }
+    return bitcast<u32>(data[uni.env_offsets.w + 1u]);
+}
+
+fn instance_at(i: u32) -> u32 {
+    return uni.env_offsets.w + 4u + i * INSTANCE_STRIDE;
+}
+
+// Row `r` of instance `i`'s world (`inverse` false) or inverse transform.
+fn instance_row(i: u32, inverse: bool, r: u32) -> vec4<f32> {
+    let b = instance_at(i) + select(0u, 12u, inverse) + r * 4u;
+    return vec4<f32>(data[b], data[b + 1u], data[b + 2u], data[b + 3u]);
+}
+
+fn instance_point(i: u32, inverse: bool, p: vec3<f32>) -> vec3<f32> {
+    let p4 = vec4<f32>(p, 1.0);
+    return vec3<f32>(dot(instance_row(i, inverse, 0u), p4), dot(instance_row(i, inverse, 1u), p4), dot(instance_row(i, inverse, 2u), p4));
+}
+
+fn instance_vector(i: u32, inverse: bool, v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(dot(instance_row(i, inverse, 0u).xyz, v), dot(instance_row(i, inverse, 1u).xyz, v), dot(instance_row(i, inverse, 2u).xyz, v));
+}
+
+// Triangle `tri`'s vertex `k` in world space, hit through `inst`.
+fn tri_vertex_in(tri: u32, k: u32, inst: u32) -> vec3<f32> {
+    let p = tri_vertex(tri, k);
+    if (inst == NO_INSTANCE) {
+        return p;
+    }
+    return instance_point(inst, false, p);
+}
+
+// Its vertex normal in world space: by the inverse transpose, which is the
+// inverse's columns.
+fn tri_normal_in(tri: u32, k: u32, inst: u32) -> vec3<f32> {
+    let n = tri_normal_at(tri, k);
+    if (inst == NO_INSTANCE) {
+        return n;
+    }
+    return n.x * instance_row(inst, true, 0u).xyz + n.y * instance_row(inst, true, 1u).xyz + n.z * instance_row(inst, true, 2u).xyz;
+}
 
 // Möller-Trumbore, two-sided: transmission and interior shading both need the
 // back faces that a culled test would discard.
@@ -809,6 +892,111 @@ fn safe_inv(d: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(1.0, 1.0, 1.0) / safe;
 }
 
+// The closest triangle a BVH rooted at `root` has along the ray, nearer than
+// `best.t`: written into `best`, marked as hit through `inst`.
+fn bvh_closest(root: u32, o: vec3<f32>, d: vec3<f32>, t_min: f32, best: ptr<function, Hit>, inst: u32) {
+    let inv_d = safe_inv(d);
+    var stack: array<u32, 64>;
+    var sp = 0u;
+    var node = root;
+    loop {
+        let count = node_count(node);
+        if (count > 0u) {
+            let first = node_first(node);
+            for (var k = 0u; k < count; k = k + 1u) {
+                let tri = idx[uni.idx_offsets.x + first + k];
+                let r = tri_intersect(tri, o, d, t_min, (*best).t);
+                if (r.x >= 0.0) {
+                    (*best).t = r.x;
+                    (*best).tri = tri;
+                    (*best).u = r.y;
+                    (*best).v = r.z;
+                    (*best).hit = true;
+                    (*best).inst = inst;
+                }
+            }
+        } else {
+            let l = node_first(node);
+            let r = l + 1u;
+            let dl = slab(l, o, inv_d, t_min, (*best).t);
+            let dr = slab(r, o, inv_d, t_min, (*best).t);
+            if (min(dl, dr) < INF) {
+                // Nearer child first: whatever it finds shrinks `best.t`, which
+                // usually rejects the sibling outright.
+                var near = l;
+                var far = r;
+                var d_far = dr;
+                if (dr < dl) {
+                    near = r;
+                    far = l;
+                    d_far = dl;
+                }
+                if (d_far < INF && sp < MAX_STACK) {
+                    stack[sp] = far;
+                    sp = sp + 1u;
+                }
+                node = near;
+                continue;
+            }
+        }
+        if (sp == 0u) {
+            break;
+        }
+        sp = sp - 1u;
+        node = stack[sp];
+    }
+}
+
+// Whether a BVH rooted at `root` has any triangle along the ray.
+fn bvh_any(root: u32, o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> bool {
+    let inv_d = safe_inv(d);
+    var stack: array<u32, 64>;
+    var sp = 0u;
+    var node = root;
+    loop {
+        let count = node_count(node);
+        if (count > 0u) {
+            let first = node_first(node);
+            for (var k = 0u; k < count; k = k + 1u) {
+                let tri = idx[uni.idx_offsets.x + first + k];
+                if (tri_intersect(tri, o, d, t_min, t_max).x >= 0.0) {
+                    return true;
+                }
+            }
+        } else {
+            let l = node_first(node);
+            let r = l + 1u;
+            let dl = slab(l, o, inv_d, t_min, t_max);
+            let dr = slab(r, o, inv_d, t_min, t_max);
+            if (min(dl, dr) < INF) {
+                var near = l;
+                var far = r;
+                var d_far = dr;
+                if (dr < dl) {
+                    near = r;
+                    far = l;
+                    d_far = dl;
+                }
+                if (d_far < INF && sp < MAX_STACK) {
+                    stack[sp] = far;
+                    sp = sp + 1u;
+                }
+                node = near;
+                continue;
+            }
+        }
+        if (sp == 0u) {
+            return false;
+        }
+        sp = sp - 1u;
+        node = stack[sp];
+    }
+    return false;
+}
+
+// The closest hit along the ray: the world-space triangles' tree (root 0),
+// then the instance tree, each instance's geometry with the ray moved into its
+// space — `t` means the same there, the direction not being renormalised.
 fn trace_closest(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> Hit {
     var best: Hit;
     best.hit = false;
@@ -816,39 +1004,33 @@ fn trace_closest(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> Hit {
     best.tri = 0u;
     best.u = 0.0;
     best.v = 0.0;
-    if (uni.counts.x == 0u) {
+    best.inst = NO_INSTANCE;
+    if (flat_count() > 0u) {
+        bvh_closest(0u, o, d, t_min, &best, NO_INSTANCE);
+    }
+    if (instance_count() == 0u) {
         return best;
     }
     let inv_d = safe_inv(d);
     var stack: array<u32, 64>;
     var sp = 0u;
-    var node = 0u;
-    var far_t = t_max;
-
+    var node = bitcast<u32>(data[uni.env_offsets.w]);
     loop {
         let count = node_count(node);
         if (count > 0u) {
             let first = node_first(node);
             for (var k = 0u; k < count; k = k + 1u) {
-                let tri = idx[uni.idx_offsets.x + first + k];
-                let r = tri_intersect(tri, o, d, t_min, far_t);
-                if (r.x >= 0.0) {
-                    far_t = r.x;
-                    best.t = r.x;
-                    best.tri = tri;
-                    best.u = r.y;
-                    best.v = r.z;
-                    best.hit = true;
-                }
+                let inst = idx[uni.idx_offsets.x + first + k];
+                let lo = instance_point(inst, true, o);
+                let ld = instance_vector(inst, true, d);
+                bvh_closest(bitcast<u32>(data[instance_at(inst) + 24u]), lo, ld, t_min, &best, inst);
             }
         } else {
             let l = node_first(node);
             let r = l + 1u;
-            let dl = slab(l, o, inv_d, t_min, far_t);
-            let dr = slab(r, o, inv_d, t_min, far_t);
+            let dl = slab(l, o, inv_d, t_min, best.t);
+            let dr = slab(r, o, inv_d, t_min, best.t);
             if (min(dl, dr) < INF) {
-                // Nearer child first: whatever it finds shrinks `far_t`, which
-                // usually rejects the sibling outright.
                 var near = l;
                 var far = r;
                 var d_far = dr;
@@ -875,21 +1057,25 @@ fn trace_closest(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> Hit {
 }
 
 fn trace_any(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> bool {
-    if (uni.counts.x == 0u) {
+    if (flat_count() > 0u && bvh_any(0u, o, d, t_min, t_max)) {
+        return true;
+    }
+    if (instance_count() == 0u) {
         return false;
     }
     let inv_d = safe_inv(d);
     var stack: array<u32, 64>;
     var sp = 0u;
-    var node = 0u;
-
+    var node = bitcast<u32>(data[uni.env_offsets.w]);
     loop {
         let count = node_count(node);
         if (count > 0u) {
             let first = node_first(node);
             for (var k = 0u; k < count; k = k + 1u) {
-                let tri = idx[uni.idx_offsets.x + first + k];
-                if (tri_intersect(tri, o, d, t_min, t_max).x >= 0.0) {
+                let inst = idx[uni.idx_offsets.x + first + k];
+                let lo = instance_point(inst, true, o);
+                let ld = instance_vector(inst, true, d);
+                if (bvh_any(bitcast<u32>(data[instance_at(inst) + 24u]), lo, ld, t_min, t_max)) {
                     return true;
                 }
             }
@@ -1015,7 +1201,7 @@ fn material_emission_const(mat: u32) -> vec3<f32> {
 // gradient rather than a stored tangent attribute, so a normal map works on any
 // geometry that has UVs — which the `*Geometry` constructors produce and
 // tangents are not.
-fn perturb_normal(tri: u32, base: u32, ns: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+fn perturb_normal(tri: u32, inst: u32, base: u32, ns: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let uv0 = tri_uv_at(tri, 0u);
     let duv1 = tri_uv_at(tri, 1u) - uv0;
     let duv2 = tri_uv_at(tri, 2u) - uv0;
@@ -1023,9 +1209,9 @@ fn perturb_normal(tri: u32, base: u32, ns: vec3<f32>, uv: vec2<f32>) -> vec3<f32
     if (abs(det) < 1e-12) {
         return ns;
     }
-    let p0 = tri_vertex(tri, 0u);
-    let e1 = tri_vertex(tri, 1u) - p0;
-    let e2 = tri_vertex(tri, 2u) - p0;
+    let p0 = tri_vertex_in(tri, 0u, inst);
+    let e1 = tri_vertex_in(tri, 1u, inst) - p0;
+    let e2 = tri_vertex_in(tri, 2u, inst) - p0;
     var t = (e1 * duv2.y - e2 * duv1.y) * (1.0 / det);
     // Gram-Schmidt against the shading normal, which interpolation has tilted.
     t = t - ns * dot(ns, t);
@@ -1393,7 +1579,10 @@ fn bsdf_make(s: Surface, n: vec3<f32>, geom: vec3<f32>) -> Bsdf {
     let transmission = clamp(s.transmission, 0.0, 1.0);
     b.f0 = mix(vec3<f32>(dielectric_f0, dielectric_f0, dielectric_f0) * s.specular_tint, s.base_color, metallic);
 
-    let w_diffuse = luminance(s.base_color) * (1.0 - metallic) * (1.0 - transmission);
+    // What subsurface scattering takes of the diffuse lobe goes under the
+    // surface instead (`subsurface_walk`).
+    let w_diffuse = luminance(s.base_color) * (1.0 - metallic) * (1.0 - transmission)
+        * (1.0 - clamp(s.subsurface, 0.0, 1.0));
     let w_transmission = (1.0 - metallic) * transmission;
     b.spec_weight = 1.0 - w_transmission;
     let w_specular = max(luminance(b.f0), 0.04) * b.spec_weight;
@@ -1435,6 +1624,11 @@ fn bsdf_is_delta(b: Bsdf) -> bool {
 struct Eval {
     f: vec3<f32>,
     pdf: f32,
+    // `f` by lobe, for the light-path AOVs: diffuse (with sheen), glossy
+    // (specular, clearcoat), transmission. They sum to `f`.
+    fd: vec3<f32>,
+    fg: vec3<f32>,
+    ft: vec3<f32>,
 };
 
 fn eval_transmission(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
@@ -1481,7 +1675,7 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
         let d = ggx_d(h, b.coat_alpha, b.coat_alpha);
         let g = smith_g2(wo, wi, b.coat_alpha, b.coat_alpha);
         let v = b.s.clearcoat * d * g * fr / max(4.0 * abs(wo.z) * abs(wi.z), 1e-9);
-        out.f = out.f + vec3<f32>(v, v, v);
+        out.fg = out.fg + vec3<f32>(v, v, v);
         if (b.p_coat > 0.0) {
             out.pdf = out.pdf + b.p_coat * vndf_reflect_pdf(wo, h, b.coat_alpha, b.coat_alpha);
         }
@@ -1492,10 +1686,9 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
 
     if (b.p_diffuse > 0.0 && reflecting) {
         let kd = 1.0 - schlick1(luminance(b.f0), abs(wo.z));
-        let grazing = max(1.0 - abs(wo.z), 0.0);
+        // The share subsurface scattering takes is `subsurface_walk`'s.
         let ss = clamp(b.s.subsurface, 0.0, 1.0);
-        let ss_boost = vec3<f32>(1.0) + b.s.subsurface_radius * ss * grazing * grazing;
-        out.f = out.f + b.s.base_color * ss_boost * ((1.0 - b.s.metallic) * (1.0 - b.s.transmission) * kd * under_coat / PI);
+        out.fd = out.fd + b.s.base_color * ((1.0 - b.s.metallic) * (1.0 - b.s.transmission) * (1.0 - ss) * kd * under_coat / PI);
         out.pdf = out.pdf + b.p_diffuse * (abs(wi.z) / PI);
     }
 
@@ -1508,7 +1701,7 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
         let tint = b.s.sheen_color * b.s.sheen;
         let d = d_charlie(n_dot_h, b.sheen_alpha);
         let v = tint * d * v_neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat;
-        out.f = out.f + v;
+        out.fd = out.fd + v;
         out.pdf = out.pdf + b.p_sheen * (n_dot_l / PI);
     }
 
@@ -1520,16 +1713,17 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
         let fr = specular_fresnel(b, wo, h);
         let denom = max(4.0 * abs(wo.z) * abs(wi.z), 1e-9);
         let ms = multiscatter_gain(b, abs(wo.z));
-        out.f = out.f + fr * (d * g / denom * under_coat * b.spec_weight) * ms;
+        out.fg = out.fg + fr * (d * g / denom * under_coat * b.spec_weight) * ms;
         out.pdf = out.pdf + b.p_specular * vndf_reflect_pdf(wo, h, b.ax, b.ay);
     }
 
     // Thin-walled transmission is a delta lobe, sampled and never evaluated.
     if (b.p_transmission > 0.0 && !spec_smooth && !b.s.thin_walled) {
         let t = eval_transmission(b, wo, wi);
-        out.f = out.f + t.f * under_coat;
+        out.ft = out.ft + t.f * under_coat;
         out.pdf = out.pdf + b.p_transmission * t.pdf;
     }
+    out.f = out.fd + out.fg + out.ft;
     out.pdf = max(out.pdf, 0.0);
     return out;
 }
@@ -1834,6 +2028,38 @@ fn sample_sphere_light(p: vec3<f32>, center: vec3<f32>, radius: f32, d: f32, int
     return out;
 }
 
+// three.js `spotLightMap` for the spot light at `b` (`pack_scene`): what its
+// cookie multiplies its colour by at `p`, projected as the raster renderers
+// project it — `right` is its shadow camera's right axis. White with no cookie
+// or outside the frustum.
+fn spot_cookie(b: u32, p: vec3<f32>, position: vec3<f32>, dir: vec3<f32>, right: vec3<f32>) -> vec3<f32> {
+    let rect = vec4<f32>(data[b + 20u], data[b + 21u], data[b + 22u], data[b + 23u]);
+    if (rect.z <= 0.0) {
+        return vec3<f32>(1.0, 1.0, 1.0);
+    }
+    let v = p - position;
+    let depth = dot(v, dir);
+    if (depth <= 0.0) {
+        return vec3<f32>(1.0, 1.0, 1.0);
+    }
+    let up = cross(right, dir);
+    let ndc = vec2<f32>(dot(v, right), dot(v, up)) * (data[b + 18u] / depth);
+    if (abs(ndc.x) >= 1.0 || abs(ndc.y) >= 1.0) {
+        return vec3<f32>(1.0, 1.0, 1.0);
+    }
+    var uv = ndc * 0.5 + 0.5;
+    let rot = data[b + 28u];
+    if (rot != 0.0) {
+        let c = cos(rot);
+        let s = sin(rot);
+        let du = uv.x - 0.5;
+        let dv = uv.y - 0.5;
+        uv = vec2<f32>(du * c - dv * s + 0.5, du * s + dv * c + 0.5);
+    }
+    uv = uv * vec2<f32>(data[b + 26u], data[b + 27u]) + vec2<f32>(data[b + 24u], data[b + 25u]);
+    return atlas_sample(rect, uv, u32(data[b + 29u])).rgb;
+}
+
 fn sample_analytic(li: u32, p: vec3<f32>, rng: ptr<function, Sampler>) -> LightSample {
     var out: LightSample;
     out.valid = false;
@@ -1900,7 +2126,7 @@ fn sample_analytic(li: u32, p: vec3<f32>, rng: ptr<function, Sampler>) -> LightS
                 s.valid = false;
                 return s;
             }
-            s.weight = s.weight * cone;
+            s.weight = s.weight * cone * spot_cookie(b, p, v1, v2, v3);
         }
         return s;
     }
@@ -1943,14 +2169,25 @@ struct EmitterSample {
     radiance: vec3<f32>,
     pdf: f32,
     valid: bool,
+    // The emitting triangle, for its light group.
+    tri: u32,
 };
 
 fn emissive_cdf(i: u32) -> f32 {
     return data[uni.data_offsets.y + i * EMIT_STRIDE + 1u];
 }
 
-fn emissive_area(i: u32) -> f32 {
-    return data[uni.data_offsets.y + i * EMIT_STRIDE];
+// The instance entry `i` emits through, or NO_INSTANCE.
+fn emissive_instance(i: u32) -> u32 {
+    return bitcast<u32>(data[uni.data_offsets.y + i * EMIT_STRIDE + 2u]);
+}
+
+fn instance_tint(inst: u32) -> vec3<f32> {
+    if (inst == NO_INSTANCE) {
+        return vec3<f32>(1.0, 1.0, 1.0);
+    }
+    let ib = instance_at(inst) + 25u;
+    return vec3<f32>(data[ib], data[ib + 1u], data[ib + 2u]);
 }
 
 fn emissive_prob(slot: u32) -> f32 {
@@ -1963,11 +2200,13 @@ fn emissive_prob(slot: u32) -> f32 {
     return max(emissive_cdf(slot) - prev, 0.0);
 }
 
-// Binary search of the area x luminance CDF.
-fn emissive_pick(u: f32) -> u32 {
-    let n = uni.counts.w;
-    var lo = 0u;
-    var hi = n - 1u;
+// An entry for a copy of an instanced geometry, in place of a triangle.
+const COPY_ENTRY: u32 = 0xffffffffu;
+
+// Binary search of the area x luminance CDF, over entries [first, end).
+fn emissive_pick(u: f32, first: u32, end: u32) -> u32 {
+    var lo = first;
+    var hi = end - 1u;
     loop {
         if (lo >= hi) {
             break;
@@ -1988,20 +2227,43 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     if (uni.counts.w == 0u) {
         return out;
     }
-    let slot = emissive_pick(rand(rng));
-    let p_select = emissive_prob(slot);
+    let n = uni.counts.w;
+    let u0 = rand(rng);
+    let slot = emissive_pick(u0, 0u, n);
+    var p_select = emissive_prob(slot);
     if (p_select <= 0.0) {
         return out;
     }
-    let tri = idx[uni.idx_offsets.w + slot];
+    var tri = idx[uni.idx_offsets.w + slot];
+    var inst = NO_INSTANCE;
+    // A copy: then a triangle among its geometry's emitters, by where u0 fell
+    // in the copy's share (as `EmissiveSet::sample`), placed through it.
+    if (tri == COPY_ENTRY) {
+        inst = emissive_instance(slot);
+        var prev = 0.0;
+        if (slot > 0u) {
+            prev = emissive_cdf(slot - 1u);
+        }
+        let v = clamp((u0 - prev) / p_select, 0.0, 1.0);
+        let first = n + bitcast<u32>(data[instance_at(inst) + 29u]);
+        let count = bitcast<u32>(data[instance_at(inst) + 30u]);
+        let j = emissive_pick(v, first, first + count);
+        var lprev = 0.0;
+        if (j > first) {
+            lprev = emissive_cdf(j - 1u);
+        }
+        p_select = p_select * max(emissive_cdf(j) - lprev, 0.0);
+        tri = idx[uni.idx_offsets.w + j];
+    }
+    out.tri = tri;
     let u = rand2(rng);
     let su = sqrt(u.x);
     let b0 = 1.0 - su;
     let b1 = u.y * su;
     let b2 = su * (1.0 - u.y);
-    let p0 = tri_vertex(tri, 0u);
-    let p1 = tri_vertex(tri, 1u);
-    let p2 = tri_vertex(tri, 2u);
+    let p0 = tri_vertex_in(tri, 0u, inst);
+    let p1 = tri_vertex_in(tri, 1u, inst);
+    let p2 = tri_vertex_in(tri, 2u, inst);
     let q = p0 * b0 + p1 * b1 + p2 * b2;
     let to = q - p;
     let d2 = dot(to, to);
@@ -2019,7 +2281,7 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     if (cos_light <= 1e-6) {
         return out;
     }
-    let area = emissive_area(slot);
+    let area = 0.5 * length(face);
     let pdf = p_select * d2 / (cos_light * area);
     if (pdf <= 0.0) {
         return out;
@@ -2030,6 +2292,11 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     if (map_present(base, 3u)) {
         let uv = tri_uv_at(tri, 0u) * b0 + tri_uv_at(tri, 1u) * b1 + tri_uv_at(tri, 2u) * b2;
         radiance = radiance * map_sample(base, 3u, uv, map_wrap(base, 3u)).rgb;
+    }
+    // An unlit surface's emission is its colour, which vertex colour tints (as
+    // where a path hits it: `trace_path`).
+    if (data[base + 23u] > 0.5) {
+        radiance = radiance * (tri_color_at(tri, 0u) * b0 + tri_color_at(tri, 1u) * b1 + tri_color_at(tri, 2u) * b2) * instance_tint(inst);
     }
     if (dot(radiance, radiance) <= 0.0) {
         return out;
@@ -2042,7 +2309,7 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     return out;
 }
 
-fn emissive_pdf_for(tri: u32, distance: f32, cos_light: f32) -> f32 {
+fn emissive_pdf_for(tri: u32, inst: u32, area: f32, distance: f32, cos_light: f32) -> f32 {
     if (uni.counts.w == 0u) {
         return 0.0;
     }
@@ -2050,8 +2317,24 @@ fn emissive_pdf_for(tri: u32, distance: f32, cos_light: f32) -> f32 {
     if (slot == 0xffffffffu) {
         return 0.0;
     }
-    let p_select = emissive_prob(slot);
-    let area = emissive_area(slot);
+    var p_select = 0.0;
+    if (inst == NO_INSTANCE) {
+        p_select = emissive_prob(slot);
+    } else {
+        // The copy's entry, then the triangle among its geometry's emitters
+        // (whose slot counts from the first of them all).
+        let entry = bitcast<u32>(data[instance_at(inst) + 28u]);
+        if (entry == 0xffffffffu) {
+            return 0.0;
+        }
+        let first = bitcast<u32>(data[instance_at(inst) + 29u]);
+        let j = uni.counts.w + slot;
+        var lprev = 0.0;
+        if (slot > first) {
+            lprev = emissive_cdf(j - 1u);
+        }
+        p_select = emissive_prob(entry) * max(emissive_cdf(j) - lprev, 0.0);
+    }
     if (p_select <= 0.0 || area <= 0.0 || abs(cos_light) <= 1e-6) {
         return 0.0;
     }
@@ -2060,7 +2343,80 @@ fn emissive_pdf_for(tri: u32, distance: f32, cos_light: f32) -> f32 {
 
 // ---------------------------------------------------------------- visibility
 
+// ---------------------------------------------------------------- medium
+
+// The span of the ray in the medium within [0, t_max): (enter, leave, 1), or
+// z 0 for none (`Medium::span`).
+fn medium_span(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
+    if (uni.medium.x <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    if (uni.medium.z == 0.0) {
+        return vec3<f32>(0.0, t_max, 1.0);
+    }
+    var t0 = 0.0;
+    var t1 = t_max;
+    for (var a = 0u; a < 3u; a = a + 1u) {
+        let lo = uni.medium_min[a];
+        let hi = uni.medium_max[a];
+        if (abs(d[a]) < 1e-12) {
+            if (o[a] < lo || o[a] > hi) {
+                return vec3<f32>(0.0, 0.0, 0.0);
+            }
+            continue;
+        }
+        var ta = (lo - o[a]) / d[a];
+        var tb = (hi - o[a]) / d[a];
+        if (ta > tb) {
+            let k = ta;
+            ta = tb;
+            tb = k;
+        }
+        t0 = max(t0, ta);
+        t1 = min(t1, tb);
+    }
+    return vec3<f32>(t0, t1, select(0.0, 1.0, t0 < t1));
+}
+
+fn medium_transmittance(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> f32 {
+    let sp = medium_span(o, d, t_max);
+    if (sp.z == 0.0) {
+        return 1.0;
+    }
+    if (sp.y >= INF) {
+        return 0.0;
+    }
+    return exp(-(sp.y - sp.x) * uni.medium.x);
+}
+
+fn hg_phase(cos: f32) -> f32 {
+    let g = clamp(uni.medium.y, -0.99, 0.99);
+    let denom = 1.0 + g * g - 2.0 * g * cos;
+    return (1.0 - g * g) / (4.0 * PI * denom * sqrt(max(denom, 1e-12)));
+}
+
+fn hg_sample(d: vec3<f32>, u1: f32, u2: f32) -> vec3<f32> {
+    let g = clamp(uni.medium.y, -0.99, 0.99);
+    var ct = 1.0 - 2.0 * u1;
+    if (abs(g) >= 1e-3) {
+        let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        ct = clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0);
+    }
+    let st = sqrt(max(0.0, 1.0 - ct * ct));
+    let phi = 6.28318530718 * u2;
+    return normalize(onb_to_world(onb_make(d), vec3<f32>(st * cos(phi), st * sin(phi), ct)));
+}
+
+// Shadow rays through the surfaces and, when there is one, the medium.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32) -> vec3<f32> {
+    let v = surface_visibility(o, d, t_max_in, eps);
+    if (uni.medium.x > 0.0 && dot(v, v) > 0.0) {
+        return v * medium_transmittance(o, d, t_max_in);
+    }
+    return v;
+}
+
+fn surface_visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32) -> vec3<f32> {
     var t_max = t_max_in;
     if (t_max < INF) {
         t_max = t_max - eps;
@@ -2270,8 +2626,8 @@ fn direct_light_add(
             if (cos > 0.0 && dot(e.f, e.f) > 0.0) {
                 let vis = visibility(shadow_origin, ls.dir, ls.dist, eps);
                 if (dot(vis, vis) > 0.0) {
-                    let c = throughput * e.f * ls.weight * vis * (cos * f32(n_lights));
-                    out = out + clamp_contribution(c, bounce);
+                    light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
+                    out = out + gather_eval(e, throughput * ls.weight * vis * (cos * f32(n_lights)), bounce);
                 }
             }
         }
@@ -2285,8 +2641,8 @@ fn direct_light_add(
             let vis = visibility(shadow_origin, es.dir, es.dist * (1.0 - 1e-3), eps);
             if (dot(vis, vis) > 0.0) {
                 let mis = power_heuristic(es.pdf, e.pdf);
-                let c = throughput * e.f * es.radiance * vis * (cos * mis / es.pdf);
-                out = out + clamp_contribution(c, bounce);
+                light_group = tri_group(es.tri);
+                out = out + gather_eval(e, throughput * es.radiance * vis * (cos * mis / es.pdf), bounce);
             }
         }
     }
@@ -2310,8 +2666,8 @@ fn direct_light_add(
                     let vis = visibility(shadow_origin, wdir, INF, eps);
                     if (dot(vis, vis) > 0.0) {
                         let mis = power_heuristic(wpdf, e.pdf);
-                        let c = throughput * e.f * light * vis * (cos * mis / wpdf);
-                        out = out + clamp_contribution(c, bounce);
+                        light_group = 255u;
+                        out = out + gather_eval(e, throughput * light * vis * (cos * mis / wpdf), bounce);
                     }
                 }
             }
@@ -2320,65 +2676,155 @@ fn direct_light_add(
     return out;
 }
 
+// Next-event estimation from a point in the medium (the CPU's
+// `direct_light_medium`): the phase function for the BSDF, no cosine.
+fn direct_light_medium(p: vec3<f32>, d: vec3<f32>, throughput: vec3<f32>, bounce: u32, rng: ptr<function, Sampler>, eps: f32) -> vec3<f32> {
+    var out = vec3<f32>(0.0, 0.0, 0.0);
+    let z = vec3<f32>(0.0, 0.0, 0.0);
+    let n_lights = uni.counts.z;
+    if (n_lights > 0u) {
+        let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
+        let ls = sample_analytic(li, p, rng);
+        if (ls.valid) {
+            let phase = hg_phase(dot(d, ls.dir));
+            let vis = visibility(p, ls.dir, ls.dist, eps);
+            if (phase > 0.0 && dot(vis, vis) > 0.0) {
+                light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
+                out = out + gather(throughput * ls.weight * vis * (phase * f32(n_lights)), z, z, bounce);
+            }
+        }
+    }
+    let es = sample_emissive(p, rng);
+    if (es.valid && es.pdf > 0.0) {
+        let phase = hg_phase(dot(d, es.dir));
+        let vis = visibility(p, es.dir, es.dist * (1.0 - 1e-3), eps);
+        if (phase > 0.0 && dot(vis, vis) > 0.0) {
+            light_group = tri_group(es.tri);
+            out = out + gather(throughput * es.radiance * vis * (phase * power_heuristic(es.pdf, phase) / es.pdf), z, z, bounce);
+        }
+    }
+    if (!world_is_black()) {
+        let pick = rand(rng);
+        let uu = rand2(rng);
+        var wdir: vec3<f32>;
+        if (env_has_distribution() && pick < ENV_STRATEGY) {
+            wdir = env_sample_dir(uu.x, uu.y);
+        } else {
+            wdir = onb_to_world(onb_make(d), cosine_hemisphere(uu));
+        }
+        let wpdf = world_pdf(d, wdir);
+        if (wpdf > 1e-9) {
+            let light = world_lighting(wdir);
+            let phase = hg_phase(dot(d, wdir));
+            if (dot(light, light) > 0.0 && phase > 0.0) {
+                let vis = visibility(p, wdir, INF, eps);
+                if (dot(vis, vis) > 0.0) {
+                    light_group = 255u;
+                    out = out + gather(throughput * light * vis * (phase * power_heuristic(wpdf, phase) / wpdf), z, z, bounce);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Where a subsurface walk came back out: the point, its outward normal, and
+// the walk's throughput. `ok` false when the walk was lost.
+struct SssExit {
+    ok: bool,
+    p: vec3<f32>,
+    n: vec3<f32>,
+    weight: vec3<f32>,
+};
+
+// The single-scattering albedo whose walk reflects `a` in all (Chiang, Kutz
+// and Burley 2016) — the CPU's `sss_single_scatter_albedo`.
+fn sss_albedo(a_in: f32) -> f32 {
+    let a = clamp(a_in, 0.0, 0.999);
+    let s = 4.09712 + 4.20863 * a - sqrt(9.59217 + 41.6808 * a + 17.7126 * a * a);
+    return clamp(1.0 - s * s, 0.0, 0.9999);
+}
+
+// A random walk under the surface at `hp` (the CPU's `subsurface_walk`): in
+// through a diffuse entry, isotropic scattering with mean free path
+// `subsurface_radius` per channel and an albedo inverted from the base colour,
+// the step's channel chosen by throughput and the three densities mixed, until
+// it crosses a surface of the same material again.
 fn subsurface_walk(
     mat_id: u32,
     s: Surface,
-    base_color: vec3<f32>,
     hp: vec3<f32>,
-    ns: vec3<f32>,
-    ng: vec3<f32>,
-    ns_facing: vec3<f32>,
     ng_facing: vec3<f32>,
-    wo: vec3<f32>,
-    throughput: vec3<f32>,
-    bounce: u32,
     rng: ptr<function, Sampler>,
     eps: f32,
-) -> vec3<f32> {
-    var out = vec3<f32>(0.0, 0.0, 0.0);
-    let ss = clamp(s.subsurface, 0.0, 1.0);
-    if (ss <= 0.0) {
-        return out;
-    }
-    let mfp = (s.subsurface_radius.x + s.subsurface_radius.y + s.subsurface_radius.z)
-        / 3.0 * uni.render_params.x * 0.02;
-    let mfp_clamped = max(mfp, eps * 4.0);
-    var pos = hp - ng_facing * eps * 2.0;
-    var walk_tp = throughput * base_color * ss;
-    let b = bsdf_make(s, ns, ng);
-    let shadow_bias = eps * 2.0;
-
-    for (var step = 0u; step < 6u; step = step + 1u) {
-        let u = max(rand(rng), 1e-6);
-        let scatter = uniform_sphere(rand(rng), rand(rng));
-        pos = pos + scatter * (-mfp_clamped * log(u));
-        let to_surface = -ng_facing;
-        let exit = trace_closest(pos, to_surface, eps, mfp_clamped * 8.0);
-        if (exit.hit && tri_material(exit.tri) == mat_id) {
-            let w0 = 1.0 - exit.u - exit.v;
-            let ep0 = tri_vertex(exit.tri, 0u);
-            let ep1 = tri_vertex(exit.tri, 1u);
-            let ep2 = tri_vertex(exit.tri, 2u);
-            let exit_p = ep0 * w0 + ep1 * exit.u + ep2 * exit.v;
-            let exit_origin = exit_p + ng_facing * shadow_bias;
-            out = out + direct_light_add(
-                exit_origin,
-                exit_p,
-                ns,
-                ns_facing,
-                wo,
-                walk_tp,
-                bounce,
-                b,
-                rng,
-                eps,
-            );
+) -> SssExit {
+    var out: SssExit;
+    out.ok = false;
+    let r = max(s.subsurface_radius, vec3<f32>(eps * 4.0));
+    let sigma_t = vec3<f32>(1.0) / r;
+    let albedo = vec3<f32>(sss_albedo(s.base_color.x), sss_albedo(s.base_color.y), sss_albedo(s.base_color.z));
+    let inward = -ng_facing;
+    var dir = onb_to_world(onb_make(inward), cosine_hemisphere(rand2(rng)));
+    var pos = hp + inward * eps;
+    var tp = vec3<f32>(1.0, 1.0, 1.0);
+    for (var step = 0u; step < 256u; step = step + 1u) {
+        // The channel to step by, by throughput times albedo (Chiang et al.).
+        let hw = tp * albedo;
+        let total = hw.x + hw.y + hw.z;
+        if (!(total > 0.0) || total > 1e30) {
+            return out;
         }
-        let q = clamp(max(walk_tp.r, max(walk_tp.g, walk_tp.b)), 0.05, 0.95);
-        if (rand(rng) >= q) {
-            break;
+        let w = hw / total;
+        let u = rand(rng);
+        var sig = sigma_t.z;
+        if (u < w.x) {
+            sig = sigma_t.x;
+        } else if (u < w.x + w.y) {
+            sig = sigma_t.y;
         }
-        walk_tp = walk_tp / q;
+        let t = -log(max(1.0 - rand(rng), 1e-12)) / sig;
+        let h = trace_closest(pos, dir, eps, t);
+        if (h.hit) {
+            let tr = exp(-sigma_t * h.t);
+            let pdf = dot(w, tr);
+            if (pdf <= 0.0) {
+                return out;
+            }
+            tp = tp * tr / pdf;
+            if (tri_material(h.tri) != mat_id) {
+                return out;
+            }
+            let w0 = 1.0 - h.u - h.v;
+            let p0 = tri_vertex_in(h.tri, 0u, h.inst);
+            let p1 = tri_vertex_in(h.tri, 1u, h.inst);
+            let p2 = tri_vertex_in(h.tri, 2u, h.inst);
+            var face = cross(p1 - p0, p2 - p0);
+            if (dot(face, face) <= 0.0) {
+                return out;
+            }
+            face = normalize(face);
+            // Outward: the side the walk is heading to.
+            out.n = select(-face, face, dot(dir, face) > 0.0);
+            out.p = p0 * w0 + p1 * h.u + p2 * h.v;
+            out.weight = tp;
+            out.ok = true;
+            return out;
+        }
+        let tr = exp(-sigma_t * t);
+        let pdf = dot(w, sigma_t * tr);
+        if (pdf <= 0.0) {
+            return out;
+        }
+        tp = tp * albedo * sigma_t * tr / pdf;
+        pos = pos + dir * t;
+        dir = uniform_sphere(rand(rng), rand(rng));
+        if (step >= 8u) {
+            let q = min(max(tp.x, max(tp.y, tp.z)), 0.99);
+            if (q <= 0.0 || rand(rng) >= q) {
+                return out;
+            }
+            tp = tp / q;
+        }
     }
     return out;
 }
@@ -2393,16 +2839,70 @@ struct PathResult {
     depth: f32,
 };
 
-fn clamp_contribution(v: vec3<f32>, bounce: u32) -> vec3<f32> {
+// The light-path AOVs of the path being traced (`LightAov::ALL`'s order),
+// and where `gather` puts what it is given: 0–6 that AOV, 7 the first
+// surface's direct light split by lobe (`Route::ByLobe` on the CPU).
+var<private> path_light: array<vec3<f32>, 7>;
+var<private> light_route: u32;
+// The light groups (`RaytraceSettings::light_groups`) and the group `gather`
+// credits (255: none), and the matte of the first visible surface.
+var<private> path_groups: array<vec3<f32>, 8>;
+var<private> light_group: u32;
+var<private> path_matte: u32;
+// The first visible surface's Cryptomatte entry, 0xffffffff for none.
+var<private> path_crypto: u32;
+
+fn light_aovs_on() -> bool {
+    return (uni.flags.w & 8u) != 0u;
+}
+
+// The AOV a lobe (0 diffuse, 1 glossy, 2 transmission) feeds.
+fn lobe_aov(lobe: u32, direct: bool) -> u32 {
+    return 1u + lobe * 2u + select(1u, 0u, direct);
+}
+
+// The AOV light a ray finds after `bounce` scatterings feeds.
+fn arrival(bounce: u32, first_lobe: u32) -> u32 {
+    if (bounce == 0u) {
+        return 0u;
+    }
+    return lobe_aov(first_lobe, bounce == 1u);
+}
+
+// One contribution in up to three parts (by lobe for route 7; otherwise only
+// their sum matters): clamped as a whole, recorded in `path_light`, and
+// returned whole — the CPU's `emit_parts`.
+fn gather(fd: vec3<f32>, fg: vec3<f32>, ft: vec3<f32>, bounce: u32) -> vec3<f32> {
+    let v = fd + fg + ft;
     let limit = select(uni.params.y, uni.params.x, bounce == 0u);
-    if (limit <= 0.0) {
-        return v;
-    }
     let m = max(v.r, max(v.g, v.b));
-    if (m > limit) {
-        return v * (limit / m);
+    var k = 1.0;
+    if (limit > 0.0 && m > limit) {
+        k = limit / m;
     }
-    return v;
+    if (light_group < 8u) {
+        path_groups[light_group] = path_groups[light_group] + v * k;
+    }
+    if (light_aovs_on()) {
+        if (light_route == 7u) {
+            path_light[1] = path_light[1] + fd * k;
+            path_light[3] = path_light[3] + fg * k;
+            path_light[5] = path_light[5] + ft * k;
+        } else {
+            path_light[light_route] = path_light[light_route] + v * k;
+        }
+    }
+    return v * k;
+}
+
+// `throughput · f · k` from a BSDF evaluation, through `gather`: by lobe when
+// the route splits it, whole otherwise (as before the AOVs, to the bit).
+fn gather_eval(e: Eval, k: vec3<f32>, bounce: u32) -> vec3<f32> {
+    if (light_route == 7u && light_aovs_on()) {
+        return gather(e.fd * k, e.fg * k, e.ft * k, bounce);
+    }
+    let z = vec3<f32>(0.0, 0.0, 0.0);
+    return gather(e.f * k, z, z, bounce);
 }
 
 fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
@@ -2441,8 +2941,59 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
     var diffuse_bounces = 0u;
     var glossy_bounces = 0u;
     var transmission_bounces = 0u;
+    // The lobe the first surface scattered into (`lobe_aov`).
+    var first_lobe = 0u;
+    for (var k = 0u; k < 7u; k = k + 1u) {
+        path_light[k] = vec3<f32>(0.0, 0.0, 0.0);
+    }
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        path_groups[k] = vec3<f32>(0.0, 0.0, 0.0);
+    }
+    path_matte = 255u;
+    path_crypto = 0xffffffffu;
+    let zero3 = vec3<f32>(0.0, 0.0, 0.0);
     for (var step = 0u; step < max_steps; step = step + 1u) {
         let h = trace_closest(origin, dir, eps, INF);
+
+        // A participating medium (the CPU's `trace`): a particle met before
+        // the surface scatters the path there.
+        if (uni.medium.x > 0.0) {
+            let sp = medium_span(origin, dir, select(INF, h.t, h.hit));
+            if (sp.z != 0.0) {
+                let t = sp.x - log(max(1.0 - rand(rng), 1e-12)) / uni.medium.x;
+                if (t < sp.y) {
+                    let mp = origin + dir * t;
+                    travelled = travelled + t;
+                    throughput = throughput * uni.medium_albedo.rgb;
+                    if (bounce >= uni.limits.x || dot(throughput, throughput) <= 0.0) {
+                        break;
+                    }
+                    light_route = select(lobe_aov(first_lobe, false), 1u, bounce == 0u);
+                    res.radiance = res.radiance + direct_light_medium(mp, dir, throughput, bounce, rng, eps);
+                    let out_dir = hg_sample(dir, rand(rng), rand(rng));
+                    diffuse_bounces = diffuse_bounces + 1u;
+                    if (diffuse_bounces > uni.bounce_limits.x) { break; }
+                    if (bounce == 0u) {
+                        first_lobe = 0u;
+                    }
+                    prev_specular = false;
+                    prev_pdf = hg_phase(dot(dir, out_dir));
+                    prev_normal = dir;
+                    origin = mp;
+                    dir = out_dir;
+                    camera_ray_flag = false;
+                    bounce = bounce + 1u;
+                    if (bounce > uni.limits.y) {
+                        let rr = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.0, 0.95);
+                        if (rr <= 0.0 || rand(rng) >= rr) {
+                            break;
+                        }
+                        throughput = throughput / rr;
+                    }
+                    continue;
+                }
+            }
+        }
 
         if (in_medium && h.hit && h.t > 0.0) {
             // Beer-Lambert over what was crossed, applied before the hit is
@@ -2463,7 +3014,9 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             if (!prev_specular) {
                 w = power_heuristic(prev_pdf, world_pdf(prev_normal, dir));
             }
-            res.radiance = res.radiance + clamp_contribution(throughput * l * w, bounce);
+            light_route = arrival(bounce, first_lobe);
+            light_group = 255u;
+            res.radiance = res.radiance + gather(throughput * l * w, zero3, zero3, bounce);
             if (features_open) {
                 res.albedo = res.albedo + reinhard(l) * feature_throughput;
                 res.normal = res.normal + (-dir) * average3(feature_throughput);
@@ -2478,9 +3031,9 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
 
         travelled = travelled + h.t;
         let w0 = 1.0 - h.u - h.v;
-        let p0 = tri_vertex(h.tri, 0u);
-        let p1 = tri_vertex(h.tri, 1u);
-        let p2 = tri_vertex(h.tri, 2u);
+        let p0 = tri_vertex_in(h.tri, 0u, h.inst);
+        let p1 = tri_vertex_in(h.tri, 1u, h.inst);
+        let p2 = tri_vertex_in(h.tri, 2u, h.inst);
         let hp = p0 * w0 + p1 * h.u + p2 * h.v;
         let uv = tri_uv_at(h.tri, 0u) * w0 + tri_uv_at(h.tri, 1u) * h.u + tri_uv_at(h.tri, 2u) * h.v;
         let face_raw = cross(p1 - p0, p2 - p0);
@@ -2497,7 +3050,8 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         // toward the ray, which is what light sampling and ray offsets want.
         let front = dot(dir, face) < 0.0;
         let ng = face;
-        var ns = tri_normal_at(h.tri, 0u) * w0 + tri_normal_at(h.tri, 1u) * h.u + tri_normal_at(h.tri, 2u) * h.v;
+        var ns = tri_normal_in(h.tri, 0u, h.inst) * w0 + tri_normal_in(h.tri, 1u, h.inst) * h.u
+            + tri_normal_in(h.tri, 2u, h.inst) * h.v;
         if (dot(ns, ns) > 1e-12) {
             ns = normalize(ns);
         } else {
@@ -2513,13 +3067,22 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         // Vertex colour multiplies the material, as it does on the CPU path and
         // in the rasteriser. Interpolated with the same barycentrics as the uv
         // above.
-        let vcol = tri_color_at(h.tri, 0u) * w0
+        var vcol = tri_color_at(h.tri, 0u) * w0
                  + tri_color_at(h.tri, 1u) * h.u
                  + tri_color_at(h.tri, 2u) * h.v;
+        // An instance's tint (`InstancedMesh::colors`) multiplies its vertex
+        // colour.
+        if (h.inst != NO_INSTANCE) {
+            vcol = vcol * instance_tint(h.inst);
+        }
         s.base_color = s.base_color * vcol;
-        s.emission = s.emission * vcol;
+        // three.js: vertex colour tints the diffuse colour, not `emissive` —
+        // but an unlit surface's emission is its colour, so that is tinted.
+        if (s.unlit) {
+            s.emission = s.emission * vcol;
+        }
         if (map_present(mat_base, 4u)) {
-            ns = perturb_normal(h.tri, mat_base, ns, uv);
+            ns = perturb_normal(h.tri, h.inst, mat_base, ns, uv);
         }
         let ng_facing = select(-ng, ng, front);
         let ns_facing = select(-ns, ns, front);
@@ -2544,9 +3107,11 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             var w = 1.0;
             if (!prev_specular) {
                 let cos_light = abs(dot(dir, face));
-                w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.t, cos_light));
+                w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light));
             }
-            res.radiance = res.radiance + clamp_contribution(throughput * s.emission * w, bounce);
+            light_route = arrival(bounce, first_lobe);
+            light_group = tri_group(h.tri);
+            res.radiance = res.radiance + gather(throughput * s.emission * w, zero3, zero3, bounce);
         }
 
         if (features_open) {
@@ -2575,6 +3140,10 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             // from that one", and for a mirror that is the mirror.
             res.depth = travelled;
             depth_recorded = true;
+            path_matte = tri_matte(h.tri);
+            if (uni.crypto.w != 0u) {
+                path_crypto = idx[uni.crypto.x + h.tri];
+            }
         }
 
         if (s.unlit || bounce >= uni.limits.x) {
@@ -2586,6 +3155,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         let shadow_origin = hp + ng_facing * eps;
 
         if (!bsdf_is_delta(b)) {
+            light_route = select(lobe_aov(first_lobe, false), 7u, bounce == 0u);
             res.radiance = res.radiance + direct_light_add(
                 shadow_origin,
                 hp,
@@ -2598,23 +3168,84 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                 rng,
                 eps,
             );
-            if (s.subsurface > 0.0) {
-                res.radiance = res.radiance + subsurface_walk(
-                    mat,
-                    s,
-                    s.base_color,
-                    hp,
-                    ns,
-                    ng,
-                    ns_facing,
-                    ng_facing,
-                    wo,
-                    throughput,
+        }
+        // Subsurface scattering: the share of the diffuse light that goes
+        // under the surface, walked to where it comes back out, and lit there
+        // through a white Lambertian exit (the CPU's `trace`).
+        let sss_weight = clamp(s.subsurface, 0.0, 1.0) * (1.0 - s.metallic) * (1.0 - s.transmission);
+        var exit: SssExit;
+        exit.ok = false;
+        if (!bsdf_is_delta(b) && sss_weight > 0.0) {
+            exit = subsurface_walk(mat, s, hp, ng_facing, rng, eps);
+            if (exit.ok) {
+                // Light out of the walk is diffuse light.
+                light_route = select(lobe_aov(first_lobe, false), 1u, bounce == 0u);
+                var white: Surface = s;
+                white.base_color = vec3<f32>(1.0, 1.0, 1.0);
+                white.roughness = 1.0;
+                white.metallic = 0.0;
+                white.transmission = 0.0;
+                white.clearcoat = 0.0;
+                white.sheen = 0.0;
+                white.iridescence = 0.0;
+                white.subsurface = 0.0;
+                // Index-matched: nothing reflects.
+                white.ior = 1.0;
+                white.specular_tint = vec3<f32>(0.0, 0.0, 0.0);
+                let lambert = bsdf_make(white, exit.n, exit.n);
+                res.radiance = res.radiance + direct_light_add(
+                    exit.p + exit.n * eps,
+                    exit.p,
+                    exit.n,
+                    exit.n,
+                    exit.n,
+                    throughput * exit.weight * sss_weight,
                     bounce,
+                    lambert,
                     rng,
                     eps,
                 );
             }
+        }
+        // The path goes on through the walk's exit with probability `q`, else
+        // off the BSDF, each weighted by one over its chance.
+        // By roughly how much light each branch carries on (the CPU's `q`).
+        let lum = luminance(s.base_color);
+        let walk_share = sss_weight * lum;
+        let rest = (1.0 - s.metallic) * (1.0 - s.transmission) * ((1.0 - sss_weight) * lum + 0.04)
+            + s.metallic + s.transmission;
+        let q = select(0.0, clamp(walk_share / max(walk_share + rest, 1e-6), 0.05, 0.95), exit.ok);
+        if (exit.ok && rand(rng) < q) {
+            let out_dir = onb_to_world(onb_make(exit.n), cosine_hemisphere(rand2(rng)));
+            let cos_out = dot(out_dir, exit.n);
+            if (cos_out <= 0.0) {
+                break;
+            }
+            throughput = throughput * exit.weight * (sss_weight / q);
+            diffuse_bounces = diffuse_bounces + 1u;
+            if (diffuse_bounces > uni.bounce_limits.x) { break; }
+            if (bounce == 0u) {
+                first_lobe = 0u;
+            }
+            in_medium = false;
+            origin = exit.p + exit.n * eps;
+            dir = out_dir;
+            prev_specular = false;
+            prev_pdf = cos_out / PI;
+            prev_normal = exit.n;
+            camera_ray_flag = false;
+            bounce = bounce + 1u;
+            if (bounce > uni.limits.y) {
+                let rr = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.0, 0.95);
+                if (rr <= 0.0 || rand(rng) >= rr) {
+                    break;
+                }
+                throughput = throughput / rr;
+            }
+            continue;
+        }
+        if (q > 0.0) {
+            throughput = throughput / (1.0 - q);
         }
 
         let smp = bsdf_sample(b, wo, rng);
@@ -2629,6 +3260,9 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         let tmax = max(throughput.r, max(throughput.g, throughput.b));
         if (tmax <= 0.0) {
             break;
+        }
+        if (bounce == 0u) {
+            first_lobe = select(select(1u, 0u, smp.diffuse), 2u, smp.transmitted);
         }
         // The per-kind bounce limits (`bounce_limits`: diffuse, glossy,
         // transmission), as the CPU integrator keeps them.
@@ -2690,6 +3324,13 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         }
         let fog = uni.fog_color.xyz * (1.0 - vis);
         res.radiance = res.radiance * vis + fog;
+        for (var k = 0u; k < 7u; k = k + 1u) {
+            path_light[k] = path_light[k] * vis;
+        }
+        for (var k = 0u; k < 8u; k = k + 1u) {
+            path_groups[k] = path_groups[k] * vis;
+        }
+        path_light[0] = path_light[0] + fog;
     }
     return res;
 }
@@ -2737,6 +3378,12 @@ struct PixelState {
     m2: f32,
 }
 
+// `v`, or zero where it is not finite: a NaN in a film is permanent.
+fn finite_or_zero(v: vec3<f32>) -> vec3<f32> {
+    let ok = v.x == v.x && v.y == v.y && v.z == v.z && all(abs(v) < vec3<f32>(1e30));
+    return select(vec3<f32>(0.0, 0.0, 0.0), max(v, vec3<f32>(0.0, 0.0, 0.0)), ok);
+}
+
 fn trace_one_sample(
     px: u32,
     py: u32,
@@ -2782,6 +3429,55 @@ fn trace_one_sample(
     let mean_new = mean_old + delta / n_new;
     (*state).m2 = (*state).m2 + delta * (lum_eff - mean_new);
     (*state).color = (*state).color + path.radiance;
+    // The extra passes (`ExtraLayout`): the light-path AOVs, the light
+    // groups, the mattes, after every pixel's record. Only this invocation
+    // touches this pixel's.
+    let n_groups = uni.bounce_limits.w & 0xffu;
+    let n_mattes = (uni.bounce_limits.w >> 8u) & 0xffu;
+    let aov_floats = select(0u, 21u, light_aovs_on());
+    let crypto_floats = select(0u, 2u * 2u * CRYPTO_SLOTS, uni.crypto.z != 0u);
+    let stride = aov_floats + 3u * n_groups + n_mattes + crypto_floats;
+    if (stride > 0u) {
+        let lb = uni.dims.x * uni.dims.y * ACCUM_STRIDE + (py * uni.dims.x + px) * stride;
+        for (var k = 0u; k < 7u; k = k + 1u) {
+            if (aov_floats == 0u) { break; }
+            let c = finite_or_zero(path_light[k]);
+            accum[lb + k * 3u] = accum[lb + k * 3u] + c.x;
+            accum[lb + k * 3u + 1u] = accum[lb + k * 3u + 1u] + c.y;
+            accum[lb + k * 3u + 2u] = accum[lb + k * 3u + 2u] + c.z;
+        }
+        for (var k = 0u; k < n_groups; k = k + 1u) {
+            let c = finite_or_zero(path_groups[k]);
+            let o = lb + aov_floats + k * 3u;
+            accum[o] = accum[o] + c.x;
+            accum[o + 1u] = accum[o + 1u] + c.y;
+            accum[o + 2u] = accum[o + 2u] + c.z;
+        }
+        if (path_matte < n_mattes) {
+            let o = lb + aov_floats + 3u * n_groups + path_matte;
+            accum[o] = accum[o] + 1.0;
+        }
+        // Cryptomatte: this sample's IDs into the pixel's ranks, object's
+        // then asset's (`cryptomatte::add_sample`).
+        if (crypto_floats > 0u && path_crypto != 0xffffffffu) {
+            for (var kind = 0u; kind < 2u; kind = kind + 1u) {
+                let id = idx[uni.crypto.y + path_crypto * 2u + kind];
+                let o = lb + aov_floats + 3u * n_groups + n_mattes + kind * 2u * CRYPTO_SLOTS;
+                for (var k = 0u; k < CRYPTO_SLOTS; k = k + 1u) {
+                    let w = accum[o + 2u * k + 1u];
+                    if (w == 0.0) {
+                        accum[o + 2u * k] = bitcast<f32>(id);
+                        accum[o + 2u * k + 1u] = 1.0;
+                        break;
+                    }
+                    if (bitcast<u32>(accum[o + 2u * k]) == id) {
+                        accum[o + 2u * k + 1u] = w + 1.0;
+                        break;
+                    }
+                }
+            }
+        }
+    }
     (*state).alpha = (*state).alpha + path.alpha;
     (*state).albedo = (*state).albedo + path.albedo;
     (*state).normal = (*state).normal + path.normal;

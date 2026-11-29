@@ -671,7 +671,8 @@ impl JsScene {
 
     /// three.js `SpotLight` at `position` (default `{0, 1, 0}`) aimed at
     /// `target` (default origin). `angle` is the cone half-angle in radians
-    /// (default π/3, max π/2); `penumbra` 0..1.
+    /// (default π/3, max π/2); `penumbra` 0..1. `map`: a texture projected
+    /// through the cone (three.js `SpotLight.map`, a gobo).
     #[allow(clippy::too_many_arguments)]
     #[napi]
     pub fn add_spot_light(
@@ -685,6 +686,7 @@ impl JsScene {
         distance: Option<f64>,
         decay: Option<f64>,
         cast_shadow: Option<bool>,
+        #[napi(ts_arg_type = "Texture | null")] map: Option<Instance<JsTexture>>,
     ) -> Result<u32> {
         let pos = opt_vec(
             position,
@@ -712,6 +714,7 @@ impl JsScene {
         light.distance = non_neg(distance, 0.0, "addSpotLight: distance")?;
         light.decay = non_neg(decay, 2.0, "addSpotLight: decay")?;
         light.cast_shadow = cast_shadow.unwrap_or(false);
+        light.map = map.map(|t| t.inner.clone());
         let mut obj = Object3D::light(light);
         obj.position = pos;
         Ok(self.push(obj))
@@ -1592,6 +1595,23 @@ fn poly_args(radius: Option<f64>, detail: Option<u32>, what: &str) -> Result<(f3
 #[napi(js_name = "Material")]
 pub struct JsMaterial {
     inner: Material,
+    /// Layers `addLayer` has collected for `bakeLayers`.
+    layers: Vec<threers::materials::MaterialLayer>,
+}
+
+/// `Material.addLayer`'s options.
+#[napi(object)]
+#[derive(Default)]
+pub struct LayerOptions {
+    /// `'r'` (default), `'g'`, `'b'`, `'a'` or `'luminance'`.
+    pub channel: Option<String>,
+    pub invert: Option<bool>,
+    /// `0xRRGGBB` (sRGB).
+    pub color: Option<u32>,
+    pub roughness: Option<f64>,
+    pub metalness: Option<f64>,
+    /// `0xRRGGBB` (sRGB).
+    pub emissive: Option<u32>,
 }
 
 /// Material parameters. Each factory accepts the subset that applies to it
@@ -1653,6 +1673,12 @@ pub struct MaterialOptions {
     pub attenuation_distance: Option<f64>,
     /// Chromatic spread of the refraction, default 0.
     pub dispersion: Option<f64>,
+    /// `physical`, threers's own: the share of the diffuse light that
+    /// scatters under the surface (skin, wax, jade), 0..1, default 0.
+    pub subsurface: Option<f64>,
+    /// How far each colour travels under the surface, world units
+    /// (`[r, g, b]`), default `[1, 0.2, 0.1]`.
+    pub subsurface_radius: Option<Vec<f64>>,
     /// `line`: test against the depth buffer (default true); false draws the
     /// lines over everything.
     pub depth_test: Option<bool>,
@@ -1753,6 +1779,59 @@ impl JsMaterial {
             Material::Line(_) => "line",
             _ => "other",
         }
+    }
+
+    /// A layer for [`bakeLayers`]: where `mask` (by `options.channel`, `'r'`
+    /// by default; `'g'`, `'b'`, `'a'`, `'luminance'`) is white, set any of
+    /// `color`, `roughness`, `metalness` and `emissive`. Layers stack in the
+    /// order they are added, bottom first.
+    #[napi]
+    pub fn add_layer(
+        &mut self,
+        #[napi(ts_arg_type = "Texture")] mask: Instance<JsTexture>,
+        options: Option<LayerOptions>,
+    ) -> Result<()> {
+        use threers::materials::{MaskChannel, MaterialLayer};
+        let o = options.unwrap_or_default();
+        let channel = match o.channel.as_deref() {
+            None | Some("r") => MaskChannel::Red,
+            Some("g") => MaskChannel::Green,
+            Some("b") => MaskChannel::Blue,
+            Some("a") => MaskChannel::Alpha,
+            Some("luminance") => MaskChannel::Luminance,
+            Some(c) => return Err(bad(format!("addLayer: unknown channel {c:?}"))),
+        };
+        let mut l = MaterialLayer::new(mask.inner.clone(), channel);
+        l.invert = o.invert.unwrap_or(false);
+        if o.color.is_some() {
+            l.color = Some(hex(o.color, 0, "addLayer: color")?);
+        }
+        if o.roughness.is_some() {
+            l.roughness = Some(unit(o.roughness, 0.0, "addLayer: roughness")?);
+        }
+        if o.metalness.is_some() {
+            l.metalness = Some(unit(o.metalness, 0.0, "addLayer: metalness")?);
+        }
+        if o.emissive.is_some() {
+            l.emissive = Some(hex(o.emissive, 0, "addLayer: emissive")?);
+        }
+        self.layers.push(l);
+        Ok(())
+    }
+
+    /// Bake the layers `addLayer` collected into this Standard or Physical
+    /// material's maps (Arnold's `aiLayerRGBA`), and forget them. `size`: the
+    /// maps' side, default the largest input's.
+    #[napi]
+    pub fn bake_layers(&mut self, size: Option<u32>) -> Result<()> {
+        let layers = std::mem::take(&mut self.layers);
+        let kind = self.kind();
+        match &mut self.inner {
+            Material::Standard(m) => threers::materials::bake_layers(m, &layers, size),
+            Material::Physical(m) => threers::materials::bake_layers(m, &layers, size),
+            _ => return Err(bad(format!("bakeLayers: a {kind} material has no maps to bake into"))),
+        }
+        Ok(())
     }
 
     /// three.js `material[slot] = texture`: `'map'`, `'alphaMap'`,
@@ -2060,7 +2139,7 @@ impl JsMaterial {
     fn build(kind: MatKind, opts: Option<MaterialOptions>) -> Result<Self> {
         let o = opts.unwrap_or_default();
         use MatKind::*;
-        let fields: [(&str, bool, &[MatKind]); 30] = [
+        let fields: [(&str, bool, &[MatKind]); 32] = [
             (
                 "color",
                 o.color.is_some(),
@@ -2145,6 +2224,8 @@ impl JsMaterial {
                 &[Physical],
             ),
             ("dispersion", o.dispersion.is_some(), &[Physical]),
+            ("subsurface", o.subsurface.is_some(), &[Physical]),
+            ("subsurfaceRadius", o.subsurface_radius.is_some(), &[Physical]),
         ];
         for (name, set, allowed) in fields {
             if set && !allowed.contains(&kind) {
@@ -2252,6 +2333,16 @@ impl JsMaterial {
                         "attenuationDistance",
                     )?,
                     dispersion: non_neg(o.dispersion, 0.0, "dispersion")?,
+                    subsurface: unit(o.subsurface, 0.0, "subsurface")?,
+                    subsurface_radius: match o.subsurface_radius.as_deref() {
+                        None => Vector3::new(1.0, 0.2, 0.1),
+                        Some([r, g, b]) => Vector3::new(
+                            non_neg(Some(*r), 0.0, "subsurfaceRadius")?,
+                            non_neg(Some(*g), 0.0, "subsurfaceRadius")?,
+                            non_neg(Some(*b), 0.0, "subsurfaceRadius")?,
+                        ),
+                        Some(_) => return Err(bad("subsurfaceRadius: three numbers, [r, g, b]")),
+                    },
                     ..PhysicalMaterial::default()
                 })
             }
@@ -2296,7 +2387,10 @@ impl JsMaterial {
                 ..threers::materials::LineBasicMaterial::default()
             }),
         };
-        Ok(Self { inner })
+        Ok(Self {
+            inner,
+            layers: Vec::new(),
+        })
     }
 }
 

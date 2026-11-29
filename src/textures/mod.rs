@@ -5,12 +5,15 @@
 pub mod bc1;
 pub mod blob;
 pub mod codec;
+mod cpu;
 mod cube_texture;
 mod data_texture;
 mod depth_texture;
 mod stream;
 mod texture;
+pub mod udim;
 
+pub use cpu::{CpuTexture, TextureCache};
 pub use cube_texture::{CubeMapping, CubeTexture, CubeUvAtlas};
 pub use data_texture::DataTexture;
 pub use depth_texture::DepthTexture;

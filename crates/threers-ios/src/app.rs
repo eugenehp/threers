@@ -380,6 +380,14 @@ pub trait App: Sized + 'static {
     /// Ambient occlusion on the volume's picture (threers' SSAO): its
     /// radius in the scene's world units and its strength (the web
     /// composite's soft `1 / (1 + strength · occlusion)`); `None`, none.
+    /// Whether the scene animates on its own now (a flow, a pulse): the
+    /// window then draws it at a share of its pixels, as while a gesture
+    /// moves it — the GPU's fill, not its triangles, sets the pace — and
+    /// whole again when it stops.
+    fn animating(&self) -> bool {
+        false
+    }
+
     fn ambient_occlusion(&self) -> Option<(f32, f32)> {
         None
     }

@@ -37,41 +37,71 @@ def test_add_quad_rejects_bad_input(corners, kwargs, exc, match):
 
 
 def decode_png(data):
-    """Minimal decoder for 8-bit RGBA non-interlaced PNGs (what encode_png writes)."""
+    """A small PNG decoder for what `encode_png` writes: non-interlaced, in
+    whichever layout holds the pixels smallest — grey (1, 2, 4 or 8 bits),
+    grey and alpha, RGB, RGBA, or a palette (with `tRNS`) — back to RGBA8."""
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
-    off, idat = 8, b""
+    off, idat, palette, trns = 8, b"", b"", b""
     while off < len(data):
         (length,) = struct.unpack(">I", data[off : off + 4])
         kind = data[off + 4 : off + 8]
         chunk = data[off + 8 : off + 8 + length]
         if kind == b"IHDR":
-            width, height, depth, ctype = struct.unpack(">IIBB", chunk[:10])
-            assert (depth, ctype) == (8, 6)
+            width, height, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", chunk[:13])
+            assert interlace == 0
+        elif kind == b"PLTE":
+            palette = chunk
+        elif kind == b"tRNS":
+            trns = chunk
         elif kind == b"IDAT":
             idat += chunk
         off += 12 + length
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[ctype]
+    bits = depth * channels
+    stride = (width * bits + 7) // 8
+    bpp = max(1, bits // 8)
     raw = zlib.decompress(idat)
-    stride = width * 4
-    out = bytearray(stride * height)
+    rows, prev = [], bytearray(stride)
     for y in range(height):
         ft = raw[y * (stride + 1)]
-        line = raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)])
         for i in range(stride):
-            a = out[y * stride + i - 4] if i >= 4 else 0
-            b = out[(y - 1) * stride + i] if y > 0 else 0
-            c = out[(y - 1) * stride + i - 4] if y > 0 and i >= 4 else 0
-            v = line[i]
+            a = line[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
             if ft == 1:
-                v += a
+                line[i] = (line[i] + a) & 0xFF
             elif ft == 2:
-                v += b
+                line[i] = (line[i] + b) & 0xFF
             elif ft == 3:
-                v += (a + b) >> 1
+                line[i] = (line[i] + ((a + b) >> 1)) & 0xFF
             elif ft == 4:
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                v += a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-            out[y * stride + i] = v & 0xFF
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else (b if pb <= pc else c))) & 0xFF
+        rows.append(line)
+        prev = line
+    out = bytearray(width * height * 4)
+    for y, line in enumerate(rows):
+        for x in range(width):
+            if depth < 8:
+                v = (line[(x * depth) // 8] >> (8 - depth - (x * depth) % 8)) & ((1 << depth) - 1)
+            else:
+                v = None
+            o = (y * width + x) * 4
+            if ctype == 3:
+                k = v if v is not None else line[x]
+                px = palette[k * 3 : k * 3 + 3] + bytes([trns[k] if k < len(trns) else 255])
+            elif ctype == 0:
+                g = v * 255 // ((1 << depth) - 1) if v is not None else line[x]
+                px = bytes([g, g, g, 255])
+            elif ctype == 4:
+                px = bytes([line[x * 2]] * 3 + [line[x * 2 + 1]])
+            elif ctype == 2:
+                px = line[x * 3 : x * 3 + 3] + b"\xff"
+            else:
+                px = line[x * 4 : x * 4 + 4]
+            out[o : o + 4] = px
     return width, height, bytes(out)
 
 

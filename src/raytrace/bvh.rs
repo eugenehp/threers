@@ -34,7 +34,13 @@ pub struct RtHit {
     pub triangle: u32,
     pub u: f32,
     pub v: f32,
+    /// The instance the triangle was hit through
+    /// (`RaytraceScene::instances`), [`NO_INSTANCE`] for one in world space.
+    pub instance: u32,
 }
+
+/// [`RtHit::instance`] for a triangle stored in world space.
+pub const NO_INSTANCE: u32 = u32::MAX;
 
 /// 32 bytes, one cache line to two: bounds interleaved with the child links so
 /// a slab test and the descent read the same fetch.
@@ -402,6 +408,7 @@ impl RtBvh {
                             triangle: tri,
                             u,
                             v,
+                            instance: NO_INSTANCE,
                         });
                     }
                 }
@@ -501,6 +508,24 @@ impl RtBvh {
         out: &mut Vec<RtHit>,
     ) {
         out.clear();
+        self.append_all(tris, origin, dir, t_min, t_max, 0, NO_INSTANCE, out);
+        out.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    /// [`Self::intersect_all`]'s hits, appended to `out` unsorted, their
+    /// triangles offset by `tri_offset` and marked as hit through `instance`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_all(
+        &self,
+        tris: &[[Vector3; 3]],
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+        tri_offset: u32,
+        instance: u32,
+        out: &mut Vec<RtHit>,
+    ) {
         if self.order.is_empty() {
             return;
         }
@@ -519,9 +544,10 @@ impl RtBvh {
                     {
                         out.push(RtHit {
                             t,
-                            triangle: tri,
+                            triangle: tri + tri_offset,
                             u,
                             v,
+                            instance,
                         });
                     }
                 }
@@ -545,7 +571,61 @@ impl RtBvh {
             sp -= 1;
             node = stack[sp];
         }
-        out.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    /// Visit the leaves' primitives a ray may reach, nearer subtrees first:
+    /// `leaf(primitive, t_far)` may lower `t_far` (a closer hit found) and
+    /// returns `true` to stop. For a tree over something other than
+    /// triangles — the instances' bounds, at the top of a two-level scene.
+    pub fn visit(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_far: &mut f32,
+        mut leaf: impl FnMut(u32, &mut f32) -> bool,
+    ) {
+        if self.order.is_empty() {
+            return;
+        }
+        let inv = inv_dir(dir);
+        let mut stack = [0u32; MAX_DEPTH as usize * 2 + 8];
+        let mut sp = 0usize;
+        let mut node = 0u32;
+        loop {
+            let n = self.nodes[node as usize];
+            if n.count > 0 {
+                let first = n.left_or_first as usize;
+                for &p in &self.order[first..first + n.count as usize] {
+                    if leaf(p, t_far) {
+                        return;
+                    }
+                }
+            } else {
+                let left = n.left_or_first;
+                let right = left + 1;
+                let d_left = slab(&self.nodes[left as usize], origin, inv, t_min, *t_far);
+                let d_right = slab(&self.nodes[right as usize], origin, inv, t_min, *t_far);
+                let (near, far, d_far) = if d_left <= d_right {
+                    (left, right, d_right)
+                } else {
+                    (right, left, d_left)
+                };
+                if d_left.min(d_right) < f32::INFINITY {
+                    if d_far < f32::INFINITY && sp < stack.len() {
+                        stack[sp] = far;
+                        sp += 1;
+                    }
+                    node = near;
+                    continue;
+                }
+            }
+            if sp == 0 {
+                return;
+            }
+            sp -= 1;
+            node = stack[sp];
+        }
     }
 }
 
@@ -696,6 +776,7 @@ mod tests {
                     triangle: i as u32,
                     u,
                     v,
+                    instance: NO_INSTANCE,
                 });
             }
         }

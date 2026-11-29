@@ -1,6 +1,6 @@
 use crate::core::{Object3D, ObjectArena, ObjectId};
 use crate::lights::Light;
-use crate::math::{Color, Matrix4};
+use crate::math::{Color, Matrix4, Vector3};
 use crate::textures::CubeTexture;
 use std::sync::Arc;
 
@@ -52,6 +52,14 @@ pub struct Scene {
     /// a CubeCamera) instead of the CPU-backed `environment` cube texture.
     pub environment_cube_rt: Option<u32>,
     pub fog: FogParams,
+    /// A participating medium the lights scatter in. `None` (the default) is
+    /// clear air. Unlike `fog`, which fades what the camera sees toward a
+    /// colour, it is lit: it shows where light passes and is dark where
+    /// shadows fall, and a spot light's cookie cuts its shafts. The path
+    /// tracer integrates it (CPU and GPU); the raster renderers march it
+    /// along each surface's view ray, so the sky behind shows no shafts
+    /// there.
+    pub medium: Option<Medium>,
 }
 
 impl Scene {
@@ -88,6 +96,7 @@ impl Scene {
             environment_intensity: 1.0,
             environment_rotation: crate::math::Euler::default(),
             fog: FogParams::default(),
+            medium: None,
         }
     }
 
@@ -207,5 +216,101 @@ impl Scene {
 impl Default for Scene {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A homogeneous participating medium ([`Scene::medium`]): haze, smoke,
+/// the air of a dusty room — what the lights scatter in, so a spot light
+/// through its cookie throws visible shafts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Medium {
+    /// Extinction per world unit: light goes `1 / density` on average before
+    /// it meets a particle. Haze in a room is about 0.02–0.2 per metre.
+    pub density: f32,
+    /// Of what a particle meets, the share scattered, per channel (the rest
+    /// is absorbed): white for water droplets, darker for smoke.
+    pub albedo: Vector3,
+    /// Henyey–Greenstein anisotropy, −1 to 1: 0 scatters evenly, toward 1
+    /// forward, as haze does (0.3–0.8), so shafts glow most looking into the
+    /// light.
+    pub anisotropy: f32,
+    /// The box the medium fills, `(min, max)` in world space; `None` fills
+    /// all space (and then the sky is lost in it, as in a real fog bank).
+    pub bounds: Option<(Vector3, Vector3)>,
+}
+
+impl Default for Medium {
+    fn default() -> Self {
+        Self {
+            density: 0.1,
+            albedo: Vector3::ONE,
+            anisotropy: 0.5,
+            bounds: None,
+        }
+    }
+}
+
+impl Medium {
+    /// The span of the ray `origin + t·dir` in the medium within `[0,
+    /// t_max)`: `(enter, leave)`, or `None` for none.
+    pub fn span(&self, origin: Vector3, dir: Vector3, t_max: f32) -> Option<(f32, f32)> {
+        if self.density <= 0.0 {
+            return None;
+        }
+        let Some((lo, hi)) = self.bounds else { return Some((0.0, t_max)) };
+        let (mut t0, mut t1) = (0.0f32, t_max);
+        for (o, d, a, b) in [(origin.x, dir.x, lo.x, hi.x), (origin.y, dir.y, lo.y, hi.y), (origin.z, dir.z, lo.z, hi.z)] {
+            if d.abs() < 1e-12 {
+                if o < a || o > b {
+                    return None;
+                }
+                continue;
+            }
+            let (mut ta, mut tb) = ((a - o) / d, (b - o) / d);
+            if ta > tb {
+                std::mem::swap(&mut ta, &mut tb);
+            }
+            t0 = t0.max(ta);
+            t1 = t1.min(tb);
+        }
+        (t0 < t1).then_some((t0, t1))
+    }
+
+    /// What of light gets along the ray from 0 to `t_max` unscattered.
+    pub fn transmittance(&self, origin: Vector3, dir: Vector3, t_max: f32) -> f32 {
+        match self.span(origin, dir, t_max) {
+            None => 1.0,
+            Some((_, b)) if b.is_infinite() => 0.0,
+            Some((a, b)) => (-(b - a) * self.density).exp(),
+        }
+    }
+
+    /// The Henyey–Greenstein phase function for the angle whose cosine is
+    /// `cos` between the travelling direction and the scattered one.
+    pub fn phase(&self, cos: f32) -> f32 {
+        let g = self.anisotropy.clamp(-0.99, 0.99);
+        let denom = 1.0 + g * g - 2.0 * g * cos;
+        (1.0 - g * g) / (4.0 * std::f32::consts::PI * denom * denom.max(1e-12).sqrt())
+    }
+
+    /// A direction scattered from travelling `dir`, drawn from [`Self::phase`]
+    /// with uniform numbers `u1`, `u2`; its density is `phase` of the cosine.
+    pub fn sample_phase(&self, dir: Vector3, u1: f32, u2: f32) -> Vector3 {
+        let g = self.anisotropy.clamp(-0.99, 0.99);
+        let cos = if g.abs() < 1e-3 {
+            1.0 - 2.0 * u1
+        } else {
+            let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+            ((1.0 + g * g - s * s) / (2.0 * g)).clamp(-1.0, 1.0)
+        };
+        let sin = (1.0 - cos * cos).max(0.0).sqrt();
+        let phi = std::f32::consts::TAU * u2;
+        // A frame about `dir` (Duff et al. 2017).
+        let sign = if dir.z >= 0.0 { 1.0 } else { -1.0 };
+        let a = -1.0 / (sign + dir.z);
+        let b = dir.x * dir.y * a;
+        let t = Vector3::new(1.0 + sign * dir.x * dir.x * a, sign * b, -sign * dir.x);
+        let bt = Vector3::new(b, sign + dir.y * dir.y * a, -dir.y);
+        (t * (sin * phi.cos()) + bt * (sin * phi.sin()) + dir * cos).normalize()
     }
 }

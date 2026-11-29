@@ -168,6 +168,20 @@ impl WindowRenderer {
     /// [`WindowBackend::Metal`] that cannot open is an error rather than a
     /// fallback to wgpu.
     pub fn with_backend(window: Arc<Window>, backend: WindowBackend) -> Result<Self, String> {
+        Self::open(window, backend, false)
+    }
+
+    #[cfg(winit_window)]
+    /// [`with_backend`](Self::with_backend) with the scene's pipelines made
+    /// when first drawn with ([`Renderer::new_lazy`]): a window that draws
+    /// UI only (or whose 3D can wait) opens without compiling them — seconds,
+    /// the first time a build runs, before its shaders are cached.
+    pub fn with_backend_lazy(window: Arc<Window>, backend: WindowBackend) -> Result<Self, String> {
+        Self::open(window, backend, true)
+    }
+
+    #[cfg(winit_window)]
+    fn open(window: Arc<Window>, backend: WindowBackend, lazy: bool) -> Result<Self, String> {
         let size = window.inner_size();
         let size = (size.width.max(1), size.height.max(1));
         #[cfg(metal_backend)]
@@ -192,7 +206,7 @@ impl WindowRenderer {
                 "the native Metal backend needs the `metal` feature on an Apple platform".into(),
             );
         }
-        let w = pollster::block_on(WgpuWindow::new(window, size))?;
+        let w = pollster::block_on(WgpuWindow::new(window, size, lazy))?;
         Ok(Self {
             backend: Backend::Wgpu(Box::new(w)),
             size,
@@ -321,8 +335,11 @@ impl WindowRenderer {
         match &mut self.backend {
             #[cfg(winit_window)]
             Backend::Wgpu(w) => w.blend = space,
+            // (its drawable mixes light; there is no plain view of it)
             #[cfg(metal_backend)]
-            Backend::Metal(_) => {}
+            Backend::Metal(_) => {
+                let _ = space;
+            }
         }
     }
 
@@ -357,17 +374,21 @@ impl WindowRenderer {
                     w.configure();
                 }
             }
+            // (the layer keeps its own count of drawables)
             #[cfg(metal_backend)]
-            Backend::Metal(_) => {}
+            Backend::Metal(_) => {
+                let _ = frames;
+            }
         }
     }
 
     /// The window's device and queue with its [`SubmitGate`](super::SubmitGate),
     /// for views drawn on other threads
     /// ([`ViewProducer::on`](super::ViewProducer::on),
-    /// [`RenderThread`](super::RenderThread)). An error on the native Metal
-    /// backend, which has no wgpu device to share: unset `THREERS_BACKEND`, or
-    /// open the window with [`WindowBackend::Wgpu`].
+    /// [`RenderThread`](super::RenderThread)). On the native Metal backend,
+    /// wgpu on the window's own Metal device and command queue
+    /// ([`crate::metal::wgpu_on`]): the views' frames are textures the
+    /// window can show, and what both submit runs in order.
     pub fn shared_gpu(&self) -> Result<super::SharedGpu, String> {
         match &self.backend {
             #[cfg(winit_window)]
@@ -703,7 +724,7 @@ impl WindowRenderer {
 
 #[cfg(winit_window)]
 impl WgpuWindow {
-    async fn new(window: Arc<Window>, size: (u32, u32)) -> Result<Self, String> {
+    async fn new(window: Arc<Window>, size: (u32, u32), lazy: bool) -> Result<Self, String> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
         let instance = wgpu::Instance::new(desc);
@@ -767,7 +788,11 @@ impl WgpuWindow {
         };
         surface.configure(&device, &config);
         let marks = crate::marks::gpu::Gpu::from((&*device, &*queue));
-        let renderer = Renderer::new(device.clone(), queue, format, size.0, size.1);
+        let renderer = if lazy {
+            Renderer::new_lazy(device.clone(), queue, format, size.0, size.1)
+        } else {
+            Renderer::new(device.clone(), queue, format, size.0, size.1)
+        };
         Ok(Self {
             marks,
             surface,

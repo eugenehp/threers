@@ -136,7 +136,10 @@ fn suffixed(w: &str, depth: u8) -> bool {
     // a doubled last consonant before -ed, -ing, -er, -est (stopped, running, bigger)
     let undouble = |stem: &str| {
         let b = stem.as_bytes();
-        b.len() >= 3 && b[b.len() - 1] == b[b.len() - 2] && base(&stem[..stem.len() - 1])
+        b.len() >= 3
+            && b[b.len() - 1] == b[b.len() - 2]
+            && stem.is_char_boundary(stem.len() - 1)
+            && base(&stem[..stem.len() - 1])
     };
     if let Some(s) = strip("'s").or_else(|| strip("s'")) {
         return base(s) || base(&format!("{s}s"));
@@ -184,7 +187,8 @@ fn english_derived(w: &str) -> bool {
         }
     }
     if w.len() >= 6 {
-        for i in 3..=w.len() - 3 {
+        // (split between letters: an accented one is two bytes or more)
+        for i in (3..=w.len() - 3).filter(|&i| w.is_char_boundary(i)) {
             if english_listed(&w[..i]) && english_inflected(&w[i..]) {
                 return true;
             }
@@ -469,6 +473,16 @@ mod tests {
         let w = Words::decode(&front_code(&words));
         assert_eq!((0..w.len()).map(|i| w.get(i)).collect::<Vec<_>>(), ["a", "ab", "abc", "abd", "b", "ba"]);
         assert!(w.contains("abd") && !w.contains("abe") && !w.contains(""));
+    }
+
+    #[test]
+    fn accented_letters_never_split_mid_letter() {
+        let s = Speller::new(true);
+        for w in ["àre", "ñit", "reñdered", "Reñdered", "naïveté", "überdrücken", "ññññññ", "caféteria", "ßßßßßß", "日本語の単語です"] {
+            let _ = s.is_correct(w);
+            let _ = s.autocorrect(w);
+            let _ = s.suggestions(w, 3);
+        }
     }
 
     #[test]

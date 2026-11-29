@@ -5,6 +5,7 @@ mod atmosphere;
 mod basic;
 mod depth;
 mod lambert;
+mod layers;
 mod line;
 mod matcap;
 mod normal_mat;
@@ -82,6 +83,7 @@ pub use basic::BasicMaterial;
 pub use depth::DepthMaterial;
 pub use lambert::LambertMaterial;
 pub use line::LineBasicMaterial;
+pub use layers::{bake_layers, LayeredMaterial, MaskChannel, MaterialLayer};
 pub use matcap::MatcapMaterial;
 pub use normal_mat::NormalMaterial;
 pub use phong::PhongMaterial;
@@ -1013,6 +1015,20 @@ impl Material {
         match self {
             Material::Standard(m) => m.emissive_night_side,
             _ => 0.0,
+        }
+    }
+
+    /// `PhysicalMaterial`'s subsurface scattering for the raster shader:
+    /// mean free path (rgb, world units) and weight; zeros for none.
+    pub fn subsurface(&self) -> [f32; 4] {
+        match self {
+            Material::Physical(m) if m.subsurface > 0.0 => [
+                m.subsurface_radius.x,
+                m.subsurface_radius.y,
+                m.subsurface_radius.z,
+                m.subsurface.clamp(0.0, 1.0),
+            ],
+            _ => [0.0; 4],
         }
     }
 

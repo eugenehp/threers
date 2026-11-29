@@ -143,6 +143,42 @@ impl SimplexNoise {
         g[0] * x + g[1] * y + g[2] * z
     }
 
+    /// `noise(x, y)`, the 2D noise, in double precision as JavaScript
+    /// computes it.
+    pub fn noise(&self, xin: f64, yin: f64) -> f64 {
+        let f2 = 0.5 * (3f64.sqrt() - 1.0);
+        let g2 = (3.0 - 3f64.sqrt()) / 6.0;
+        let s = (xin + yin) * f2;
+        let i = (xin + s).floor();
+        let j = (yin + s).floor();
+        let t = (i + j) * g2;
+        let x0 = xin - (i - t);
+        let y0 = yin - (j - t);
+        let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
+        let x1 = x0 - i1 as f64 + g2;
+        let y1 = y0 - j1 as f64 + g2;
+        let x2 = x0 - 1.0 + 2.0 * g2;
+        let y2 = y0 - 1.0 + 2.0 * g2;
+        let ii = (i as i64 & 255) as usize;
+        let jj = (j as i64 & 255) as usize;
+        let p = |k: usize| self.perm[k] as usize;
+        let gi = [
+            p(ii + p(jj)) % 12,
+            p(ii + i1 + p(jj + j1)) % 12,
+            p(ii + 1 + p(jj + 1)) % 12,
+        ];
+        let corner = |g: usize, x: f64, y: f64| {
+            let t = 0.5 - x * x - y * y;
+            if t < 0.0 {
+                0.0
+            } else {
+                let t = t * t;
+                t * t * Self::dot3(&GRAD3[g], x, y, 0.0)
+            }
+        };
+        70.0 * (corner(gi[0], x0, y0) + corner(gi[1], x1, y1) + corner(gi[2], x2, y2))
+    }
+
     /// `noise3d`, in double precision as JavaScript computes it.
     pub fn noise3d(&self, xin: f64, yin: f64, zin: f64) -> f64 {
         let f3 = 1.0 / 3.0;

@@ -980,6 +980,490 @@ fn fx_cube_background(uv: vec2<f32>) -> vec4<f32> {
     return fx_display(c);
 }
 
+// ---- 67: InvertPass -----------------------------------------------------
+
+// 67: a colour negative, CSS `filter: invert(amount)`. The input is linear
+// light, and `1 - c` there turns a mid grey (sRGB 0.5, linear 0.21) into
+// linear 0.79, a light grey; the negative people expect is taken on the
+// encoded values. So encode (which clamps HDR to the display's [0, 1]),
+// invert, and decode again. params2.x: amount, 0 the input, 1 the negative.
+// Alpha is kept.
+fn fx_invert(uv: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    let e = postfx_srgb_encode(c.rgb);
+    let n = mix(e, vec3<f32>(1.0) - e, clamp(u.params2.x, 0.0, 1.0));
+    return fx_raw(vec4<f32>(postfx_srgb_decode(n), c.a));
+}
+
+// ---- 68-78: three.js's colour shaders, for ShaderPass --------------------
+//
+// Each runs on what the composer carries, linear light, as three.js's does
+// in an EffectComposer; none converts on the way out.
+
+// 68: BrightnessContrastShader. params2: brightness, contrast.
+fn fx_brightness_contrast(uv: vec2<f32>) -> vec4<f32> {
+    var c = fx_tex(uv);
+    var rgb = c.rgb + vec3<f32>(u.params2.x);
+    let contrast = u.params2.y;
+    if (contrast > 0.0) {
+        rgb = (rgb - vec3<f32>(0.5)) / (1.0 - contrast) + vec3<f32>(0.5);
+    } else {
+        rgb = (rgb - vec3<f32>(0.5)) * (1.0 + contrast) + vec3<f32>(0.5);
+    }
+    return fx_raw(vec4<f32>(rgb, c.a));
+}
+
+// 69: HueSaturationShader. params2: hue (−1..1, a half turn each way),
+// saturation (−1..1).
+fn fx_hue_saturation(uv: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    let angle = u.params2.x * 3.14159265;
+    let s = sin(angle);
+    let k = cos(angle);
+    let weights = (vec3<f32>(2.0 * k, -sqrt(3.0) * s - k, sqrt(3.0) * s - k) + vec3<f32>(1.0)) / 3.0;
+    var rgb = vec3<f32>(dot(c.rgb, weights.xyz), dot(c.rgb, weights.zxy), dot(c.rgb, weights.yzx));
+    let average = (rgb.r + rgb.g + rgb.b) / 3.0;
+    let saturation = u.params2.y;
+    if (saturation > 0.0) {
+        rgb = rgb + (vec3<f32>(average) - rgb) * (1.0 - 1.0 / (1.001 - saturation));
+    } else {
+        rgb = rgb + (vec3<f32>(average) - rgb) * (-saturation);
+    }
+    return fx_raw(vec4<f32>(rgb, c.a));
+}
+
+// 70: ExposureShader. params2.x: exposure.
+fn fx_exposure(uv: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    return fx_raw(vec4<f32>(c.rgb * u.params2.x, c.a));
+}
+
+// 71: GammaCorrectionShader: three.js's `sRGBTransferOETF`.
+fn fx_gamma_correction(uv: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    return fx_raw(vec4<f32>(fx_srgb_oetf(c.rgb), c.a));
+}
+
+// 72: VignetteShader. params2: offset, darkness.
+fn fx_vignette(uv: vec2<f32>) -> vec4<f32> {
+    let texel = fx_tex(uv);
+    let p = (gl_uv(uv) - vec2<f32>(0.5)) * u.params2.x;
+    let rgb = mix(texel.rgb, vec3<f32>(1.0 - u.params2.y), dot(p, p));
+    return fx_raw(vec4<f32>(rgb, texel.a));
+}
+
+// 73: RGBShiftShader. params2: amount, angle — in GL `vUv`, so a positive
+// angle moves red up the screen.
+fn fx_rgb_shift(uv: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    let offset = u.params2.x * vec2<f32>(cos(u.params2.y), sin(u.params2.y));
+    let cr = fx_tex_gl(p + offset);
+    let cga = fx_tex(uv);
+    let cb = fx_tex_gl(p - offset);
+    return fx_raw(vec4<f32>(cr.r, cga.g, cb.b, cga.a));
+}
+
+// 74: SepiaShader. params2.x: amount.
+fn fx_sepia(uv: vec2<f32>) -> vec4<f32> {
+    let color = fx_tex(uv);
+    let c = color.rgb;
+    let a = u.params2.x;
+    let rgb = vec3<f32>(
+        dot(c, vec3<f32>(1.0 - 0.607 * a, 0.769 * a, 0.189 * a)),
+        dot(c, vec3<f32>(0.349 * a, 1.0 - 0.314 * a, 0.168 * a)),
+        dot(c, vec3<f32>(0.272 * a, 0.534 * a, 1.0 - 0.869 * a)),
+    );
+    return fx_raw(vec4<f32>(min(vec3<f32>(1.0), rgb), color.a));
+}
+
+// 75: ColorifyShader. params2.rgb: color.
+fn fx_colorify(uv: vec2<f32>) -> vec4<f32> {
+    let texel = fx_tex(uv);
+    let v = dot(texel.xyz, vec3<f32>(0.299, 0.587, 0.114));
+    return fx_raw(vec4<f32>(v * u.params2.xyz, texel.w));
+}
+
+// 76: BleachBypassShader. params2.x: opacity.
+fn fx_bleach_bypass(uv: vec2<f32>) -> vec4<f32> {
+    let base = fx_tex(uv);
+    let lum = dot(vec3<f32>(0.25, 0.65, 0.1), base.rgb);
+    let blend = vec3<f32>(lum);
+    let l = min(1.0, max(0.0, 10.0 * (lum - 0.45)));
+    let result1 = 2.0 * base.rgb * blend;
+    let result2 = vec3<f32>(1.0) - 2.0 * (vec3<f32>(1.0) - blend) * (vec3<f32>(1.0) - base.rgb);
+    let new_color = mix(result1, result2, l);
+    let a2 = u.params2.x * base.a;
+    let rgb = a2 * new_color + (1.0 - a2) * base.rgb;
+    return fx_raw(vec4<f32>(rgb, base.a));
+}
+
+// 77: TechnicolorShader. Alpha is 1, as three.js's is.
+fn fx_technicolor(uv: vec2<f32>) -> vec4<f32> {
+    let t = fx_tex(uv);
+    let gb = (t.g + t.b) * 0.5;
+    return fx_raw(vec4<f32>(t.r, gb, gb, 1.0));
+}
+
+// 78: ColorCorrectionShader, `mulRGB * pow(rgb + addRGB, powRGB)`.
+// params2.xyz: powRGB, params3.xyz: mulRGB; addRGB in params2.w, params3.w
+// and params.y.
+fn fx_color_correction(uv: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    let add = vec3<f32>(u.params2.w, u.params3.w, u.params.y);
+    let rgb = u.params3.xyz * pow(c.rgb + add, u.params2.xyz);
+    return fx_raw(vec4<f32>(rgb, c.a));
+}
+
+// ---- 79-83: three.js's other ShaderPass shaders ---------------------------
+
+// 79: SobelOperatorShader on the red channel. params2.xy: resolution (the
+// read buffer's size when unset — three.js's default, zero, divides by it).
+fn fx_sobel(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
+    var size = u.params2.xy;
+    if (size.x <= 0.0 || size.y <= 0.0) {
+        size = res;
+    }
+    let texel = vec2<f32>(1.0) / size;
+    let p = gl_uv(uv);
+    let t00 = fx_tex_gl(p + texel * vec2<f32>(-1.0, -1.0)).r;
+    let t01 = fx_tex_gl(p + texel * vec2<f32>(-1.0, 0.0)).r;
+    let t02 = fx_tex_gl(p + texel * vec2<f32>(-1.0, 1.0)).r;
+    let t10 = fx_tex_gl(p + texel * vec2<f32>(0.0, -1.0)).r;
+    let t12 = fx_tex_gl(p + texel * vec2<f32>(0.0, 1.0)).r;
+    let t20 = fx_tex_gl(p + texel * vec2<f32>(1.0, -1.0)).r;
+    let t21 = fx_tex_gl(p + texel * vec2<f32>(1.0, 0.0)).r;
+    let t22 = fx_tex_gl(p + texel * vec2<f32>(1.0, 1.0)).r;
+    // three.js's Gx and Gy, column-major mat3s, expanded.
+    let gx = -t00 - 2.0 * t01 - t02 + t20 + 2.0 * t21 + t22;
+    let gy = -t00 + t02 - 2.0 * t10 + 2.0 * t12 - t20 + t22;
+    let g = sqrt(gx * gx + gy * gy);
+    return fx_raw(vec4<f32>(vec3<f32>(g), 1.0));
+}
+
+// 80, 81: HorizontalBlurShader / VerticalBlurShader, nine taps `step`
+// apart in GL `vUv` (params2.x: h or v). Unrolled: a runtime-indexed weight
+// array goes to stack memory on Metal.
+fn fx_blur9(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    var sum = fx_tex_gl(p) * 0.1633;
+    sum = sum + (fx_tex_gl(p - step) + fx_tex_gl(p + step)) * 0.1531;
+    sum = sum + (fx_tex_gl(p - 2.0 * step) + fx_tex_gl(p + 2.0 * step)) * 0.12245;
+    sum = sum + (fx_tex_gl(p - 3.0 * step) + fx_tex_gl(p + 3.0 * step)) * 0.0918;
+    sum = sum + (fx_tex_gl(p - 4.0 * step) + fx_tex_gl(p + 4.0 * step)) * 0.051;
+    return fx_raw(sum);
+}
+
+// GLSL's `mod`, which floors where WGSL's `%` truncates.
+fn fx_glsl_mod(x: f32, y: f32) -> f32 {
+    return x - y * floor(x / y);
+}
+
+// 82: KaleidoShader. params2: sides, angle.
+fn fx_kaleido(uv: vec2<f32>) -> vec4<f32> {
+    var p = gl_uv(uv) - vec2<f32>(0.5);
+    let r = length(p);
+    let sides = u.params2.x;
+    let tau = 2.0 * 3.1416;
+    var a = atan2(p.y, p.x) + u.params2.y;
+    a = fx_glsl_mod(a, tau / sides);
+    a = abs(a - tau / sides / 2.0);
+    p = r * vec2<f32>(cos(a), sin(a));
+    return fx_raw(fx_tex_gl(p + vec2<f32>(0.5)));
+}
+
+// 83: MirrorShader. params2.x: side — 0 the left half mirrored onto the
+// right, 1 the right onto the left, 2 the top down, 3 the bottom up.
+fn fx_mirror(uv: vec2<f32>) -> vec4<f32> {
+    var p = gl_uv(uv);
+    let side = i32(u.params2.x + 0.5);
+    if (side == 0) {
+        if (p.x > 0.5) { p.x = 1.0 - p.x; }
+    } else if (side == 1) {
+        if (p.x < 0.5) { p.x = 1.0 - p.x; }
+    } else if (side == 2) {
+        if (p.y < 0.5) { p.y = 1.0 - p.y; }
+    } else if (side == 3) {
+        if (p.y > 0.5) { p.y = 1.0 - p.y; }
+    }
+    return fx_raw(fx_tex_gl(p));
+}
+
+// ---- 84-86: threers's own: SharpenPass, GrainPass, MotionBlurPass -------
+
+// 84: an unsharp mask on the four neighbours, in linear light — `amount` 1
+// is the `[0 -1 0; -1 5 -1; 0 -1 0]` kernel. Negative lobes are clamped at 0,
+// values above 1 kept. params2.x: amount.
+fn fx_sharpen(uv: vec2<f32>) -> vec4<f32> {
+    let t = vec2<f32>(1.0) / vec2<f32>(textureDimensions(input_tex, 0));
+    let c = fx_tex(uv);
+    let n = fx_tex(uv + vec2<f32>(0.0, -t.y)).rgb + fx_tex(uv + vec2<f32>(0.0, t.y)).rgb
+        + fx_tex(uv + vec2<f32>(-t.x, 0.0)).rgb + fx_tex(uv + vec2<f32>(t.x, 0.0)).rgb;
+    let rgb = c.rgb + u.params2.x * (4.0 * c.rgb - n);
+    return fx_raw(vec4<f32>(max(rgb, vec3<f32>(0.0)), c.a));
+}
+
+// 85: zero-mean film grain, added to the sRGB-encoded colour so it is as
+// visible in the shadows as in the highlights; light above 1 rides through
+// unchanged. Triangular noise from two of three.js's `rand`, a cell of
+// `size` pixels, a new pattern each frame. params2: amount (in encoded
+// units), size, colored; params.y: the frame's seed.
+fn fx_grain_noise(cell: vec2<f32>, seed: f32) -> f32 {
+    let a = fx_three_rand(fract(cell * 0.001234 + vec2<f32>(seed, seed * 1.618)));
+    let b = fx_three_rand(fract(cell * 0.003571 + vec2<f32>(seed * 2.414, seed)));
+    return a + b - 1.0;
+}
+
+fn fx_grain(uv: vec2<f32>, frag: vec2<f32>) -> vec4<f32> {
+    let c = fx_tex(uv);
+    let cell = floor(frag / max(u.params2.y, 1.0));
+    let seed = fract(u.params.y);
+    var n = vec3<f32>(fx_grain_noise(cell, seed));
+    if (u.params2.z > 0.5) {
+        n = vec3<f32>(n.x, fx_grain_noise(cell, fract(seed + 0.31)), fx_grain_noise(cell, fract(seed + 0.67)));
+    }
+    let e = postfx_srgb_encode(c.rgb) + n * u.params2.x;
+    let over = max(c.rgb - vec3<f32>(1.0), vec3<f32>(0.0));
+    return fx_raw(vec4<f32>(postfx_srgb_decode(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0))) + over, c.a));
+}
+
+// 86: camera motion blur. `hw_depth_tex`: this frame's depth; `inv_proj`:
+// the inverse of this frame's view-projection, `proj`: last frame's. Each
+// pixel goes back to the world and forward through last frame's camera, and
+// the colour is averaged along the screen path between, centred on the pixel.
+// params2: intensity (the shutter, as a fraction of a frame), samples,
+// max blur (the longest path, in uv).
+fn fx_motion_blur(uv: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    let depth = fx_hw_depth(uv);
+    // The renderer's projections map depth to [0, 1]: NDC z is the depth.
+    let ndc = vec4<f32>(p * 2.0 - vec2<f32>(1.0), depth, 1.0);
+    let world = u.inv_proj * ndc;
+    let prev = u.proj * vec4<f32>(world.xyz / world.w, 1.0);
+    let base = fx_tex(uv);
+    if (prev.w <= 0.0) {
+        return fx_raw(base);
+    }
+    var v = (p - (prev.xy / prev.w * 0.5 + vec2<f32>(0.5))) * u.params2.x;
+    let len = length(v);
+    if (len > u.params2.z) {
+        v = v * (u.params2.z / len);
+    }
+    let n = max(i32(u.params2.y + 0.5), 1);
+    if (n == 1 || length(v * vec2<f32>(textureDimensions(input_tex, 0))) < 0.5) {
+        return fx_raw(base);
+    }
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < n; i = i + 1) {
+        let t = f32(i) / f32(n - 1) - 0.5;
+        sum = sum + fx_tex_gl(p + v * t);
+    }
+    return fx_raw(vec4<f32>((sum / f32(n)).rgb, base.a));
+}
+
+// ---- 87-90: GTAOPass -----------------------------------------------------
+//
+// three.js r165 GTAOShader, PoissonDenoiseShader, GTAOBlendShader and
+// GTAODepthShader. `hw_depth_tex` and `normal_tex` are the pass's
+// MeshNormalMaterial prepass (NORMAL_VECTOR_TYPE 1, normals packed in rgb);
+// `noise_tex` the pass's noise, sampled nearest and repeated by hand, as a
+// DataTexture is. Where three.js discards, over the cleared white target,
+// these write the white.
+
+// The camera's view position at GL `vUv` `p` and hardware depth `depth`.
+// three.js's `getViewPosition` takes NDC z as `2·depth − 1`, its projections
+// mapping depth to [−1, 1]; the renderer's map it to [0, 1], wgpu's clip
+// space, so the hardware depth is the NDC z as it is.
+fn fx_gtao_view_position(p: vec2<f32>, depth: f32) -> vec3<f32> {
+    let v = u.inv_proj * vec4<f32>(p * 2.0 - vec2<f32>(1.0), depth, 1.0);
+    return v.xyz / v.w;
+}
+
+fn fx_gtao_depth(p: vec2<f32>) -> f32 {
+    return fx_hw_depth(gl_uv(p));
+}
+
+fn fx_gtao_normal(p: vec2<f32>) -> vec3<f32> {
+    return 2.0 * fx_normal_tex(gl_uv(p)).rgb - vec3<f32>(1.0);
+}
+
+// The noise texel under GL pixel `pixel`, wrapping.
+fn fx_gtao_noise(pixel: vec2<f32>) -> vec4<f32> {
+    let dim = vec2<f32>(textureDimensions(noise_tex, 0));
+    let c = pixel - dim * floor(pixel / dim);
+    return textureSampleLevel(noise_tex, noise_sampler, (c + vec2<f32>(0.5)) / dim, 0.0);
+}
+
+// The scene's uv and depth under view position `v`.
+fn fx_gtao_scene_uv_depth(v: vec3<f32>) -> vec3<f32> {
+    let clip = u.proj * vec4<f32>(v, 1.0);
+    let uv = clip.xy / clip.w * 0.5 + vec2<f32>(0.5);
+    return vec3<f32>(uv, fx_gtao_depth(uv));
+}
+
+// 87: GTAOShader. params2: radius, distanceExponent, thickness,
+// distanceFallOff; params3: scale, SAMPLES, PERSPECTIVE_CAMERA (unused —
+// the view position comes from the inverse projection either way),
+// SCREEN_SPACE_RADIUS. The kernel buffer: [0] sceneBoxMin and
+// SCENE_CLIP_BOX, [1] sceneBoxMax, [2..5] cameraWorldMatrix's columns.
+fn fx_gtao(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    let depth = fx_gtao_depth(p);
+    if (depth >= 1.0) {
+        return vec4<f32>(1.0);
+    }
+    let view_pos = fx_gtao_view_position(p, depth);
+    let view_normal = fx_gtao_normal(p);
+    var radius = u.params2.x;
+    let distance_exponent = u.params2.y;
+    let thickness = u.params2.z;
+    let fall_off = u.params2.w;
+    if (u.params3.w > 0.5) {
+        // SCREEN_SPACE_RADIUS_SCALE 100.
+        radius = radius * fx_gtao_view_position(vec2<f32>(0.5 + 100.0 / res.x, 0.0), depth).x;
+    }
+    let clip_box = ssao_kernel_buf.samples[0].w > 0.5;
+    var box_distance = 0.0;
+    if (clip_box) {
+        let world_matrix = mat4x4<f32>(
+            ssao_kernel_buf.samples[2],
+            ssao_kernel_buf.samples[3],
+            ssao_kernel_buf.samples[4],
+            ssao_kernel_buf.samples[5],
+        );
+        let world = (world_matrix * vec4<f32>(view_pos, 1.0)).xyz;
+        let lo = ssao_kernel_buf.samples[0].xyz;
+        let hi = ssao_kernel_buf.samples[1].xyz;
+        box_distance = length(max(vec3<f32>(0.0), max(lo - world, world - hi)));
+        if (box_distance > radius) {
+            return vec4<f32>(1.0);
+        }
+    }
+
+    let noise = fx_gtao_noise(floor(p * res));
+    let random_vec = noise.xyz * 2.0 - vec3<f32>(1.0);
+    let tangent = normalize(vec3<f32>(random_vec.xy, 0.0));
+    let bitangent = vec3<f32>(-tangent.y, tangent.x, 0.0);
+    let kernel = mat3x3<f32>(tangent, bitangent, vec3<f32>(0.0, 0.0, 1.0));
+    let samples = i32(u.params3.y + 0.5);
+    var directions = 5;
+    if (samples < 30) {
+        directions = 3;
+    }
+    let steps = (samples + directions - 1) / directions;
+    let view_dir = normalize(-view_pos);
+    var ao = 0.0;
+    for (var i = 0; i < directions; i = i + 1) {
+        let angle = f32(i) / f32(directions) * 3.141592653589793;
+        let reach = 0.5 + 0.5 * noise.w;
+        let sample_dir = normalize(kernel * vec3<f32>(cos(angle), sin(angle), 0.0));
+        let slice_bitangent = normalize(cross(sample_dir, view_dir));
+        let slice_tangent = cross(slice_bitangent, view_dir);
+        let normal_in_slice = normalize(view_normal - slice_bitangent * dot(view_normal, slice_bitangent));
+        let tangent_to_normal = cross(normal_in_slice, slice_bitangent);
+        var cos_h = vec2<f32>(dot(view_dir, tangent_to_normal), dot(view_dir, -tangent_to_normal));
+        for (var j = 0; j < steps; j = j + 1) {
+            let offset = sample_dir * radius * reach * pow(f32(j + 1) / f32(steps), distance_exponent);
+            let k = mix(1.0, 2.0 / f32(j + 2), fall_off);
+            var s = fx_gtao_scene_uv_depth(view_pos + offset);
+            var delta = fx_gtao_view_position(s.xy, s.z) - view_pos;
+            if (abs(delta.z) < thickness) {
+                let c = dot(view_dir, normalize(delta));
+                cos_h.x = cos_h.x + max(0.0, (c - cos_h.x) * k);
+            }
+            s = fx_gtao_scene_uv_depth(view_pos - offset);
+            delta = fx_gtao_view_position(s.xy, s.z) - view_pos;
+            if (abs(delta.z) < thickness) {
+                let c = dot(view_dir, normalize(delta));
+                cos_h.y = cos_h.y + max(0.0, (c - cos_h.y) * k);
+            }
+        }
+        let sin_h = sqrt(vec2<f32>(1.0) - cos_h * cos_h);
+        let nx = dot(normal_in_slice, slice_tangent);
+        let ny = dot(normal_in_slice, view_dir);
+        let nxb = 0.5 * (acos(cos_h.y) - acos(cos_h.x) + sin_h.x * cos_h.x - sin_h.y * cos_h.y);
+        let nyb = 0.5 * (2.0 - cos_h.x * cos_h.x - cos_h.y * cos_h.y);
+        ao = ao + nx * nxb + ny * nyb;
+    }
+    ao = clamp(ao / f32(directions), 0.0, 1.0);
+    if (clip_box) {
+        ao = mix(ao, 1.0, smoothstep(0.0, radius, box_distance));
+    }
+    ao = pow(ao, u.params3.x);
+    return vec4<f32>(vec3<f32>(ao), 1.0);
+}
+
+// 88: PoissonDenoiseShader over `input_tex` (the AO). params2: lumaPhi,
+// depthPhi, normalPhi, radius; params3: SAMPLES, rings, the disk's radius
+// exponent, index. The disk is three.js's `generateDenoiseSamples`, made
+// here rather than baked into a define.
+fn fx_poisson_denoise(uv: vec2<f32>, res: vec2<f32>) -> vec4<f32> {
+    let p = gl_uv(uv);
+    let depth = fx_gtao_depth(p);
+    let view_normal = fx_gtao_normal(p);
+    if (depth == 1.0 || dot(view_normal, view_normal) == 0.0) {
+        return vec4<f32>(1.0);
+    }
+    let luma = vec3<f32>(0.2125, 0.7154, 0.0721);
+    let center = fx_tex(uv).rgb;
+    let view_pos = fx_gtao_view_position(p, depth);
+    let noise = fx_gtao_noise(floor(p * res));
+    let index = i32(u.params3.w + 0.5) % 4;
+    var nv = noise.x;
+    if (index == 1) { nv = noise.y; }
+    if (index == 2) { nv = noise.z; }
+    if (index == 3) { nv = noise.w; }
+    let a = nv * 2.0 * 3.141592653589793;
+    let rotation = mat2x2<f32>(vec2<f32>(sin(a), -cos(a)), vec2<f32>(sin(a), cos(a)));
+    let samples = i32(u.params3.x + 0.5);
+    let rings = u.params3.y;
+    let radius_exponent = u.params3.z;
+    let luma_phi = u.params2.x;
+    let depth_phi = u.params2.y;
+    let normal_phi = u.params2.z;
+    let radius = u.params2.w;
+    var total = 1.0;
+    var denoised = center;
+    for (var i = 0; i < samples; i = i + 1) {
+        let angle = 2.0 * 3.141592653589793 * rings * f32(i) / f32(samples);
+        let r = pow(f32(i) / f32(max(samples - 1, 1)), radius_exponent);
+        let dir = vec2<f32>(cos(angle), sin(angle));
+        let sp = p + rotation * (dir * (1.0 + r * (radius - 1.0)) / res);
+        let neighbor = fx_tex_gl(sp).rgb;
+        let sample_depth = fx_gtao_depth(sp);
+        let sample_normal = fx_gtao_normal(sp);
+        let view_pos_sample = fx_gtao_view_position(sp, sample_depth);
+        let normal_similarity = pow(max(dot(view_normal, sample_normal), 0.0), normal_phi);
+        let luma_diff = abs(dot(luma, neighbor) - dot(luma, center));
+        let luma_similarity = max(1.0 - luma_diff / luma_phi, 0.0);
+        let depth_diff = abs(dot(view_pos - view_pos_sample, view_normal));
+        let depth_similarity = max(1.0 - depth_diff / depth_phi, 0.0);
+        let w = luma_similarity * depth_similarity * normal_similarity;
+        denoised = denoised + w * neighbor;
+        total = total + w;
+    }
+    if (total > 0.0) {
+        denoised = denoised / total;
+    }
+    return vec4<f32>(denoised, 1.0);
+}
+
+// 89: GTAOBlendShader, multiplied over the copied frame. params2.x:
+// intensity.
+fn fx_gtao_blend(uv: vec2<f32>) -> vec4<f32> {
+    let t = fx_tex(uv);
+    return fx_raw(vec4<f32>(mix(vec3<f32>(1.0), t.rgb, u.params2.x), t.a));
+}
+
+// 90: GTAODepthShader: one minus the linear depth (for an orthographic
+// camera the depth is already linear). params2.x: PERSPECTIVE_CAMERA.
+fn fx_gtao_depth_view(uv: vec2<f32>) -> vec4<f32> {
+    var d = fx_hw_depth(uv);
+    if (u.params2.x > 0.5) {
+        d = view_z_to_ortho_depth(perspective_depth_to_view_z(d, u.ssao0.x, u.ssao0.y), u.ssao0.x, u.ssao0.y);
+    }
+    return fx_raw(vec4<f32>(vec3<f32>(1.0 - d), 1.0));
+}
+
 fn postfx_fragment_ext(
     frag: Out,
     kind: u32,
@@ -1015,6 +1499,30 @@ fn postfx_fragment_ext(
         case 64u: { return fx_output(uv); }
         case 65u: { return fx_mask_mix(uv); }
         case 66u: { return fx_cube_background(uv); }
+        case 67u: { return fx_invert(uv); }
+        case 68u: { return fx_brightness_contrast(uv); }
+        case 69u: { return fx_hue_saturation(uv); }
+        case 70u: { return fx_exposure(uv); }
+        case 71u: { return fx_gamma_correction(uv); }
+        case 72u: { return fx_vignette(uv); }
+        case 73u: { return fx_rgb_shift(uv); }
+        case 74u: { return fx_sepia(uv); }
+        case 75u: { return fx_colorify(uv); }
+        case 76u: { return fx_bleach_bypass(uv); }
+        case 77u: { return fx_technicolor(uv); }
+        case 78u: { return fx_color_correction(uv); }
+        case 79u: { return fx_sobel(uv, res); }
+        case 80u: { return fx_blur9(uv, vec2<f32>(u.params2.x, 0.0)); }
+        case 81u: { return fx_blur9(uv, vec2<f32>(0.0, u.params2.x)); }
+        case 82u: { return fx_kaleido(uv); }
+        case 83u: { return fx_mirror(uv); }
+        case 84u: { return fx_sharpen(uv); }
+        case 85u: { return fx_grain(uv, frag.pos.xy); }
+        case 86u: { return fx_motion_blur(uv); }
+        case 87u: { return fx_gtao(uv, res); }
+        case 88u: { return fx_poisson_denoise(uv, res); }
+        case 89u: { return fx_gtao_blend(uv); }
+        case 90u: { return fx_gtao_depth_view(uv); }
         default: { return base; }
     }
 }

@@ -372,8 +372,9 @@ def test_load_gcode(tmp_path, renderer):
     # world's X axis once Z-up is turned to Y-up.
     (tmp_path / "line.gcode").write_text("G0 X-1 Z1\nG1 Z0\nG1 X1 E1 ; extrude\nM104 S0\n")
     s.load(tmp_path / "line.gcode")
-    # The group and its extruded and travel line segments.
-    assert s.object_count() == 3
+    # One handle a load, as for every format (`test_load_files`): the
+    # toolpath's group, with its extruded and travel line sets under it.
+    assert s.object_count() == 1
     rgba = renderer.render_rgba(s, camera())
     column = [px(rgba, W * 3 // 4, y) for y in range(H // 2 - 2, H // 2 + 2)]
     assert any(g > 100 and r < 50 for r, g, b in column), column

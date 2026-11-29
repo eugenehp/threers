@@ -3,7 +3,8 @@
 //! app's own bar moves the window. Elsewhere the system's bar stays. Either
 //! way the buttons are the system's own, on its side and in its style.
 //!
-//! With the UI, [`TitleBar::on_window_event`], [`TitleBar::fit`] and
+//! With the UI, [`TitleBar::on_window_event`], [`TitleBar::fit`] (or
+//! [`TitleBar::fit_centred`], for a title in the middle) and
 //! [`TitleBar::press_at`] do all of it: one call for every window event,
 //! the bar padded round the buttons, a press moving the window.
 //!
@@ -155,6 +156,20 @@ impl TitleBar {
         ui.update_style(bar, |s| {
             s.padding.left = start;
             s.padding.right = end;
+        });
+    }
+
+    /// [`fit`](Self::fit), with the same room on both sides: what is in the
+    /// middle of `bar` (a title, a switch of screens) is in the middle of
+    /// the window, as the system centres a window's title, not of what the
+    /// buttons leave.
+    pub fn fit_centred(&self, window: &Window, ui: &mut crate::ui::Ui, bar: crate::ui::NodeId, zoom: f32, least: f32) {
+        self.place_buttons(window);
+        let r = room(window);
+        let side = (r.left.max(r.right) / zoom).max(least);
+        ui.update_style(bar, |s| {
+            s.padding.left = side;
+            s.padding.right = side;
         });
     }
 

@@ -622,11 +622,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // the blends, depth (SSAO, bokeh), an upload (SMAA's tables), a second
     // scene draw with overridden materials (outline), the 8-bit screen.
     use threers::postprocessing::{
-        BokehPass, EffectComposer, OutlinePass, OutputPass, Pass, RenderPass, SmaaPass, SsaoPass,
+        BokehPass, EffectComposer, GrainPass, GtaoPass, InvertPass, MotionBlurPass, OutlinePass,
+        OutputPass, Pass, RenderPass, ShaderKind, ShaderPass, SharpenPass, SmaaPass, SsaoPass,
         UnrealBloomPass,
     };
     type MakePass = fn(threers::core::ObjectId) -> Box<dyn Pass>;
-    let chains: [(&str, MakePass); 5] = [
+    let chains: [(&str, MakePass); 12] = [
         ("bloom", |_| {
             Box::new(UnrealBloomPass::new(W, H, 1.2, 0.4, 0.3))
         }),
@@ -635,6 +636,25 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         ("smaa", |_| Box::new(SmaaPass::new(W, H))),
         ("outline", |id| {
             Box::new(OutlinePass::new(W, H, 0, 0, vec![id]))
+        }),
+        // Seeded, so both backends draw the same denoise noise.
+        ("gtao", |_| {
+            threers::postprocessing::random::seed_random(5);
+            let p = GtaoPass::new(0, 0, W, H);
+            threers::postprocessing::random::unseed_random();
+            Box::new(p)
+        }),
+        ("motion blur", |_| Box::new(MotionBlurPass::new(0, 0))),
+        ("sharpen", |_| Box::new(SharpenPass::new(1.0))),
+        ("grain", |_| Box::new(GrainPass::new(0.1, 2.0, true))),
+        ("invert", |_| Box::new(InvertPass::new(1.0))),
+        ("kaleido", |_| {
+            Box::new(ShaderPass::new(ShaderKind::Kaleido))
+        }),
+        ("hue saturation", |_| {
+            let mut p = ShaderPass::new(ShaderKind::HueSaturation);
+            p.set("hue", threers::postprocessing::ParamValue::Float(0.4));
+            Box::new(p)
         }),
     ];
     for (name, pass) in chains {

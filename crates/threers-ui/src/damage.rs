@@ -709,6 +709,49 @@ pub fn merge(rects: &mut Vec<Rect>) {
     }
 }
 
+/// Where a node may paint: a line of text's glyphs reach past its box (a
+/// face's ascenders and descenders, taller than the line), by up to half its
+/// size above and below; a drawn path's stroke, by a pixel; anything else
+/// stays in its box.
+pub fn reach(n: &Node) -> Rect {
+    if n.path.is_some() {
+        let by = 1.0;
+        return Rect { x: n.visible.x - by, y: n.visible.y - by, width: n.visible.width + 2.0 * by, height: n.visible.height + 2.0 * by };
+    }
+    if n.text.is_some() {
+        let by = n.style.font_size * 0.5;
+        Rect { x: n.visible.x - by, y: n.visible.y - by, width: n.visible.width + 2.0 * by, height: n.visible.height + 2.0 * by }
+    } else {
+        n.visible
+    }
+}
+
+/// `rects` grown until each holds whole the [`reach`] of every line of text
+/// and drawn path that paints in it (in `nodes`, the tree as painted now), so
+/// that a repaint of one, which keeps only its own pixels, leaves no glyph
+/// half old and half new, and cuts no line's smoothed edge (drawn cut, it
+/// comes out a shade apart); then joined where they meet. Within a window
+/// `width` by `height`.
+pub fn widen_for_text(nodes: &[Node], mut rects: Vec<Rect>, width: f32, height: f32) -> Vec<Rect> {
+    for _ in 0..8 {
+        merge(&mut rects);
+        let mut grown = false;
+        for region in rects.iter_mut() {
+            for n in nodes.iter().filter(|n| (n.text.is_some() || n.path.is_some()) && n.visible.width > 0.0 && n.visible.height > 0.0) {
+                let r = snap(reach(n), width, height);
+                if r.width > 0.0 && r.height > 0.0 && intersects(*region, r) && !contains(*region, r) {
+                    *region = snap(union(*region, r), width, height);
+                    grown = true;
+                }
+            }
+        }
+        if !grown {
+            break;
+        }
+    }
+    rects
+}
+
 /// Past this many pieces, one box round them all is cheaper than painting each.
 const MOST_PIECES: usize = 48;
 

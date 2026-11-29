@@ -14,10 +14,11 @@ pub mod raster;
 pub mod sfnt;
 pub mod shape;
 pub mod size;
-mod cff;
+pub mod cff;
 mod trig;
 pub mod var;
 
+pub use cff::CffFont;
 pub use glyph::{Glyph, Orientation, Outline};
 pub use hint::Hinter;
 pub use sfnt::{Error, Face};

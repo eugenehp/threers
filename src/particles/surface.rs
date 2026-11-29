@@ -397,7 +397,8 @@ fn fs_main(in : VsOut) -> @location(0) vec4<f32> {
             cone = smoothstep(sl.params.z, sl.params.w, cos_angle);
         }
         let att = punctual_attenuation(d, sl.params.x, sl.params.y) * cone * shadow_factor_spot(k);
-        col = col + sl.color.rgb * att * surface_light(n, t, b, alpha, l, v, albedo, sand, xz, glint);
+        // `spot_cookie`: the light's `SpotLight.map`, white without one.
+        col = col + sl.color.rgb * spot_cookie(in.world_pos, sl) * att * surface_light(n, t, b, alpha, l, v, albedo, sand, xz, glint);
     }
     var a = 1.0;
     if (S_COVERAGE) {

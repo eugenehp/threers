@@ -52,6 +52,64 @@ impl Aov {
     }
 }
 
+/// The most [`RaytraceSettings::light_groups`] a render keeps.
+pub const MAX_LIGHT_GROUPS: usize = 8;
+/// The most [`RaytraceSettings::mattes`] a render keeps.
+pub const MAX_MATTES: usize = 8;
+
+/// A light-path AOV: one part of the beauty pass, split by how the light got
+/// to the camera, as V-Ray's and Cycles's render elements split it. The seven
+/// sum to the beauty pass exactly, so each can be graded, denoised or have
+/// its fireflies fixed on its own and the frame put back together.
+///
+/// *Direct* is light reaching the first surface the camera sees straight from
+/// an emitter; *indirect* is everything that bounced on the way. Which lobe it
+/// counts under is the first surface's: what its BSDF scattered towards the
+/// camera — diffuse (with sheen and subsurface), glossy (specular and
+/// clearcoat) or transmission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LightAov {
+    /// Emitters, the background and fog the camera sees directly.
+    Emission,
+    DiffuseDirect,
+    DiffuseIndirect,
+    GlossyDirect,
+    GlossyIndirect,
+    TransmissionDirect,
+    TransmissionIndirect,
+}
+
+impl LightAov {
+    /// Every one, in the order the film stores them.
+    pub const ALL: [LightAov; 7] = [
+        LightAov::Emission,
+        LightAov::DiffuseDirect,
+        LightAov::DiffuseIndirect,
+        LightAov::GlossyDirect,
+        LightAov::GlossyIndirect,
+        LightAov::TransmissionDirect,
+        LightAov::TransmissionIndirect,
+    ];
+
+    /// Its index in [`Self::ALL`].
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The layer name an EXR gets it under (Cycles's pass names).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Emission => "Emit",
+            Self::DiffuseDirect => "DiffDir",
+            Self::DiffuseIndirect => "DiffInd",
+            Self::GlossyDirect => "GlossDir",
+            Self::GlossyIndirect => "GlossInd",
+            Self::TransmissionDirect => "TransDir",
+            Self::TransmissionIndirect => "TransInd",
+        }
+    }
+}
+
 /// Path tracer configuration.
 ///
 /// The defaults are a preview: 32 samples, 6 bounces, denoiser on. That
@@ -158,6 +216,60 @@ pub struct RaytraceSettings {
     /// Attempt one refractive/reflection hop on shadow rays through glass, so
     /// caustic-like paths can reach diffuse surfaces (approximate, biased).
     pub caustic_glass_shadows: bool,
+    /// Displacement finer than the mesh: where a material has a
+    /// `displacement_map`, split its geometry until the map's detail shows —
+    /// edges at most eight times this long, and shorter where the surface
+    /// bends more than a quarter of it between their ends (world units) —
+    /// and displace it on the CPU with normals from the moved surface (see
+    /// [`crate::geometries::tessellate_for_displacement`]). 0 (the default)
+    /// moves the mesh's own vertices only, as the raster renderers do.
+    pub displacement_edge: f32,
+    /// Light groups (Cycles's, V-Ray's light selects): one pass each for
+    /// the light that came from the lights and emitting meshes with these
+    /// object names — or under an object with one — direct and bounced, all
+    /// lobes; read with
+    /// [`crate::raytrace::RaytraceRenderer::resolve_light_group`]. So a key
+    /// and a rim can be balanced after the render. At most
+    /// [`MAX_LIGHT_GROUPS`]; light from nothing named (and the sky) is in
+    /// none.
+    pub light_groups: Vec<String>,
+    /// ID mattes: for each of these object names, the share of each pixel's
+    /// samples whose first visible surface belongs to that object or one
+    /// under it — an antialiased matte to cut it out with in a compositor.
+    /// Read with [`crate::raytrace::RaytraceRenderer::resolve_matte`]. At most
+    /// [`MAX_MATTES`].
+    pub mattes: Vec<String>,
+    /// Accumulate the [`LightAov`]s beside the beauty pass (read them with
+    /// [`crate::raytrace::RaytraceRenderer::resolve_light_aov`]). Off by
+    /// default: they cost 84 bytes a pixel and a little time per sample.
+    pub light_aovs: bool,
+    /// Write the utility passes a compositor works with into
+    /// [`crate::raytrace::RaytraceRenderer::encode_exr`]: `Z` (distance from
+    /// the camera plane), `P` (world position) and `N` (world normal) as full
+    /// floats, and `albedo`, all of the first visible surface. They come from
+    /// what the film keeps for the denoiser anyway, so they cost nothing to
+    /// render.
+    pub utility_passes: bool,
+    /// Accumulate Cryptomatte IDs: per pixel, which objects its samples
+    /// first saw and how much of it each covers, by object (the nearest
+    /// named object) and by asset (the outermost named one). Written into
+    /// [`crate::raytrace::RaytraceRenderer::encode_exr`] as `CryptoObject00`…
+    /// and `CryptoAsset00`… with their manifests, for a compositor's
+    /// Cryptomatte node to pick mattes from after the render. 32 floats a
+    /// pixel.
+    pub cryptomatte: bool,
+}
+
+impl RaytraceSettings {
+    /// What the film keeps beside the beauty pass for these settings.
+    pub fn extra_layout(&self) -> super::film::ExtraLayout {
+        super::film::ExtraLayout {
+            light_aovs: self.light_aovs,
+            light_groups: self.light_groups.len().min(MAX_LIGHT_GROUPS),
+            mattes: self.mattes.len().min(MAX_MATTES),
+            cryptomatte: self.cryptomatte,
+        }
+    }
 }
 
 impl Default for RaytraceSettings {
@@ -194,6 +306,12 @@ impl Default for RaytraceSettings {
                 l
             },
             caustic_glass_shadows: false,
+            light_aovs: false,
+            utility_passes: false,
+            cryptomatte: false,
+            displacement_edge: 0.0,
+            light_groups: Vec::new(),
+            mattes: Vec::new(),
         }
     }
 }

@@ -219,7 +219,7 @@ impl Autocorrect {
             let prev = text[..start].trim_end_matches([' ', '\t', '“', '"', '‘', '(']).chars().next_back();
             let starts_sentence = prev.is_none_or(|c| matches!(c, '.' | '!' | '?'));
             // after a full stop, not an abbreviation's ("e.g. this")
-            let abbreviation = prev == Some('.') && text[..start].trim_end().split_whitespace().last().is_some_and(|w| w.matches('.').count() > 1);
+            let abbreviation = prev == Some('.') && text[..start].split_whitespace().last().is_some_and(|w| w.matches('.').count() > 1);
             if starts_sentence && !abbreviation {
                 fix = capitalized(&fix);
             }

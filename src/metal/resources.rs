@@ -946,50 +946,62 @@ pub fn black_texture_array(device: &MetalDevice) -> Result<Owned, MetalError> {
     Ok(tex)
 }
 
-/// three.js's `RectAreaLight` tables (`ltc_1`, `ltc_2`, extracted from
-/// three.js r165 — see `upload_ltc` in the wgpu renderer) as a two-slice
-/// 64×64 half-float array, which every Apple GPU filters.
-pub fn upload_ltc(device: &MetalDevice) -> Result<Owned, MetalError> {
-    const LTC_1: &[u8] = include_bytes!("../renderer/ltc/ltc_float_1.bin");
-    const LTC_2: &[u8] = include_bytes!("../renderer/ltc/ltc_float_2.bin");
+/// The rect-area light tables in the corner of layers 0 and 1 and each of
+/// `cookies` (spot-light `map`s) in a whole layer after them, as one
+/// half-float 2D array — the same layout the wgpu renderer's `ltc_tex` has
+/// ([`crate::renderer::cookie_layers`]).
+pub(crate) fn upload_ltc_cookies(
+    device: &MetalDevice,
+    cookies: &crate::renderer::cookie_layers::Decoded,
+) -> Result<Owned, MetalError> {
+    use crate::renderer::cookie_layers::{ltc_tables, mips, resample, LTC_SIZE};
+    let size = cookies.size;
     let _pool = AutoreleasePool::new();
     let tex = unsafe {
         let desc = Owned::from_retained(alloc_init(class!("MTLTextureDescriptor")))
             .ok_or_else(|| MetalError::Allocation("MTLTextureDescriptor".into()))?;
         let _: () = msg1(desc.id(), sel!("setTextureType:"), texture_type::TYPE_2D_ARRAY);
         let _: () = msg1(desc.id(), sel!("setPixelFormat:"), pixel_format::RGBA16_FLOAT);
-        let _: () = msg1(desc.id(), sel!("setWidth:"), 64usize);
-        let _: () = msg1(desc.id(), sel!("setHeight:"), 64usize);
+        let _: () = msg1(desc.id(), sel!("setWidth:"), size as NSUInteger);
+        let _: () = msg1(desc.id(), sel!("setHeight:"), size as NSUInteger);
         let _: () = msg1(desc.id(), sel!("setDepth:"), 1usize);
-        let _: () = msg1(desc.id(), sel!("setArrayLength:"), 2usize);
-        let _: () = msg1(desc.id(), sel!("setMipmapLevelCount:"), 1usize);
+        let _: () = msg1(desc.id(), sel!("setArrayLength:"), cookies.layer_count() as NSUInteger);
+        let _: () = msg1(desc.id(), sel!("setMipmapLevelCount:"), cookies.mip_count() as NSUInteger);
         let _: () = msg1(desc.id(), sel!("setUsage:"), texture_usage::SHADER_READ);
         let _: () = msg1(desc.id(), sel!("setStorageMode:"), cpu_writable_storage(device));
         let tex: Id = msg1(device.device_id(), sel!("newTextureWithDescriptor:"), desc.id());
         Owned::from_retained(tex).ok_or_else(|| MetalError::Allocation("LTC table texture".into()))?
     };
-    for (slice, table) in [LTC_1, LTC_2].into_iter().enumerate() {
-        let half: Vec<u16> = table
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| {
-                crate::renderer::gpu_texture::f32_to_f16_bits(f32::from_le_bytes([
-                    c[0], c[1], c[2], c[3],
-                ]))
-            })
-            .collect();
-        unsafe {
-            let _: () = msg6(
-                tex.id(),
-                sel!("replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:"),
-                MTLRegion::image_2d(64, 64),
-                0usize,
-                slice as NSUInteger,
-                half.as_ptr() as *const c_void,
-                (64 * 8) as NSUInteger,
-                0usize,
-            );
+    let write_level = |slice: u32, level: u32, side: u32, half: &[u16]| unsafe {
+        let _: () = msg6(
+            tex.id(),
+            sel!("replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:"),
+            MTLRegion::image_2d(side, side),
+            level as NSUInteger,
+            slice as NSUInteger,
+            half.as_ptr() as *const c_void,
+            (side * 8) as NSUInteger,
+            0usize,
+        );
+    };
+    let write = |slice: u32, side: u32, half: &[u16]| write_level(slice, 0, side, half);
+    // A new Metal texture's contents are undefined: clear the tables' layers
+    // outside their corner, which the bilinear filter can reach at the edge.
+    let tables = ltc_tables();
+    let table = (LTC_SIZE * LTC_SIZE * 4) as usize;
+    for slice in 0..2u32 {
+        let mut layer = vec![0u16; (size * size * 4) as usize];
+        for row in 0..LTC_SIZE as usize {
+            let src = &tables[slice as usize * table + row * LTC_SIZE as usize * 4..][..LTC_SIZE as usize * 4];
+            layer[row * size as usize * 4..][..src.len()].copy_from_slice(src);
+        }
+        write(slice, size, &layer);
+    }
+    for (i, c) in cookies.cookies.iter().enumerate() {
+        let level0 = resample(c, size);
+        write(2 + i as u32, size, &level0);
+        for (k, level) in mips(&level0, size).iter().enumerate() {
+            write_level(2 + i as u32, k as u32 + 1, size >> (k + 1), level);
         }
     }
     Ok(tex)

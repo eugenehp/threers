@@ -1358,6 +1358,36 @@ async fn composer_chains_keep_the_marker_top_left() {
             vec![WebPass::smaa_pass(w, h), WebPass::output_pass()]
         }),
         ("afterimage", |_, _| vec![WebPass::afterimage_pass(0.96)]),
+        // The shaders added after three.js's original set, each of which
+        // leaves a bright marker where it was.
+        ("colour shaders", |_, _| {
+            [
+                "BrightnessContrastShader",
+                "HueSaturationShader",
+                "ExposureShader",
+                "GammaCorrectionShader",
+                "VignetteShader",
+                "RGBShiftShader",
+                "SepiaShader",
+                "ColorifyShader",
+                "BleachBypassShader",
+                "TechnicolorShader",
+                "ColorCorrectionShader",
+                "HorizontalBlurShader",
+                "VerticalBlurShader",
+            ]
+            .into_iter()
+            .map(WebPass::shader_pass)
+            .collect()
+        }),
+        ("sharpen, grain", |_, _| {
+            vec![
+                WebPass::sharpen_pass(1.0),
+                WebPass::grain_pass(0.05, 1.0, true),
+            ]
+        }),
+        ("motion blur", |_, _| vec![WebPass::motion_blur_pass()]),
+        ("gtao", |w, h| vec![WebPass::gtao_pass(w, h)]),
     ];
     let mut wrong = Vec::new();
     for (name, make) in chains {

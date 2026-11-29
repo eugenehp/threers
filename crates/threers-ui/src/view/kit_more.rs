@@ -260,7 +260,7 @@ pub fn rating<S: 'static>(
     label: impl Into<String>,
     value: u32,
     max: u32,
-    set: Option<Box<dyn Fn(&mut S, u32)>>,
+    set: Option<super::ChooseOnce<S, u32>>,
 ) -> El<S> {
     const STAR: &str = "M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.3-6 3.3 1.3-6.7-5-4.7 6.8-.8z";
     let value = value.min(max);

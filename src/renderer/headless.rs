@@ -179,6 +179,10 @@ pub struct HeadlessConfig {
     /// reads `THREERS_BACKEND`; name one to choose it in code instead, which a
     /// test running beside others must, since the environment is shared.
     pub backend: super::RenderBackend,
+    /// Make the scene's pipelines when first drawn with
+    /// ([`Renderer::new_lazy`]): the renderer is ready at once, a first
+    /// frame pays for what it draws (seconds saved on a build's first run).
+    pub lazy: bool,
 }
 
 impl Default for HeadlessConfig {
@@ -194,6 +198,7 @@ impl Default for HeadlessConfig {
             power_preference: wgpu::PowerPreference::HighPerformance,
             gpu_vendor: GpuVendor::Any,
             backend: super::RenderBackend::Auto,
+            lazy: false,
         }
     }
 }
@@ -248,12 +253,18 @@ impl HeadlessBuilder {
         self.config.power_preference = preference;
         self
     }
-    /// Prefer NVIDIA or AMD when multiple GPUs are present (Linux/Windows Vulkan).
     /// The backend to draw with — see [`HeadlessConfig::backend`].
     pub fn backend(mut self, backend: super::RenderBackend) -> Self {
         self.config.backend = backend;
         self
     }
+    /// See [`HeadlessConfig::lazy`].
+    pub fn lazy(mut self, lazy: bool) -> Self {
+        self.config.lazy = lazy;
+        self
+    }
+
+    /// Prefer NVIDIA or AMD when multiple GPUs are present (Linux/Windows Vulkan).
     pub fn gpu_vendor(mut self, vendor: GpuVendor) -> Self {
         self.config.gpu_vendor = vendor;
         self
@@ -455,7 +466,8 @@ impl HeadlessRenderer {
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
-        let mut renderer = Renderer::new(
+        let make = if config.lazy { Renderer::new_lazy } else { Renderer::new };
+        let mut renderer = make(
             device.clone(),
             queue.clone(),
             config.color_format,

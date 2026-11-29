@@ -204,6 +204,7 @@ pub use threers_audio as audio;
 pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;
+pub mod compositing;
 pub mod controls;
 pub mod core;
 pub mod curves;

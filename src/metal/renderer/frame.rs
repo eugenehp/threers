@@ -1,6 +1,32 @@
 use super::*;
 
 impl MetalRenderer {
+    /// The spot lights' cookies into the layers after the LTC tables — the
+    /// array rebuilt when the set changes — and each light's layer into its
+    /// `position.w`.
+    fn sync_cookies(
+        &mut self,
+        frame_u: &mut FrameUniforms,
+        spot_cookies: &[(usize, Arc<Texture>)],
+    ) -> Result<(), MetalError> {
+        use crate::renderer::cookie_layers::{cookie_key, distinct, Decoded};
+        let maps: Vec<Arc<Texture>> = spot_cookies.iter().map(|(_, m)| m.clone()).collect();
+        let (distinct, which) = distinct(&maps);
+        let keys: Vec<_> = distinct.iter().map(cookie_key).collect();
+        if keys != self.cookie_keys {
+            let decoded = Decoded::new(&distinct);
+            self.ltc = crate::metal::resources::upload_ltc_cookies(&self.device, &decoded)?;
+            self.cookie_keys = keys;
+            self.cookie_layers = decoded.layers;
+        }
+        for ((spot, _), d) in spot_cookies.iter().zip(which) {
+            if let Some(layer) = self.cookie_layers[d] {
+                frame_u.spots[*spot].position[3] = (layer + 1) as f32;
+            }
+        }
+        Ok(())
+    }
+
     /// Draw `scene` from `camera` into `pass`, on a command buffer of its own.
     ///
     /// Does not block: the command buffer is committed and the call returns. A
@@ -61,7 +87,8 @@ impl MetalRenderer {
 
         scene.update_world();
         self.ensure_environment(scene);
-        let (mut frame_u, mut items, mut stats, casters) = self.collect(scene, views, pass);
+        let (mut frame_u, mut items, mut stats, casters, spot_cookies) = self.collect(scene, views, pass);
+        self.sync_cookies(&mut frame_u, &spot_cookies)?;
         // Each casting light's record — layers, matrices, biases, filter —
         // and the passes that draw its maps, as the wgpu renderer builds them.
         self.ensure_shadow_arrays(&casters)?;

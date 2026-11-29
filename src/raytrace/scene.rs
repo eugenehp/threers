@@ -26,14 +26,14 @@ use crate::math::{Color, Matrix3, Matrix4, Vector2, Vector3};
 use crate::scene::Scene;
 use crate::textures::CubeTexture;
 
-use super::bvh::RtBvh;
+use super::bvh::{RtBvh, RtHit, NO_INSTANCE};
 use super::distribution::EnvDistribution;
 use super::primitives::{
     line_segment_quads, line_width_for, point_radius_for, point_spheres, sprite_quads,
 };
 use super::sampler::{cosine_hemisphere, Onb};
 use super::settings::{BackgroundMode, RaytraceSettings};
-use super::texture::{CpuTexture, TextureCache};
+use crate::textures::{CpuTexture, TextureCache};
 
 /// A surface, reduced to the parameters a principled BSDF actually integrates.
 #[derive(Debug, Clone)]
@@ -91,8 +91,10 @@ pub struct RtMaterial {
     /// three.js's thin-walled glass (`transmission` with `thickness` 0): a
     /// wall with no inside, so transmitted light leaves the way it came.
     pub thin_walled: bool,
-    /// Simple subsurface diffuse boost at grazing angles.
+    /// The share of the diffuse light walked under the surface
+    /// ([`PhysicalMaterial::subsurface`](crate::materials::PhysicalMaterial::subsurface)).
     pub subsurface: f32,
+    /// Mean free path per channel, world units.
     pub subsurface_radius: Vector3,
     pub displacement_map: Option<Arc<CpuTexture>>,
     pub displacement_scale: f32,
@@ -213,6 +215,8 @@ pub enum RtLight {
         decay: f32,
         cos_outer: f32,
         cos_inner: f32,
+        /// `SpotLight::map`, projected through the light's shadow camera.
+        cookie: Option<RtCookie>,
     },
     /// A rectangle emitting from one face, oriented like three.js's
     /// `RectAreaLight`: `right` and `up` are half-extents and the emitting side
@@ -223,6 +227,17 @@ pub enum RtLight {
         up: Vector3,
         radiance: Vector3,
     },
+}
+
+/// A spot light's cookie (three.js `SpotLight.map`): which of
+/// [`RaytraceScene::cookies`] it is, and the projection the raster renderers
+/// use — the shadow camera's right axis (its up is `right × direction`) and
+/// `1 / tan(fov / 2)` for its square frustum `2 · angle` wide.
+#[derive(Debug, Clone, Copy)]
+pub struct RtCookie {
+    pub texture: u32,
+    pub right: Vector3,
+    pub inv_tan: f32,
 }
 
 /// A hemisphere light, as a two-tone sky.
@@ -426,13 +441,49 @@ pub struct TriShading {
     pub material: u32,
 }
 
-/// One emitting triangle, with its slot in the sampling distribution.
+/// One entry of the sampling distribution: a world-space emitting triangle,
+/// or a copy of an instanced geometry that emits (`triangle` is
+/// [`COPY_ENTRY`]), whose triangle is then picked among its geometry's.
 #[derive(Debug, Clone, Copy)]
 pub struct EmissiveTri {
     pub triangle: u32,
+    /// The copy (`RaytraceScene::instances`), or `NO_INSTANCE` for a
+    /// world-space triangle.
+    pub instance: u32,
+    /// In world space: the triangle's, or all the copy's emitters' — its
+    /// scale included.
     pub area: f32,
     /// Cumulative selection weight, normalised so the last entry is 1.
     pub cdf: f32,
+}
+
+/// [`EmissiveTri::triangle`] of a copy's entry.
+pub const COPY_ENTRY: u32 = u32::MAX;
+
+/// An instanced geometry's emitting triangle, among that geometry's.
+#[derive(Debug, Clone, Copy)]
+pub struct LocalEmitter {
+    pub triangle: u32,
+    /// Cumulative weight within its geometry, its last emitter at 1.
+    pub cdf: f32,
+}
+
+/// A copy's place in an [`EmissiveSet`]: its entry in `tris`, and its
+/// geometry's emitters in `local`.
+#[derive(Debug, Clone, Copy)]
+pub struct CopyEmitters {
+    /// Into [`EmissiveSet::tris`]; `u32::MAX` when its geometry emits nothing.
+    pub entry: u32,
+    pub first: u32,
+    pub count: u32,
+}
+
+/// What [`EmissiveSet::sample`] picked: a triangle, and the copy it emits
+/// through (`NO_INSTANCE` for a world-space one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmitterPick {
+    pub triangle: u32,
+    pub instance: u32,
 }
 
 /// The set of emitting triangles, and the distribution used to pick one.
@@ -441,14 +492,32 @@ pub struct EmissiveTri {
 /// are each sampled about as often as they matter. A textured emitter is
 /// weighted by its constant term only — the estimator stays unbiased either
 /// way, it just importance-samples a textured emitter less well.
+///
+/// Two levels, as the scene's BVH is: an entry a world-space triangle and a
+/// copy of an emitting instanced geometry, weighted by what each gives off in
+/// the world; then, for a copy, a triangle among its geometry's emitters,
+/// weighted in the geometry's own space. The second level reuses the first's
+/// random number, rescaled, so where a copy is a rotation and a uniform scale
+/// the pick is exactly the one a flat list of every copy's triangles makes —
+/// with one entry a copy instead of one a copy and triangle.
 #[derive(Debug, Clone, Default)]
 pub struct EmissiveSet {
     pub tris: Vec<EmissiveTri>,
-    /// `slot_of[triangle] = index into tris`, or `u32::MAX`. Needed on the
-    /// other side of MIS: when a BSDF ray lands on an emitter by chance, the
-    /// weight needs the probability light sampling *would* have chosen it.
+    /// Every instanced geometry's emitters, each geometry's together.
+    pub local: Vec<LocalEmitter>,
+    /// One per instance.
+    pub copies: Vec<CopyEmitters>,
+    /// `slot_of[triangle] = index into tris` for a world-space triangle, into
+    /// `local` for an instanced geometry's; `u32::MAX` where it does not emit.
+    /// Needed on the other side of MIS: when a BSDF ray lands on an emitter by
+    /// chance, the weight needs the probability light sampling *would* have
+    /// chosen it.
     slot_of: Vec<u32>,
     total_weight: f32,
+}
+
+fn cdf_step(cdf: f32, prev: f32) -> f32 {
+    (cdf - prev).max(0.0)
 }
 
 impl EmissiveSet {
@@ -456,13 +525,14 @@ impl EmissiveSet {
         self.tris.is_empty()
     }
 
+    /// Entries at the first level: world-space triangles and emitting copies.
     pub fn len(&self) -> usize {
         self.tris.len()
     }
 
-    /// Pick an emitter by the area×luminance distribution. Returns the entry
-    /// and the probability of having chosen it.
-    pub fn sample(&self, u: f32) -> Option<(&EmissiveTri, f32)> {
+    /// Pick an emitter by the area×luminance distribution. Returns it and
+    /// the probability of having chosen it.
+    pub fn sample(&self, u: f32) -> Option<(EmitterPick, f32)> {
         if self.tris.is_empty() {
             return None;
         }
@@ -473,23 +543,41 @@ impl EmissiveSet {
             .partition_point(|e| e.cdf <= u)
             .min(self.tris.len() - 1);
         let prev = if i == 0 { 0.0 } else { self.tris[i - 1].cdf };
-        let p = (self.tris[i].cdf - prev).max(1e-9);
-        Some((&self.tris[i], p))
+        let p = cdf_step(self.tris[i].cdf, prev).max(1e-9);
+        let e = &self.tris[i];
+        if e.triangle != COPY_ENTRY {
+            return Some((EmitterPick { triangle: e.triangle, instance: NO_INSTANCE }, p));
+        }
+        let c = self.copies[e.instance as usize];
+        let list = &self.local[c.first as usize..(c.first + c.count) as usize];
+        // Where u fell inside the copy's share, as a number in [0, 1).
+        let v = ((u - prev) / p).clamp(0.0, 1.0);
+        let j = list.partition_point(|l| l.cdf <= v).min(list.len() - 1);
+        let lp = cdf_step(list[j].cdf, if j == 0 { 0.0 } else { list[j - 1].cdf });
+        Some((
+            EmitterPick { triangle: list[j].triangle, instance: e.instance },
+            (p * lp).max(1e-12),
+        ))
     }
 
-    /// Probability that [`Self::sample`] would return triangle `tri`, or 0 if
-    /// it does not emit.
-    pub fn probability_of(&self, tri: u32) -> f32 {
+    /// Probability that [`Self::sample`] would return triangle `tri` through
+    /// copy `instance` (`NO_INSTANCE` for a world-space triangle), or 0 if it
+    /// does not emit.
+    pub fn probability_of(&self, tri: u32, instance: u32) -> f32 {
         let slot = match self.slot_of.get(tri as usize) {
             Some(&s) if s != u32::MAX => s as usize,
             _ => return 0.0,
         };
-        let prev = if slot == 0 {
-            0.0
-        } else {
-            self.tris[slot - 1].cdf
-        };
-        (self.tris[slot].cdf - prev).max(0.0)
+        let top = |k: usize| cdf_step(self.tris[k].cdf, if k == 0 { 0.0 } else { self.tris[k - 1].cdf });
+        if instance == NO_INSTANCE {
+            return if slot < self.tris.len() && self.tris[slot].triangle == tri { top(slot) } else { 0.0 };
+        }
+        let Some(c) = self.copies.get(instance as usize) else { return 0.0 };
+        if c.entry == u32::MAX || slot < c.first as usize || slot >= (c.first + c.count) as usize {
+            return 0.0;
+        }
+        let prev = if slot == c.first as usize { 0.0 } else { self.local[slot - 1].cdf };
+        top(c.entry as usize) * cdf_step(self.local[slot].cdf, prev)
     }
 
     /// Total area×luminance across every emitter.
@@ -497,8 +585,9 @@ impl EmissiveSet {
         self.total_weight
     }
 
-    /// Which entry a triangle occupies, or `None` if it does not emit. This is
-    /// the table [`Self::probability_of`] reads, exposed so a device backend can
+    /// Which entry a triangle occupies (in `tris`, or in `local` for an
+    /// instanced geometry's), or `None` if it does not emit. This is the
+    /// table [`Self::probability_of`] reads, exposed so a device backend can
     /// upload it instead of rebuilding the mapping by search.
     pub fn slot_of(&self, triangle: u32) -> Option<u32> {
         match self.slot_of.get(triangle as usize) {
@@ -547,6 +636,138 @@ impl BuildReport {
     }
 }
 
+/// No light group and no matte (`RaytraceScene::tri_tags`).
+pub const NO_TAG: u16 = 0xffff;
+
+/// No Cryptomatte entry (`RaytraceScene::tri_crypto`).
+pub const NO_CRYPTO: u32 = u32::MAX;
+
+/// An object's tags for tracing: its light group and matte (`tag`, as
+/// [`RaytraceScene::tri_tags`]) and its Cryptomatte entry (`crypto`, into
+/// [`RaytraceScene::crypto_names`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ObjTag {
+    tag: u16,
+    crypto: u32,
+}
+
+const NO_OBJ_TAG: ObjTag = ObjTag { tag: NO_TAG, crypto: NO_CRYPTO };
+
+/// The names a Cryptomatte knows a surface by.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CryptoName {
+    /// The object's own name, or else its nearest named ancestor's; an
+    /// object with neither is `object<n>`, numbered in traversal order.
+    pub object: String,
+    /// Its outermost named ancestor's (itself, if that is all there is):
+    /// the asset a part belongs to.
+    pub asset: String,
+}
+
+/// Every object's tags: its light group and matte, by
+/// `RaytraceSettings::light_groups` and `mattes` — the index of its name, or
+/// else of its nearest ancestor's that has one; 255 for none; low byte the
+/// group, high byte the matte — and, with `RaytraceSettings::cryptomatte`,
+/// its entry in the returned Cryptomatte names.
+fn object_tags(scene: &Scene, settings: &RaytraceSettings) -> (HashMap<crate::core::ObjectId, ObjTag>, Vec<CryptoName>) {
+    let groups = &settings.light_groups[..settings.light_groups.len().min(super::settings::MAX_LIGHT_GROUPS)];
+    let mattes = &settings.mattes[..settings.mattes.len().min(super::settings::MAX_MATTES)];
+    let mut out = HashMap::new();
+    let mut names: Vec<CryptoName> = Vec::new();
+    let mut entry_of: HashMap<CryptoName, u32> = HashMap::new();
+    if groups.is_empty() && mattes.is_empty() && !settings.cryptomatte {
+        return (out, names);
+    }
+    let mut unnamed = 0usize;
+    // (object, inherited tag, nearest named ancestor, outermost named ancestor)
+    let mut stack: Vec<(crate::core::ObjectId, u16, Option<String>, Option<String>)> =
+        vec![(scene.root, NO_TAG, None, None)];
+    while let Some((id, inherited, near, outer)) = stack.pop() {
+        let Some(obj) = scene.arena.get(id) else { continue };
+        let mut tag = inherited;
+        let (mut near, mut outer) = (near, outer);
+        if !obj.name.is_empty() {
+            if let Some(g) = groups.iter().position(|n| *n == obj.name) {
+                tag = (tag & 0xff00) | g as u16;
+            }
+            if let Some(m) = mattes.iter().position(|n| *n == obj.name) {
+                tag = (tag & 0x00ff) | ((m as u16) << 8);
+            }
+            if id != scene.root {
+                near = Some(obj.name.clone());
+                outer.get_or_insert_with(|| obj.name.clone());
+            }
+        }
+        let mut crypto = NO_CRYPTO;
+        if settings.cryptomatte && id != scene.root {
+            let object = near.clone().unwrap_or_else(|| {
+                unnamed += 1;
+                format!("object{unnamed}")
+            });
+            let name = CryptoName { asset: outer.clone().unwrap_or_else(|| object.clone()), object };
+            crypto = *entry_of.entry(name.clone()).or_insert_with(|| {
+                names.push(name);
+                (names.len() - 1) as u32
+            });
+        }
+        out.insert(id, ObjTag { tag, crypto });
+        stack.extend(obj.children.iter().map(|&c| (c, tag, near.clone(), outer.clone())));
+    }
+    (out, names)
+}
+
+/// An instanced mesh's draw, waiting to be traced as instances or copied out.
+struct InstancedDraw {
+    geometry: Arc<crate::core::BufferGeometry>,
+    world: Matrix4,
+    material: Arc<Material>,
+    span: Option<(u32, u32)>,
+    transforms: Vec<Matrix4>,
+    /// `InstancedMesh::colors`: a tint a copy, white past its end.
+    colors: Vec<Vector3>,
+    tag: ObjTag,
+}
+
+/// One instanced geometry, stored once in its own space: triangles
+/// `first..first + count` of [`RaytraceScene::tris`], with a BVH over them
+/// (indices from `first`).
+#[derive(Debug, Clone, Default)]
+pub struct RtBlas {
+    pub first: u32,
+    pub count: u32,
+    pub bvh: RtBvh,
+}
+
+/// One copy of an instanced geometry: where it is, and which.
+#[derive(Debug, Clone, Copy)]
+pub struct RtInstance {
+    pub world: Matrix4,
+    pub inv: Matrix4,
+    /// The inverse transpose of `world`'s linear part, for normals.
+    pub normal: Matrix3,
+    pub blas: u32,
+    /// The copy's tint (`InstancedMesh::colors`), multiplying its vertex
+    /// colour; white for none.
+    pub color: Vector3,
+}
+
+/// The world box of `lo..hi` moved by `m`.
+fn transform_box(m: &Matrix4, lo: Vector3, hi: Vector3) -> (Vector3, Vector3) {
+    let mut a = Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+    let mut b = Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for k in 0..8 {
+        let p = Vector3::new(
+            if k & 1 == 0 { lo.x } else { hi.x },
+            if k & 2 == 0 { lo.y } else { hi.y },
+            if k & 4 == 0 { lo.z } else { hi.z },
+        )
+        .apply_matrix4(m);
+        a = Vector3::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z));
+        b = Vector3::new(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z));
+    }
+    (a, b)
+}
+
 /// A scene flattened for tracing.
 #[derive(Debug, Clone, Default)]
 pub struct RaytraceScene {
@@ -556,6 +777,33 @@ pub struct RaytraceScene {
     pub shading: Vec<TriShading>,
     pub materials: Vec<RtMaterial>,
     pub lights: Vec<RtLight>,
+    /// The spot lights' cookies, decoded ([`RtCookie::texture`] indexes this).
+    pub cookies: Vec<Arc<CpuTexture>>,
+    /// Each light's light group (`RaytraceSettings::light_groups`), 255 for
+    /// none; parallel to `lights`.
+    pub light_groups: Vec<u8>,
+    /// Each triangle's light group (low byte) and matte (high byte), 255 for
+    /// none; parallel to `tris`.
+    pub tri_tags: Vec<u16>,
+    /// Each triangle's entry in `crypto_names` ([`NO_CRYPTO`] for none);
+    /// parallel to `tris`, and empty without `RaytraceSettings::cryptomatte`.
+    pub tri_crypto: Vec<u32>,
+    /// The names Cryptomatte knows the scene's surfaces by.
+    pub crypto_names: Vec<CryptoName>,
+    /// Their IDs (object, asset), as `crypto_names`.
+    pub crypto_ids: Vec<[f32; 2]>,
+    /// The scene's participating medium (`Scene::medium`) with a density
+    /// above 0.
+    pub medium: Option<crate::scene::Medium>,
+    /// How many of `tris` are in world space — the first ones, which `bvh`
+    /// covers. The rest are instanced geometries in their own space
+    /// (`blases`), placed by `instances`, found through `tlas`: trace with
+    /// [`Self::intersect`] and friends rather than `bvh` alone.
+    pub flat_count: u32,
+    pub blases: Vec<RtBlas>,
+    pub instances: Vec<RtInstance>,
+    /// A tree over the instances' world bounds; its leaves index `instances`.
+    pub tlas: RtBvh,
     pub emissive: EmissiveSet,
     pub world: World,
     pub bvh: RtBvh,
@@ -649,14 +897,29 @@ impl RaytraceScene {
         // produce one table entry and decode its textures once.
         let mut material_slots: HashMap<usize, u32> = HashMap::new();
         let mut collected: Vec<CollectedMesh> = Vec::new();
+        // Each collected mesh's light group and matte (`tag_of`).
+        let mut collected_tags: Vec<ObjTag> = Vec::new();
+        // Instanced meshes' draws, for a geometry a copy.
+        let mut instanced: Vec<InstancedDraw> = Vec::new();
+        // A tint per collected draw, for instances copied out; white for the
+        // rest (filled in as they are met).
+        let mut collected_tints: Vec<Vector3> = Vec::new();
         let mut local_mesh_cache: MeshCache = HashMap::new();
         let light_layers = settings.light_layers;
+        let (tags, crypto_names) = object_tags(scene, settings);
+        out.crypto_ids = crypto_names
+            .iter()
+            .map(|n| [super::cryptomatte::crypto_id(&n.object), super::cryptomatte::crypto_id(&n.asset)])
+            .collect();
+        out.crypto_names = crypto_names;
+        out.medium = scene.medium.filter(|m| m.density > 0.0);
 
         let root = scene.root;
-        scene.arena.traverse_visible(root, &mut |_id, obj| {
+        scene.arena.traverse_visible(root, &mut |id, obj| {
             if !layers.test(&obj.layers) {
                 return;
             }
+            let tag = tags.get(&id).copied().unwrap_or(NO_OBJ_TAG);
             match &obj.kind {
                 ObjectKind::Mesh(mesh) => {
                     // Morph targets are a vertex-shader stage in the raster
@@ -670,6 +933,7 @@ impl RaytraceScene {
                             d.material.clone(),
                             Some((d.start, d.end)),
                         ));
+                        collected_tags.push(tag);
                     }
                 }
                 ObjectKind::SkinnedMesh(sm) => {
@@ -685,19 +949,23 @@ impl RaytraceScene {
                             d.material.clone(),
                             Some((d.start, d.end)),
                         ));
+                        collected_tags.push(tag);
                     }
                 }
                 ObjectKind::InstancedMesh(im) => {
+                    // Kept as one geometry and a transform a copy (below),
+                    // unless its material rules that out.
                     let draws = crate::core::mesh_draws(&im.geometry, &im.material, &[]);
-                    for t in &im.transforms {
-                        for d in &draws {
-                            collected.push((
-                                im.geometry.clone(),
-                                obj.matrix_world.multiply(t),
-                                im.material.clone(),
-                                Some((d.start, d.end)),
-                            ));
-                        }
+                    for d in &draws {
+                        instanced.push(InstancedDraw {
+                            geometry: im.geometry.clone(),
+                            world: obj.matrix_world,
+                            material: im.material.clone(),
+                            span: Some((d.start, d.end)),
+                            transforms: im.transforms.clone(),
+                            colors: im.colors.iter().map(|c| v3(*c)).collect(),
+                            tag,
+                        });
                     }
                 }
                 ObjectKind::Light(light) => {
@@ -740,17 +1008,39 @@ impl RaytraceScene {
                             distance: l.distance,
                             decay: l.decay,
                         }),
-                        Light::Spot(l) => out.lights.push(RtLight::Spot {
-                            position: obj.world_position(),
-                            direction: transform_direction(&obj.matrix_world, l.direction)
-                                .normalize(),
-                            intensity: v3(l.color) * l.intensity,
-                            radius: settings.light_radius,
-                            distance: l.distance,
-                            decay: l.decay,
-                            cos_outer: l.angle.cos(),
-                            cos_inner: (l.angle * (1.0 - l.penumbra)).cos(),
-                        }),
+                        Light::Spot(l) => {
+                            let position = obj.world_position();
+                            let direction =
+                                transform_direction(&obj.matrix_world, l.direction).normalize();
+                            let cookie = l.map.as_ref().and_then(|map| cache.get(map)).map(|tex| {
+                                let texture = match out.cookies.iter().position(|c| Arc::ptr_eq(c, &tex)) {
+                                    Some(i) => i as u32,
+                                    None => {
+                                        out.cookies.push(tex);
+                                        out.cookies.len() as u32 - 1
+                                    }
+                                };
+                                let [x, y, z, inv_tan] = crate::renderer::cookie_layers::cookie_projection(
+                                    position, direction, l.angle,
+                                );
+                                RtCookie {
+                                    texture,
+                                    right: Vector3::new(x, y, z),
+                                    inv_tan,
+                                }
+                            });
+                            out.lights.push(RtLight::Spot {
+                                position,
+                                direction,
+                                intensity: v3(l.color) * l.intensity,
+                                radius: settings.light_radius,
+                                distance: l.distance,
+                                decay: l.decay,
+                                cos_outer: l.angle.cos(),
+                                cos_inner: (l.angle * (1.0 - l.penumbra)).cos(),
+                                cookie,
+                            });
+                        }
                         Light::RectArea(l) => out.lights.push(RtLight::Rect {
                             position: obj.world_position(),
                             right: transform_direction(
@@ -764,12 +1054,14 @@ impl RaytraceScene {
                             radiance: v3(l.color) * l.intensity,
                         }),
                     }
+                    out.light_groups.resize(out.lights.len(), (tag.tag & 0xff) as u8);
                 }
                 ObjectKind::LineSegments(ls) => {
                     let width = line_width_for(&ls.material);
                     let source = line_span(&ls.geometry);
                     if let Some(geom) = line_segment_quads(&source, &obj.matrix_world, width) {
                         collected.push((geom, Matrix4::identity(), ls.material.clone(), None));
+                        collected_tags.push(tag);
                     } else {
                         out.report.skipped.push(format!(
                             "'{}': line segments could not be expanded",
@@ -782,6 +1074,7 @@ impl RaytraceScene {
                     let source = point_span(&p.geometry);
                     if let Some(geom) = point_spheres(&source, &obj.matrix_world, radius) {
                         collected.push((geom, Matrix4::identity(), p.material.clone(), None));
+                        collected_tags.push(tag);
                     } else {
                         out.report
                             .skipped
@@ -804,6 +1097,7 @@ impl RaytraceScene {
                         out.camera_dependent = true;
                     }
                     collected.push((geom, Matrix4::identity(), s.material.clone(), None));
+                    collected_tags.push(tag);
                 }
                 ObjectKind::Group => {}
                 #[cfg(feature = "audio")]
@@ -811,7 +1105,39 @@ impl RaytraceScene {
             }
         });
 
-        for (geometry, world, material, span) in collected {
+        // Which instanced draws can be traced as instances: one geometry, a
+        // transform a copy — all with two copies or more. A displaced one too:
+        // displacement is in the geometry's space, so every copy's surface is
+        // the same, tessellated once for the largest.
+        let mut blas_jobs: Vec<(InstancedDraw, u32)> = Vec::new();
+        for draw in instanced {
+            let slot = *material_slots
+                .entry(Arc::as_ptr(&draw.material) as usize)
+                .or_insert_with(|| {
+                    let (m, note) = convert_material(&draw.material, &mut cache);
+                    if let Some(note) = note {
+                        out.report.approximated.push(note);
+                    }
+                    out.materials.push(m);
+                    (out.materials.len() - 1) as u32
+                });
+            let flatten = draw.transforms.len() < 2;
+            if flatten {
+                for (k, t) in draw.transforms.iter().enumerate() {
+                    collected.push((draw.geometry.clone(), draw.world.multiply(t), draw.material.clone(), draw.span));
+                    collected_tags.push(draw.tag);
+                    collected_tints.resize(collected.len() - 1, Vector3::ONE);
+                    collected_tints.push(draw.colors.get(k).copied().unwrap_or(Vector3::ONE));
+                }
+            } else {
+                blas_jobs.push((draw, slot));
+            }
+        }
+
+        collected_tints.resize(collected.len(), Vector3::ONE);
+        for (((geometry, world, material, span), tag), tint) in
+            collected.into_iter().zip(collected_tags).zip(collected_tints)
+        {
             let slot = *material_slots
                 .entry(Arc::as_ptr(&material) as usize)
                 .or_insert_with(|| {
@@ -824,7 +1150,21 @@ impl RaytraceScene {
                 });
             let before = out.tris.len();
             let cache_key = (Arc::as_ptr(&geometry) as usize, slot, span);
-            let mat = out.materials[slot as usize].clone();
+            let mut mat = out.materials[slot as usize].clone();
+            // Displacement finer than the mesh: split it until the map shows,
+            // displace on the CPU with the normals recomputed from the moved
+            // surface, and trace that instead (the material then displaces
+            // nothing more).
+            let (geometry, span) = match displace_finer(&geometry, span, &mut mat, stretch_of(&world), settings) {
+                Some(displaced) => {
+                    out.report.approximated.push(format!(
+                        "displacement tessellated to {} triangles",
+                        displaced.index.as_ref().map_or(0, |i| i.len() / 3)
+                    ));
+                    (displaced, None)
+                }
+                None => (geometry, span),
+            };
             if world == Matrix4::identity() {
                 if let Some((tris, shading)) = local_mesh_cache.get(&cache_key) {
                     out.tris.extend_from_slice(tris);
@@ -838,6 +1178,15 @@ impl RaytraceScene {
                 }
             } else {
                 out.append_geometry(&geometry, &world, slot, &mat, span);
+            }
+            out.tri_tags.resize(out.tris.len(), tag.tag);
+            if settings.cryptomatte {
+                out.tri_crypto.resize(out.tris.len(), tag.crypto);
+            }
+            if tint != Vector3::ONE {
+                for sh in &mut out.shading[before..] {
+                    sh.colors = sh.colors.map(|c| Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
+                }
             }
             if out.tris.len() > before {
                 out.report.meshes += 1;
@@ -860,9 +1209,79 @@ impl RaytraceScene {
             .as_ref()
             .and_then(|faces| EnvDistribution::build(|d| sample_cube(faces, d)));
 
+        // The instanced geometries: each once, in its own space, after every
+        // world-space triangle, with a BVH of its own; then a transform a copy
+        // and a tree over the copies' bounds.
+        out.flat_count = out.tris.len() as u32;
+        let mut blas_of: HashMap<(usize, u32, Option<(u32, u32)>, ObjTag), u32> = HashMap::new();
+        for (draw, slot) in blas_jobs {
+            let key = (Arc::as_ptr(&draw.geometry) as usize, slot, draw.span, draw.tag);
+            let blas = *blas_of.entry(key).or_insert_with(|| {
+                let first = out.tris.len();
+                let mut mat = out.materials[slot as usize].clone();
+                // Fine enough for the copy that is largest on screen's terms:
+                // the one stretched most.
+                let stretch = draw
+                    .transforms
+                    .iter()
+                    .map(|t| stretch_of(&draw.world.multiply(t)))
+                    .fold(0.0f32, f32::max);
+                let (geometry, span) = match displace_finer(&draw.geometry, draw.span, &mut mat, stretch, settings) {
+                    Some(displaced) => {
+                        out.report.approximated.push(format!(
+                            "displacement tessellated to {} triangles, once for {} copies",
+                            displaced.index.as_ref().map_or(0, |i| i.len() / 3),
+                            draw.transforms.len()
+                        ));
+                        (displaced, None)
+                    }
+                    None => (draw.geometry.clone(), draw.span),
+                };
+                out.append_geometry(&geometry, &Matrix4::identity(), slot, &mat, span);
+                out.tri_tags.resize(out.tris.len(), draw.tag.tag);
+                if settings.cryptomatte {
+                    out.tri_crypto.resize(out.tris.len(), draw.tag.crypto);
+                }
+                out.blases.push(RtBlas {
+                    first: first as u32,
+                    count: (out.tris.len() - first) as u32,
+                    bvh: RtBvh::build(&out.tris[first..]),
+                });
+                (out.blases.len() - 1) as u32
+            });
+            if out.blases[blas as usize].count == 0 {
+                continue;
+            }
+            for (k, t) in draw.transforms.iter().enumerate() {
+                let world = draw.world.multiply(t);
+                out.instances.push(RtInstance {
+                    inv: world.invert(),
+                    normal: Matrix3::normal_matrix(&world),
+                    world,
+                    blas,
+                    color: draw.colors.get(k).copied().unwrap_or(Vector3::ONE),
+                });
+            }
+            out.report.meshes += 1;
+        }
+        out.tlas = RtBvh::build(
+            &out
+                .instances
+                .iter()
+                .map(|i| {
+                    let (lo, hi) = out.blases[i.blas as usize].bvh.bounds();
+                    let (lo, hi) = transform_box(&i.world, lo, hi);
+                    [lo, hi, (lo + hi) * 0.5]
+                })
+                .collect::<Vec<_>>(),
+        );
+
+        if settings.cryptomatte {
+            out.tri_crypto.resize(out.tris.len(), NO_CRYPTO);
+        }
         out.shadows_all_opaque = !out.materials.iter().any(|m| m.is_shadow_transparent());
         out.build_emissive_set();
-        out.bvh = RtBvh::build(&out.tris);
+        out.bvh = RtBvh::build(&out.tris[..out.flat_count as usize]);
 
         out.report.triangles = out.tris.len();
         out.report.materials = out.materials.len();
@@ -875,7 +1294,116 @@ impl RaytraceScene {
     /// Total world-space extent, used to pick sensible ray epsilons and to
     /// normalise the depth AOV.
     pub fn bounds(&self) -> (Vector3, Vector3) {
-        self.bvh.bounds()
+        let (lo, hi) = self.bvh.bounds();
+        if self.instances.is_empty() {
+            return (lo, hi);
+        }
+        let (ilo, ihi) = self.tlas.bounds();
+        if self.flat_count == 0 {
+            return (ilo, ihi);
+        }
+        (
+            Vector3::new(lo.x.min(ilo.x), lo.y.min(ilo.y), lo.z.min(ilo.z)),
+            Vector3::new(hi.x.max(ihi.x), hi.y.max(ihi.y), hi.z.max(ihi.z)),
+        )
+    }
+
+    /// The closest hit along the ray in `[t_min, t_max)`, through the
+    /// world-space triangles and every instance.
+    pub fn intersect(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32) -> Option<RtHit> {
+        let flat = &self.tris[..self.flat_count as usize];
+        let mut best = self.bvh.intersect(flat, origin, dir, t_min, t_max);
+        if self.instances.is_empty() {
+            return best;
+        }
+        let mut far = best.map_or(t_max, |h| h.t);
+        self.tlas.visit(origin, dir, t_min, &mut far, |i, far| {
+            let inst = &self.instances[i as usize];
+            let blas = &self.blases[inst.blas as usize];
+            let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
+            // The same ray in the instance's space: `t` means the same there,
+            // since the direction is transformed and not renormalised.
+            let o = origin.apply_matrix4(&inst.inv);
+            let d = transform_direction(&inst.inv, dir);
+            if let Some(h) = blas.bvh.intersect(tris, o, d, t_min, *far) {
+                *far = h.t;
+                best = Some(RtHit {
+                    triangle: h.triangle + blas.first,
+                    instance: i,
+                    ..h
+                });
+            }
+            false
+        });
+        best
+    }
+
+    /// Whether anything blocks the ray in `[t_min, t_max)`.
+    pub fn occluded(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32) -> bool {
+        let flat = &self.tris[..self.flat_count as usize];
+        if self.bvh.occluded(flat, origin, dir, t_min, t_max) {
+            return true;
+        }
+        let mut hit = false;
+        let mut far = t_max;
+        self.tlas.visit(origin, dir, t_min, &mut far, |i, _| {
+            let inst = &self.instances[i as usize];
+            let blas = &self.blases[inst.blas as usize];
+            let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
+            let o = origin.apply_matrix4(&inst.inv);
+            let d = transform_direction(&inst.inv, dir);
+            hit = blas.bvh.occluded(tris, o, d, t_min, t_max);
+            hit
+        });
+        hit
+    }
+
+    /// Every hit along the ray in `[t_min, t_max)`, nearest first.
+    pub fn intersect_all(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32, out: &mut Vec<RtHit>) {
+        let flat = &self.tris[..self.flat_count as usize];
+        out.clear();
+        self.bvh.append_all(flat, origin, dir, t_min, t_max, 0, NO_INSTANCE, out);
+        let mut far = t_max;
+        self.tlas.visit(origin, dir, t_min, &mut far, |i, _| {
+            let inst = &self.instances[i as usize];
+            let blas = &self.blases[inst.blas as usize];
+            let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
+            let o = origin.apply_matrix4(&inst.inv);
+            let d = transform_direction(&inst.inv, dir);
+            blas.bvh.append_all(tris, o, d, t_min, t_max, blas.first, i, out);
+            false
+        });
+        out.sort_by(|a, b| a.t.partial_cmp(&b.t).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    /// Triangle `triangle`'s corners in world space, as hit through
+    /// `instance` ([`NO_INSTANCE`] for a world-space one).
+    pub fn world_triangle(&self, triangle: u32, instance: u32) -> [Vector3; 3] {
+        let t = self.tris[triangle as usize];
+        match self.instances.get(instance as usize) {
+            None => t,
+            Some(i) => t.map(|p| p.apply_matrix4(&i.world)),
+        }
+    }
+
+    /// The tint of `instance` (white for a world-space triangle).
+    pub fn instance_color(&self, instance: u32) -> Vector3 {
+        self.instances.get(instance as usize).map_or(Vector3::ONE, |i| i.color)
+    }
+
+    /// A normal of triangle `triangle`'s, from its space to the world's.
+    pub fn world_normal(&self, n: Vector3, instance: u32) -> Vector3 {
+        match self.instances.get(instance as usize) {
+            None => n,
+            Some(i) => {
+                let e = &i.normal.elements;
+                Vector3::new(
+                    e[0] * n.x + e[3] * n.y + e[6] * n.z,
+                    e[1] * n.x + e[4] * n.y + e[7] * n.z,
+                    e[2] * n.x + e[5] * n.y + e[8] * n.z,
+                )
+            }
+        }
     }
 
     /// Length of the scene's diagonal, or 1 for an empty scene.
@@ -1046,32 +1574,71 @@ impl RaytraceScene {
         let mut slot_of = vec![u32::MAX; self.tris.len()];
         let mut tris: Vec<EmissiveTri> = Vec::new();
         let mut total = 0.0f32;
-        for (i, sh) in self.shading.iter().enumerate() {
-            let m = &self.materials[sh.material as usize];
-            if !m.is_emissive() {
-                continue;
-            }
-            let t = &self.tris[i];
-            let area = 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length();
-            if area <= 0.0 {
-                continue;
-            }
+        // A triangle's radiance weight, before its (world) area.
+        let weight = |s: &Self, i: usize| -> f32 {
+            let m = &s.materials[s.shading[i].material as usize];
             // A textured emitter is weighted by its constant term alone. The
-            // map only attenuates it, so this over-weights a mostly-black map —
-            // which costs a little importance-sampling quality and nothing in
-            // correctness, since the estimator divides by whatever density it
-            // used.
-            let w = area * luminance(m.emission);
-            if w <= 0.0 {
+            // map only attenuates it, so this over-weights a mostly-black map
+            // — which costs a little importance-sampling quality and nothing
+            // in correctness, since the estimator divides by whatever density
+            // it used.
+            if m.is_emissive() { luminance(m.emission) } else { 0.0 }
+        };
+        let area = |t: [Vector3; 3]| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length();
+        // World-space emitters, one entry each.
+        for i in 0..self.flat_count as usize {
+            let w = weight(self, i) * area(self.tris[i]);
+            if !(w > 0.0) {
                 continue;
             }
             total += w;
             slot_of[i] = tris.len() as u32;
             tris.push(EmissiveTri {
                 triangle: i as u32,
-                area,
+                instance: NO_INSTANCE,
+                area: area(self.tris[i]),
                 cdf: total,
             });
+        }
+        // Each instanced geometry's emitters, weighted in its own space; then
+        // an entry a copy, weighted by its emitters' area in the world.
+        let mut local: Vec<LocalEmitter> = Vec::new();
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.blases.len());
+        for b in &self.blases {
+            let first = local.len() as u32;
+            let mut sum = 0.0f32;
+            for i in b.first..b.first + b.count {
+                let w = weight(self, i as usize) * area(self.tris[i as usize]);
+                if w > 0.0 {
+                    sum += w;
+                    slot_of[i as usize] = local.len() as u32;
+                    local.push(LocalEmitter { triangle: i, cdf: sum });
+                }
+            }
+            for l in &mut local[first as usize..] {
+                l.cdf /= sum;
+            }
+            if let Some(last) = local[first as usize..].last_mut() {
+                last.cdf = 1.0;
+            }
+            ranges.push((first, local.len() as u32 - first));
+        }
+        let mut copies = Vec::with_capacity(self.instances.len());
+        for k in 0..self.instances.len() {
+            let (first, count) = ranges[self.instances[k].blas as usize];
+            let mut c = CopyEmitters { entry: u32::MAX, first, count };
+            let (mut w, mut a) = (0.0f32, 0.0f32);
+            for l in &local[first as usize..(first + count) as usize] {
+                let ta = area(self.world_triangle(l.triangle, k as u32));
+                w += weight(self, l.triangle as usize) * ta;
+                a += ta;
+            }
+            if w > 0.0 {
+                total += w;
+                c.entry = tris.len() as u32;
+                tris.push(EmissiveTri { triangle: COPY_ENTRY, instance: k as u32, area: a, cdf: total });
+            }
+            copies.push(c);
         }
         if total > 0.0 {
             for e in &mut tris {
@@ -1086,10 +1653,57 @@ impl RaytraceScene {
         }
         self.emissive = EmissiveSet {
             tris,
+            local,
+            copies,
             slot_of,
             total_weight: total,
         };
     }
+}
+
+/// How far `world` stretches a unit length at most: its axes' longest.
+fn stretch_of(world: &Matrix4) -> f32 {
+    let e = &world.elements;
+    [0usize, 4, 8]
+        .iter()
+        .map(|&c| Vector3::new(e[c], e[c + 1], e[c + 2]).length())
+        .fold(0.0f32, f32::max)
+        .max(1e-9)
+}
+
+/// Displacement finer than the mesh (`RaytraceSettings::displacement_edge`):
+/// split `geometry` until the map shows at edges of about that length in the
+/// world — `stretch` being how far its placement stretches it — displace it
+/// on the CPU with the normals recomputed from the moved surface, and take
+/// the map off `material`, which then displaces nothing more. `None` when
+/// there is nothing to do.
+fn displace_finer(
+    geometry: &Arc<crate::core::BufferGeometry>,
+    span: Option<(u32, u32)>,
+    material: &mut RtMaterial,
+    stretch: f32,
+    settings: &RaytraceSettings,
+) -> Option<Arc<crate::core::BufferGeometry>> {
+    if settings.displacement_edge <= 0.0 {
+        return None;
+    }
+    let map = material.displacement_map.as_ref()?;
+    let edge = settings.displacement_edge / stretch;
+    let options = crate::geometries::TessellateOptions {
+        max_edge: edge * 8.0,
+        tolerance: edge * 0.25,
+        scale: material.displacement_scale,
+        ..Default::default()
+    };
+    let dense = crate::geometries::displacement::tessellate_cpu(geometry, span, map, &options);
+    let displaced = crate::geometries::displacement::displace_cpu(
+        &dense,
+        map,
+        material.displacement_scale,
+        material.displacement_bias,
+    );
+    material.displacement_map = None;
+    Some(Arc::new(displaced))
 }
 
 /// Map a three.js material onto the principled surface the tracer integrates.
@@ -1111,6 +1725,9 @@ fn convert_material(material: &Material, cache: &mut TextureCache) -> (RtMateria
                 emissive_map: tex(&m.emissive_map),
                 normal_map: tex(&m.normal_map),
                 normal_scale: m.normal_scale,
+                displacement_map: tex(&m.displacement_map),
+                displacement_scale: m.displacement_scale,
+                displacement_bias: m.displacement_bias,
                 ..Default::default()
             },
             None,
@@ -1144,6 +1761,8 @@ fn convert_material(material: &Material, cache: &mut TextureCache) -> (RtMateria
                 iridescence_thickness: m.iridescence_thickness_range[1],
                 iridescence_thickness_map: tex(&m.iridescence_thickness_map),
                 dispersion: m.dispersion,
+                subsurface: m.subsurface,
+                subsurface_radius: m.subsurface_radius,
                 thin_walled: m.transmission > 0.0 && m.thickness <= 0.0,
                 displacement_map: tex(&m.displacement_map),
                 displacement_scale: m.displacement_scale,
@@ -1670,7 +2289,7 @@ mod tests {
     }
 
     #[test]
-    fn instanced_meshes_expand() {
+    fn instanced_meshes_are_placed_not_copied() {
         let mut scene = Scene::new();
         let mut im = crate::core::InstancedMesh::new(
             BoxGeometry::new(1.0, 1.0, 1.0),
@@ -1685,7 +2304,9 @@ mod tests {
         }
         scene.add(Object3D::instanced_mesh(im));
         let rt = RaytraceScene::build(&mut scene, &RaytraceSettings::default());
-        assert_eq!(rt.tris.len(), 48);
+        // One box stored, placed four times.
+        assert_eq!(rt.tris.len(), 12);
+        assert_eq!(rt.instances.len(), 4);
         let (min, max) = rt.bounds();
         assert!(
             max.x - min.x > 6.0,
@@ -1751,7 +2372,7 @@ mod tests {
         }
         assert!((prev - 1.0).abs() < 1e-6);
         for e in &rt.emissive.tris {
-            assert!(rt.emissive.probability_of(e.triangle) > 0.0);
+            assert!(rt.emissive.probability_of(e.triangle, NO_INSTANCE) > 0.0);
         }
     }
 

@@ -113,7 +113,7 @@ impl Body {
         radius: f64,
         tolerance: f64,
     ) -> Result<Body, BlendDeclined> {
-        blend(self, edges, radius, Kind::Fillet, tolerance)
+        blend(self, edges, radius, Kind::Fillet, tolerance, &HashMap::new())
     }
 
     /// Bevel the given edges, cutting each face back by `distance` from the
@@ -127,7 +127,29 @@ impl Body {
         distance: f64,
         tolerance: f64,
     ) -> Result<Body, BlendDeclined> {
-        blend(self, edges, distance, Kind::Chamfer, tolerance)
+        blend(self, edges, distance, Kind::Chamfer, tolerance, &HashMap::new())
+    }
+
+    /// Bevel each given straight edge back by one distance on one of its
+    /// faces and another on the other: `(edge, normal, on_it, on_the_other)`,
+    /// the first distance on the edge's face whose outward normal is nearer
+    /// `normal`.
+    pub fn chamfer_uneven(
+        &self,
+        edges: &[(usize, V3, f64, f64)],
+        tolerance: f64,
+    ) -> Result<Body, BlendDeclined> {
+        let mut uneven: HashMap<usize, (V3, f64, f64)> = HashMap::new();
+        let mut size: f64 = 0.0;
+        for &(e, n, a, b) in edges {
+            if !(a > 0.0 && a.is_finite() && b > 0.0 && b.is_finite()) {
+                return Err(BlendDeclined::BadSize);
+            }
+            size = size.max(a).max(b);
+            uneven.insert(e, (n, a, b));
+        }
+        let selection: Vec<usize> = edges.iter().map(|e| e.0).collect();
+        blend(self, &selection, size, Kind::Chamfer, tolerance, &uneven)
     }
 }
 
@@ -209,6 +231,7 @@ fn blend(
     size: f64,
     kind: Kind,
     tolerance: f64,
+    uneven: &HashMap<usize, (V3, f64, f64)>,
 ) -> Result<Body, BlendDeclined> {
     if !(size > 0.0 && size.is_finite() && tolerance > 0.0 && tolerance.is_finite()) {
         return Err(BlendDeclined::BadSize);
@@ -257,10 +280,18 @@ fn blend(
     // The straight edges go together, because the ones that share a corner have
     // to agree about it. A rim has no corners and is its own problem; it is
     // done afterwards, on indices the first pass leaves where they were.
+    // A bevel uneven across its edge is for straight edges only.
+    if let Some(&edge) = rims
+        .iter()
+        .chain(&on_rings)
+        .find(|e| uneven.contains_key(e))
+    {
+        return Err(BlendDeclined::UnsupportedEdge { edge });
+    }
     let mut parts = if straight.is_empty() {
         Parts::of(body)
     } else {
-        blend_straight(body, &straight, size, kind, tolerance)?
+        blend_straight(body, &straight, size, kind, tolerance, uneven)?
     };
     for &rim in &rims {
         blend_rim(&mut parts, rim, size, kind, tolerance)?;
@@ -398,11 +429,22 @@ struct Chosen {
     /// concave. A convex blend removes material and a concave one adds it; the
     /// geometry is the same construction on the other side.
     convex: f64,
-    /// How far each face is cut back from the edge.
-    setback: f64,
+    /// How far each of `faces` is cut back from the edge.
+    setbacks: [f64; 2],
     /// The blend surface, and the edges bounding the blend face.
     surface: usize,
     boundary: Vec<usize>,
+}
+
+impl Chosen {
+    /// How far `face`, one of the two the edge joins, is cut back.
+    fn setback_on(&self, face: usize) -> f64 {
+        if face == self.faces[1] {
+            self.setbacks[1]
+        } else {
+            self.setbacks[0]
+        }
+    }
 }
 
 /// A vertex a selected edge ends at: three edges, three faces.
@@ -418,6 +460,10 @@ struct Corner {
     /// Where an unselected edge now ends, having been cut back by its
     /// neighbours' blends.
     ends: [Option<usize>; 3],
+    /// Two bevels reaching the unselected edge at different depths: the
+    /// deeper one's index, the face the shallower ends on beside the edge,
+    /// and where it ends there.
+    uneven: Option<(usize, usize, usize)>,
     /// The point that replaces the vertex in `faces[i]`, for a face bounded by
     /// at least one selected edge.
     points: [Option<usize>; 3],
@@ -532,6 +578,7 @@ fn blend_straight(
     size: f64,
     kind: Kind,
     tolerance: f64,
+    uneven: &HashMap<usize, (V3, f64, f64)>,
 ) -> Result<Parts, BlendDeclined> {
     let eps = 1e-9 * extent(body.vertices());
     let mut parts = Parts::of(body);
@@ -587,11 +634,20 @@ fn blend_straight(
         if side.abs() < 1e-9 {
             return Err(unsupported);
         }
-        let setback = match kind {
-            Kind::Chamfer => size,
+        let setbacks = match (kind, uneven.get(&edge)) {
+            // The first distance on the face whose normal is nearer the one
+            // given.
+            (Kind::Chamfer, Some(&(hint, first, second))) => {
+                if v3::dot(na, hint) >= v3::dot(nb, hint) {
+                    [first, second]
+                } else {
+                    [second, first]
+                }
+            }
+            (Kind::Chamfer, None) => [size, size],
             // The ball touches each face `r·tan(φ/2)` from the edge, `φ` being
             // the angle between the normals: `r` itself at a right angle.
-            Kind::Fillet => size * ((1.0 - cos) / (1.0 + cos)).sqrt(),
+            (Kind::Fillet, _) => [size * ((1.0 - cos) / (1.0 + cos)).sqrt(); 2],
         };
         chosen_at.insert(edge, chosen.len());
         chosen.push(Chosen {
@@ -601,7 +657,7 @@ fn blend_straight(
             faces: [a, b],
             normals: [na, nb],
             convex: if side < 0.0 { 1.0 } else { -1.0 },
-            setback,
+            setbacks,
             surface: usize::MAX,
             boundary: Vec::new(),
         });
@@ -664,6 +720,8 @@ fn blend_straight(
         // the face they share. With both neighbours selected the two blends
         // have to reach it at the same depth, or they do not meet in a mitre.
         let mut ends = [None; 3];
+        let mut depths: [Option<f64>; 3] = [None; 3];
+        let mut uneven_at: Option<usize> = None;
         for k in 0..3 {
             if selected[k] {
                 continue;
@@ -683,9 +741,19 @@ fn blend_straight(
                 if reach < 1e-6 {
                     return Err(unsupported);
                 }
-                let d = of(other).setback / reach;
-                if depth.is_some_and(|prev| (prev - d).abs() > 1e-7 * (1.0 + d.abs())) {
-                    return Err(BlendDeclined::UnequalSetback { vertex });
+                let d = of(other).setback_on(face) / reach;
+                depths[other] = Some(d);
+                if let Some(prev) = depth
+                    && (prev - d).abs() > 1e-7 * (1.0 + d.abs())
+                {
+                    // Bevels meet the edge where the deeper cuts it; fillets
+                    // have to mitre.
+                    if kind != Kind::Chamfer {
+                        return Err(BlendDeclined::UnequalSetback { vertex });
+                    }
+                    uneven_at = Some(k);
+                    depth = Some(prev.max(d));
+                    continue;
                 }
                 depth = Some(d);
             }
@@ -716,8 +784,8 @@ fn blend_straight(
                     let p = v3::add(
                         at,
                         v3::add(
-                            v3::scale(dirs[j], of(k).setback / along_j),
-                            v3::scale(dirs[k], of(j).setback / along_k),
+                            v3::scale(dirs[j], of(k).setback_on(faces[i]) / along_j),
+                            v3::scale(dirs[k], of(j).setback_on(faces[i]) / along_k),
                         ),
                     );
                     Some(parts.vertex(p))
@@ -726,6 +794,54 @@ fn blend_straight(
                 (false, true) => ends[j],
                 (false, false) => None,
             };
+        }
+        // The shallower of two bevels at an edge cut at the deeper one's
+        // depth ends on the face it shares with that edge, where the deeper
+        // one's plane crosses its setback line (`ChFi3d` builds the same).
+        let mut uneven = None;
+        if let Some(k) = uneven_at {
+            let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+            let (di, dj) = (depths[i].unwrap_or(0.0), depths[j].unwrap_or(0.0));
+            // `shallow` meets edge k across face `faces[deep]`'s other side.
+            let (deep, shallow) = if di > dj { (i, j) } else { (j, i) };
+            // The face the shallower bevel and edge k share.
+            let face = faces[deep];
+            let end = ends[k].ok_or(unsupported.clone())?;
+            // The shallower bevel's setback line on that face.
+            let into_s = sides
+                .inward(face, edges[shallow])
+                .ok_or(unsupported.clone())?;
+            let along_k = v3::dot(dirs[k], into_s);
+            if along_k.abs() < 1e-6 {
+                return Err(unsupported);
+            }
+            let s0 = v3::add(at, v3::scale(dirs[k], of(shallow).setback_on(face) / along_k));
+            // The deeper bevel's plane on that face: through edge k's new
+            // end and where its setback line on the face it shares with the
+            // shallower one meets the shallower edge.
+            let shared = faces[k];
+            let into_d = sides
+                .inward(shared, edges[deep])
+                .ok_or(unsupported.clone())?;
+            let reach = v3::dot(dirs[shallow], into_d);
+            if reach.abs() < 1e-6 {
+                return Err(unsupported);
+            }
+            let q = v3::add(at, v3::scale(dirs[shallow], of(deep).setback_on(shared) / reach));
+            let p = parts.vertices[end];
+            // Where the two lines cross.
+            let (u, w) = (dirs[shallow], v3::sub(q, p));
+            let r = v3::sub(p, s0);
+            let (a, b, c) = (v3::dot(u, u), v3::dot(u, w), v3::dot(w, w));
+            let (d, e) = (v3::dot(u, r), v3::dot(w, r));
+            let det = a * c - b * b;
+            if det.abs() < 1e-12 {
+                return Err(unsupported);
+            }
+            let t = (c * d - b * e) / det;
+            let m = parts.vertex(v3::add(s0, v3::scale(u, t)));
+            points[deep] = Some(m);
+            uneven = Some((deep, deep, m));
         }
 
         corner_at.insert(vertex, corners.len());
@@ -737,6 +853,7 @@ fn blend_straight(
             selected,
             ends,
             points,
+            uneven,
         });
     }
 
@@ -796,7 +913,7 @@ fn blend_straight(
                         flat(w[0]),
                         flat(w[1]),
                         [eps, -eps],
-                        [length - eps, c.setback + eps],
+                        [length - eps, c.setback_on(face) + eps],
                     ) {
                         return Err(declined);
                     }
@@ -941,9 +1058,25 @@ fn blend_straight(
                 let k = (0..3).find(|&k| !corner.selected[k]).unwrap_or(0);
                 let (i, j) = ((k + 1) % 3, (k + 2) % 3);
                 let (ci, cj) = (which(i), which(j));
-                let (Some(from), Some(to)) = (corner.points[k], corner.ends[k]) else {
+                let (Some(from), Some(mut to)) = (corner.points[k], corner.ends[k]) else {
                     return Err(unsupported);
                 };
+                // Uneven: the mitre ends where the shallower bevel does, and
+                // the deeper one runs on to the edge across the face.
+                if let Some((deep, face_at, m)) = corner.uneven {
+                    let cd = which(deep);
+                    let face = corner.faces[face_at];
+                    let end = corner.ends[k].ok_or(unsupported.clone())?;
+                    parts.edges.push(Edge {
+                        surfaces: pair(chosen[cd].surface, body.faces()[face].surface),
+                        vertices: vec![m, end],
+                        closed: false,
+                    });
+                    let e = parts.edges.len() - 1;
+                    parts.faces[face].edges.push(e);
+                    chosen[cd].boundary.push(e);
+                    to = m;
+                }
                 let between = match kind {
                     Kind::Chamfer => Vec::new(),
                     Kind::Fillet => {

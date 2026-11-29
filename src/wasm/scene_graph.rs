@@ -38,7 +38,7 @@ fn light_of(light: &WebLight) -> crate::lights::Light {
         LightInner::Ambient(l) => (*l).into(),
         LightInner::Directional(l) => (*l).into(),
         LightInner::Point(l) => (*l).into(),
-        LightInner::Spot(l) => (*l).into(),
+        LightInner::Spot(l) => l.clone().into(),
         LightInner::Hemisphere(l) => (*l).into(),
         LightInner::RectArea(l) => (*l).into(),
     }

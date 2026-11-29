@@ -1,0 +1,23 @@
+[package]
+name = "threers-pdf"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-pdf"
+description = "PDF documents read and drawn to pixels without the system: objects and cross-references (streams too), filters, the content of pages (paths, text, images, shadings, patterns), and fonts embedded or not (TrueType, OpenType, CFF, Type 1, Type 3) through threers-font"
+keywords = ["pdf", "render", "rasterize", "viewer"]
+categories = ["graphics", "multimedia::images", "parser-implementations"]
+
+[lib]
+bench = false
+
+[dependencies]
+threers-font = { path = "../threers-font", version = "0.1.2" }
+miniz_oxide = "0.9"
+zune-jpeg = "0.5"
+hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std", "simd"] }
+hayro-jbig2 = "0.4"
+hayro-ccitt = "0.5"

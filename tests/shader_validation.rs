@@ -34,6 +34,15 @@ fn main_mesh_shader_is_valid() {
         "SHADER_SOURCE",
         threers::renderer::shader::legacy_shader_source(),
     );
+    // The refraction pass's variant with spot-light cookies.
+    validate(
+        "glass_cookie_shader_source",
+        &threers::renderer::shader::glass_cookie_shader_source(),
+    );
+    assert!(
+        !threers::renderer::shader::legacy_shader_source().contains("@@"),
+        "a splice marker is left in the main shader"
+    );
 }
 
 #[test]

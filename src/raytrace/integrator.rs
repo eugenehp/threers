@@ -16,19 +16,30 @@
 
 use crate::math::{Vector2, Vector3};
 
-use super::bsdf::{Bsdf, Surface};
+use super::bsdf::{luminance, Bsdf, Surface};
 use super::bvh::RtHit;
 use super::lights::{
-    emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
+    cookie_tint, emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
 };
-use super::sampler::{power_heuristic, uniform_sphere, Rng};
+use super::sampler::{cosine_hemisphere, power_heuristic, uniform_sphere, Onb, Rng};
 use super::scene::RaytraceScene;
-use super::settings::RaytraceSettings;
+use super::settings::{LightAov, RaytraceSettings};
 
 /// One traced path, and the auxiliary channels its first hit produced.
 #[derive(Debug, Clone, Copy)]
 pub struct PathResult {
     pub radiance: Vector3,
+    /// `radiance` split by [`LightAov`] (in [`LightAov::ALL`]'s order), when
+    /// the settings ask for `light_aovs`; zeros otherwise.
+    pub light: [Vector3; 7],
+    /// `radiance` from each light group (`RaytraceSettings::light_groups`),
+    /// when there are any; zeros otherwise.
+    pub groups: [Vector3; super::settings::MAX_LIGHT_GROUPS],
+    /// The matte (`RaytraceSettings::mattes`) of the first visible surface.
+    pub matte: Option<u8>,
+    /// The Cryptomatte IDs (object, asset) of the first visible surface,
+    /// with `RaytraceSettings::cryptomatte`.
+    pub crypto: Option<[f32; 2]>,
     pub alpha: f32,
     /// Base colour at the first scattering surface, unlit.
     pub albedo: Vector3,
@@ -36,6 +47,69 @@ pub struct PathResult {
     pub normal: Vector3,
     /// Distance from the camera to it, `INFINITY` if the path never scattered.
     pub depth: f32,
+}
+
+/// Light gathered along a path: the beauty sum, and — when the settings ask
+/// for light-path AOVs — the same split by [`LightAov`].
+#[derive(Debug, Clone, Copy)]
+struct Gathered {
+    total: Vector3,
+    parts: [Vector3; 7],
+    split: bool,
+    groups: [Vector3; super::settings::MAX_LIGHT_GROUPS],
+}
+
+/// Where a contribution goes among the [`LightAov`]s.
+#[derive(Debug, Clone, Copy)]
+enum Route {
+    To(LightAov),
+    /// Direct light at the first surface: by the BSDF lobe it came through,
+    /// the three values given being `[diffuse, glossy, transmission]`.
+    ByLobe,
+}
+
+/// No light group: the sky, and lights and emitters not named in
+/// `RaytraceSettings::light_groups`.
+const NO_GROUP: u8 = 0xff;
+
+/// The AOV light found by a path's ray after `bounce` scatterings feeds: seen
+/// by the camera, straight from the first surface, or later.
+fn arrival(bounce: u32, first_lobe: usize) -> LightAov {
+    match bounce {
+        0 => LightAov::Emission,
+        1 => lobe_aov(first_lobe, true),
+        _ => lobe_aov(first_lobe, false),
+    }
+}
+
+/// The AOV a BSDF lobe (`0` diffuse, `1` glossy, `2` transmission) feeds.
+fn lobe_aov(lobe: usize, direct: bool) -> LightAov {
+    match (lobe, direct) {
+        (0, true) => LightAov::DiffuseDirect,
+        (0, false) => LightAov::DiffuseIndirect,
+        (1, true) => LightAov::GlossyDirect,
+        (1, false) => LightAov::GlossyIndirect,
+        (_, true) => LightAov::TransmissionDirect,
+        (_, false) => LightAov::TransmissionIndirect,
+    }
+}
+
+/// Where a subsurface walk came back out: the exit point (its normals turned
+/// outward) and the walk's throughput.
+#[derive(Clone, Copy)]
+struct SssExit {
+    info: HitInfo,
+    weight: Vector3,
+}
+
+/// The single-scattering albedo whose random walk in a semi-infinite medium
+/// reflects `a` in all — Chiang, Kutz and Burley's fit (2016), the mapping
+/// Cycles and Arnold use, so a material's base colour is the colour its
+/// subsurface scattering comes out.
+pub fn sss_single_scatter_albedo(a: f32) -> f32 {
+    let a = a.clamp(0.0, 0.999);
+    let s = 4.09712 + 4.20863 * a - (9.59217 + 41.6808 * a + 17.7126 * a * a).sqrt();
+    (1.0 - s * s).clamp(0.0, 0.999_9)
 }
 
 /// Per-thread reusable buffers, so tracing a path allocates nothing.
@@ -52,6 +126,7 @@ pub struct Scratch {
 /// therefore whether the relative index of refraction is `1/ior` or `ior`.
 /// `ns_facing`/`ng_facing` are flipped toward the ray, which is what light
 /// sampling and ray offsets want.
+#[derive(Clone, Copy)]
 struct HitInfo {
     /// World-space hit point.
     p: Vector3,
@@ -74,6 +149,8 @@ struct HitInfo {
     front: bool,
     /// Which triangle was hit, so the tangent frame can be rebuilt from it.
     triangle: usize,
+    /// The instance it was hit through (`RtHit::instance`).
+    instance: u32,
 }
 
 /// Binds a scene and its settings for tracing.
@@ -109,7 +186,17 @@ impl<'a> Integrator<'a> {
         scratch: &mut Scratch,
     ) -> PathResult {
         let mut throughput = Vector3::ONE;
-        let mut radiance = Vector3::ZERO;
+        let mut radiance = Gathered {
+            total: Vector3::ZERO,
+            parts: [Vector3::ZERO; 7],
+            split: self.settings.light_aovs,
+            groups: [Vector3::ZERO; super::settings::MAX_LIGHT_GROUPS],
+        };
+        let mut matte: Option<u8> = None;
+        let mut crypto: Option<[f32; 2]> = None;
+        // The lobe the first surface scattered the path into (`lobe_aov`), and
+        // so which AOVs everything after it feeds.
+        let mut first_lobe = 0usize;
         let mut alpha = 1.0f32;
         let mut albedo = Vector3::ZERO;
         let mut normal = Vector3::ZERO;
@@ -143,13 +230,54 @@ impl<'a> Integrator<'a> {
         let mut medium: Option<Vector3> = None;
 
         loop {
-            let hit = self.scene.bvh.intersect(
-                &self.scene.tris,
-                origin,
-                dir,
-                self.epsilon,
-                f32::INFINITY,
-            );
+            let hit = self.scene.intersect(origin, dir, self.epsilon, f32::INFINITY);
+
+            // A participating medium: the ray meets a particle at a distance
+            // drawn by its density (and passes it with the probability the
+            // light would, so no weight is needed for that). Met before the
+            // surface, the path scatters there instead.
+            if let Some(m) = self.scene.medium
+                && let Some((enter, leave)) = m.span(origin, dir, hit.map_or(f32::INFINITY, |h| h.t))
+            {
+                let t = enter - (1.0 - rng.next_f32()).max(1e-12).ln() / m.density;
+                if t < leave {
+                    let p = origin + dir * t;
+                    travelled += t;
+                    throughput = throughput.mul_componentwise(m.albedo);
+                    if bounce >= self.settings.max_bounces || throughput.length_sq() <= 0.0 {
+                        break;
+                    }
+                    let route = Route::To(if bounce == 0 {
+                        LightAov::DiffuseDirect
+                    } else {
+                        lobe_aov(first_lobe, false)
+                    });
+                    self.direct_light_medium(&m, p, dir, throughput, bounce, &mut radiance, route, rng, scratch);
+                    let out = m.sample_phase(dir, rng.next_f32(), rng.next_f32());
+                    diffuse_bounces += 1;
+                    if diffuse_bounces > self.settings.diffuse_max_bounces {
+                        break;
+                    }
+                    if bounce == 0 {
+                        first_lobe = 0;
+                    }
+                    prev_specular = false;
+                    prev_bsdf_pdf = m.phase(dir.dot(out));
+                    prev_normal = dir;
+                    origin = p;
+                    dir = out;
+                    camera_ray = false;
+                    bounce += 1;
+                    if bounce > self.settings.min_bounces {
+                        let rr = throughput.x.max(throughput.y).max(throughput.z).clamp(0.0, 0.95);
+                        if rr <= 0.0 || rng.next_f32() >= rr {
+                            break;
+                        }
+                        throughput = throughput * (1.0 / rr);
+                    }
+                    continue;
+                }
+            }
 
             // Beer–Lambert absorption over whatever was crossed. Applied before
             // the hit is shaded, because it attenuates the light *arriving*.
@@ -183,6 +311,8 @@ impl<'a> Integrator<'a> {
                     &mut radiance,
                     throughput.mul_componentwise(l) * weight,
                     bounce,
+                    arrival(bounce, first_lobe),
+                    NO_GROUP,
                 );
                 if features_open {
                     // A pixel showing only sky is not noisy; giving the
@@ -250,7 +380,13 @@ impl<'a> Integrator<'a> {
 
             // --- emission, weighted against the light sample that could have
             // found this same surface.
-            let mut emission = material.emission.mul_componentwise(info.vcolor);
+            // three.js: vertex colour tints the diffuse colour, not `emissive`
+            // — but an unlit surface's emission is its colour, so that is.
+            let mut emission = if material.unlit {
+                material.emission.mul_componentwise(info.vcolor)
+            } else {
+                material.emission
+            };
             if let Some(map) = &material.emissive_map {
                 emission = emission.mul_componentwise(map.sample_rgb(info.uv));
             }
@@ -259,13 +395,15 @@ impl<'a> Integrator<'a> {
                     1.0
                 } else {
                     let cos_light = dir.dot(info.face).abs();
-                    let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.t, cos_light);
+                    let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light);
                     power_heuristic(1.0, prev_bsdf_pdf, 1.0, light_pdf)
                 };
                 self.emit(
                     &mut radiance,
                     throughput.mul_componentwise(emission) * weight,
                     bounce,
+                    arrival(bounce, first_lobe),
+                    self.tri_group(hit.triangle),
                 );
             }
 
@@ -301,6 +439,15 @@ impl<'a> Integrator<'a> {
                 // surface from that one", and for a mirror that is the mirror.
                 depth = travelled;
                 depth_recorded = true;
+                // So does the matte: what the camera sees first.
+                let m = self.scene.tri_tags.get(hit.triangle as usize).map_or(0xff, |t| t >> 8);
+                matte = (m != 0xff).then_some(m as u8);
+                crypto = self
+                    .scene
+                    .tri_crypto
+                    .get(hit.triangle as usize)
+                    .and_then(|&c| self.scene.crypto_ids.get(c as usize))
+                    .copied();
             }
 
             // An unlit surface scatters nothing; the path stops at it.
@@ -312,7 +459,19 @@ impl<'a> Integrator<'a> {
             let wo = -dir;
             let shadow_origin = info.p + info.ng_facing * self.epsilon;
 
+            // Subsurface scattering: the share of the diffuse light that goes
+            // under the surface, walked to where it comes back out.
+            let sss_weight = material.subsurface.clamp(0.0, 1.0)
+                * (1.0 - surface.metallic)
+                * (1.0 - surface.transmission);
+            let mut sss_exit: Option<SssExit> = None;
+
             if !bsdf.is_delta() {
+                let route = if bounce == 0 {
+                    Route::ByLobe
+                } else {
+                    Route::To(lobe_aov(first_lobe, false))
+                };
                 self.direct_light(
                     &bsdf,
                     &info,
@@ -321,23 +480,108 @@ impl<'a> Integrator<'a> {
                     throughput,
                     bounce,
                     &mut radiance,
+                    route,
                     rng,
                     scratch,
                 );
-                if material.subsurface > 0.0 {
-                    self.subsurface_walk(
-                        material,
-                        &info,
-                        base_color,
-                        &surface,
-                        wo,
-                        throughput,
+                if sss_weight > 0.0
+                    && let Some(exit) = self.subsurface_walk(material, &info, base_color, rng)
+                {
+                    // Light out of the walk is diffuse light: what reaches
+                    // the exit point, through a white Lambertian exit.
+                    let route = Route::To(if bounce == 0 {
+                        LightAov::DiffuseDirect
+                    } else {
+                        lobe_aov(first_lobe, false)
+                    });
+                    let exit_tp = throughput.mul_componentwise(exit.weight) * sss_weight;
+                    let lambert = Bsdf::new(
+                        Surface {
+                            base_color: Vector3::ONE,
+                            roughness: 1.0,
+                            // No specular: index-matched, so nothing reflects.
+                            ior: 1.0,
+                            specular_tint: Vector3::ZERO,
+                            ..Surface::default()
+                        },
+                        exit.info.ns_facing,
+                        exit.info.ng_facing,
+                    );
+                    self.direct_light(
+                        &lambert,
+                        &exit.info,
+                        exit.info.ns_facing,
+                        exit.info.p + exit.info.ng_facing * self.epsilon,
+                        exit_tp,
                         bounce,
                         &mut radiance,
+                        route,
                         rng,
                         scratch,
                     );
+                    sss_exit = Some(exit);
                 }
+            }
+
+            // The path goes on from one of the two: through the walk's exit
+            // with probability `q`, else off the surface's BSDF — each weighted
+            // by one over its chance, so the estimate is unbiased whichever
+            // was taken. `q` follows roughly how much light each carries on:
+            // what the walk takes of the diffuse, against what the BSDF keeps
+            // (the rest of the diffuse, a dielectric's few per cent of
+            // specular, metal, glass). A fixed share sent paths off a BSDF
+            // with nothing left in it, where they died.
+            let q = match sss_exit {
+                Some(_) => {
+                    let lum = luminance(base_color);
+                    let walk = sss_weight * lum;
+                    let rest = (1.0 - surface.metallic)
+                        * (1.0 - surface.transmission)
+                        * ((1.0 - sss_weight) * lum + 0.04)
+                        + surface.metallic
+                        + surface.transmission;
+                    (walk / (walk + rest).max(1e-6)).clamp(0.05, 0.95)
+                }
+                None => 0.0,
+            };
+            if let Some(exit) = sss_exit
+                && rng.next_f32() < q
+            {
+                // Out through a diffuse (cosine) exit.
+                let n = exit.info.ng_facing;
+                let local = cosine_hemisphere(rng.next_f32(), rng.next_f32());
+                let out = Onb::new(n).to_world(local);
+                let cos = out.dot(n).max(0.0);
+                if cos <= 0.0 {
+                    break;
+                }
+                throughput = throughput.mul_componentwise(exit.weight) * (sss_weight / q);
+                diffuse_bounces += 1;
+                if diffuse_bounces > self.settings.diffuse_max_bounces {
+                    break;
+                }
+                if bounce == 0 {
+                    first_lobe = 0;
+                }
+                medium = None;
+                origin = exit.info.p + n * self.epsilon;
+                dir = out;
+                prev_specular = false;
+                prev_bsdf_pdf = cos / std::f32::consts::PI;
+                prev_normal = n;
+                camera_ray = false;
+                bounce += 1;
+                if bounce > self.settings.min_bounces {
+                    let rr = throughput.x.max(throughput.y).max(throughput.z).clamp(0.0, 0.95);
+                    if rr <= 0.0 || rng.next_f32() >= rr {
+                        break;
+                    }
+                    throughput = throughput * (1.0 / rr);
+                }
+                continue;
+            }
+            if q > 0.0 {
+                throughput = throughput * (1.0 / (1.0 - q));
             }
 
             let Some(sample) = bsdf.sample(wo, rng) else {
@@ -369,6 +613,15 @@ impl<'a> Integrator<'a> {
                 break;
             }
 
+            if bounce == 0 {
+                first_lobe = if sample.transmitted {
+                    2
+                } else if sample.diffuse {
+                    0
+                } else {
+                    1
+                };
+            }
             if sample.transmitted {
                 medium = if info.front {
                     medium_extinction(material)
@@ -413,11 +666,23 @@ impl<'a> Integrator<'a> {
                 self.scene.scale() * 4.0
             };
             let (vis, fog) = self.scene.world.fog_at(d);
-            radiance = radiance * vis + fog;
+            radiance.total = radiance.total * vis + fog;
+            for p in &mut radiance.parts {
+                *p = *p * vis;
+            }
+            radiance.parts[LightAov::Emission.index()] =
+                radiance.parts[LightAov::Emission.index()] + fog;
+            for g in &mut radiance.groups {
+                *g = *g * vis;
+            }
         }
 
         PathResult {
-            radiance: sanitise(radiance),
+            radiance: sanitise(radiance.total),
+            light: radiance.parts.map(sanitise),
+            groups: radiance.groups.map(sanitise),
+            matte,
+            crypto,
             alpha,
             albedo: sanitise(albedo),
             normal,
@@ -435,10 +700,25 @@ impl<'a> Integrator<'a> {
         shadow_origin: Vector3,
         throughput: Vector3,
         bounce: u32,
-        radiance: &mut Vector3,
+        radiance: &mut Gathered,
+        route: Route,
         rng: &mut Rng,
         scratch: &mut Scratch,
     ) {
+        // The BSDF by lobe when this light is to be split by it, else whole
+        // (in the first slot).
+        let split = radiance.split && matches!(route, Route::ByLobe);
+        let lobes = |dir: Vector3| -> ([Vector3; 3], f32) {
+            if split {
+                bsdf.eval_lobes(wo, dir)
+            } else {
+                let (f, pdf) = bsdf.eval(wo, dir);
+                ([f, Vector3::ZERO, Vector3::ZERO], pdf)
+            }
+        };
+        let sum = |l: &[Vector3; 3]| l[0] + l[1] + l[2];
+        let times = |l: [Vector3; 3], k: Vector3| l.map(|f| throughput.mul_componentwise(f).mul_componentwise(k));
+
         // --- analytic lights. One is picked uniformly and its contribution
         // scaled by the count, rather than shadow-raying all of them: the cost
         // of direct lighting then does not grow with the number of lights, only
@@ -446,18 +726,19 @@ impl<'a> Integrator<'a> {
         let n_lights = self.scene.lights.len();
         if n_lights > 0 {
             let idx = rng.next_index(n_lights);
-            if let Some(ls) = sample_analytic(&self.scene.lights[idx], info.p, rng) {
-                let (f, _) = bsdf.eval(wo, ls.direction);
+            let light = &self.scene.lights[idx];
+            if let Some(mut ls) = sample_analytic(light, info.p, rng) {
+                ls.weight = ls
+                    .weight
+                    .mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p));
+                let (f, _) = lobes(ls.direction);
                 let cos = ls.direction.dot(info.ns).abs();
-                if cos > 0.0 && f.length_sq() > 0.0 {
+                if cos > 0.0 && sum(&f).length_sq() > 0.0 {
                     let vis = self.visibility(shadow_origin, ls.direction, ls.distance, scratch);
                     if vis.length_sq() > 0.0 {
-                        let c = throughput
-                            .mul_componentwise(f)
-                            .mul_componentwise(ls.weight)
-                            .mul_componentwise(vis)
-                            * (cos * n_lights as f32);
-                        self.emit(radiance, c, bounce);
+                        let k = ls.weight.mul_componentwise(vis) * (cos * n_lights as f32);
+                        let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
+                        self.emit_parts(radiance, times(f, k), bounce, route, group);
                     }
                 }
             }
@@ -467,134 +748,225 @@ impl<'a> Integrator<'a> {
         if !self.scene.emissive.is_empty()
             && let Some(es) = sample_emissive(self.scene, info.p, rng)
         {
-            let (f, bsdf_pdf) = bsdf.eval(wo, es.direction);
+            let (f, bsdf_pdf) = lobes(es.direction);
             let cos = es.direction.dot(info.ns).abs();
-            if cos > 0.0 && es.pdf > 0.0 && f.length_sq() > 0.0 {
+            if cos > 0.0 && es.pdf > 0.0 && sum(&f).length_sq() > 0.0 {
                 // Stop just short of the emitter so the shadow ray does not
                 // hit the very triangle it is aimed at.
                 let t_max = es.distance * (1.0 - 1e-3);
                 let vis = self.visibility(shadow_origin, es.direction, t_max, scratch);
                 if vis.length_sq() > 0.0 {
                     let mis = power_heuristic(1.0, es.pdf, 1.0, bsdf_pdf);
-                    let c = throughput
-                        .mul_componentwise(f)
-                        .mul_componentwise(es.radiance)
-                        .mul_componentwise(vis)
-                        * (cos * mis / es.pdf);
-                    self.emit(radiance, c, bounce);
+                    let k = es.radiance.mul_componentwise(vis) * (cos * mis / es.pdf);
+                    self.emit_parts(radiance, times(f, k), bounce, route, self.tri_group(es.triangle));
                 }
             }
         }
 
         // --- the world, likewise.
         if let Some(ws) = sample_world(self.scene, info.ns_facing, rng) {
-            let (f, bsdf_pdf) = bsdf.eval(wo, ws.direction);
+            let (f, bsdf_pdf) = lobes(ws.direction);
             let cos = ws.direction.dot(info.ns).abs();
-            if cos > 0.0 && f.length_sq() > 0.0 {
+            if cos > 0.0 && sum(&f).length_sq() > 0.0 {
                 let vis = self.visibility(shadow_origin, ws.direction, f32::INFINITY, scratch);
                 if vis.length_sq() > 0.0 {
                     let mis = power_heuristic(1.0, ws.pdf, 1.0, bsdf_pdf);
-                    let c = throughput
-                        .mul_componentwise(f)
-                        .mul_componentwise(ws.weight)
-                        .mul_componentwise(vis)
-                        * (cos * mis);
-                    self.emit(radiance, c, bounce);
+                    let k = ws.weight.mul_componentwise(vis) * (cos * mis);
+                    self.emit_parts(radiance, times(f, k), bounce, route, NO_GROUP);
                 }
             }
         }
     }
 
-    /// A short random walk inside subsurface materials, adding direct lighting
-    /// at each scatter point. Biased but stable; complements the grazing boost
-    /// in the BSDF.
+    /// Next-event estimation from a point in the medium: as
+    /// [`Self::direct_light`], with the phase function for the BSDF and no
+    /// cosine (a particle has no surface to foreshorten).
     #[allow(clippy::too_many_arguments)]
+    fn direct_light_medium(
+        &self,
+        m: &crate::scene::Medium,
+        p: Vector3,
+        dir: Vector3,
+        throughput: Vector3,
+        bounce: u32,
+        radiance: &mut Gathered,
+        route: Route,
+        rng: &mut Rng,
+        scratch: &mut Scratch,
+    ) {
+        let parts = |k: Vector3| [throughput.mul_componentwise(k), Vector3::ZERO, Vector3::ZERO];
+        let n_lights = self.scene.lights.len();
+        if n_lights > 0 {
+            let idx = rng.next_index(n_lights);
+            let light = &self.scene.lights[idx];
+            if let Some(ls) = sample_analytic(light, p, rng) {
+                let phase = m.phase(dir.dot(ls.direction));
+                let vis = self.visibility(p, ls.direction, ls.distance, scratch);
+                if phase > 0.0 && vis.length_sq() > 0.0 {
+                    let k = ls
+                        .weight
+                        .mul_componentwise(cookie_tint(light, &self.scene.cookies, p))
+                        .mul_componentwise(vis)
+                        * (phase * n_lights as f32);
+                    let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
+                    self.emit_parts(radiance, parts(k), bounce, route, group);
+                }
+            }
+        }
+        if !self.scene.emissive.is_empty()
+            && let Some(es) = sample_emissive(self.scene, p, rng)
+            && es.pdf > 0.0
+        {
+            let phase = m.phase(dir.dot(es.direction));
+            let vis = self.visibility(p, es.direction, es.distance * (1.0 - 1e-3), scratch);
+            if phase > 0.0 && vis.length_sq() > 0.0 {
+                let mis = power_heuristic(1.0, es.pdf, 1.0, phase);
+                let k = es.radiance.mul_componentwise(vis) * (phase * mis / es.pdf);
+                self.emit_parts(radiance, parts(k), bounce, route, self.tri_group(es.triangle));
+            }
+        }
+        if let Some(ws) = sample_world(self.scene, dir, rng) {
+            let phase = m.phase(dir.dot(ws.direction));
+            let vis = self.visibility(p, ws.direction, f32::INFINITY, scratch);
+            if phase > 0.0 && vis.length_sq() > 0.0 {
+                let mis = power_heuristic(1.0, ws.pdf, 1.0, phase);
+                let k = ws.weight.mul_componentwise(vis) * (phase * mis);
+                self.emit_parts(radiance, parts(k), bounce, route, NO_GROUP);
+            }
+        }
+    }
+
+    /// A random walk under the surface at `info` (Chiang et al. 2016, as
+    /// Cycles's and Arnold's "random walk" subsurface): in through a diffuse
+    /// entry, scattering isotropically through a medium whose mean free path
+    /// is `subsurface_radius` per channel and whose single-scattering albedo
+    /// is inverted from the base colour — so a thick slab reflects about its
+    /// base colour in all — until the walk crosses a surface of the same
+    /// material again. The colour channel each step's distance is drawn with
+    /// is chosen by throughput, and the three densities are combined (one
+    /// sample MIS), so a red that goes deep and a blue that does not are
+    /// both walked. `None` when the walk was lost: absorbed, too long, or
+    /// out through some other material.
     fn subsurface_walk(
         &self,
         material: &super::scene::RtMaterial,
         info: &HitInfo,
         base_color: Vector3,
-        surface: &Surface,
-        wo: Vector3,
-        throughput: Vector3,
-        bounce: u32,
-        radiance: &mut Vector3,
         rng: &mut Rng,
-        scratch: &mut Scratch,
-    ) {
-        let ss = material.subsurface.clamp(0.0, 1.0);
-        if ss <= 0.0 {
-            return;
-        }
-        let scale = self.scene.scale();
-        let mfp = ((material.subsurface_radius.x
-            + material.subsurface_radius.y
-            + material.subsurface_radius.z)
-            / 3.0)
-            * scale
-            * 0.02;
-        let mfp = mfp.max(self.epsilon * 4.0);
-        let max_steps = 6u32;
-        let mut pos = info.p - info.ng_facing * self.epsilon * 2.0;
-        let mut walk_tp = throughput.mul_componentwise(base_color) * ss;
-        let bsdf = Bsdf::new(*surface, info.ns, info.ng);
-        let shadow_bias = self.epsilon * 2.0;
+    ) -> Option<SssExit> {
+        let floor = self.epsilon * 4.0;
+        let r = material.subsurface_radius;
+        let sigma_t = [
+            1.0 / r.x.max(floor),
+            1.0 / r.y.max(floor),
+            1.0 / r.z.max(floor),
+        ];
+        let albedo = [
+            sss_single_scatter_albedo(base_color.x),
+            sss_single_scatter_albedo(base_color.y),
+            sss_single_scatter_albedo(base_color.z),
+        ];
+        // In through a diffuse entry, against the side the ray came from.
+        let inward = -info.ng_facing;
+        let local = cosine_hemisphere(rng.next_f32(), rng.next_f32());
+        let mut dir = Onb::new(inward).to_world(local);
+        let mut pos = info.p + inward * self.epsilon;
+        let mut tp = [1.0f32; 3];
 
-        for _ in 0..max_steps {
-            let u = rng.next_f32().max(1e-6);
-            let step = -mfp * u.ln();
-            let scatter_dir = uniform_sphere(rng.next_f32(), rng.next_f32());
-            pos = pos + scatter_dir * step;
-
-            // Reconnect to the surface for lighting.
-            let to_surface = -info.ng_facing;
-            if let Some(exit) =
-                self.scene
-                    .bvh
-                    .intersect(&self.scene.tris, pos, to_surface, self.epsilon, mfp * 8.0)
-            {
-                let exit_info = self.hit_info(&exit, to_surface);
-                if exit_info.material == info.material {
-                    let exit_origin = exit_info.p + exit_info.ng_facing * shadow_bias;
-                    self.direct_light(
-                        &bsdf,
-                        &HitInfo {
-                            p: exit_info.p,
-                            ng: exit_info.ng,
-                            ns: info.ns,
-                            ng_facing: exit_info.ng_facing,
-                            ns_facing: info.ns_facing,
-                            face: exit_info.face,
-                            uv: exit_info.uv,
-                            // The exit point's own colour: this is a different
-                            // surface, even though the material is shared.
-                            vcolor: exit_info.vcolor,
-                            material: info.material,
-                            front: exit_info.front,
-                            triangle: exit_info.triangle,
+        for step in 0..256 {
+            // The channel to step by, in proportion to throughput times
+            // albedo (Chiang et al.): a channel about to be absorbed is
+            // worth fewer steps than one still carrying light.
+            let h = [tp[0] * albedo[0], tp[1] * albedo[1], tp[2] * albedo[2]];
+            let total = h[0] + h[1] + h[2];
+            if !(total > 0.0) || !total.is_finite() {
+                return None;
+            }
+            let w = [h[0] / total, h[1] / total, h[2] / total];
+            let u = rng.next_f32();
+            let c = if u < w[0] {
+                0
+            } else if u < w[0] + w[1] {
+                1
+            } else {
+                2
+            };
+            let t = -(1.0 - rng.next_f32()).max(1e-12).ln() / sigma_t[c];
+            let tr = |d: f32| [(-sigma_t[0] * d).exp(), (-sigma_t[1] * d).exp(), (-sigma_t[2] * d).exp()];
+            match self.scene.intersect(pos, dir, self.epsilon, t) {
+                Some(hit) => {
+                    // Through the boundary before the next scattering: the
+                    // chance of that is the transmittance, mixed by channel.
+                    let tr = tr(hit.t);
+                    let pdf = w[0] * tr[0] + w[1] * tr[1] + w[2] * tr[2];
+                    if pdf <= 0.0 {
+                        return None;
+                    }
+                    for k in 0..3 {
+                        tp[k] *= tr[k] / pdf;
+                    }
+                    let exit = self.hit_info(&hit, dir);
+                    if exit.material != info.material {
+                        return None;
+                    }
+                    return Some(SssExit {
+                        // Shading from the exit side: the outward normal.
+                        info: HitInfo {
+                            ng_facing: -exit.ng_facing,
+                            ns_facing: -exit.ng_facing,
+                            ..exit
                         },
-                        wo,
-                        exit_origin,
-                        walk_tp,
-                        bounce,
-                        radiance,
-                        rng,
-                        scratch,
-                    );
+                        weight: Vector3::new(tp[0], tp[1], tp[2]),
+                    });
+                }
+                None => {
+                    let tr = tr(t);
+                    let pdf = w[0] * sigma_t[0] * tr[0]
+                        + w[1] * sigma_t[1] * tr[1]
+                        + w[2] * sigma_t[2] * tr[2];
+                    if pdf <= 0.0 {
+                        return None;
+                    }
+                    for k in 0..3 {
+                        tp[k] *= albedo[k] * sigma_t[k] * tr[k] / pdf;
+                    }
+                    pos = pos + dir * t;
+                    dir = uniform_sphere(rng.next_f32(), rng.next_f32());
                 }
             }
-
-            let q = walk_tp.x.max(walk_tp.y).max(walk_tp.z).clamp(0.05, 0.95);
-            if rng.next_f32() >= q {
-                break;
+            // Russian roulette once the walk has gone a while.
+            if step >= 8 {
+                let q = tp[0].max(tp[1]).max(tp[2]).min(0.99);
+                if q <= 0.0 || rng.next_f32() >= q {
+                    return None;
+                }
+                for v in &mut tp {
+                    *v /= q;
+                }
             }
-            walk_tp = walk_tp * (1.0 / q);
         }
+        None
     }
 
     /// How much of a shadow ray survives: `1` for clear, `0` for blocked, and
     /// something between when it crossed cutouts.
     fn visibility(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_max: f32,
+        scratch: &mut Scratch,
+    ) -> Vector3 {
+        let surfaces = self.surface_visibility(origin, dir, t_max, scratch);
+        match &self.scene.medium {
+            // A participating medium dims every shadow ray by what it crosses.
+            Some(m) if surfaces.length_sq() > 0.0 => surfaces * m.transmittance(origin, dir, t_max),
+            _ => surfaces,
+        }
+    }
+
+    /// [`Self::visibility`] through the surfaces alone.
+    fn surface_visibility(
         &self,
         origin: Vector3,
         dir: Vector3,
@@ -610,25 +982,15 @@ impl<'a> Integrator<'a> {
             return Vector3::ONE;
         }
         if self.scene.shadows_all_opaque {
-            return if self
-                .scene
-                .bvh
-                .occluded(&self.scene.tris, origin, dir, self.epsilon, t_max)
-            {
+            return if self.scene.occluded(origin, dir, self.epsilon, t_max) {
                 Vector3::ZERO
             } else {
                 Vector3::ONE
             };
         }
 
-        self.scene.bvh.intersect_all(
-            &self.scene.tris,
-            origin,
-            dir,
-            self.epsilon,
-            t_max,
-            &mut scratch.hits,
-        );
+        self.scene
+            .intersect_all(origin, dir, self.epsilon, t_max, &mut scratch.hits);
         let mut transmittance = Vector3::ONE;
         let mut layers = 0u32;
         for h in &scratch.hits {
@@ -681,12 +1043,14 @@ impl<'a> Integrator<'a> {
 
     /// Interpolate everything the shading code needs from a raw BVH hit.
     fn hit_info(&self, hit: &RtHit, dir: Vector3) -> HitInfo {
-        let tri = &self.scene.tris[hit.triangle as usize];
+        // In world space, whether stored so or hit through an instance.
+        let tri = &self.scene.world_triangle(hit.triangle, hit.instance);
         let sh = &self.scene.shading[hit.triangle as usize];
         let w = 1.0 - hit.u - hit.v;
         let p = tri[0] * w + tri[1] * hit.u + tri[2] * hit.v;
         let uv = sh.uvs[0] * w + sh.uvs[1] * hit.u + sh.uvs[2] * hit.v;
-        let vcolor = sh.colors[0] * w + sh.colors[1] * hit.u + sh.colors[2] * hit.v;
+        let vcolor = (sh.colors[0] * w + sh.colors[1] * hit.u + sh.colors[2] * hit.v)
+            .mul_componentwise(self.scene.instance_color(hit.instance));
 
         let face_raw = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
         let face = if face_raw.length_sq() > 0.0 {
@@ -697,7 +1061,10 @@ impl<'a> Integrator<'a> {
         let front = dir.dot(face) < 0.0;
         let ng = face;
 
-        let mut ns = sh.normals[0] * w + sh.normals[1] * hit.u + sh.normals[2] * hit.v;
+        let mut ns = self.scene.world_normal(
+            sh.normals[0] * w + sh.normals[1] * hit.u + sh.normals[2] * hit.v,
+            hit.instance,
+        );
         ns = if ns.length_sq() > 1e-12 {
             ns.normalize()
         } else {
@@ -723,6 +1090,7 @@ impl<'a> Integrator<'a> {
             material: sh.material,
             front,
             triangle: hit.triangle as usize,
+            instance: hit.instance,
         }
     }
 
@@ -795,11 +1163,11 @@ impl<'a> Integrator<'a> {
     fn perturb_normal(
         &self,
         info: &HitInfo,
-        map: &super::texture::CpuTexture,
+        map: &crate::textures::CpuTexture,
         scale: Vector2,
     ) -> Vector3 {
         let idx = info.triangle;
-        let tri = &self.scene.tris[idx];
+        let tri = &self.scene.world_triangle(idx as u32, info.instance);
         let sh = &self.scene.shading[idx];
         let duv1 = sh.uvs[1] - sh.uvs[0];
         let duv2 = sh.uvs[2] - sh.uvs[0];
@@ -835,24 +1203,55 @@ impl<'a> Integrator<'a> {
 
     /// Add a contribution, clamped according to how far along the path it is.
     #[inline]
-    fn emit(&self, radiance: &mut Vector3, value: Vector3, bounce: u32) {
+    fn emit(&self, radiance: &mut Gathered, value: Vector3, bounce: u32, aov: LightAov, group: u8) {
+        self.emit_parts(
+            radiance,
+            [value, Vector3::ZERO, Vector3::ZERO],
+            bounce,
+            Route::To(aov),
+            group,
+        );
+    }
+
+    /// The light group of an emitting triangle, `NO_GROUP` for none.
+    fn tri_group(&self, triangle: u32) -> u8 {
+        self.scene.tri_tags.get(triangle as usize).map_or(NO_GROUP, |t| (t & 0xff) as u8)
+    }
+
+    /// Add one contribution, given in up to three parts (`Route::ByLobe`'s
+    /// lobes; otherwise they are summed). The firefly clamp is on the whole —
+    /// it is one contribution — and the parts are scaled with it, so the AOVs
+    /// still sum to the beauty pass.
+    fn emit_parts(&self, radiance: &mut Gathered, parts: [Vector3; 3], bounce: u32, route: Route, group: u8) {
+        let value = parts[0] + parts[1] + parts[2];
         let limit = if bounce == 0 {
             self.settings.clamp_direct
         } else {
             self.settings.clamp_indirect
         };
-        let v = if limit > 0.0 {
-            let m = value.x.max(value.y).max(value.z);
-            if m > limit {
-                value * (limit / m)
-            } else {
-                value
+        let m = value.x.max(value.y).max(value.z);
+        let k = if limit > 0.0 && m > limit { limit / m } else { 1.0 };
+        let v = value * k;
+        if !(v.x.is_finite() && v.y.is_finite() && v.z.is_finite()) {
+            return;
+        }
+        radiance.total = radiance.total + v;
+        if let Some(g) = radiance.groups.get_mut(group as usize) {
+            *g = *g + v;
+        }
+        if radiance.split {
+            match route {
+                Route::To(aov) => {
+                    let p = &mut radiance.parts[aov.index()];
+                    *p = *p + v;
+                }
+                Route::ByLobe => {
+                    for (lobe, part) in parts.into_iter().enumerate() {
+                        let p = &mut radiance.parts[lobe_aov(lobe, true).index()];
+                        *p = *p + part * k;
+                    }
+                }
             }
-        } else {
-            value
-        };
-        if v.x.is_finite() && v.y.is_finite() && v.z.is_finite() {
-            *radiance = *radiance + v;
         }
     }
 }

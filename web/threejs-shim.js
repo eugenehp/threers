@@ -8239,7 +8239,8 @@ export class Light extends Object3D {
             this.penumbra ?? 0, this.width ?? 0, this.height ?? 0, g?.r ?? 0, g?.g ?? 0, g?.b ?? 0,
             ...(this._lightDirection() ?? [0, 0, 0]),
             this.shadow?.bias ?? 0, this.shadow?.normalBias ?? 0, this.shadow?.radius ?? 1,
-            this.shadow?.mapSize?.width ?? 0, this.shadow?.mapSize?.height ?? 0, this.shadow?.fitView ?? 0];
+            this.shadow?.mapSize?.width ?? 0, this.shadow?.mapSize?.height ?? 0, this.shadow?.fitView ?? 0,
+            _lightMapKey(this.map)];
     }
     _mirrorKind() { return this._w instanceof WebLight ? 'light' : 'group'; }
     _mirrorCreate(w) { return this._w instanceof WebLight ? w.createLight(this._w) : w.createGroup(false); }
@@ -8257,6 +8258,13 @@ export class Light extends Object3D {
         if (d) lw.setDirection?.(d[0], d[1], d[2]);
         if (this.shadow) lw.setShadowParams?.(this.shadow.bias ?? 0, this.shadow.normalBias ?? 0, this.shadow.radius ?? 1, this.shadow.fitView ?? 0);
         if (this.shadow?.mapSize) lw.setShadowMapSize?.(this.shadow.mapSize.width, this.shadow.mapSize.height);
+        // three.js `SpotLight.map`: the cookie (gobo) projected through the cone.
+        if (this.isSpotLight) {
+            const t = this.map;
+            if (!t?._w) lw.clearMap?.();
+            else if (t._w.constructor?.name === 'WebDataTexture') lw.setMapData?.(t._w);
+            else lw.setMap?.(t._w);
+        }
         w.setNodeLight(h, lw);
         m.light = s;
     }
@@ -8265,6 +8273,15 @@ export class Light extends Object3D {
         super._mirrorPoll(w, h, m);
         if (!_sameNumbers(m.light, this._lightState())) this._dirty(_D_DATA);
     }
+}
+/// A number that changes when a light's `map` does — another texture, or
+/// the same one marked `needsUpdate` — for `_lightState`.
+const _lightMapIds = new WeakMap();
+let _lightMapNext = 1;
+function _lightMapKey(t) {
+    if (!t) return 0;
+    if (!_lightMapIds.has(t)) _lightMapIds.set(t, _lightMapNext++);
+    return _lightMapIds.get(t) * 4096 + (t.version ?? 0);
 }
 export class AmbientLight extends Light {
     constructor(color = 0xffffff, intensity = 1) {
@@ -11740,6 +11757,39 @@ export const LuminosityHighPassShader = _ppShader('LuminosityHighPassShader', {
     defaultColor: { value: null }, defaultOpacity: { value: 0.0 },
 });
 export const OutputShader = _ppShader('OutputShader', { tDiffuse: { value: null }, toneMappingExposure: { value: 1 } });
+export const BrightnessContrastShader = _ppShader('BrightnessContrastShader', {
+    tDiffuse: { value: null }, brightness: { value: 0 }, contrast: { value: 0 },
+});
+export const HueSaturationShader = _ppShader('HueSaturationShader', {
+    tDiffuse: { value: null }, hue: { value: 0 }, saturation: { value: 0 },
+});
+export const ExposureShader = _ppShader('ExposureShader', { tDiffuse: { value: null }, exposure: { value: 1.0 } });
+export const GammaCorrectionShader = _ppShader('GammaCorrectionShader', { tDiffuse: { value: null } });
+export const VignetteShader = _ppShader('VignetteShader', {
+    tDiffuse: { value: null }, offset: { value: 1.0 }, darkness: { value: 1.0 },
+});
+export const RGBShiftShader = _ppShader('RGBShiftShader', {
+    tDiffuse: { value: null }, amount: { value: 0.005 }, angle: { value: 0.0 },
+});
+export const SepiaShader = _ppShader('SepiaShader', { tDiffuse: { value: null }, amount: { value: 1.0 } });
+// `null` for the same reason as LuminosityHighPassShader's; the pass's own
+// default is white.
+export const ColorifyShader = _ppShader('ColorifyShader', { tDiffuse: { value: null }, color: { value: null } });
+export const BleachBypassShader = _ppShader('BleachBypassShader', { tDiffuse: { value: null }, opacity: { value: 1.0 } });
+export const TechnicolorShader = _ppShader('TechnicolorShader', { tDiffuse: { value: null } });
+export const ColorCorrectionShader = _ppShader('ColorCorrectionShader', {
+    tDiffuse: { value: null }, powRGB: { value: new Vector3(2, 2, 2) },
+    mulRGB: { value: new Vector3(1, 1, 1) }, addRGB: { value: new Vector3(0, 0, 0) },
+});
+export const SobelOperatorShader = _ppShader('SobelOperatorShader', {
+    tDiffuse: { value: null }, resolution: { value: new Vector2() },
+});
+export const HorizontalBlurShader = _ppShader('HorizontalBlurShader', { tDiffuse: { value: null }, h: { value: 1.0 / 512.0 } });
+export const VerticalBlurShader = _ppShader('VerticalBlurShader', { tDiffuse: { value: null }, v: { value: 1.0 / 512.0 } });
+export const KaleidoShader = _ppShader('KaleidoShader', { tDiffuse: { value: null }, sides: { value: 6.0 }, angle: { value: 0.0 } });
+export const MirrorShader = _ppShader('MirrorShader', { tDiffuse: { value: null }, side: { value: 1 } });
+// threers's own: ShaderPass(InvertShader) is InvertPass.
+export const InvertShader = _ppShader('InvertShader', { tDiffuse: { value: null }, amount: { value: 1.0 } });
 
 const _ppWarned = new Set();
 export class ShaderPass extends _Pass {
@@ -11871,6 +11921,39 @@ export class AfterimagePass extends _Pass {
     constructor(damp = 0.96) { super(WebPass.afterimagePass(damp)); }
 }
 
+// threers's own, not three.js's: a colour negative, CSS `invert(amount)`.
+export class InvertPass extends _Pass {
+    constructor(amount = 1.0) { super(WebPass.invertPass(amount)); }
+}
+
+// threers's own: an unsharp mask (`amount`, 1 the classic 3×3 sharpen).
+export class SharpenPass extends _Pass {
+    constructor(amount = 0.5) { super(WebPass.sharpenPass(amount)); }
+}
+
+// threers's own: zero-mean film grain (`amount`, `size` in pixels, `colored`).
+export class GrainPass extends _Pass {
+    constructor(amount = 0.08, size = 1, colored = false) {
+        super(WebPass.grainPass(amount, size, !!colored));
+    }
+}
+
+// threers's own: camera motion blur, from a depth prepass and the camera's
+// last frame (`intensity`, `samples`, `maxBlur`).
+export class MotionBlurPass extends _Pass {
+    constructor(scene, camera, { intensity = 1.0, samples = 16, maxBlur = 0.05 } = {}) {
+        super(WebPass.motionBlurPass());
+        this.scene = scene;
+        this.camera = camera;
+        this.intensity = intensity;
+        this.samples = samples;
+        this.maxBlur = maxBlur;
+    }
+    /** Forget the last frame's camera, after a cut. */
+    reset() { this._w.motionBlurReset(); }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
 /** three.js `LUTPass({ lut, intensity })`; `lut` a `Data3DTexture` (or the
  *  `texture3D` a LUT loader returns). */
 export class LUTPass extends _Pass {
@@ -11953,6 +12036,42 @@ export class SAOPass extends _Pass {
     _sceneRefs() { return [[this.scene, this.camera]]; }
 }
 SAOPass.OUTPUT = { Default: 0, SAO: 1, Normal: 2 };
+
+/** three.js `GTAOPass(scene, camera, width, height, parameters, aoParameters,
+ *  pdParameters)`. `parameters` (a G-buffer of one's own) is not ported. */
+export class GTAOPass extends _Pass {
+    constructor(scene, camera, width = 512, height = 512, parameters, aoParameters, pdParameters) {
+        super(WebPass.gtaoPass(width | 0, height | 0));
+        this.scene = scene;
+        this.camera = camera;
+        this.width = width;
+        this.height = height;
+        if (parameters?.depthTexture) {
+            console.warn('GTAOPass: a G-buffer of its own is not ported; the pass renders one');
+        }
+        if (aoParameters !== undefined) this.updateGtaoMaterial(aoParameters);
+        if (pdParameters !== undefined) this.updatePdMaterial(pdParameters);
+    }
+    updateGtaoMaterial(p) {
+        for (const k of ['radius', 'distanceExponent', 'thickness', 'distanceFallOff', 'scale', 'samples']) {
+            if (p[k] !== undefined) this._w.set(k, Number(p[k]));
+        }
+        if (p.screenSpaceRadius !== undefined) this._w.set('screenSpaceRadius', !!p.screenSpaceRadius);
+    }
+    updatePdMaterial(p) {
+        for (const [k, w] of [['lumaPhi', 'lumaPhi'], ['depthPhi', 'depthPhi'], ['normalPhi', 'normalPhi'],
+            ['radius', 'pdRadius'], ['radiusExponent', 'pdRadiusExponent'], ['rings', 'pdRings'],
+            ['samples', 'pdSamples']]) {
+            if (p[k] !== undefined) this._w.set(w, Number(p[k]));
+        }
+    }
+    setSceneClipBox(box) {
+        if (box) this._w.gtaoSetSceneClipBox([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
+        else this._w.gtaoSetSceneClipBox(undefined, undefined);
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+GTAOPass.OUTPUT = { Off: -1, Default: 0, Diffuse: 1, Depth: 2, Normal: 3, AO: 4, Denoise: 5 };
 
 export class SSRPass extends _Pass {
     constructor({ renderer, scene, camera, width = 512, height = 512, selects, bouncing = false, groundReflector } = {}) {
@@ -18814,7 +18933,11 @@ const THREE = {
     seedRandom, unseedRandom,
     ShaderPass, TexturePass, CubeTexturePass, MaskPass, ClearMaskPass, ClearPass, CopyShader,
     FilmShader, DotScreenShader, HalftoneShader, DigitalGlitch, LuminosityShader,
-    LuminosityHighPassShader, OutputShader,
+    LuminosityHighPassShader, OutputShader, InvertShader,
+    BrightnessContrastShader, HueSaturationShader, ExposureShader, GammaCorrectionShader,
+    VignetteShader, RGBShiftShader, SepiaShader, ColorifyShader, BleachBypassShader,
+    TechnicolorShader, ColorCorrectionShader, SobelOperatorShader, HorizontalBlurShader,
+    VerticalBlurShader, KaleidoShader, MirrorShader,
     // Helpers
     AxesHelper, GridHelper, BoxHelper, PolarGridHelper,
     DirectionalLightHelper, HemisphereLightHelper, PointLightHelper, SpotLightHelper,
@@ -18974,7 +19097,7 @@ const THREE = {
     CSS3DObject, CSS3DSprite, CSS3DRenderer,
     BokehPass, SAOPass, SMAAPass, TAARenderPass, SSAARenderPass, AfterimagePass, BloomPass,
     OutputPass, TransitionPass, RenderTransitionPass, LUTPass, RenderPixelatedPass,
-    AdaptiveToneMappingPass,
+    AdaptiveToneMappingPass, InvertPass, SharpenPass, GrainPass, MotionBlurPass, GTAOPass,
     // Missing tail — final constants and aliases for full canonical coverage.
     ConstantAlphaFactor: 211, OneMinusConstantAlphaFactor: 212,
     ConstantColorFactor: 213, OneMinusConstantColorFactor: 214,

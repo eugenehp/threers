@@ -168,7 +168,8 @@ impl Keymap {
                 return Some(a.clone());
             }
         }
-        let command_mod = if self.platform == Platform::Mac { mods.meta || mods.control } else { mods.control || mods.meta };
+        // (Command or Control on every platform: neither types a letter)
+        let command_mod = mods.meta || mods.control;
         if key.chars().count() == 1 && !command_mod {
             return Some(KeyAction::Text(key.to_string()));
         }

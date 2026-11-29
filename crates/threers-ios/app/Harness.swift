@@ -96,6 +96,7 @@ func threers_ios_audio_time(_ t: Double, _ playing: Bool)
     pollPick()
     pollRecording()
     pollAudio()
+    pollHaptic()
     pollQuickLook()
 }
 
@@ -344,6 +345,20 @@ func threers_ios_audio_time(_ t: Double, _ playing: Bool)
 /// The sound the app plays (`threers_ios::audio`), and what it was loaded from.
 @MainActor private var audioPlayer: AVPlayer?
 @MainActor private var audioURL = ""
+
+@_silgen_name("threers_ios_take_haptic")
+func threers_ios_take_haptic() -> UInt32
+
+/// The app's taps (`threers_ios::haptic`): a light impact for a control pressed.
+@MainActor private var haptics: AnyObject?
+@MainActor private func pollHaptic() {
+    guard threers_ios_take_haptic() > 0 else { return }
+    #if os(iOS)
+    let g = (haptics as? UIImpactFeedbackGenerator) ?? UIImpactFeedbackGenerator(style: .light)
+    haptics = g
+    g.impactOccurred()
+    #endif
+}
 
 @MainActor private func pollAudio() {
     var buf = [UInt8](repeating: 0, count: 4096)

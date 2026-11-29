@@ -39,7 +39,7 @@ const BULLET: char = '•';
 
 /// A line of text with its selection and caret, or a placeholder.
 #[derive(Clone, Copy)]
-struct Line {
+pub(crate) struct Line {
     row: NodeId,
     texts: [NodeId; 3],
     selected: NodeId,
@@ -47,7 +47,7 @@ struct Line {
 }
 
 impl Line {
-    fn new(ui: &mut Ui, parent: NodeId) -> Line {
+    pub(crate) fn new(ui: &mut Ui, parent: NodeId) -> Line {
         // Scrolls to its caret; not page text to select.
         let row = ui.add_box(
             parent,
@@ -299,6 +299,217 @@ pub fn password_field<S: 'static>(
     b
 }
 
+/// Measures a run of text in a style ([`set_field_measure`]).
+type Measure = Box<dyn FnMut(&str, &crate::Style) -> f32>;
+
+thread_local! {
+    /// How wide a run of text is in a style, as the painter lays it out:
+    /// set by the app ([`set_field_measure`]) so a click in a line places
+    /// the caret between the letters it falls between.
+    static FIELD_MEASURE: RefCell<Option<Measure>> = const { RefCell::new(None) };
+}
+
+/// How wide `text` is in `style`: the painter's measure
+/// ([`set_field_measure`]), else an even guess from the font size.
+pub(crate) fn text_width(text: &str, style: &crate::Style) -> f32 {
+    FIELD_MEASURE.with(|m| match m.borrow_mut().as_mut() {
+        Some(measure) => measure(text, style),
+        None => text.chars().count() as f32 * style.font_size * 0.55,
+    })
+}
+
+/// A row of a wrapped text: the index of its first letter, its text, and
+/// whether the line goes on in the next row (it broke to fit, not at a
+/// line break of its own).
+pub(crate) type WrappedRow = (usize, String, bool);
+
+/// `text`'s lines, each broken into rows no wider than `width` in `style`:
+/// after a space where one fits, else inside a word. (A row keeps the space
+/// it broke at, so the rows put back together are the text.) A `width` of
+/// 0 or less (not laid out yet) breaks only at the text's line breaks.
+pub(crate) fn wrap_rows(text: &str, width: f32, style: &crate::Style) -> Vec<WrappedRow> {
+    let mut rows = vec![];
+    let mut at = 0;
+    for line in text.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        let mut from = 0;
+        while width > 0.0 && from < chars.len() {
+            // the most letters from `from` that fit
+            let (mut lo, mut hi) = (from + 1, chars.len());
+            if text_width(&chars[from..hi].iter().collect::<String>(), style) <= width {
+                break;
+            }
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if text_width(&chars[from..mid].iter().collect::<String>(), style) <= width {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            // (back to just after a space, if there is one in the row; a
+            // space past the edge still goes on this row)
+            let mut end = lo;
+            if chars.get(end) == Some(&' ') {
+                end += 1;
+            } else if let Some(sp) = chars[from..end].iter().rposition(|&c| c == ' ') {
+                end = from + sp + 1;
+            }
+            while chars.get(end) == Some(&' ') {
+                end += 1;
+            }
+            if end >= chars.len() {
+                break;
+            }
+            rows.push((at + from, chars[from..end].iter().collect(), true));
+            from = end;
+        }
+        rows.push((at + from, chars[from..].iter().collect(), false));
+        at += chars.len() + 1;
+    }
+    rows
+}
+
+/// A pointer on a text ([`line_field`], [`crate::pickers::text_area`]): a
+/// press places the caret where it falls, a drag from there selects, two
+/// presses in a row select the word, three the whole text, and Shift-press
+/// grows the selection from where it began.
+#[derive(Default)]
+pub(crate) struct TextPress {
+    pressed: Cell<bool>,
+    /// The last press: when, where, and how many in a row.
+    last: Cell<Option<(std::time::Instant, f32, f32, u32)>>,
+}
+
+impl TextPress {
+    /// Where a press or a drag is, and whether it is a press: `None` for an
+    /// event that is neither (a release ends the drag).
+    pub(crate) fn point(&self, e: &Event) -> Option<(f32, f32, bool)> {
+        match *e {
+            Event::PointerDown { x, y, button: crate::input::PointerButton::Primary } => Some((x, y, true)),
+            Event::PointerMove { x, y } if self.pressed.get() => Some((x, y, false)),
+            Event::PointerUp { .. } | Event::PointerCancel => {
+                self.pressed.set(false);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Moves `(anchor, caret)` for a press (`down`) or a drag at `(x, y)`,
+    /// over the letter `i` of `chars`.
+    pub(crate) fn select(
+        &self,
+        point: (f32, f32, bool),
+        i: usize,
+        chars: &[char],
+        cx: &mut crate::input::EventCx,
+        selection: (&mut usize, &mut usize),
+    ) {
+        self.select_at(std::time::Instant::now(), point, i, chars, cx, selection);
+    }
+
+    /// [`select`](Self::select), the press made at `at`.
+    fn select_at(
+        &self,
+        at: std::time::Instant,
+        (x, y, down): (f32, f32, bool),
+        i: usize,
+        chars: &[char],
+        cx: &mut crate::input::EventCx,
+        (anchor, caret): (&mut usize, &mut usize),
+    ) {
+        if down {
+            self.pressed.set(true);
+            cx.capture_pointer();
+            let clicks = match self.last.get() {
+                Some((was, wx, wy, n))
+                    if at.duration_since(was).as_millis() < 400 && (wx - x).abs() < 4.0 && (wy - y).abs() < 4.0 =>
+                {
+                    n + 1
+                }
+                _ => 1,
+            };
+            self.last.set(Some((at, x, y, clicks)));
+            match clicks {
+                2 => {
+                    (*anchor, *caret) = crate::text_hit::word_at(chars, i);
+                    // (a drag after it does not undo it)
+                    self.pressed.set(false);
+                    return;
+                }
+                n if n >= 3 => {
+                    (*anchor, *caret) = (0, chars.len());
+                    self.pressed.set(false);
+                    return;
+                }
+                _ if cx.modifiers.shift => {}
+                _ => *anchor = i,
+            }
+        }
+        *caret = i;
+    }
+}
+
+/// Lets a click in a [`line_field`] find its letter with the painter's own
+/// widths. Without it, the click is placed in proportion along the text.
+pub fn set_field_measure(f: impl FnMut(&str, &crate::Style) -> f32 + 'static) {
+    FIELD_MEASURE.with(|m| *m.borrow_mut() = Some(Box::new(f)));
+}
+
+impl Line {
+    /// Its row's box (to find which row a press falls in).
+    pub(crate) fn row(&self) -> NodeId {
+        self.row
+    }
+
+    /// One row of several (a text area's): `text`, the part `sel` of it
+    /// selected (empty: none), the caret at `caret` (`None`: on another
+    /// row, or a selection shown).
+    pub(crate) fn show_row(&self, ui: &mut Ui, text: &str, sel: (usize, usize), caret: Option<usize>) {
+        let (a, z) = match caret {
+            Some(c) => (c, c),
+            None => sel,
+        };
+        self.show(ui, text, false, (a, z), caret.is_some() || sel.0 != sel.1, "");
+        if caret.is_none() {
+            ui.update_style(self.caret, |s| s.display = Display::None);
+        }
+    }
+
+    /// The character of `text` nearest `x`: the caret a click there places.
+    pub(crate) fn index_at(&self, ui: &Ui, text: &str, x: f32) -> usize {
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() {
+            return 0;
+        }
+        // (the parts are moved by the line's scrolling already)
+        let start = ui.rect(self.texts[0]).x;
+        let end = self.texts.iter().map(|&t| { let r = ui.rect(t); r.x + r.width }).fold(start, f32::max);
+        let rtl = ui.direction_of(self.row) == crate::environment::LayoutDirection::RightToLeft;
+        let along = if rtl { end - x } else { x - start };
+        let style = ui.style(self.texts[0]).clone();
+        let widths: Vec<f32> = FIELD_MEASURE.with(|m| match m.borrow_mut().as_mut() {
+            Some(measure) => {
+                let mut prefix = String::new();
+                let mut w = vec![0.0];
+                for c in &chars {
+                    prefix.push(*c);
+                    w.push(measure(&prefix, &style));
+                }
+                w
+            }
+            None => {
+                let per = (end - start).max(0.0) / chars.len() as f32;
+                (0..=chars.len()).map(|i| i as f32 * per).collect()
+            }
+        });
+        (0..widths.len())
+            .min_by(|&a, &b| (widths[a] - along).abs().total_cmp(&(widths[b] - along).abs()))
+            .unwrap_or(chars.len())
+    }
+}
+
 /// A line of text to edit, bound to `text`: its caret drawn, what is
 /// selected marked, and scrolled to keep the caret in view (a line longer
 /// than the field). `label` names it and shows while it is empty. Enter,
@@ -333,6 +544,22 @@ pub fn line_field<S: 'static>(
         did != FieldKey::Ignored
     });
     register(input, b, field.clone(), text.clone());
+    // A press places the caret where it falls; a drag from there selects;
+    // two presses select the word, three the whole line.
+    let (f, t) = (field.clone(), text.clone());
+    let press = TextPress::default();
+    input.on(b, Phase::Bubble, move |s, ui, e, cx| {
+        let Some(at) = press.point(e) else { return };
+        let now = t.get(s);
+        let mut field = f.borrow_mut();
+        if field.text != now {
+            *field = TextField::new(&now);
+        }
+        let i = line.index_at(ui, &now, at.0);
+        let chars: Vec<char> = now.chars().collect();
+        let field = &mut *field;
+        press.select(at, i, &chars, cx, (&mut field.anchor, &mut field.caret));
+    });
     let label = label.to_owned();
     let mut last = None;
     let mut show = move |ui: &mut Ui, s: &S, focused: bool| {
@@ -742,4 +969,179 @@ pub fn date_picker<S: 'static>(
         here || o.is_some()
     });
     b
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+    use crate::input::PointerButton;
+    use crate::layout::FixedWidthText;
+
+    /// A field of "hello world", laid out (7 points a letter).
+    fn field() -> (Ui, Input<String>, String, NodeId) {
+        let mut ui = Ui::new();
+        let mut input = Input::new();
+        let text = String::from("hello world");
+        let root = ui.root();
+        let b = line_field(
+            &mut ui,
+            &mut input,
+            &text,
+            root,
+            "name",
+            Binding::new(|s: &String| s.clone(), |s: &mut String, v| *s = v),
+        );
+        ui.layout(400.0, 100.0, &mut FixedWidthText(7.0));
+        (ui, input, text, b)
+    }
+
+    /// A press just after letter `letters` (the line begins 8 points in).
+    fn click(ui: &mut Ui, input: &mut Input<String>, text: &mut String, b: NodeId, letters: f32) {
+        let start = ui.rect(b).x + 8.0;
+        let (x, y) = (start + letters * 7.0 + 1.0, ui.rect(b).y + ui.rect(b).height / 2.0);
+        let button = PointerButton::Primary;
+        for e in [Event::PointerDown { x, y, button }, Event::PointerUp { x, y, button }] {
+            input.dispatch(ui, text, e);
+        }
+    }
+
+    #[test]
+    fn a_click_places_the_caret_two_select_the_word_shift_extends() {
+        let (mut ui, mut input, mut text, b) = field();
+        click(&mut ui, &mut input, &mut text, b, 5.0);
+        input.type_text(&mut ui, &mut text, "!");
+        assert_eq!(text, "hello! world", "a click puts the caret where it falls");
+
+        let (mut ui, mut input, mut text, b) = field();
+        click(&mut ui, &mut input, &mut text, b, 8.0);
+        click(&mut ui, &mut input, &mut text, b, 8.0);
+        input.type_text(&mut ui, &mut text, "there");
+        assert_eq!(text, "hello there", "two clicks select the word");
+
+        let (mut ui, mut input, mut text, b) = field();
+        // (35 points apart: not a double click, however soon)
+        click(&mut ui, &mut input, &mut text, b, 0.0);
+        input.set_modifiers(KeyModifiers { shift: true, ..Default::default() });
+        click(&mut ui, &mut input, &mut text, b, 5.0);
+        input.set_modifiers(KeyModifiers::default());
+        input.type_text(&mut ui, &mut text, "bye");
+        assert_eq!(text, "bye world", "Shift-click selects from the caret to there");
+    }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::wrap_rows;
+
+    fn rows(text: &str, letters: f32) -> Vec<(usize, String, bool)> {
+        let style = crate::style! { font-size: 10px; };
+        // (no measure set: 5.5 px a letter)
+        wrap_rows(text, letters * 5.5 + 0.01, &style)
+    }
+
+    #[test]
+    fn a_line_breaks_after_a_space_and_keeps_it() {
+        let r = rows("hello there world", 8.0);
+        assert_eq!(r, vec![(0, "hello ".into(), true), (6, "there ".into(), true), (12, "world".into(), false)]);
+        assert_eq!(r.iter().map(|r| r.1.as_str()).collect::<String>(), "hello there world");
+    }
+
+    #[test]
+    fn a_word_too_long_breaks_inside_and_line_breaks_stay() {
+        let r = rows("abcdefghij\nxy", 4.0);
+        assert_eq!(r, vec![(0, "abcd".into(), true), (4, "efgh".into(), true), (8, "ij".into(), false), (11, "xy".into(), false)]);
+        assert_eq!(rows("ab\n", 4.0), vec![(0, "ab".into(), false), (3, "".into(), false)]);
+    }
+
+    #[test]
+    fn not_laid_out_it_breaks_only_at_line_breaks() {
+        let style = crate::style! { font-size: 10px; };
+        assert_eq!(wrap_rows("a long line\nb", 0.0, &style), vec![(0, "a long line".into(), false), (12, "b".into(), false)]);
+    }
+}
+
+#[cfg(test)]
+mod press_tests {
+    use super::TextPress;
+    use crate::input::{Event, EventCx, PointerButton};
+    use crate::tree::Ui;
+    use std::time::{Duration, Instant};
+
+    const TEXT: &str = "one two three";
+
+    /// A pointer event at `x` (a letter `i`) at `t`: the selection after it.
+    fn at(p: &TextPress, sel: &mut (usize, usize), e: Event, i: usize, t: Instant, shift: bool) {
+        let ui = Ui::new();
+        let mut cx = EventCx::new(ui.root());
+        cx.modifiers.shift = shift;
+        let chars: Vec<char> = TEXT.chars().collect();
+        if let Some(point) = p.point(&e) {
+            let (a, c) = sel;
+            p.select_at(t, point, i, &chars, &mut cx, (a, c));
+        }
+    }
+
+    fn down(x: f32) -> Event {
+        Event::PointerDown { x, y: 5.0, button: PointerButton::Primary }
+    }
+
+    fn up(x: f32) -> Event {
+        Event::PointerUp { x, y: 5.0, button: PointerButton::Primary }
+    }
+
+    #[test]
+    fn a_press_places_a_drag_selects_and_a_release_ends_it() {
+        let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
+        at(&p, &mut sel, down(10.0), 5, t, false);
+        assert_eq!(sel, (5, 5));
+        at(&p, &mut sel, Event::PointerMove { x: 40.0, y: 5.0 }, 9, t, false);
+        assert_eq!(sel, (5, 9), "dragged: from the press");
+        at(&p, &mut sel, up(40.0), 9, t, false);
+        at(&p, &mut sel, Event::PointerMove { x: 60.0, y: 5.0 }, 12, t, false);
+        assert_eq!(sel, (5, 9), "a move after the release does not select");
+    }
+
+    #[test]
+    fn two_presses_select_the_word_three_all_and_a_drag_after_keeps_it() {
+        let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
+        for k in 0..2 {
+            at(&p, &mut sel, down(20.0), 5, t + Duration::from_millis(k * 150), false);
+            at(&p, &mut sel, up(20.0), 5, t, false);
+        }
+        assert_eq!(sel, (4, 7), "the word \"two\"");
+        at(&p, &mut sel, Event::PointerMove { x: 60.0, y: 5.0 }, 12, t, false);
+        assert_eq!(sel, (4, 7));
+        at(&p, &mut sel, down(21.0), 5, t + Duration::from_millis(300), false);
+        assert_eq!(sel, (0, TEXT.chars().count()), "three: all");
+    }
+
+    #[test]
+    fn a_late_or_distant_second_press_is_a_new_one() {
+        let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
+        at(&p, &mut sel, down(20.0), 5, t, false);
+        at(&p, &mut sel, down(20.0), 5, t + Duration::from_millis(500), false);
+        assert_eq!(sel, (5, 5), "late");
+        at(&p, &mut sel, down(40.0), 9, t + Duration::from_millis(600), false);
+        assert_eq!(sel, (9, 9), "far");
+        let (p, mut sel) = (TextPress::default(), (0, 0));
+        at(&p, &mut sel, down(20.0), 5, t, false);
+        at(&p, &mut sel, Event::PointerDown { x: 20.0, y: 30.0, button: PointerButton::Primary }, 5, t, false);
+        assert_eq!(sel, (5, 5), "a row below");
+    }
+
+    #[test]
+    fn shift_grows_the_selection_from_where_it_began() {
+        let (p, mut sel, t) = (TextPress::default(), (0, 0), Instant::now());
+        at(&p, &mut sel, down(10.0), 2, t, false);
+        at(&p, &mut sel, up(10.0), 2, t, false);
+        at(&p, &mut sel, down(80.0), 11, t + Duration::from_secs(1), true);
+        assert_eq!(sel, (2, 11));
+    }
+
+    #[test]
+    fn only_the_primary_button_presses() {
+        let (p, mut sel, t) = (TextPress::default(), (3, 3), Instant::now());
+        at(&p, &mut sel, Event::PointerDown { x: 10.0, y: 5.0, button: PointerButton::Secondary }, 8, t, false);
+        assert_eq!(sel, (3, 3));
+    }
 }

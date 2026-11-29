@@ -22,12 +22,12 @@ use super::backend::{
     intersect_box, probe_focus_distance, CpuBackend, RaytraceBackend, RaytraceError, RenderRect,
 };
 use super::camera::RtCamera;
-use super::checkpoint::{encode_exr_rgba, FilmCheckpoint};
+use super::checkpoint::{encode_exr_channels, encode_exr_rgba, ExrChannel, FilmCheckpoint};
 use super::denoise::{self, DenoiseGuides, DenoiseParams};
 use super::film::Film;
 use super::fingerprint::SceneFingerprint;
 use super::scene::{BuildReport, RaytraceScene};
-use super::settings::{Aov, RaytraceSettings};
+use super::settings::{Aov, LightAov, RaytraceSettings};
 use crate::math::{Box3, Vector3};
 
 /// How [`RaytraceRenderer::render_progressive`] paces its updates.
@@ -172,6 +172,19 @@ pub struct RenderStats {
     pub report_summary: Option<String>,
 }
 
+/// What [`RaytraceRenderer::utility_passes`] gives: per pixel, row by row
+/// from the top, `z` one value, the others three (x, y, z or r, g, b).
+#[derive(Debug, Clone)]
+pub struct UtilityPasses {
+    /// Distance from the camera plane, along its forward axis.
+    pub z: Vec<f32>,
+    /// World position.
+    pub position: Vec<f32>,
+    /// World normal, unit length where the samples agree.
+    pub normal: Vec<f32>,
+    pub albedo: Vec<f32>,
+}
+
 /// A path-tracing renderer.
 pub struct RaytraceRenderer {
     settings: RaytraceSettings,
@@ -296,6 +309,7 @@ impl RaytraceRenderer {
     pub fn set_settings(&mut self, settings: RaytraceSettings) {
         self.settings = settings;
         self.film.clear();
+        self.film.set_extras(self.settings.extra_layout());
         // Materials and lights are baked into the flattened scene using the
         // settings, so it has to go too.
         self.scene = None;
@@ -538,6 +552,7 @@ impl RaytraceRenderer {
         let (width, height) = self.clamp_film_size(width, height);
         if (width, height) != self.size() {
             self.film = Film::new(width, height);
+            self.film.set_extras(self.settings.extra_layout());
             // Deliberately NOT `backend.invalidate()`. That means "the scene
             // changed" and makes the GPU backend drop its packed geometry and
             // BVH — the most expensive thing it builds — when all that moved is
@@ -1137,10 +1152,291 @@ impl RaytraceRenderer {
     }
 
     /// Encode the current film as linear ZIP EXR (no additional tracing).
+    ///
+    /// With [`RaytraceSettings::light_aovs`] on, the light-path AOVs go in as
+    /// layers beside the beauty pass — `DiffDir.R`, `GlossInd.G` and so on
+    /// ([`LightAov::label`]) — denoised when the beauty pass is; the light
+    /// groups as `LG_<name>` and the mattes as `Matte_<name>`.
     pub fn encode_exr(&mut self) -> Result<Vec<u8>, String> {
         self.sync_gpu_film().map_err(|e| e.to_string())?;
         let (w, h) = self.size();
-        encode_exr_rgba(w, h, &self.resolve_hdr())
+        let beauty = self.resolve_hdr();
+        let extras = self.film.extras();
+        let utility = self.settings.utility_passes;
+        if extras.stride() == 0 && !utility && !extras.cryptomatte {
+            return encode_exr_rgba(w, h, &beauty);
+        }
+        let denoise = self.settings.denoise;
+        let mut named: Vec<(String, Vec<f32>)> = Vec::new();
+        if extras.light_aovs {
+            for (a, hdr) in self.resolve_light_aovs_denoised(denoise).unwrap_or_default() {
+                named.push((a.label().to_string(), hdr));
+            }
+        }
+        for (k, hdr) in self.resolve_light_groups_denoised(denoise).unwrap_or_default().into_iter().enumerate() {
+            named.push((format!("LG_{}", self.settings.light_groups[k]), hdr));
+        }
+        for k in 0..extras.mattes {
+            if let Some(m) = self.film.resolve_matte(k) {
+                // A matte in all four channels, as a compositor reads it.
+                let rgba = m.iter().flat_map(|&c| [c, c, c, c]).collect();
+                named.push((format!("Matte_{}", self.settings.mattes[k]), rgba));
+            }
+        }
+        let mut channels: Vec<ExrChannel<'_>> = Vec::new();
+        fn rgba<'a>(layer: &str, data: &'a [f32]) -> Vec<ExrChannel<'a>> {
+            ["R", "G", "B", "A"]
+                .iter()
+                .enumerate()
+                .map(|(i, c)| ExrChannel {
+                    name: if layer.is_empty() { c.to_string() } else { format!("{layer}.{c}") },
+                    data,
+                    stride: 4,
+                    offset: i,
+                    float: false,
+                })
+                .collect()
+        }
+        channels.extend(rgba("", &beauty));
+        for (n, hdr) in &named {
+            channels.extend(rgba(n, hdr));
+        }
+        let passes = if utility { self.utility_passes() } else { None };
+        if let Some(u) = &passes {
+            channels.push(ExrChannel { name: "Z".into(), data: &u.z, stride: 1, offset: 0, float: true });
+            for (layer, data, float) in [("P", &u.position, true), ("N", &u.normal, true), ("albedo", &u.albedo, false)] {
+                for (i, c) in ["R", "G", "B"].iter().enumerate() {
+                    channels.push(ExrChannel { name: format!("{layer}.{c}"), data, stride: 3, offset: i, float });
+                }
+            }
+        }
+        let mut strings = Vec::new();
+        let crypto = self.cryptomatte_layers();
+        for (layer, data) in &crypto {
+            for (i, c) in ["R", "G", "B", "A"].iter().enumerate() {
+                channels.push(ExrChannel { name: format!("{layer}.{c}"), data, stride: 4, offset: i, float: true });
+            }
+        }
+        if let Some(scene) = self.scene.as_ref().filter(|_| extras.cryptomatte) {
+            for (kind, label) in ["CryptoObject", "CryptoAsset"].into_iter().enumerate() {
+                let key = super::cryptomatte::layer_key(label);
+                let names = scene.crypto_names.iter().map(|n| if kind == 0 { n.object.as_str() } else { n.asset.as_str() });
+                for (field, value) in [
+                    ("name", label.to_string()),
+                    ("hash", "MurmurHash3_32".to_string()),
+                    ("conversion", "uint32_to_float32".to_string()),
+                    ("manifest", super::cryptomatte::manifest(names)),
+                ] {
+                    strings.push((format!("cryptomatte/{key}/{field}"), value));
+                }
+            }
+        }
+        encode_exr_channels(w, h, &channels, &strings)
+    }
+
+    /// The Cryptomatte layers as the specification lays them out:
+    /// `CryptoObject00` holds ranks 0 and 1 as (ID, coverage, ID,
+    /// coverage), `01` ranks 2 and 3, `02` ranks 4 and 5; then the same for
+    /// `CryptoAsset`. Empty without `RaytraceSettings::cryptomatte`.
+    fn cryptomatte_layers(&self) -> Vec<(String, Vec<f32>)> {
+        let mut out = Vec::new();
+        for (kind, label) in ["CryptoObject", "CryptoAsset"].into_iter().enumerate() {
+            let Some(ranks) = self.film.resolve_cryptomatte(kind) else { continue };
+            let n = super::cryptomatte::CRYPTO_SLOTS;
+            let pixels = ranks.len() / n;
+            for layer in 0..3 {
+                let mut data = vec![0.0f32; pixels * 4];
+                for p in 0..pixels {
+                    let (a, b) = (ranks[p * n + 2 * layer], ranks[p * n + 2 * layer + 1]);
+                    data[p * 4..p * 4 + 4].copy_from_slice(&[a[0], a[1], b[0], b[1]]);
+                }
+                out.push((format!("{label}{layer:02}"), data));
+            }
+        }
+        out
+    }
+
+    /// Cryptomatte ranks of `kind` (0 object, 1 asset) — see
+    /// [`Film::resolve_cryptomatte`](super::film::Film::resolve_cryptomatte).
+    pub fn resolve_cryptomatte(&mut self, kind: usize) -> Option<Vec<[f32; 2]>> {
+        let _ = self.sync_gpu_film();
+        self.film.resolve_cryptomatte(kind)
+    }
+
+    /// The utility passes of the first visible surface, a pixel each
+    /// ([`RaytraceSettings::utility_passes`] writes them into the EXR):
+    /// `None` before the first render.
+    ///
+    /// The film keeps each pixel's mean distance along its rays, albedo and
+    /// normal for the denoiser; position and `Z` are that distance along the
+    /// ray through the pixel's centre (through the lens's centre, with depth
+    /// of field). Where nothing was hit, `Z` is infinite and the position is
+    /// zero.
+    pub fn utility_passes(&mut self) -> Option<UtilityPasses> {
+        let _ = self.sync_gpu_film();
+        let camera = self.camera.as_ref()?;
+        let (w, h) = self.size();
+        let depth = self.film.resolve_depth();
+        let forward = camera.forward();
+        let mut z = Vec::with_capacity(depth.len());
+        let mut position = Vec::with_capacity(depth.len() * 3);
+        for (i, &t) in depth.iter().enumerate() {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            let (o, d) = camera.pixel_ray(x, y, w, h, (0.5, 0.5), (0.5, 0.5), 1.0);
+            if t.is_finite() {
+                let p = o + d * t;
+                z.push((p - o).dot(forward));
+                position.extend([p.x, p.y, p.z]);
+            } else {
+                z.push(f32::INFINITY);
+                position.extend([0.0; 3]);
+            }
+        }
+        Some(UtilityPasses {
+            z,
+            position,
+            normal: self.film.resolve_normal().into_iter().flatten().collect(),
+            albedo: self.film.resolve_albedo().into_iter().flatten().collect(),
+        })
+    }
+
+
+    /// Light group `k`'s light (the `k`th of
+    /// [`RaytraceSettings::light_groups`]), linear RGBA f32 like
+    /// [`Self::resolve_hdr`], undenoised. `None` for a group the settings do
+    /// not have.
+    pub fn resolve_light_group(&mut self, k: usize) -> Option<Vec<f32>> {
+        let _ = self.sync_gpu_film();
+        self.film.resolve_light_group(k)
+    }
+
+    /// Every light group, in [`RaytraceSettings::light_groups`]' order,
+    /// denoised when `denoise` is set. `None` without light groups.
+    ///
+    /// Each group is filtered on its own, and so is the light in none of them
+    /// (ambient, the sky, lights not named); then, per pixel, what the
+    /// filtered parts miss of the denoised frame is shared among them as the
+    /// light-path passes' is ([`Self::resolve_light_aovs_denoised`]). So the
+    /// groups and the rest add up to the denoised frame, and a group that
+    /// holds all the light in a pixel is that pixel of it.
+    pub fn resolve_light_groups_denoised(&mut self, denoise: bool) -> Option<Vec<Vec<f32>>> {
+        let _ = self.sync_gpu_film();
+        let n = self.film.extras().light_groups;
+        if n == 0 {
+            return None;
+        }
+        let mut raw: Vec<Vec<f32>> = (0..n).map(|k| self.film.resolve_light_group(k)).collect::<Option<_>>()?;
+        if !denoise || self.film.samples() == 0 {
+            return Some(raw);
+        }
+        // The rest: the frame less every group.
+        let mut rest = self.film.resolve_hdr();
+        for g in &raw {
+            for (i, v) in g.iter().enumerate() {
+                if i % 4 != 3 {
+                    rest[i] -= v;
+                }
+            }
+        }
+        raw.push(rest);
+        let mut parts: Vec<Vec<f32>> = raw.iter().map(|h| self.denoise_part(h)).collect();
+        let target = self.resolve_hdr_denoised(true);
+        reconcile(&mut parts, &raw, &target, n);
+        parts.truncate(n);
+        Some(parts)
+    }
+
+    /// Matte `k`'s coverage (the `k`th of [`RaytraceSettings::mattes`]): per
+    /// pixel the share of samples whose first visible surface is that
+    /// object, 0–1. `None` for a matte the settings do not have.
+    pub fn resolve_matte(&mut self, k: usize) -> Option<Vec<f32>> {
+        let _ = self.sync_gpu_film();
+        self.film.resolve_matte(k)
+    }
+
+    /// One light-path AOV, linear RGBA f32 like [`Self::resolve_hdr`] —
+    /// denoised when the settings say so. `None` unless the render was made
+    /// with [`RaytraceSettings::light_aovs`].
+    pub fn resolve_light_aov(&mut self, aov: LightAov) -> Option<Vec<f32>> {
+        self.resolve_light_aov_denoised(aov, self.settings.denoise)
+    }
+
+    /// [`Self::resolve_light_aov`], choosing whether to denoise. Denoising
+    /// filters every pass (see [`Self::resolve_light_aovs_denoised`]), so
+    /// asking for several is cheaper all at once.
+    pub fn resolve_light_aov_denoised(&mut self, aov: LightAov, denoise: bool) -> Option<Vec<f32>> {
+        if !denoise {
+            let _ = self.sync_gpu_film();
+            return self.film.resolve_light_aov(aov);
+        }
+        self.resolve_light_aovs_denoised(true)?
+            .into_iter()
+            .find(|(a, _)| *a == aov)
+            .map(|(_, hdr)| hdr)
+    }
+
+    /// Every light-path AOV, in [`LightAov::ALL`]'s order, denoised if asked.
+    ///
+    /// Each is filtered on its own, with the beauty pass's guides (albedo,
+    /// normal, depth) and its noise estimate scaled by how bright the pass is
+    /// beside the beauty pass — the film measures the variance of the whole
+    /// only — so a fix to one component (a firefly in the glossy, say) need
+    /// not touch the others. Then they are reconciled with the denoised beauty
+    /// pass: per pixel and channel, what the filtered parts miss or overshoot
+    /// is shared among them in proportion to what each holds, so the parts
+    /// still sum to the frame exactly, denoised or not. The learned denoiser
+    /// (if any) sets the beauty pass they are reconciled with.
+    pub fn resolve_light_aovs_denoised(&mut self, denoise: bool) -> Option<Vec<(LightAov, Vec<f32>)>> {
+        let _ = self.sync_gpu_film();
+        let raw: Vec<(LightAov, Vec<f32>)> = LightAov::ALL
+            .iter()
+            .map(|&a| Some((a, self.film.resolve_light_aov(a)?)))
+            .collect::<Option<_>>()?;
+        if !denoise || self.film.samples() == 0 {
+            return Some(raw);
+        }
+        let raw: Vec<Vec<f32>> = raw.into_iter().map(|(_, h)| h).collect();
+        let mut parts: Vec<Vec<f32>> = raw.iter().map(|h| self.denoise_part(h)).collect();
+        let target = self.resolve_hdr_denoised(true);
+        // Nothing anywhere to share a residual by: emission takes it.
+        reconcile(&mut parts, &raw, &target, LightAov::Emission.index());
+        Some(LightAov::ALL.iter().copied().zip(parts).collect())
+    }
+
+    /// One pass filtered by the AOV-guided denoiser, with the beauty pass's
+    /// guides and its noise estimate scaled to the pass's brightness.
+    fn denoise_part(&self, hdr: &[f32]) -> Vec<f32> {
+        let scale = self.scene.as_ref().map(|s| s.scale()).unwrap_or(1.0);
+        let beauty = self.film.resolve_hdr();
+        let lum = |p: &[f32]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        let variance: Vec<f32> = self
+            .film
+            .resolve_variance()
+            .iter()
+            .zip(hdr.chunks(4).zip(beauty.chunks(4)))
+            .map(|(&v, (a, b))| {
+                let ratio = (lum(a) / lum(b).max(1e-6)).clamp(0.0, 1.0);
+                if v.is_finite() { v * ratio * ratio } else { v }
+            })
+            .collect();
+        let albedo = self.film.resolve_albedo();
+        let normal = self.film.resolve_normal();
+        let depth = self.film.resolve_depth();
+        let sample_counts = self.film.resolve_sample_counts();
+        denoise::denoise(
+            self.film.width(),
+            self.film.height(),
+            hdr,
+            &DenoiseGuides {
+                albedo: &albedo,
+                normal: &normal,
+                depth: &depth,
+                variance: &variance,
+                sample_counts: Some(&sample_counts),
+                scene_scale: scale,
+            },
+            &self.denoise_params,
+        )
     }
 
     /// Write the current film to an EXR file.
@@ -1173,6 +1469,9 @@ impl RaytraceRenderer {
             self.film = Film::new(cp.width(), cp.height());
         }
         cp.apply_to(&mut self.film)?;
+        // A checkpoint holds the beauty pass only: the extra passes start over.
+        self.film.set_extras(Default::default());
+        self.film.set_extras(self.settings.extra_layout());
         self.reset_gpu_accum();
         Ok(())
     }
@@ -1359,6 +1658,32 @@ fn camera_key(camera: &dyn Camera) -> [f32; 32] {
     k[..16].copy_from_slice(&camera.view_matrix().elements);
     k[16..].copy_from_slice(&camera.projection_matrix().elements);
     k
+}
+
+/// Share out, per pixel and channel, what the filtered `parts` miss of
+/// `target` (or overshoot it by): in proportion to what each filtered part
+/// holds there, else to what its unfiltered `raw` one held, else all to part
+/// `fallback`. Alpha is left alone.
+fn reconcile(parts: &mut [Vec<f32>], raw: &[Vec<f32>], target: &[f32], fallback: usize) {
+    for i in 0..target.len() {
+        if i % 4 == 3 {
+            continue;
+        }
+        let sum: f32 = parts.iter().map(|p| p[i]).sum();
+        let residual = target[i] - sum;
+        let mut weights: Vec<f32> = parts.iter().map(|p| p[i].max(0.0)).collect();
+        if weights.iter().sum::<f32>() <= 1e-12 {
+            weights = raw.iter().map(|p| p[i].max(0.0)).collect();
+        }
+        let total: f32 = weights.iter().sum();
+        if total > 1e-12 {
+            for (p, w) in parts.iter_mut().zip(&weights) {
+                p[i] += residual * w / total;
+            }
+        } else {
+            parts[fallback][i] += residual;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1989,3 +2314,4 @@ mod tests {
         }
     }
 }
+

@@ -130,15 +130,29 @@ pub(super) fn ui_script_fallback_count() -> usize {
     ui_fallbacks(|fb| fb.script.len())
 }
 
-/// The UI fallbacks, the system's symbol fonts read on first use.
+/// Whether the UI falls back to the system's symbol fonts
+/// ([`CaptionFont::set_system_fallbacks`]).
+static SYSTEM_FALLBACKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The system's symbol fonts, read.
+fn system_fallbacks() -> Vec<std::sync::Arc<TtfFont>> {
+    CaptionFont::system_fallback_paths(false)
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .filter_map(|b| TtfFont::parse(&b).ok().map(std::sync::Arc::new))
+        .collect()
+}
+
+/// The UI fallbacks, the system's symbol fonts read on first use (unless
+/// switched off).
 fn ui_fallbacks<R>(f: impl FnOnce(&mut UiFallbacks) -> R) -> R {
     let mut guard = UI_FALLBACKS.lock().unwrap_or_else(|e| e.into_inner());
     let fb = guard.get_or_insert_with(|| UiFallbacks {
-        system: CaptionFont::system_fallback_paths(false)
-            .iter()
-            .filter_map(|p| std::fs::read(p).ok())
-            .filter_map(|b| TtfFont::parse(&b).ok().map(std::sync::Arc::new))
-            .collect(),
+        system: if SYSTEM_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed) {
+            system_fallbacks()
+        } else {
+            Vec::new()
+        },
         ..Default::default()
     });
     f(fb)
@@ -1125,6 +1139,44 @@ impl CaptionFont {
     pub fn add_ui_fallback_file(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
         let bytes = std::fs::read(path)?;
         Self::add_ui_fallback(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{e:?}")))
+    }
+
+    /// Whether faces made by [`ui`](Self::ui) from now on fall back to the
+    /// system's symbol fonts (Apple Symbols, Zapf Dingbats and the CJK
+    /// symbols font on Apple's systems; on by default). Parsed, they cost
+    /// about 11 MB on iOS: off, a process short of memory (a keyboard
+    /// extension) keeps the UI face, the fallbacks it adds itself
+    /// ([`add_ui_fallback`](Self::add_ui_fallback)) and the ones asked for
+    /// (colour emoji, scripts, CJK). Off before the first face is made,
+    /// they are never read; off after, they are let go.
+    ///
+    /// ```
+    /// use threers::captions::CaptionFont;
+    ///
+    /// CaptionFont::set_system_fallbacks(false);
+    /// let lean = CaptionFont::ui().fallback_count();
+    /// CaptionFont::set_system_fallbacks(true);
+    /// assert!(CaptionFont::system_fallbacks());
+    /// let full = CaptionFont::ui().fallback_count();
+    /// // As many fewer as the system has symbol fonts (none on some).
+    /// assert_eq!(full - lean, CaptionFont::system_fallback_paths(false).len());
+    /// ```
+    pub fn set_system_fallbacks(on: bool) {
+        SYSTEM_FALLBACKS.store(on, std::sync::atomic::Ordering::Relaxed);
+        let mut guard = UI_FALLBACKS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(fb) = guard.as_mut() {
+            if !on {
+                fb.system.clear();
+            } else if fb.system.is_empty() {
+                fb.system = system_fallbacks();
+            }
+        }
+    }
+
+    /// Whether the UI falls back to the system's symbol fonts
+    /// ([`set_system_fallbacks`](Self::set_system_fallbacks)).
+    pub fn system_fallbacks() -> bool {
+        SYSTEM_FALLBACKS.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Draw emoji in colour, from the system's colour emoji font (Apple

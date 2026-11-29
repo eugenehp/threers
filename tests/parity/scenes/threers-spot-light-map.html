@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><style>body{margin:0;background:#080812}canvas{display:block}#err{position:absolute;top:0;left:0;padding:12px;color:#fdd;background:#500;font-family:monospace;white-space:pre-wrap}</style></head>
+<body><canvas id="c" width="800" height="600"></canvas>
+<div id="err" style="display:none"></div>
+<script type="module">
+import THREE, { initThreers } from '/web/threejs-shim.js';
+const errEl = document.getElementById('err');
+(async () => {
+    try {
+        await initThreers('/web/pkg/threers_bg.wasm');
+        const canvas = document.getElementById('c');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x080812);
+        scene.add(new THREE.AmbientLight(0xffffff, 0.05));
+        // A cookie: bars and a disc, as a DataTexture (linear, no flip), so the
+        // projection's orientation is plain to see.
+        const N = 64, data = new Uint8Array(N * N * 4);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+            const bar = (x >> 3) % 2 === 0, disc = (x - 40) ** 2 + (y - 22) ** 2 < 100;
+            const v = disc ? [255, 80, 40] : bar ? [255, 255, 255] : [20, 20, 60];
+            data.set([...v, 255], (y * N + x) * 4);
+        }
+        const cookie = new THREE.DataTexture(data, N, N);
+        cookie.needsUpdate = true;
+        const sl = new THREE.SpotLight(0xffffff, 6.0, 0, Math.PI/6, 0.1, 1.5);
+        sl.position.set(1.0, 2.0, 2.5);
+        sl.target.position.set(0, 0, 0);
+        sl.map = cookie;
+        scene.add(sl);
+        scene.add(sl.target);
+        const plane = new THREE.Mesh(
+            new THREE.PlaneGeometry(3, 2.2),
+            new THREE.MeshStandardMaterial({ color: 0xddccaa, roughness: 0.8, metalness: 0.0, side: THREE.DoubleSide })
+        );
+        plane.rotation.set(-0.2, 0.1, 0);
+        scene.add(plane);
+        const cam = new THREE.PerspectiveCamera(45, 800/600, 0.1, 100);
+        cam.position.set(0, 0.2, 3.5);
+        cam.lookAt(0, 0, 0);
+        const r = await THREE.WebGLRenderer.create(canvas);
+        r.setSize(800, 600, false);
+        r.setPixelRatio(1);
+        r.render(scene, cam);
+        await new Promise(rs => requestAnimationFrame(() => rs()));
+        document.body.dataset.ready = 'true';
+    } catch (e) {
+        console.error(e);
+        errEl.style.display='block'; errEl.textContent = e?.stack || String(e);
+        document.body.dataset.ready = 'error';
+    }
+})();
+</script></body></html>

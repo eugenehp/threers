@@ -182,6 +182,30 @@ pub mod kinds {
     pub const OUTPUT: u32 = 64;
     pub const MASK_MIX: u32 = 65;
     pub const CUBE_BACKGROUND: u32 = 66;
+    pub const INVERT: u32 = 67;
+    pub const BRIGHTNESS_CONTRAST: u32 = 68;
+    pub const HUE_SATURATION: u32 = 69;
+    pub const EXPOSURE: u32 = 70;
+    pub const GAMMA_CORRECTION: u32 = 71;
+    pub const VIGNETTE: u32 = 72;
+    pub const RGB_SHIFT: u32 = 73;
+    pub const SEPIA: u32 = 74;
+    pub const COLORIFY: u32 = 75;
+    pub const BLEACH_BYPASS: u32 = 76;
+    pub const TECHNICOLOR: u32 = 77;
+    pub const COLOR_CORRECTION: u32 = 78;
+    pub const SOBEL: u32 = 79;
+    pub const HORIZONTAL_BLUR: u32 = 80;
+    pub const VERTICAL_BLUR: u32 = 81;
+    pub const KALEIDO: u32 = 82;
+    pub const MIRROR: u32 = 83;
+    pub const SHARPEN: u32 = 84;
+    pub const GRAIN: u32 = 85;
+    pub const MOTION_BLUR: u32 = 86;
+    pub const GTAO: u32 = 87;
+    pub const POISSON_DENOISE: u32 = 88;
+    pub const GTAO_BLEND: u32 = 89;
+    pub const GTAO_DEPTH: u32 = 90;
 }
 
 /// Which objects a scene render draws.

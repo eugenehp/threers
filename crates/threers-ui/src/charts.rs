@@ -987,7 +987,7 @@ fn smooth_line(points: &[(f32, f32)]) -> String {
     let mut d = format!("M{:.2} {:.2}", points[0].0, points[0].1);
     // (a crowded one's pieces are a pixel or two each: curved, they look the
     // same and are drawn in many times the pieces)
-    if n < 3 || n > 64 {
+    if !(3..=64).contains(&n) {
         for p in &points[1..] {
             d.push_str(&format!(" L{:.2} {:.2}", p.0, p.1));
         }

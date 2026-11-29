@@ -17,7 +17,7 @@ impl MetalRenderer {
         scene: &Scene,
         views: &[RenderView],
         pass: &PassAttachments,
-    ) -> (FrameUniforms, Vec<DrawItem>, MetalRenderStats, Casters) {
+    ) -> (FrameUniforms, Vec<DrawItem>, MetalRenderStats, Casters, Vec<(usize, Arc<Texture>)>) {
         // View 0 is the one the traversal uses: its layer mask decides what is
         // drawn and its position orders the transparent items. Two eyes a few
         // centimetres apart do not disagree about either.
@@ -66,6 +66,17 @@ impl MetalRenderer {
                 scene.fog.mode as f32,
             ],
             fog_params: [scene.fog.near, scene.fog.far, scene.fog.density, 0.0],
+            medium: scene.medium.filter(|m| m.density > 0.0).map_or([0.0; 4], |m| {
+                [
+                    m.density,
+                    m.anisotropy,
+                    crate::renderer::MEDIUM_STEPS as f32,
+                    m.bounds.is_some() as u32 as f32,
+                ]
+            }),
+            medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
+            medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
+            medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
             ..Default::default()
         };
         frame_u.rect_counts[2] = self.reflective_transparency as u32;
@@ -75,6 +86,8 @@ impl MetalRenderer {
         let (mut n_dir, mut n_point, mut n_spot, mut n_hemi) = (0usize, 0, 0, 0);
         // Every light that casts, each owning a layer of its kind's maps.
         let mut casters = Casters::new();
+        // Each spot light's `map`, by its index in `spots`.
+        let mut spot_cookies: Vec<(usize, Arc<Texture>)> = Vec::new();
         // Union every view's layer mask so split-screen / multi-viewport passes
         // collect both sides; each pass filters in [`encode_pass`].
         let cam_layers = views.iter().fold(Layers::with_mask(0), |mut acc, v| {
@@ -428,7 +441,14 @@ impl MetalRenderer {
                                 l.angle.cos(),
                                 (l.angle * (1.0 - l.penumbra)).cos(),
                             ],
+                            cookie: crate::renderer::cookie_layers::cookie_projection(p, dir, l.angle),
                         };
+                        // The cookie's layer goes in `position.w` once the
+                        // frame has synced the array (`sync_cookies`).
+                        frame_u.spots[n_spot].position[3] = 0.0;
+                        if let Some(map) = &l.map {
+                            spot_cookies.push((n_spot, map.clone()));
+                        }
                         if casts {
                             frame_u.spots[n_spot].color[3] = casters.len() as f32;
                         }
@@ -491,6 +511,6 @@ impl MetalRenderer {
                 if slim_lines_enabled() { "slim lines" } else { "full vertices" },
             );
         }
-        (frame_u, items, stats, casters)
+        (frame_u, items, stats, casters, spot_cookies)
     }
 }

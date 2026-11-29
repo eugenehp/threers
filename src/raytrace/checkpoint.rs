@@ -173,22 +173,78 @@ const EXR_MAGIC: [u8; 4] = [0x76, 0x2f, 0x31, 0x01];
 
 /// Encode linear RGBA f32 (`width × height × 4`) as a ZIP-compressed scanline EXR.
 pub fn encode_exr_rgba(width: u32, height: u32, hdr: &[f32]) -> Result<Vec<u8>, String> {
+    encode_exr_layers(width, height, &[("", hdr)])
+}
+
+/// Encode several linear RGBA f32 images (`width × height × 4` each) as the
+/// layers of one ZIP-compressed scanline EXR, the way a compositor reads
+/// render passes: a layer named `"DiffDir"` becomes channels `DiffDir.R`,
+/// `DiffDir.G`, `DiffDir.B` and `DiffDir.A`, and the one named `""` the plain
+/// `R`, `G`, `B`, `A` a viewer shows as the image. Half floats.
+pub fn encode_exr_layers(width: u32, height: u32, layers: &[(&str, &[f32])]) -> Result<Vec<u8>, String> {
+    let expected = width as usize * height as usize * 4;
+    for (name, hdr) in layers {
+        if hdr.len() != expected {
+            return Err(format!(
+                "layer {name:?} has {} floats, expected {expected} for {width}×{height}",
+                hdr.len()
+            ));
+        }
+    }
+    let mut channels = Vec::new();
+    for (name, hdr) in layers {
+        for (ci, c) in ["R", "G", "B", "A"].iter().enumerate() {
+            let full = if name.is_empty() { c.to_string() } else { format!("{name}.{c}") };
+            channels.push(ExrChannel { name: full, data: hdr, stride: 4, offset: ci, float: false });
+        }
+    }
+    encode_exr_channels(width, height, &channels, &[])
+}
+
+/// One channel of an EXR [`encode_exr_channels`] writes: the pixel's value
+/// at `data[pixel * stride + offset]`, as a half float or (`float`) a full
+/// one — what depth and position need, whose values a half's eleven bits of
+/// precision would band.
+pub struct ExrChannel<'a> {
+    pub name: String,
+    pub data: &'a [f32],
+    pub stride: usize,
+    pub offset: usize,
+    pub float: bool,
+}
+
+/// Encode any set of channels (`width × height` values each, see
+/// [`ExrChannel`]) as one ZIP-compressed scanline EXR. Names follow the
+/// compositor's convention, `layer.channel`: `Z`, `P.R`, `N.G`, …. `strings`
+/// are written as string attributes of the header (Cryptomatte's metadata).
+pub fn encode_exr_channels(
+    width: u32,
+    height: u32,
+    channels: &[ExrChannel<'_>],
+    strings: &[(String, String)],
+) -> Result<Vec<u8>, String> {
     let w = width as usize;
     let h = height as usize;
     if w == 0 || h == 0 {
         return Err("invalid EXR dimensions".into());
     }
-    let expected = w * h * 4;
-    if hdr.len() != expected {
-        return Err(format!(
-            "hdr slice has {} floats, expected {expected} for {width}×{height}",
-            hdr.len()
-        ));
+    for c in channels {
+        if c.stride == 0 || c.offset >= c.stride || c.data.len() < w * h * c.stride {
+            return Err(format!("channel {:?} does not hold {width}×{height} values", c.name));
+        }
+    }
+    // In the alphabetical order the channel list and each scanline must have.
+    let mut channels: Vec<&ExrChannel<'_>> = channels.iter().collect();
+    channels.sort_by(|a, b| a.name.as_bytes().cmp(b.name.as_bytes()));
+    if channels.windows(2).any(|p| p[0].name == p[1].name) {
+        return Err("two channels share a name".into());
     }
 
     let mut f = Vec::new();
     f.extend_from_slice(&EXR_MAGIC);
-    f.extend_from_slice(&2u32.to_le_bytes());
+    // Version 2; bit 11 ("long names") once a channel name passes 31 bytes.
+    let long_names = channels.iter().any(|c| c.name.len() > 31) || strings.iter().any(|(n, _)| n.len() > 31);
+    f.extend_from_slice(&(2u32 | if long_names { 0x400 } else { 0 }).to_le_bytes());
 
     let attr = |name: &str, ty: &str, data: &[u8], f: &mut Vec<u8>| {
         f.extend_from_slice(name.as_bytes());
@@ -199,12 +255,12 @@ pub fn encode_exr_rgba(width: u32, height: u32, hdr: &[f32]) -> Result<Vec<u8>, 
         f.extend_from_slice(data);
     };
 
-    // chlist: channels in alphabetical order, HALF samples.
+    // chlist: HALF or FLOAT samples, no sub-sampling.
     let mut chlist = Vec::new();
-    for name in ["A", "B", "G", "R"] {
-        chlist.extend_from_slice(name.as_bytes());
+    for c in &channels {
+        chlist.extend_from_slice(c.name.as_bytes());
         chlist.push(0);
-        chlist.extend_from_slice(&1i32.to_le_bytes()); // HALF
+        chlist.extend_from_slice(&(if c.float { 2i32 } else { 1 }).to_le_bytes()); // FLOAT / HALF
         chlist.extend_from_slice(&[0, 0, 0, 0]);
         chlist.extend_from_slice(&1i32.to_le_bytes());
         chlist.extend_from_slice(&1i32.to_le_bytes());
@@ -217,28 +273,49 @@ pub fn encode_exr_rgba(width: u32, height: u32, hdr: &[f32]) -> Result<Vec<u8>, 
         dw.extend_from_slice(&v.to_le_bytes());
     }
     attr("dataWindow", "box2i", &dw, &mut f);
+    attr("displayWindow", "box2i", &dw, &mut f);
+    attr("lineOrder", "lineOrder", &[0u8], &mut f); // increasing Y
+    attr("pixelAspectRatio", "float", &1.0f32.to_le_bytes(), &mut f);
+    let mut centre = Vec::new();
+    centre.extend_from_slice(&0.0f32.to_le_bytes());
+    centre.extend_from_slice(&0.0f32.to_le_bytes());
+    attr("screenWindowCenter", "v2f", &centre, &mut f);
+    attr("screenWindowWidth", "float", &1.0f32.to_le_bytes(), &mut f);
+    for (name, value) in strings {
+        attr(name, "string", value.as_bytes(), &mut f);
+    }
     f.push(0); // end of header
 
     let scanlines_per_block = 16;
     let chunks = h.div_ceil(scanlines_per_block);
+    let table = f.len();
     f.extend_from_slice(&vec![0u8; chunks * 8]);
 
-    let bytes_per_scanline = w * 8; // four HALF channels
+    let bytes_per_scanline: usize = channels.iter().map(|c| w * if c.float { 4 } else { 2 }).sum();
     for chunk in 0..chunks {
         let first_y = chunk * scanlines_per_block;
         let lines = scanlines_per_block.min(h - first_y);
         let mut raw = Vec::with_capacity(lines * bytes_per_scanline);
         for line in 0..lines {
-            let y = first_y + line;
-            let row = y * w * 4;
-            for ch in 0..4usize {
+            let row = (first_y + line) * w;
+            for c in &channels {
                 for x in 0..w {
-                    let v = hdr[row + x * 4 + ch];
-                    raw.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+                    let v = c.data[(row + x) * c.stride + c.offset];
+                    if c.float {
+                        raw.extend_from_slice(&v.to_le_bytes());
+                    } else {
+                        raw.extend_from_slice(&f32_to_f16(v).to_le_bytes());
+                    }
                 }
             }
         }
-        let payload = zlib_stored(&exr_pack(&raw));
+        let offset = f.len() as u64;
+        f[table + chunk * 8..table + chunk * 8 + 8].copy_from_slice(&offset.to_le_bytes());
+        // A chunk that compression does not shrink is stored as it is: a
+        // reader takes one the size of its raw data to be uncompressed, and
+        // OpenEXR rejects one that is larger.
+        let packed = crate::utils::png::zlib(&exr_pack(&raw));
+        let payload = if packed.len() < raw.len() { packed } else { raw };
         f.extend_from_slice(&(first_y as i32).to_le_bytes());
         f.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         f.extend_from_slice(&payload);
@@ -267,20 +344,6 @@ fn exr_pack(raw: &[u8]) -> Vec<u8> {
     for i in (1..out.len()).rev() {
         out[i] = split[i].wrapping_sub(split[i - 1]).wrapping_add(128);
     }
-    out
-}
-
-fn zlib_stored(payload: &[u8]) -> Vec<u8> {
-    let mut out = vec![0x78, 0x01];
-    for (i, chunk) in payload.chunks(0xffff).enumerate() {
-        let last = (i + 1) * 0xffff >= payload.len();
-        out.push(if last { 0x01 } else { 0x00 });
-        let len = chunk.len() as u16;
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes());
-        out.extend_from_slice(chunk);
-    }
-    out.extend_from_slice(&[0, 0, 0, 0]);
     out
 }
 

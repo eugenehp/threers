@@ -4,12 +4,14 @@ members = [
     "crates/threers-math",
     "crates/threers-font",
     "crates/threers-metafile",
+    "crates/threers-pdf",
     "crates/threers-audio",
     "crates/threers-video",
     "crates/threers-captions",
     "crates/threers-ui",
     "crates/threers-swipe",
     "crates/threers-swipe-web",
+    "crates/threers-whiteboard-web",
     "crates/threers-spell",
     "crates/threers-ui-demo",
     "crates/threers-ui-demo-visionos",
@@ -671,6 +673,21 @@ path = "examples/shadow.rs"
 required-features = ["sketch"]
 
 [[example]]
+name = "spot_cookie"
+path = "examples/spot_cookie.rs"
+required-features = ["sketch"]
+
+[[example]]
+name = "scatter"
+path = "examples/scatter.rs"
+required-features = ["sketch"]
+
+[[example]]
+name = "layered_material"
+path = "examples/layered_material.rs"
+required-features = ["sketch"]
+
+[[example]]
 name = "capsule"
 path = "examples/capsule.rs"
 required-features = ["sketch"]
@@ -756,6 +773,26 @@ required-features = ["raytrace"]
 
 [[example]]
 name = "path_trace"
+required-features = ["raytrace"]
+
+[[example]]
+name = "light_aovs"
+required-features = ["raytrace"]
+
+[[example]]
+name = "lookdev_showcase"
+required-features = ["raytrace"]
+
+[[example]]
+name = "dart_frog"
+required-features = ["raytrace"]
+
+[[example]]
+name = "subsurface"
+required-features = ["raytrace"]
+
+[[example]]
+name = "displacement_detail"
 required-features = ["raytrace"]
 
 [[example]]
@@ -1129,6 +1166,46 @@ name = "glass_bounces"
 required-features = ["raytrace"]
 
 [[test]]
+name = "ui_glyph_fallback"
+required-features = ["captions"]
+
+[[test]]
+name = "light_aovs"
+required-features = ["raytrace"]
+
+[[test]]
+name = "utility_passes"
+required-features = ["raytrace"]
+
+[[test]]
+name = "cryptomatte"
+required-features = ["raytrace"]
+
+[[test]]
+name = "participating_medium"
+required-features = ["raytrace"]
+
+[[test]]
+name = "condensation_udim"
+required-features = ["raytrace"]
+
+[[test]]
+name = "light_groups_mattes"
+required-features = ["raytrace"]
+
+[[test]]
+name = "subsurface"
+required-features = ["raytrace"]
+
+[[test]]
+name = "path_trace_instancing"
+required-features = ["raytrace"]
+
+[[test]]
+name = "displacement_tessellation"
+required-features = ["raytrace"]
+
+[[test]]
 name = "oit_parity"
 required-features = ["metal"]
 
@@ -1168,6 +1245,14 @@ required-features = ["sketch"]
 [[example]]
 name = "sketch_labels"
 required-features = ["sketch"]
+
+[[example]]
+name = "whiteboard"
+required-features = ["sketch", "captions"]
+
+[[test]]
+name = "whiteboard"
+required-features = ["captions"]
 
 [[example]]
 name = "spacecraft_materials"

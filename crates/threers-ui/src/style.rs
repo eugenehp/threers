@@ -6,12 +6,18 @@ use crate::tree::Rect;
 pub type Rgba = [f32; 4];
 
 /// A length: pixels, a percentage of the containing block, or `auto`.
+/// (More kinds may come: a `match` on one outside this crate needs a `_`
+/// arm; [`Length::resolve`] gives any in pixels.)
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub enum Length {
     #[default]
     Auto,
     Px(f32),
     Percent(f32),
+    /// A percentage and pixels more (`calc(50% - 1px)`): resolved as a
+    /// percentage is, then moved by the pixels.
+    PercentPlus(f32, f32),
 }
 
 impl Length {
@@ -22,6 +28,7 @@ impl Length {
             Length::Auto => None,
             Length::Px(v) => Some(v),
             Length::Percent(p) => base.map(|b| b * p / 100.0),
+            Length::PercentPlus(p, px) => base.map(|b| b * p / 100.0 + px),
         }
     }
 }

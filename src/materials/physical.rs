@@ -1,5 +1,5 @@
 use super::StandardMaterial;
-use crate::math::{Color, Vector2};
+use crate::math::{Color, Vector2, Vector3};
 use crate::textures::Texture;
 use std::sync::Arc;
 
@@ -108,6 +108,18 @@ pub struct PhysicalMaterial {
     /// The color transmitted light trends toward at `attenuation_distance`.
     /// Only used when `attenuation_distance` is finite and positive.
     pub attenuation_color: Color,
+    /// Subsurface scattering, threers's own (three.js has none): the share of
+    /// the diffuse light that goes under the surface, scatters there and
+    /// comes back out somewhere else — skin, wax, marble, milk, leaves. 0
+    /// (the default) is none, 1 all of it. The colour it comes out is
+    /// `color`. The path tracer walks it (a random walk, as Cycles and Arnold
+    /// do); the raster renderers shade it as diffuse.
+    pub subsurface: f32,
+    /// How far light of each colour travels under the surface before it
+    /// scatters, in world units (the mean free path, red, green, blue). Skin
+    /// is roughly (3.7, 1.4, 0.7) mm; the longer red is what makes it glow
+    /// red at a shadow's edge. Only used when `subsurface > 0`.
+    pub subsurface_radius: Vector3,
 
     pub map: Option<Arc<Texture>>,
     pub normal_map: Option<Arc<Texture>>,
@@ -280,6 +292,8 @@ impl Default for PhysicalMaterial {
             anisotropy_rotation: 0.0,
             attenuation_distance: f32::INFINITY,
             attenuation_color: Color::WHITE,
+            subsurface: 0.0,
+            subsurface_radius: Vector3::new(1.0, 0.2, 0.1),
             map: None,
             normal_map: None,
             roughness_map: None,
@@ -384,6 +398,15 @@ impl PhysicalMaterial {
     pub fn with_attenuation(mut self, color: Color, distance: f32) -> Self {
         self.attenuation_color = color;
         self.attenuation_distance = distance;
+        self
+    }
+
+    /// Subsurface scattering: `weight` of the diffuse light goes under the
+    /// surface and travels about `radius` (world units, per channel) before
+    /// scattering. See [`Self::subsurface`].
+    pub fn with_subsurface(mut self, weight: f32, radius: Vector3) -> Self {
+        self.subsurface = weight;
+        self.subsurface_radius = radius;
         self
     }
 

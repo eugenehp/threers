@@ -102,6 +102,51 @@ fn chamfering_one_edge_of_a_cube_cuts_off_a_prism() {
     assert_solid(&out, 8.0 - 0.5 * 0.5 * 0.5 * 2.0, 1e-6);
 }
 
+/// Back further on one face than the other: the prism cut off has those
+/// two legs, the further one on the face nearer the normal given.
+#[test]
+fn an_uneven_chamfer_takes_more_of_one_face() {
+    let cube = Body::cuboid([2.0, 2.0, 2.0]);
+    let edge = edges_where(&cube, |p| p[0] > 0.0 && p[1] > 0.0);
+    assert_eq!(edge.len(), 1);
+    let out = cube
+        .chamfer_uneven(&[(edge[0], [1.0, 0.0, 0.0], 0.6, 0.3)], TOL)
+        .unwrap();
+    assert_eq!(out.faces().len(), 7);
+    assert_solid(&out, 8.0 - 0.5 * 0.6 * 0.3 * 2.0, 1e-6);
+    // On the face square to x, 0.6 back from the edge.
+    let on = |p: [f64; 3], q: [f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-9);
+    assert!(out.vertices().iter().any(|v| on(*v, [1.0, 0.4, 1.0])));
+    assert!(out.vertices().iter().any(|v| on(*v, [0.7, 1.0, 1.0])));
+    // Two meeting at a corner of the top, each further back on the top.
+    let mut edges = edges_where(&cube, |p| p[0] > 0.0 && p[2] > 0.0);
+    edges.extend(edges_where(&cube, |p| p[1] > 0.0 && p[2] > 0.0));
+    let spec: Vec<_> = edges.iter().map(|&e| (e, [0.0, 0.0, 1.0], 0.5, 0.3)).collect();
+    let out = cube.chamfer_uneven(&spec, TOL).unwrap();
+    assert!(out.is_valid_solid(TOL));
+    assert_eq!(out.faces().len(), 8);
+}
+
+/// Two bevels reaching the edge between them at different depths: the
+/// edge is cut where the deeper one cuts it, the shallower ends on the face
+/// beside it, and the solid is closed.
+#[test]
+fn uneven_bevels_meet_where_the_deeper_cuts_the_edge() {
+    let cube = Body::cuboid([2.0, 2.0, 2.0]);
+    let upright = edges_where(&cube, |p| p[0] > 0.0 && p[1] > 0.0);
+    let top = edges_where(&cube, |p| p[0] > 0.0 && p[2] > 0.0);
+    let spec = [
+        (upright[0], [1.0, 0.0, 0.0], 0.6, 0.3),
+        (top[0], [0.0, 0.0, 1.0], 0.5, 0.2),
+    ];
+    let out = cube.chamfer_uneven(&spec, TOL).unwrap();
+    assert!(out.is_valid_solid(TOL));
+    assert_eq!(out.faces().len(), 8);
+    // The top edge along x at y = 1 now ends 0.5 back from the corner.
+    let on = |p: [f64; 3], q: [f64; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-9);
+    assert!(out.vertices().iter().any(|v| on(*v, [0.5, 1.0, 1.0])));
+}
+
 #[test]
 fn filleting_one_edge_of_a_cube_leaves_a_quarter_round() {
     let cube = Body::cuboid([2.0, 2.0, 2.0]);

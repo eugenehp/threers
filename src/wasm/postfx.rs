@@ -271,6 +271,50 @@ impl WebPass {
         Self::of(pp::AfterimagePass::new(damp))
     }
 
+    /// `InvertPass(amount)` — threers's own: a colour negative, CSS
+    /// `invert(amount)`.
+    #[wasm_bindgen(js_name = invertPass)]
+    pub fn invert_pass(amount: f32) -> WebPass {
+        Self::of(pp::InvertPass::new(amount))
+    }
+
+    /// `SharpenPass(amount)` — threers's own unsharp mask.
+    #[wasm_bindgen(js_name = sharpenPass)]
+    pub fn sharpen_pass(amount: f32) -> WebPass {
+        Self::of(pp::SharpenPass::new(amount))
+    }
+
+    /// `GrainPass(amount, size, colored)` — threers's own zero-mean grain.
+    #[wasm_bindgen(js_name = grainPass)]
+    pub fn grain_pass(amount: f32, size: f32, colored: bool) -> WebPass {
+        Self::of(pp::GrainPass::new(amount, size, colored))
+    }
+
+    /// `MotionBlurPass(scene, camera)` — threers's own camera motion blur.
+    #[wasm_bindgen(js_name = motionBlurPass)]
+    pub fn motion_blur_pass() -> WebPass {
+        Self::of(pp::MotionBlurPass::new(0, 0))
+    }
+
+    /// GTAOPass's `setSceneClipBox`: `min`, `max` as `[x, y, z]`, or
+    /// neither to clear it.
+    #[wasm_bindgen(js_name = gtaoSetSceneClipBox)]
+    pub fn gtao_set_scene_clip_box(&self, min: Option<Vec<f32>>, max: Option<Vec<f32>>) {
+        let bounds = match (min, max) {
+            (Some(a), Some(b)) if a.len() >= 3 && b.len() >= 3 => {
+                Some(([a[0], a[1], a[2]], [b[0], b[1], b[2]]))
+            }
+            _ => None,
+        };
+        self.downcast::<pp::GtaoPass, _>(|p| p.set_scene_clip_box(bounds));
+    }
+
+    /// MotionBlurPass's `reset`: the next frame is sharp.
+    #[wasm_bindgen(js_name = motionBlurReset)]
+    pub fn motion_blur_reset(&self) {
+        self.downcast::<pp::MotionBlurPass, _>(|p| p.reset());
+    }
+
     #[wasm_bindgen(js_name = lutPass)]
     pub fn lut_pass(intensity: f32) -> WebPass {
         Self::of(pp::LutPass::new(intensity))
@@ -295,6 +339,13 @@ impl WebPass {
     #[wasm_bindgen(js_name = saoPass)]
     pub fn sao_pass(width: u32, height: u32) -> WebPass {
         Self::of(pp::SaoPass::new(0, 0, width, height))
+    }
+
+    /// `GTAOPass(scene, camera, width, height)` — its denoise noise comes
+    /// from the shared random stream.
+    #[wasm_bindgen(js_name = gtaoPass)]
+    pub fn gtao_pass(width: u32, height: u32) -> WebPass {
+        Self::of(pp::GtaoPass::new(0, 0, width, height))
     }
 
     #[wasm_bindgen(js_name = ssrPass)]

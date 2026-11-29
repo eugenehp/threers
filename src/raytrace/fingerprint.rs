@@ -26,6 +26,10 @@ impl SceneFingerprint {
         (settings.background as u8).hash(&mut h);
         settings.sun_angular_radius.to_bits().hash(&mut h);
         settings.light_radius.to_bits().hash(&mut h);
+        settings.displacement_edge.to_bits().hash(&mut h);
+        settings.light_groups.hash(&mut h);
+        settings.mattes.hash(&mut h);
+        settings.cryptomatte.hash(&mut h);
         settings.light_layers.mask.hash(&mut h);
         scene.background.r.to_bits().hash(&mut h);
         scene.background.g.to_bits().hash(&mut h);
@@ -38,6 +42,17 @@ impl SceneFingerprint {
         scene.fog.far.to_bits().hash(&mut h);
         scene.fog.density.to_bits().hash(&mut h);
         scene.fog.mode.hash(&mut h);
+        // A participating medium changes every path through it.
+        if let Some(m) = &scene.medium {
+            for v in [m.density, m.albedo.x, m.albedo.y, m.albedo.z, m.anisotropy] {
+                v.to_bits().hash(&mut h);
+            }
+            if let Some((lo, hi)) = m.bounds {
+                for v in [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z] {
+                    v.to_bits().hash(&mut h);
+                }
+            }
+        }
         hash_opt_cube(&mut h, &scene.environment);
         hash_object(scene, scene.root, &mut h);
         Self(h.finish())
@@ -127,6 +142,10 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
                 crate::lights::Light::Spot(s) => {
                     s.intensity.to_bits().hash(h);
                     s.angle.to_bits().hash(h);
+                    s.penumbra.to_bits().hash(h);
+                    s.decay.to_bits().hash(h);
+                    // The cookie is baked into the flattened scene.
+                    s.map.as_ref().map(Arc::as_ptr).hash(h);
                 }
                 crate::lights::Light::RectArea(r) => {
                     r.intensity.to_bits().hash(h);

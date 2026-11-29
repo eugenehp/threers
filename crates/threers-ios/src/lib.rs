@@ -980,6 +980,22 @@ pub fn audio(cmd: Audio) {
     }
 }
 
+static HAPTICS: AtomicU32 = AtomicU32::new(0);
+
+/// A light tap felt under the finger (UIKit's impact feedback, light): a
+/// control pressed. Played by the shell on its next poll; several asked
+/// for at once are one. Nothing where there is no Taptic Engine.
+pub fn haptic() {
+    HAPTICS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The shell's poll for [`haptic`]: taps asked for since the last call
+/// (then none).
+#[unsafe(no_mangle)]
+pub extern "C" fn threers_ios_take_haptic() -> u32 {
+    HAPTICS.swap(0, Ordering::Relaxed)
+}
+
 /// Where the sound is (seconds) and whether it is playing, once one is
 /// loaded.
 pub fn audio_state() -> Option<(f64, bool)> {

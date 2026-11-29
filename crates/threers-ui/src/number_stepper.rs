@@ -7,7 +7,7 @@
 //!   again with the new value (a UI built anew as it changes), with the
 //!   text and caret of one being typed into.
 //! - [`number_stepper`] is the whole control with its value in a
-//!   [`Binding`](crate::binding::Binding).
+//!   [`Binding`].
 //! - [`HoldRepeat`] says how many steps a button held makes as time passes
 //!   (and times [`Input::on_repeat`], which does it for any control).
 //!
@@ -429,7 +429,7 @@ mod tests {
         ui.layout(400.0, 200.0, m);
         assert!(ui.rect(p.up).x > ui.rect(p.value).x && ui.rect(p.value).x > ui.rect(p.down).x);
         assert!(ui.rect(p.up).height >= 34.0);
-        let mut click = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, n: NodeId| {
+        let click = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, n: NodeId| {
             let r = ui.rect(n);
             let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
             input.dispatch(ui, v, Event::PointerDown { x, y, button: PointerButton::Primary });
@@ -584,7 +584,7 @@ mod tests {
         let (mut ui, mut input, (x, y)) = build(v);
         assert!(!input.press_repeat(&ui, 390.0, 190.0), "nothing there repeats");
         assert!(input.press_repeat(&ui, x, y));
-        let mut run = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, t: f64| {
+        let run = |ui: &mut Ui, input: &mut Input<f64>, v: &mut f64, t: f64| {
             for k in 0..60 {
                 if input.tick_repeat(ui, v, t + k as f64 / 60.0) > 0 {
                     let (u, mut i, _) = build(*v);

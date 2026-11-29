@@ -804,6 +804,30 @@ pub fn arrange(rings: &[Vec<[f64; 2]>], tolerance: f64) -> (Vec<[f64; 2]>, Vec<[
         for j in i + 1..ends.len() {
             let (a, b) = ends[i];
             let (c, d) = ends[j];
+            // An end of one inside the other, on it within `tolerance`: a
+            // T, or where segments along one line overlap.
+            let on = |p: [f64; 2], q: [f64; 2], x: [f64; 2]| -> Option<f64> {
+                let v = [q[0] - p[0], q[1] - p[1]];
+                let len2 = v[0] * v[0] + v[1] * v[1];
+                if len2 <= 0.0 {
+                    return None;
+                }
+                let t = ((x[0] - p[0]) * v[0] + (x[1] - p[1]) * v[1]) / len2;
+                let off = ((x[0] - p[0]) * v[1] - (x[1] - p[1]) * v[0]).abs() / len2.sqrt();
+                let len = len2.sqrt();
+                (t * len > tolerance && (1.0 - t) * len > tolerance && off <= tolerance)
+                    .then_some(t)
+            };
+            for x in [c, d] {
+                if let Some(t) = on(a, b, x) {
+                    cuts[i].push(t);
+                }
+            }
+            for x in [a, b] {
+                if let Some(u) = on(c, d, x) {
+                    cuts[j].push(u);
+                }
+            }
             let r = [b[0] - a[0], b[1] - a[1]];
             let s = [d[0] - c[0], d[1] - c[1]];
             let denom = r[0] * s[1] - r[1] * s[0];
@@ -835,6 +859,7 @@ pub fn arrange(rings: &[Vec<[f64; 2]>], tolerance: f64) -> (Vec<[f64; 2]>, Vec<[
     };
 
     let mut edges: Vec<[usize; 2]> = Vec::new();
+    let mut made: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
     for (i, (a, b)) in ends.iter().enumerate() {
         let mut ts = cuts[i].clone();
         ts.push(0.0);
@@ -844,7 +869,9 @@ pub fn arrange(rings: &[Vec<[f64; 2]>], tolerance: f64) -> (Vec<[f64; 2]>, Vec<[
         for w in ts.windows(2) {
             let at = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
             let (p, q) = (id(at(w[0]), &mut pts), id(at(w[1]), &mut pts));
-            if p != q {
+            // Overlapping segments cut at each other's ends give one edge
+            // twice: it is one edge of the graph.
+            if p != q && made.insert((p.min(q), p.max(q))) {
                 edges.push([p, q]);
             }
         }
@@ -1115,6 +1142,17 @@ fn winding(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangles_along_one_line_fuse_into_their_pieces() {
+        // Their tops lie along one line, one's ends inside the other's.
+        let a = vec![vec![[-3.0, -2.0], [3.0, -2.0], [3.0, 2.0], [-3.0, 2.0]]];
+        let b = vec![vec![[0.0, -4.0], [4.0, -4.0], [4.0, 2.0], [0.0, 2.0]]];
+        let fuse = boolean(&a, &b, |x, y| x || y, 1e-9);
+        let area: f64 = fuse.iter().map(|(o, _)| signed_area(o)).sum();
+        assert_eq!(fuse.len(), 3);
+        assert!((area - 36.0).abs() < 1e-9, "{area}");
+    }
 
     #[test]
     fn two_squares_cut_fused_and_shared() {

@@ -1,9 +1,10 @@
-//! CPU-side texture sampling for the path tracer.
+//! CPU-side texture sampling, for the path tracer and for anything the raster
+//! renderer resamples before upload (spot-light cookies).
 //!
-//! The raster renderer hands textures to the GPU and lets a sampler unit do
-//! this. There is no sampler unit here, so a [`Texture`] is decoded once into a
-//! [`CpuTexture`] — block formats expanded, sRGB flagged, half floats widened —
-//! and every shading point reads from that.
+//! The raster renderer hands most textures to the GPU and lets a sampler unit
+//! do this. The path tracer has no sampler unit, so a [`Texture`] is decoded
+//! once into a [`CpuTexture`] — block formats expanded, sRGB flagged, half
+//! floats widened — and every shading point reads from that.
 //!
 //! Decoding once is the whole point: a BC1 map decoded per sample would cost
 //! more than the ray that found it, and an 8-bit map converted from sRGB with
@@ -395,7 +396,7 @@ fn unit_lut() -> &'static [f32; 256] {
 
 /// IEEE-754 binary16 → binary32. Handles subnormals and infinities; NaN
 /// payloads are not preserved, which nothing here depends on.
-pub fn f16_to_f32(bits: u16) -> f32 {
+pub(crate) fn f16_to_f32(bits: u16) -> f32 {
     crate::math::float::f16_to_f32(bits)
 }
 

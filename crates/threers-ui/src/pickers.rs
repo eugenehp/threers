@@ -924,6 +924,32 @@ pub fn search_field<S: 'static>(
     b
 }
 
+/// A text area's text: 13 px.
+fn area_font() -> crate::Style {
+    style! { font-size: 13px; white-space: pre; }
+}
+
+/// A text area's text in rows as they are drawn in `shown` (its width).
+fn area_rows(ui: &Ui, shown: NodeId, text: &str) -> Vec<crate::fields::WrappedRow> {
+    crate::fields::wrap_rows(text, ui.rect(shown).width - 1.0, &area_font())
+}
+
+/// How many of `shown`'s rows the box `b` shows at once.
+fn rows_shown(ui: &Ui, b: NodeId, shown: NodeId) -> usize {
+    let row = ui.children(shown).first().map_or(0.0, |&r| ui.rect(r).height);
+    if row <= 0.0 {
+        return 1;
+    }
+    // (less the padding: 7px above and below)
+    ((ui.rect(b).height - 14.0) / row).floor().max(1.0) as usize
+}
+
+/// The row of `rows` the caret at `i` is drawn in (where a line broke to
+/// fit, at the start of the next).
+fn row_of(rows: &[crate::fields::WrappedRow], i: usize) -> usize {
+    rows.iter().rposition(|(start, ..)| *start <= i).unwrap_or(0)
+}
+
 /// A text box of several lines (HTML's `<textarea>`): `rows` lines tall,
 /// the text wrapped as written (its own line breaks kept), the placeholder
 /// shown while it is empty. Typed into from the keyboard ([`TextArea`](crate::TextArea)'s
@@ -972,12 +998,16 @@ pub fn text_area<S: 'static>(
     ui.set_semantics(b, Semantics::new(Role::TextArea).label(placeholder));
     // a box per line, each wrapping (the layout breaks lines at spaces, not
     // at the text's own line breaks)
-    let shown = ui.add_box(b, style! { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12px; line-height: 1.4; });
+    // (as tall as its rows, so more than the box holds scrolls it)
+    let shown = ui.add_box(b, style! { flex-grow: 1; min-width: 0; align-self: flex-start; display: flex; flex-direction: column; font-size: 12px; line-height: 1.4; });
     let field = Rc::new(std::cell::RefCell::new(crate::text_area::TextArea::new(
         text.get(state),
     )));
     let (f, t) = (field.clone(), text.clone());
-    input.on_key(b, move |s, _, key, m, _| {
+    // (how far across Up and Down keep to, from the first of them)
+    let goal: Rc<std::cell::Cell<Option<f32>>> = Rc::default();
+    let g = goal.clone();
+    input.on_key(b, move |s, ui, key, m, _| {
         // Tab moves on, as a form's would
         if key == "Tab" {
             return false;
@@ -988,6 +1018,61 @@ pub fn text_area<S: 'static>(
             *field = crate::text_area::TextArea::new(now.clone());
             field.move_to(now.chars().count(), false);
         }
+        // Up and Down (and a page of them) go by the rows drawn, a wrapped
+        // line's too, as near across as where they began; Home and End to
+        // the ends of the row.
+        let command = m.control || m.meta || m.alt;
+        if matches!(key, "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End") && !command {
+            let rows = area_rows(ui, shown, &now);
+            let k = row_of(&rows, field.caret);
+            let (start, ref words, soft) = rows[k];
+            // (a row that broke: its end before the space it broke at, the
+            // next row's start being where a caret there shows)
+            let row_end = start + words.chars().count() - usize::from(soft);
+            if matches!(key, "Home" | "End") {
+                field.move_to(if key == "Home" { start } else { row_end }, m.shift);
+                g.set(None);
+                return true;
+            }
+            let font = area_font();
+            let before: String = words.chars().take(field.caret - start).collect();
+            let x = g.get().unwrap_or_else(|| crate::fields::text_width(&before, &font));
+            // (a page: as many rows as the box shows)
+            let page = rows_shown(ui, b, shown).max(1) as isize;
+            let by = match key {
+                "ArrowUp" => -1,
+                "ArrowDown" => 1,
+                "PageUp" => -page,
+                _ => page,
+            };
+            let to = k as isize + by;
+            let i = if to < 0 && k == 0 {
+                // (up from the first row: its start; down from the last: the end)
+                0
+            } else if to >= rows.len() as isize && k + 1 == rows.len() {
+                now.chars().count()
+            } else {
+                let j = to.clamp(0, rows.len() as isize - 1) as usize;
+                let (start, ref words, soft) = rows[j];
+                let n = words.chars().count() - usize::from(soft);
+                let mut prefix = String::new();
+                let mut best = (0, f32::MAX);
+                for (c, ch) in std::iter::once(None).chain(words.chars().map(Some)).enumerate().take(n + 1) {
+                    if let Some(ch) = ch {
+                        prefix.push(ch);
+                    }
+                    let d = (crate::fields::text_width(&prefix, &font) - x).abs();
+                    if d < best.1 {
+                        best = (c, d);
+                    }
+                }
+                start + best.0
+            };
+            field.move_to(i, m.shift);
+            g.set(Some(x));
+            return true;
+        }
+        g.set(None);
         let used = !matches!(field.key(key, m), FieldKey::Ignored | FieldKey::Tab { .. });
         if field.text != now {
             t.set(s, field.text.clone());
@@ -995,7 +1080,7 @@ pub fn text_area<S: 'static>(
         used
     });
     let (f, t) = (field.clone(), text.clone());
-    let (f2, t2) = (field, text.clone());
+    let (f2, t2) = (field.clone(), text.clone());
     input.register_text(
         b,
         move |s| {
@@ -1016,162 +1101,141 @@ pub fn text_area<S: 'static>(
             t2.set(s, new);
         },
     );
+    // Each line of the text a row, drawn as a field's line is: its part of
+    // the selection, the caret on its own; a press places the caret where
+    // it falls, a drag selects, two presses the word, three all, Shift the
+    // selection to there.
+    let rows: Rc<std::cell::RefCell<Vec<crate::fields::Line>>> = Rc::default();
+    // (rows broken to the box's width, as its rows' text is drawn: a line
+    // wider than the box goes on in the next row)
+    let starts = move |ui: &Ui, text: &str| area_rows(ui, shown, text);
+    {
+        let (f, t, rows) = (field.clone(), text.clone(), rows.clone());
+        let press = crate::fields::TextPress::default();
+        input.on(b, Phase::Bubble, move |s, ui, e, cx| {
+            let Some(at) = press.point(e) else { return };
+            goal.set(None);
+            let (x, y, _) = at;
+            let now = t.get(s);
+            let mut field = f.borrow_mut();
+            if field.text != now {
+                *field = crate::text_area::TextArea::new(now.clone());
+            }
+            let lines = starts(ui, &now);
+            let rows = rows.borrow();
+            // (the row the press is level with, else the nearest)
+            let Some(k) = (0..rows.len().min(lines.len())).min_by(|&a, &b| {
+                let d = |i: usize| {
+                    let r = ui.rect(rows[i].row());
+                    if y < r.y { r.y - y } else if y > r.y + r.height { y - r.y - r.height } else { 0.0 }
+                };
+                d(a).total_cmp(&d(b))
+            }) else {
+                return;
+            };
+            let (start, ref words, soft) = lines[k];
+            let mut i = start + rows[k].index_at(ui, words, x);
+            // (past a row's end, where it broke: before the space it broke
+            // at, not on the next row)
+            if soft && i == start + words.chars().count() {
+                i -= 1;
+            }
+            let chars: Vec<char> = now.chars().collect();
+            let field = &mut *field;
+            press.select(at, i, &chars, cx, (&mut field.anchor, &mut field.caret));
+        });
+    }
     let placeholder = placeholder.to_owned();
-    follow(ui, input, state, b, text, move |ui, now: &String| {
-        ui.clear_children(shown);
-        let lines: Vec<&str> = if now.is_empty() {
-            placeholder.split('\n').collect()
+    let mut drawn = None;
+    // (the row the caret moved to: scrolled into the box once laid out)
+    let mut reveal: Option<usize> = None;
+    let mut show = move |ui: &mut Ui, s: &S, focused: bool| {
+        if let Some(k) = reveal
+            && let Some(row) = rows.borrow().get(k)
+        {
+            let (r, view) = (ui.rect(row.row()), ui.rect(b));
+            if r.height > 0.0 {
+                let top = ui.style(b).scroll_top;
+                // (with the padding: 7px)
+                if r.y < view.y + 7.0 {
+                    ui.set_scroll_top(b, (top - (view.y + 7.0 - r.y)).max(0.0));
+                } else if r.y + r.height > view.y + view.height - 7.0 {
+                    ui.set_scroll_top(b, top + (r.y + r.height - (view.y + view.height - 7.0)));
+                }
+                reveal = None;
+            }
         } else {
-            now.split('\n').collect()
-        };
-        for l in lines {
-            // (each its size: a box's font size does not reach the text of
-            // a box inside it)
-            let row = ui.add_box(
-                shown,
-                style! { min-height: 16.8px; font-size: 12px; line-height: 1.4; },
-            );
-            let line = ui.add_text(row, l);
-            // A placeholder in a box of several rows wraps, so a long hint
-            // (or a long translation of one) is read whole; typed text
-            // keeps its own line breaks.
-            if now.is_empty() && rows > 1 {
-                ui.update_style(line, |s| {
-                    s.wrap = true;
-                    s.white_space_set = true;
-                });
+            reveal = None;
+        }
+        let now = text.get(s);
+        let mut f = field.borrow_mut();
+        if f.text != now {
+            // (changed by the app: the caret at its end)
+            *f = crate::text_area::TextArea::new(now.clone());
+            f.move_to(now.chars().count(), false);
+        }
+        let width = ui.rect(shown).width.round() as i32;
+        let state = (now.clone(), f.anchor, f.caret, focused, width);
+        if drawn.as_ref() == Some(&state) {
+            return;
+        }
+        // (moved by a key or typing, not the first drawing or a resize)
+        let moved = drawn.as_ref().is_some_and(|d: &(String, usize, usize, bool, i32)| (&d.0, d.2) != (&now, f.caret));
+        let (a, z) = (f.anchor.min(f.caret), f.anchor.max(f.caret));
+        let caret = f.caret;
+        drop(f);
+        let empty = now.is_empty();
+        let lines = starts(ui, if empty { &placeholder } else { &now });
+        let mut rows = rows.borrow_mut();
+        while rows.len() > lines.len() {
+            if let Some(r) = rows.pop() {
+                ui.remove(r.row());
             }
         }
-        let color = if now.is_empty() {
-            Token::SecondaryText
-        } else {
-            Token::Text
-        };
-        ui.token_style(shown, &[("color", color)]);
+        while rows.len() < lines.len() {
+            rows.push(crate::fields::Line::new(ui, shown));
+        }
+        for (k, (row, (start, words, soft))) in rows.iter().zip(&lines).enumerate() {
+            let n = words.chars().count();
+            let end = start + n;
+            if empty {
+                // (the hint, in the hint's colour; the caret before it)
+                row.show_row(ui, "", (0, 0), (focused && k == 0).then_some(0));
+                let t = ui.children(row.row()).last().copied();
+                if let Some(t) = t.and_then(|b| ui.children(b).first().copied()) {
+                    ui.set_text(t, words.clone());
+                }
+                ui.token_style(row.row(), &[("color", Token::SecondaryText)]);
+                continue;
+            }
+            let sel = if focused && a < z && a <= end && z >= *start {
+                (a.max(*start) - start, z.min(end) - start)
+            } else {
+                (0, 0)
+            };
+            // (a caret where a row broke is at the start of the next)
+            let here = (focused && a == z && (*start..=end).contains(&caret) && !(*soft && caret == end)).then(|| caret - start);
+            row.show_row(ui, words, sel, here);
+        }
         ui.semantics_mut(b).value = Some(now.clone());
+        if focused && moved && !empty {
+            reveal = Some(row_of(&lines, caret));
+        }
+        drawn = Some(state);
+    };
+    show(ui, state, false);
+    input.on_after_dispatch(move |input, ui, s| {
+        if !ui.contains(b) {
+            return false;
+        }
+        show(ui, s, input.focused() == Some(b));
+        true
     });
     b
 }
 
 #[cfg(test)]
-mod slider_touch {
-    use super::*;
-    use crate::input::TouchPhase;
-    use crate::FixedWidthText;
+mod slider_touch;
 
-    /// A page that scrolls, a slider in it, and much more below.
-    fn page() -> (Ui, Input<(f32, f32)>, NodeId) {
-        let mut ui = Ui::new();
-        let mut input: Input<(f32, f32)> = Input::new();
-        let root = ui.root();
-        let page = ui.add_box(root, style! { width: 300px; height: 200px; overflow-y: auto; display: flex; flex-direction: column; });
-        let v = Binding::new(|s: &(f32, f32)| s.0, |s: &mut (f32, f32), x| s.0 = x);
-        let row = ui.add_box(page, style! { flex-shrink: 0; });
-        slider(
-            &mut ui,
-            &mut input,
-            &(0.5, 0.0),
-            row,
-            "Opacity",
-            v,
-            0.0..=1.0,
-            0.01,
-        );
-        ui.add_box(page, style! { height: 2000px; flex-shrink: 0; });
-        ui.layout(300.0, 200.0, &mut FixedWidthText(7.0));
-        (ui, input, page)
-    }
-
-    fn touch(ui: &mut Ui, input: &mut Input<(f32, f32)>, s: &mut (f32, f32), path: &[(f32, f32)]) {
-        let (x, y) = path[0];
-        input.dispatch(
-            ui,
-            s,
-            Event::Touch {
-                id: 1,
-                phase: TouchPhase::Start,
-                x,
-                y,
-                time: 0.0,
-            },
-        );
-        for (i, &(x, y)) in path.iter().enumerate().skip(1) {
-            input.dispatch(
-                ui,
-                s,
-                Event::Touch {
-                    id: 1,
-                    phase: TouchPhase::Move,
-                    x,
-                    y,
-                    time: i as f64 * 0.016,
-                },
-            );
-        }
-        let &(x, y) = path.last().unwrap();
-        input.dispatch(
-            ui,
-            s,
-            Event::Touch {
-                id: 1,
-                phase: TouchPhase::End,
-                x,
-                y,
-                time: path.len() as f64 * 0.016,
-            },
-        );
-        ui.layout(300.0, 200.0, &mut FixedWidthText(7.0));
-    }
-
-    #[test]
-    fn a_finger_up_a_slider_scrolls_the_page_and_leaves_the_value() {
-        let (mut ui, mut input, page) = page();
-        let mut s = (0.5, 0.0);
-        let track = ui
-            .accessibility_tree()
-            .into_iter()
-            .find(|a| a.role == Role::Slider)
-            .unwrap()
-            .bounds;
-        let (x, y) = (track.x + track.width * 0.9, track.y + track.height / 2.0);
-        touch(
-            &mut ui,
-            &mut input,
-            &mut s,
-            &[(x, y), (x, y - 20.0), (x, y - 60.0), (x, y - 120.0)],
-        );
-        assert_eq!(s.0, 0.5, "the slider kept its value");
-        assert!(
-            ui.scroll_extent(page).2 > 50.0,
-            "the page scrolled: {}",
-            ui.scroll_extent(page).2
-        );
-    }
-
-    #[test]
-    fn a_finger_along_a_slider_slides_it_and_a_tap_sets_it() {
-        let (mut ui, mut input, page) = page();
-        let mut s = (0.5, 0.0);
-        let track = ui
-            .accessibility_tree()
-            .into_iter()
-            .find(|a| a.role == Role::Slider)
-            .unwrap()
-            .bounds;
-        let (y, x0) = (track.y + track.height / 2.0, track.x + track.width / 2.0);
-        touch(
-            &mut ui,
-            &mut input,
-            &mut s,
-            &[
-                (x0, y),
-                (x0 + 20.0, y + 2.0),
-                (track.x + track.width, y + 3.0),
-            ],
-        );
-        assert!(s.0 > 0.95, "slid to the end: {}", s.0);
-        assert_eq!(ui.scroll_extent(page).2, 0.0, "the page stayed");
-        touch(&mut ui, &mut input, &mut s, &[(track.x + 10.0, y)]);
-        assert!(s.0 < 0.05, "a tap at its start: {}", s.0);
-    }
-}
+#[cfg(test)]
+mod text_area_clicks;

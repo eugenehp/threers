@@ -190,6 +190,41 @@ pub enum ShaderKind {
     /// `OutputShader`: `toneMappingExposure`, plus `toneMapping` and
     /// `outputColorSpace` (which three.js takes from the renderer).
     Output,
+    /// `InvertShader`, threers's own (three.js has none): `amount`, as CSS
+    /// `invert()`. The negative is taken on sRGB-encoded values.
+    Invert,
+    /// `BrightnessContrastShader`: `brightness`, `contrast` (−1..1 each).
+    BrightnessContrast,
+    /// `HueSaturationShader`: `hue`, `saturation` (−1..1 each).
+    HueSaturation,
+    /// `ExposureShader`: `exposure`.
+    Exposure,
+    /// `GammaCorrectionShader`: no uniforms: the sRGB transfer.
+    GammaCorrection,
+    /// `VignetteShader`: `offset`, `darkness`.
+    Vignette,
+    /// `RGBShiftShader`: `amount`, `angle`: chromatic aberration.
+    RgbShift,
+    /// `SepiaShader`: `amount`.
+    Sepia,
+    /// `ColorifyShader`: `color`: the luminance, tinted.
+    Colorify,
+    /// `BleachBypassShader`: `opacity`.
+    BleachBypass,
+    /// `TechnicolorShader`: no uniforms; writes alpha 1.
+    Technicolor,
+    /// `ColorCorrectionShader`: `powRGB`, `mulRGB`, `addRGB`.
+    ColorCorrection,
+    /// `SobelOperatorShader`: `resolution` in pixels; left at zero it follows the read buffer, where three.js's divides by zero.
+    SobelOperator,
+    /// `HorizontalBlurShader`: `h`, the tap spacing in uv (three.js's default is `1/512`).
+    HorizontalBlur,
+    /// `VerticalBlurShader`: `v`, the tap spacing in uv.
+    VerticalBlur,
+    /// `KaleidoShader`: `sides`, `angle`.
+    Kaleido,
+    /// `MirrorShader`: `side`: 0 left onto right, 1 right onto left, 2 top down, 3 bottom up.
+    Mirror,
 }
 
 impl ShaderKind {
@@ -205,6 +240,23 @@ impl ShaderKind {
             "LuminosityShader" => Self::Luminosity,
             "LuminosityHighPassShader" => Self::LuminosityHighPass,
             "OutputShader" => Self::Output,
+            "InvertShader" => Self::Invert,
+            "BrightnessContrastShader" => Self::BrightnessContrast,
+            "HueSaturationShader" => Self::HueSaturation,
+            "ExposureShader" => Self::Exposure,
+            "GammaCorrectionShader" => Self::GammaCorrection,
+            "VignetteShader" => Self::Vignette,
+            "RGBShiftShader" => Self::RgbShift,
+            "SepiaShader" => Self::Sepia,
+            "ColorifyShader" => Self::Colorify,
+            "BleachBypassShader" => Self::BleachBypass,
+            "TechnicolorShader" => Self::Technicolor,
+            "ColorCorrectionShader" => Self::ColorCorrection,
+            "SobelOperatorShader" => Self::SobelOperator,
+            "HorizontalBlurShader" => Self::HorizontalBlur,
+            "VerticalBlurShader" => Self::VerticalBlur,
+            "KaleidoShader" => Self::Kaleido,
+            "MirrorShader" => Self::Mirror,
             _ => return None,
         })
     }
@@ -220,6 +272,23 @@ impl ShaderKind {
             Self::Luminosity => "LuminosityShader",
             Self::LuminosityHighPass => "LuminosityHighPassShader",
             Self::Output => "OutputShader",
+            Self::Invert => "InvertShader",
+            Self::BrightnessContrast => "BrightnessContrastShader",
+            Self::HueSaturation => "HueSaturationShader",
+            Self::Exposure => "ExposureShader",
+            Self::GammaCorrection => "GammaCorrectionShader",
+            Self::Vignette => "VignetteShader",
+            Self::RgbShift => "RGBShiftShader",
+            Self::Sepia => "SepiaShader",
+            Self::Colorify => "ColorifyShader",
+            Self::BleachBypass => "BleachBypassShader",
+            Self::Technicolor => "TechnicolorShader",
+            Self::ColorCorrection => "ColorCorrectionShader",
+            Self::SobelOperator => "SobelOperatorShader",
+            Self::HorizontalBlur => "HorizontalBlurShader",
+            Self::VerticalBlur => "VerticalBlurShader",
+            Self::Kaleido => "KaleidoShader",
+            Self::Mirror => "MirrorShader",
         }
     }
 
@@ -278,6 +347,27 @@ impl ShaderKind {
                 ("toneMapping", Int(0)),
                 ("srgbTransfer", Bool(true)),
             ],
+            Self::Invert => vec![("amount", Float(1.0))],
+            Self::BrightnessContrast => vec![("brightness", Float(0.0)), ("contrast", Float(0.0))],
+            Self::HueSaturation => vec![("hue", Float(0.0)), ("saturation", Float(0.0))],
+            Self::Exposure => vec![("exposure", Float(1.0))],
+            Self::GammaCorrection => vec![],
+            Self::Vignette => vec![("offset", Float(1.0)), ("darkness", Float(1.0))],
+            Self::RgbShift => vec![("amount", Float(0.005)), ("angle", Float(0.0))],
+            Self::Sepia => vec![("amount", Float(1.0))],
+            Self::Colorify => vec![("color", Color([1.0, 1.0, 1.0]))],
+            Self::BleachBypass => vec![("opacity", Float(1.0))],
+            Self::Technicolor => vec![],
+            Self::ColorCorrection => vec![
+                ("powRGB", Vec3([2.0, 2.0, 2.0])),
+                ("mulRGB", Vec3([1.0, 1.0, 1.0])),
+                ("addRGB", Vec3([0.0, 0.0, 0.0])),
+            ],
+            Self::SobelOperator => vec![("resolution", Vec2([0.0, 0.0]))],
+            Self::HorizontalBlur => vec![("h", Float(1.0 / 512.0))],
+            Self::VerticalBlur => vec![("v", Float(1.0 / 512.0))],
+            Self::Kaleido => vec![("sides", Float(6.0)), ("angle", Float(0.0))],
+            Self::Mirror => vec![("side", Int(1))],
         }
     }
 }
@@ -433,6 +523,82 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
             if u.b("srgbTransfer") { 1.0 } else { 0.0 },
             0.0,
         ]),
+        ShaderKind::Invert => Fx::new(kinds::INVERT)
+            .input(read)
+            .p2([u.f("amount"), 0.0, 0.0, 0.0]),
+        ShaderKind::BrightnessContrast => Fx::new(kinds::BRIGHTNESS_CONTRAST).input(read).p2([
+            u.f("brightness"),
+            u.f("contrast"),
+            0.0,
+            0.0,
+        ]),
+        ShaderKind::HueSaturation => {
+            Fx::new(kinds::HUE_SATURATION)
+                .input(read)
+                .p2([u.f("hue"), u.f("saturation"), 0.0, 0.0])
+        }
+        ShaderKind::Exposure => {
+            Fx::new(kinds::EXPOSURE)
+                .input(read)
+                .p2([u.f("exposure"), 0.0, 0.0, 0.0])
+        }
+        ShaderKind::GammaCorrection => Fx::new(kinds::GAMMA_CORRECTION).input(read),
+        ShaderKind::Vignette => {
+            Fx::new(kinds::VIGNETTE)
+                .input(read)
+                .p2([u.f("offset"), u.f("darkness"), 0.0, 0.0])
+        }
+        ShaderKind::RgbShift => {
+            Fx::new(kinds::RGB_SHIFT)
+                .input(read)
+                .p2([u.f("amount"), u.f("angle"), 0.0, 0.0])
+        }
+        ShaderKind::Sepia => Fx::new(kinds::SEPIA)
+            .input(read)
+            .p2([u.f("amount"), 0.0, 0.0, 0.0]),
+        ShaderKind::Colorify => {
+            let c = u.v3("color");
+            Fx::new(kinds::COLORIFY)
+                .input(read)
+                .p2([c[0], c[1], c[2], 0.0])
+        }
+        ShaderKind::BleachBypass => {
+            Fx::new(kinds::BLEACH_BYPASS)
+                .input(read)
+                .p2([u.f("opacity"), 0.0, 0.0, 0.0])
+        }
+        ShaderKind::Technicolor => Fx::new(kinds::TECHNICOLOR).input(read),
+        ShaderKind::ColorCorrection => {
+            let (pw, m, a) = (u.v3("powRGB"), u.v3("mulRGB"), u.v3("addRGB"));
+            // `addRGB` rides in the two spare `w`s and `time`.
+            Fx::new(kinds::COLOR_CORRECTION)
+                .input(read)
+                .p2([pw[0], pw[1], pw[2], a[0]])
+                .p3([m[0], m[1], m[2], a[1]])
+                .time(a[2])
+        }
+        ShaderKind::SobelOperator => {
+            let r = u.v2("resolution");
+            Fx::new(kinds::SOBEL).input(read).p2([r[0], r[1], 0.0, 0.0])
+        }
+        ShaderKind::HorizontalBlur => {
+            Fx::new(kinds::HORIZONTAL_BLUR)
+                .input(read)
+                .p2([u.f("h"), 0.0, 0.0, 0.0])
+        }
+        ShaderKind::VerticalBlur => {
+            Fx::new(kinds::VERTICAL_BLUR)
+                .input(read)
+                .p2([u.f("v"), 0.0, 0.0, 0.0])
+        }
+        ShaderKind::Kaleido => {
+            Fx::new(kinds::KALEIDO)
+                .input(read)
+                .p2([u.f("sides"), u.f("angle"), 0.0, 0.0])
+        }
+        ShaderKind::Mirror => Fx::new(kinds::MIRROR)
+            .input(read)
+            .p2([u.f("side"), 0.0, 0.0, 0.0]),
     }
 }
 

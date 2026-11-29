@@ -336,6 +336,33 @@ fn grown(r: Rect, by: f32) -> Rect {
     Rect { x: r.x - by, y: r.y - by, width: r.width + 2.0 * by, height: r.height + 2.0 * by }
 }
 
+/// The pixels of `o` above and below the clip `c` (device pixels) within
+/// `xs` across and `ys` down, where a line's glyphs could reach: each band as
+/// `(x, y, width, height, rgba)`, to put back once the line is drawn.
+fn keep_outside(o: &crate::overlay::Overlay, c: Rect, xs: (f32, f32), ys: (f32, f32)) -> Vec<(i32, i32, u32, u32, Vec<u8>)> {
+    let (fw, fh) = o.size();
+    let x0 = xs.0.floor().clamp(0.0, fw as f32) as u32;
+    let x1 = xs.1.ceil().clamp(0.0, fw as f32) as u32;
+    if x1 <= x0 {
+        return vec![];
+    }
+    let (top, bottom) = (c.y.floor().clamp(0.0, fh as f32) as u32, (c.y + c.height).ceil().clamp(0.0, fh as f32) as u32);
+    let (y0, y1) = (ys.0.floor().clamp(0.0, fh as f32) as u32, ys.1.ceil().clamp(0.0, fh as f32) as u32);
+    let px = o.pixels();
+    let row = fw as usize * 4;
+    let band = |a: u32, b: u32| -> Option<(i32, i32, u32, u32, Vec<u8>)> {
+        (b > a).then(|| {
+            let mut out = Vec::with_capacity((x1 - x0) as usize * (b - a) as usize * 4);
+            for y in a..b {
+                let at = y as usize * row;
+                out.extend_from_slice(&px[at + x0 as usize * 4..at + x1 as usize * 4]);
+            }
+            (x0 as i32, a as i32, x1 - x0, b - a, out)
+        })
+    };
+    [band(y0, y1.min(top)), band(y0.max(bottom), y1)].into_iter().flatten().collect()
+}
+
 /// Where a line of text may draw: its glyphs reach past its box.
 fn text_reach(line: Rect, style: &TextStyle) -> Rect {
     let reach = grown(line, style.font_size);
@@ -883,6 +910,8 @@ impl Painter for OverlayPainter<'_> {
         line.y = line.y.round();
         line.x = (line.x * 4.0).round() / 4.0;
         let clip = self.clips.last().copied();
+        // (the box it is clipped to, for its glyphs' edges below)
+        let cut = clip;
         let o = &mut *self.overlay;
         o.no_stroke();
         o.fill_alpha(linear(style.color), style.color[3]);
@@ -972,9 +1001,20 @@ impl Painter for OverlayPainter<'_> {
         // the line above.
         let h = o.measure_line("Hg").1;
         let y = line.y + (line.height - h) / 2.0;
+        // A line across its clipping box's top or bottom edge has its glyphs
+        // cut there, as a browser's overflow cuts them: what it drew past the
+        // edge (its line is drawn whole) was outside the box it scrolls in,
+        // and stayed behind when the box's pixels were moved.
+        let reach = (y - style.font_size * k, y + h + style.font_size * k);
+        let kept = cut.map(|c| keep_outside(o, c, (line.x - style.font_size * k, line.x + w * 1.25 + style.font_size * k), reach));
         o.text(line.x, y, text);
         if style.weight() >= 600 && !real_weight {
             o.text(line.x + 0.5 * k, y, text);
+        }
+        if let Some(kept) = kept {
+            for (x, y, w, h, px) in kept {
+                o.put_image_data(x, y, w, h, &px);
+            }
         }
         if style.line_through {
             let mid = (line.y + line.height / 2.0).floor();
@@ -1109,7 +1149,27 @@ impl Painter for OverlayPainter<'_> {
             self.overlay.image(x0 - PAD, y0 - PAD, w, h, &icon.2, icon.0, icon.1, 1.0, clip);
             return;
         }
+        // cut to the box it is clipped to (a trace in a page scrolled past
+        // it drew outside the page, and stayed when the page's pixels moved)
+        let before = self.overlay.window();
+        if let Some(c) = self.clips.last() {
+            let (fw, fh) = self.overlay.size();
+            let mut w = (
+                c.x.floor().clamp(0.0, fw as f32) as u32,
+                c.y.floor().clamp(0.0, fh as f32) as u32,
+                (c.x + c.width).ceil().clamp(0.0, fw as f32) as u32,
+                (c.y + c.height).ceil().clamp(0.0, fh as f32) as u32,
+            );
+            if let Some(b) = before {
+                w = (w.0.max(b.0), w.1.max(b.1), w.2.min(b.2), w.3.min(b.3));
+            }
+            if w.0 >= w.2 || w.1 >= w.3 {
+                return;
+            }
+            self.overlay.set_window(Some(w));
+        }
         draw_path(self.overlay, rect, d, view_box, stroke, fill, color);
+        self.overlay.set_window(before);
     }
 
     fn push_transform(&mut self, m: [f32; 6]) {

@@ -335,10 +335,14 @@ struct PointLightGpu {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable, Default)]
 struct SpotLightGpu {
+    /// w: the cookie's layer + 1 (`cookies::LtcCookies`), 0 for none.
     position: [f32; 4],
     direction: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    /// The cookie's projection: the shadow camera's right axis, and
+    /// `1 / tan(fov / 2)`.
+    cookie: [f32; 4],
 }
 
 #[repr(C)]
@@ -449,6 +453,13 @@ struct FrameUniforms {
     /// One per shadow-casting light, which names it in its own `color[3]`
     /// (record + 1). See `ShadowRecordGpu`.
     shadows: [ShadowRecordGpu; MAX_SHADOW_RECORDS],
+    /// `Scene::medium`, marched along each surface's view ray: x density (0
+    /// for none), y anisotropy, z steps, w 1 if bounded; the albedo; the
+    /// box's corners.
+    medium: [f32; 4],
+    medium_albedo: [f32; 4],
+    medium_min: [f32; 4],
+    medium_max: [f32; 4],
 }
 
 impl Default for FrameUniforms {
@@ -474,9 +485,17 @@ impl Default for FrameUniforms {
             light_counts2: [0; 4],
             shadow_info: [0; 4],
             shadows: [ShadowRecordGpu::zeroed(); MAX_SHADOW_RECORDS],
+            medium: [0.0; 4],
+            medium_albedo: [0.0; 4],
+            medium_min: [0.0; 4],
+            medium_max: [0.0; 4],
         }
     }
 }
+
+/// Steps the raster renderers march `Scene::medium` in along a view ray,
+/// jittered per pixel so the steps show as fine noise rather than bands.
+pub(crate) const MEDIUM_STEPS: u32 = 24;
 
 /// Build the environment `@group(3)` bind group. The layout (13 bindings: env
 /// cube + samplers, three shadow maps + comparison samplers, the CubeUV atlas,
@@ -698,6 +717,8 @@ struct MeshUniforms {
     morph_weights: [[f32; 4]; crate::core::MAX_MORPH_TARGETS / 4],
     /// `Object3D::clip_plane` as (normal, constant); all zero clips nothing.
     clip_plane: [f32; 4],
+    /// `Material::subsurface`: mean free path rgb (world units), weight.
+    subsurface: [f32; 4],
 }
 
 /// `Object3D::clip_plane` for `MeshUniforms`: the shader treats an all-zero
@@ -911,6 +932,7 @@ impl Default for PostFxCamera {
 pub use crate::math::tone_mapping::ToneMapping;
 
 mod construct;
+mod cookies;
 mod frame;
 mod geometry;
 mod postfx;
@@ -1209,12 +1231,17 @@ pub struct Renderer {
     tex_bgl: wgpu::BindGroupLayout,
     env_bgl: wgpu::BindGroupLayout,
     /// three.js's `RectAreaLight` lookup tables (`RectAreaLightUniformsLib`'s
-    /// `ltc_1`, `ltc_2`) as the two layers of one texture — see [`upload_ltc`].
-    ltc: (wgpu::Texture, wgpu::TextureView),
+    /// `ltc_1`, `ltc_2`) and the spot lights' cookies, as
+    /// the layers of one texture.
+    ltc: cookies::LtcCookies,
     /// Group 3 for the refraction pass: the screen-space capture in place of the
     /// shadow maps `fs_ss_glass` never samples, so the pass fits in WebGL2's
     /// sixteen texture units.
     env_bgl_glass: wgpu::BindGroupLayout,
+    /// Whether the refraction pass takes `ltc_tex` (binding 14) for
+    /// spot-light cookies: where texture units are counted per stage and
+    /// there are more than sixteen.
+    glass_cookies: bool,
     /// Group 2 for shader materials: the sampler and the displacement slot only,
     /// shared by every custom draw because neither is per-material for a
     /// `ShaderMaterial`.
@@ -3499,69 +3526,6 @@ fn create_depth_view(
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     (tex, view)
-}
-
-/// three.js's `RectAreaLight` lookup tables — `RectAreaLightUniformsLib`'s
-/// `LTC_MAT_1` and `LTC_MAT_2` (Heitz et al.'s fitted linearly transformed
-/// cosines), extracted from three.js r165 — as the two layers of one 64×64
-/// half-float texture: half floats filter on every backend (three.js falls
-/// back to the same `LTC_HALF` tables), and two layers keep the bilinear
-/// filter from reading across from one table into the other.
-///
-/// Built with `--cfg threers_no_rect_area_light` the tables are not embedded
-/// (they are 128 KB of floats that barely compress — a fifth of a small wasm)
-/// and the texture is zero-filled instead: same shape, same bindings, and a
-/// RectAreaLight simply contributes nothing. For consumers that never use one.
-fn upload_ltc(device: &wgpu::Device, queue: &wgpu::Queue) -> (wgpu::Texture, wgpu::TextureView) {
-    #[cfg(not(threers_no_rect_area_light))]
-    let half: Vec<u16> = {
-        const LTC_1: &[u8] = include_bytes!("ltc/ltc_float_1.bin");
-        const LTC_2: &[u8] = include_bytes!("ltc/ltc_float_2.bin");
-        [LTC_1, LTC_2]
-            .iter()
-            .flat_map(|b| b.as_chunks::<4>().0)
-            .map(|c| {
-                super::gpu_texture::f32_to_f16_bits(f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            })
-            .collect()
-    };
-    #[cfg(threers_no_rect_area_light)]
-    let half: Vec<u16> = vec![0; 64 * 64 * 4 * 2];
-    let size = wgpu::Extent3d {
-        width: 64,
-        height: 64,
-        depth_or_array_layers: 2,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("threers RectAreaLight LTC tables"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba16Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        bytemuck::cast_slice(&half),
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(64 * 8),
-            rows_per_image: Some(64),
-        },
-        size,
-    );
-    let view = texture.create_view(&wgpu::TextureViewDescriptor {
-        dimension: Some(wgpu::TextureViewDimension::D2Array),
-        ..Default::default()
-    });
-    (texture, view)
 }
 
 /// A frame bind group: the frame uniforms and a transmission capture view.

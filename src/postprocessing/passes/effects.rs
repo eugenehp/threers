@@ -1,6 +1,7 @@
 //! Single-shader effects and the passes built on a few of them: FilmPass,
 //! DotScreenPass, HalftonePass, GlitchPass, AfterimagePass, LUTPass,
-//! SMAAPass, BokehPass.
+//! SMAAPass, BokehPass, and threers's own InvertPass, SharpenPass and
+//! GrainPass.
 
 use std::sync::Arc;
 
@@ -82,6 +83,198 @@ impl Pass for FilmPass {
         self.uniforms.set("time", ParamValue::Float(t));
         let fx = shader_fx(ShaderKind::Film, &self.uniforms, read);
         shader_draw(ctx, &self.state, fx, write);
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// A colour negative, CSS `filter: invert(amount)`: `amount` 0 leaves the
+/// frame, 1 inverts it, and between mixes the two. three.js has no such pass.
+///
+/// The composer carries linear light, and a negative taken there is not the
+/// one people expect: `1 - c` makes a mid grey light. So the frame is encoded
+/// to sRGB, inverted and decoded again — a mid grey stays mid grey, as it
+/// does in an image editor. HDR above 1 is clamped first, as it would be on
+/// the display; put the pass after tone mapping to keep the highlights.
+#[derive(Debug)]
+pub struct InvertPass {
+    pub state: PassState,
+    pub uniforms: Uniforms,
+}
+
+impl Default for InvertPass {
+    fn default() -> Self {
+        Self::new(1.0)
+    }
+}
+
+impl InvertPass {
+    pub fn new(amount: f32) -> Self {
+        let mut uniforms = Uniforms::from_defaults(ShaderKind::Invert.uniforms());
+        uniforms.set("amount", ParamValue::Float(amount));
+        Self {
+            state: PassState::default(),
+            uniforms,
+        }
+    }
+}
+
+impl Pass for InvertPass {
+    pass_common!("InvertPass");
+    uniform_params!();
+
+    fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        _d: f32,
+        _m: bool,
+    ) {
+        let fx = shader_fx(ShaderKind::Invert, &self.uniforms, read);
+        shader_draw(ctx, &self.state, fx, write);
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// An unsharp mask, threers's own: each pixel pushed away from the mean of
+/// its four neighbours by `amount` (1 is the classic `[0 -1 0; -1 5 -1;
+/// 0 -1 0]` kernel, 0 leaves the frame). It runs on linear light and keeps
+/// values above 1; the dark rings it would draw below 0 are clamped.
+#[derive(Debug)]
+pub struct SharpenPass {
+    pub state: PassState,
+    pub amount: f32,
+}
+
+impl Default for SharpenPass {
+    fn default() -> Self {
+        Self::new(0.5)
+    }
+}
+
+impl SharpenPass {
+    pub fn new(amount: f32) -> Self {
+        Self {
+            state: PassState::default(),
+            amount,
+        }
+    }
+}
+
+impl Pass for SharpenPass {
+    pass_common!("SharpenPass");
+
+    fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        _d: f32,
+        _m: bool,
+    ) {
+        let fx = Fx::new(kinds::SHARPEN)
+            .input(read)
+            .p2([self.amount, 0.0, 0.0, 0.0]);
+        shader_draw(ctx, &self.state, fx, write);
+    }
+
+    fn params(&self) -> Vec<ParamInfo> {
+        vec![ParamInfo::prop("amount", ParamKind::Float)]
+    }
+
+    fn get(&self, name: &str) -> Option<ParamValue> {
+        (name == "amount").then_some(ParamValue::Float(self.amount))
+    }
+
+    fn set(&mut self, name: &str, value: ParamValue) -> bool {
+        name == "amount" && assign_f32(&mut self.amount, &value)
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// Film grain, threers's own. FilmPass's noise only brightens (three.js adds
+/// `base × rand`); this grain averages to nothing, so it leaves the exposure
+/// where it was. It is added to the sRGB-encoded colour — as visible in the
+/// shadows as in the highlights — `amount` the spread in encoded units
+/// (0.08 is a fine 35mm look), `size` the grain in pixels, and `colored` a
+/// separate pattern per channel. A new pattern each frame.
+#[derive(Debug)]
+pub struct GrainPass {
+    pub state: PassState,
+    pub amount: f32,
+    pub size: f32,
+    pub colored: bool,
+    time: f32,
+}
+
+impl Default for GrainPass {
+    fn default() -> Self {
+        Self::new(0.08, 1.0, false)
+    }
+}
+
+impl GrainPass {
+    pub fn new(amount: f32, size: f32, colored: bool) -> Self {
+        Self {
+            state: PassState::default(),
+            amount,
+            size,
+            colored,
+            time: 0.0,
+        }
+    }
+}
+
+impl Pass for GrainPass {
+    pass_common!("GrainPass");
+
+    fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        delta: f32,
+        _m: bool,
+    ) {
+        // The seed steps by an irrational fraction a frame, so the pattern
+        // never repeats and a paused clock still changes it.
+        self.time = (self.time + delta + 0.618_034).fract();
+        let fx = Fx::new(kinds::GRAIN).input(read).time(self.time).p2([
+            self.amount,
+            self.size,
+            if self.colored { 1.0 } else { 0.0 },
+            0.0,
+        ]);
+        shader_draw(ctx, &self.state, fx, write);
+    }
+
+    fn params(&self) -> Vec<ParamInfo> {
+        vec![
+            ParamInfo::prop("amount", ParamKind::Float),
+            ParamInfo::prop("size", ParamKind::Float),
+            ParamInfo::prop("colored", ParamKind::Bool),
+        ]
+    }
+
+    fn get(&self, name: &str) -> Option<ParamValue> {
+        Some(match name {
+            "amount" => ParamValue::Float(self.amount),
+            "size" => ParamValue::Float(self.size),
+            "colored" => ParamValue::Bool(self.colored),
+            _ => return None,
+        })
+    }
+
+    fn set(&mut self, name: &str, value: ParamValue) -> bool {
+        match name {
+            "amount" => assign_f32(&mut self.amount, &value),
+            "size" => assign_f32(&mut self.size, &value),
+            "colored" => assign_bool(&mut self.colored, &value),
+            _ => false,
+        }
     }
 }
 

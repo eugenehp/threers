@@ -7,7 +7,7 @@ import { GENERATED_SCENES } from './generate-scenes.js';
 /** @type {string[]} */
 export const CORE_SCENES = [
     'cube', 'sphere-point', 'basic-color', 'multi-mesh', 'plane-rot', 'ortho-cube',
-    'spot-light', 'hemi-light', 'multi-light', 'metal-sphere', 'nested', 'phong',
+    'spot-light', 'spot-light-map', 'hemi-light', 'multi-light', 'metal-sphere', 'nested', 'phong',
     'textured-plane', 'vertex-colors', 'lines', 'points', 'torusknot', 'lambert',
     'normal-mat', 'depth-overlap', 'cylinder', 'cone', 'torus', 'icosahedron',
     'transparent', 'wireframe', 'depth-mat', 'tetra-octa', 'api-smoke', 'shadow',

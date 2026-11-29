@@ -84,6 +84,89 @@ pub fn switch<S: 'static>(
     row
 }
 
+/// A dropdown: the choice made of `choices`, with an up-down chevron, in
+/// the theme's colours; tapped or clicked (or Space, Enter, the arrows), a
+/// menu of them opens under it, the current one ticked, and the one picked
+/// is written to `selected` (role `combobox`, its value the choice). Like
+/// [`switch`], it keeps no state of its own and shows the bound choice
+/// however it changes. Its menu is finger-sized where the screen says so
+/// ([`MenuSize::Touch`](crate::menu::MenuSize)).
+pub fn dropdown<S: 'static>(
+    ui: &mut Ui,
+    input: &mut Input<S>,
+    state: &S,
+    parent: NodeId,
+    label: &str,
+    choices: &[&str],
+    selected: Binding<S, usize>,
+) -> NodeId {
+    let field = ui.add_box(
+        parent,
+        style! { display: flex; align-items: center; gap: 6px; padding: 6px 10px 6px 12px; border-radius: 8px; min-height: 32px; cursor: pointer; flex-shrink: 0; },
+    );
+    ui.token_style(field, &[("background", Token::Separator), ("color", Token::AccentText)]);
+    ui.hover_style(field, "opacity: 0.85");
+    ui.active_style(field, "opacity: 0.7");
+    ui.focus_visible_style(field, "box-shadow: 0 0 0 2px var(--focus)");
+    let text = ui.add_text(field, "");
+    // up and down: a choice among several
+    ui.add_path(
+        field,
+        style! { width: 9px; height: 13px; flex-shrink: 0; },
+        vec!["M1 4.5L4.5 1L8 4.5M1 8.5L4.5 12L8 8.5".into()],
+        [0.0, 0.0, 9.0, 13.0],
+        Some(1.6),
+        false,
+    );
+    let choices: Rc<Vec<String>> = Rc::new(choices.iter().map(|c| c.to_string()).collect());
+    let show = {
+        let choices = choices.clone();
+        let label = label.to_string();
+        move |ui: &mut Ui, i: usize| {
+            let value = choices.get(i).cloned().unwrap_or_default();
+            ui.set_text(text, value.clone());
+            ui.set_semantics(
+                field,
+                Semantics::new(Role::ComboBox).label(label.clone()).value(value).expanded(false),
+            );
+        }
+    };
+    let mut shown = selected.get(state);
+    show(ui, shown);
+    let (c, current) = (choices.clone(), selected.clone());
+    crate::menu::popover_menu(
+        input,
+        field,
+        move |s: &S| {
+            let now = current.get(s);
+            c.iter()
+                .enumerate()
+                .map(|(i, choice)| crate::menu::MenuItem::action(i.to_string(), choice.clone()).checked(i == now))
+                .collect()
+        },
+        {
+            let selected = selected.clone();
+            move |s: &mut S, _, id: &str| {
+                if let Ok(i) = id.parse::<usize>() {
+                    selected.set(s, i);
+                }
+            }
+        },
+    );
+    input.on_after_dispatch(move |_, ui, s| {
+        if !ui.contains(field) {
+            return false;
+        }
+        let now = selected.get(s);
+        if now != shown {
+            shown = now;
+            show(ui, now);
+        }
+        true
+    });
+    field
+}
+
 /// A heading that shows and hides what is under it, as `open` says:
 /// returns the heading (a button, its state `expanded`) and the body to
 /// fill. A click, Space or Enter toggles it. [`Binding::local`] keeps the
@@ -828,4 +911,54 @@ pub fn confirm(ui: &mut Ui, parent: NodeId, question: &str, cancel: &str, yes: &
     let cancel = button(ui, row, cancel, ButtonKind::Plain);
     let yes = button(ui, row, yes, ButtonKind::Destructive);
     Confirm { root, cancel, yes }
+}
+
+#[cfg(test)]
+mod dropdown_tests {
+    use super::*;
+    use crate::FixedWidthText;
+
+    #[derive(Default)]
+    struct State {
+        notch: usize,
+    }
+
+    fn center(ui: &Ui, n: NodeId) -> (f32, f32) {
+        let r = ui.rect(n);
+        (r.x + r.width / 2.0, r.y + r.height / 2.0)
+    }
+
+    #[test]
+    fn a_dropdown_shows_the_choice_opens_its_choices_ticked_and_writes_the_one_picked() {
+        let mut ui = Ui::new();
+        let mut input: Input<State> = Input::new();
+        let mut state = State { notch: 2 };
+        let root = ui.root();
+        ui.set_environment(root, crate::menu::MenuSize::Touch);
+        let d = dropdown(&mut ui, &mut input, &state, root, "Notch", &["Off", "50 Hz", "60 Hz"], crate::binding!(|s: State| s.notch));
+        ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
+        let sem = ui.semantics(d).unwrap();
+        assert_eq!((sem.role, sem.value.as_deref()), (Role::ComboBox, Some("60 Hz")));
+        // opened: its choices, the current one ticked, finger-sized
+        let (x, y) = center(&ui, d);
+        input.click(&mut ui, &mut state, x, y);
+        input.tick(&mut ui, &mut state, 0.1);
+        ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
+        let items: Vec<_> = ui.accessibility_tree().into_iter().filter(|a| a.role == Role::MenuItem).collect();
+        assert_eq!(items.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Off", "50 Hz", "60 Hz"]);
+        assert_eq!(items.iter().map(|a| ui.semantics(a.id).unwrap().checked).collect::<Vec<_>>(), [Some(false), Some(false), Some(true)]);
+        assert!(ui.rect(items[0].id).height >= 44.0, "a finger's row");
+        // picked: written, shown, closed
+        let (x, y) = center(&ui, items[1].id);
+        input.click(&mut ui, &mut state, x, y);
+        input.tick(&mut ui, &mut state, 0.2);
+        ui.layout(400.0, 600.0, &mut FixedWidthText(7.0));
+        assert_eq!(state.notch, 1);
+        assert_eq!(ui.semantics(d).unwrap().value.as_deref(), Some("50 Hz"));
+        assert!(!ui.accessibility_tree().iter().any(|a| a.role == Role::MenuItem), "closed");
+        // the state changed elsewhere: shown
+        state.notch = 0;
+        input.tick(&mut ui, &mut state, 0.3);
+        assert_eq!(ui.semantics(d).unwrap().value.as_deref(), Some("Off"));
+    }
 }

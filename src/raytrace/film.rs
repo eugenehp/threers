@@ -9,7 +9,7 @@
 use crate::math::ToneMapping;
 use crate::math::Vector3;
 
-use super::settings::{Aov, RaytraceSettings};
+use super::settings::{Aov, LightAov, RaytraceSettings};
 
 const LUM_R: f64 = 0.2126;
 const LUM_G: f64 = 0.7152;
@@ -244,6 +244,46 @@ impl Pixel {
     }
 }
 
+/// Which extra passes a film keeps beside the beauty pass, and so how many
+/// floats a pixel they take, in this order: the seven light-path AOVs (RGB
+/// each, [`LightAov::ALL`]'s order), then each light group (RGB), then each
+/// matte (one coverage sum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExtraLayout {
+    pub light_aovs: bool,
+    pub light_groups: usize,
+    pub mattes: usize,
+    /// Cryptomatte ranks, object then asset: [`CRYPTO_SLOTS`](super::cryptomatte::CRYPTO_SLOTS) (ID, weight)
+    /// pairs each.
+    pub cryptomatte: bool,
+}
+
+/// Floats a pixel's Cryptomatte ranks take, both kinds.
+pub const CRYPTO_FLOATS: usize = 2 * 2 * super::cryptomatte::CRYPTO_SLOTS;
+
+impl ExtraLayout {
+    /// Floats a pixel.
+    pub fn stride(&self) -> usize {
+        self.crypto_at() + if self.cryptomatte { CRYPTO_FLOATS } else { 0 }
+    }
+    /// Where the Cryptomatte ranks start: object's, then asset's.
+    pub fn crypto_at(&self) -> usize {
+        self.mattes_at() + self.mattes
+    }
+    /// Where the light groups start in a pixel's floats.
+    pub fn groups_at(&self) -> usize {
+        if self.light_aovs {
+            21
+        } else {
+            0
+        }
+    }
+    /// Where the mattes start.
+    pub fn mattes_at(&self) -> usize {
+        self.groups_at() + 3 * self.light_groups
+    }
+}
+
 /// An accumulating frame buffer.
 #[derive(Debug, Clone)]
 pub struct Film {
@@ -251,6 +291,11 @@ pub struct Film {
     height: u32,
     pixels: Vec<Pixel>,
     samples: u32,
+    /// The extra passes beside `pixels` ([`ExtraLayout`]), `stride` floats a
+    /// pixel: kept apart because most renders have none, and a fixed share of
+    /// every pixel would double the film.
+    extra: Vec<f32>,
+    layout: ExtraLayout,
 }
 
 impl Film {
@@ -261,7 +306,110 @@ impl Film {
             height,
             pixels: vec![Pixel::default(); (width as usize) * (height as usize)],
             samples: 0,
+            extra: Vec::new(),
+            layout: ExtraLayout::default(),
         }
+    }
+
+    /// Keep these extra passes from here on — emptied if the layout changes.
+    /// Turning them on part-way through a render gives passes that sum to
+    /// less than the beauty pass, so clear the film when this changes it.
+    pub fn set_extras(&mut self, layout: ExtraLayout) {
+        if layout != self.layout {
+            self.layout = layout;
+            self.extra = vec![0.0; self.pixels.len() * layout.stride()];
+        }
+    }
+
+    /// Which extra passes the film is keeping.
+    pub fn extras(&self) -> ExtraLayout {
+        self.layout
+    }
+
+    /// Whether the film is keeping the light-path AOVs.
+    pub fn has_light_aovs(&self) -> bool {
+        self.layout.light_aovs
+    }
+
+    /// The pixels and their extra passes (`extras().stride()` floats each),
+    /// as two parallel slices to split between threads the same way.
+    pub fn pixels_and_extra_mut(&mut self) -> (&mut [Pixel], &mut [f32]) {
+        (&mut self.pixels, &mut self.extra)
+    }
+
+    /// The extra passes' sums, `extras().stride()` floats a pixel.
+    pub fn extra(&self) -> &[f32] {
+        &self.extra
+    }
+
+    pub fn extra_mut(&mut self) -> &mut [f32] {
+        &mut self.extra
+    }
+
+    /// Mean RGB of the three floats at `at` in each pixel's extras, with the
+    /// beauty pass's alpha: four floats a pixel like [`Self::resolve_hdr`].
+    fn resolve_extra_rgb(&self, at: usize) -> Vec<f32> {
+        let stride = self.layout.stride();
+        let mut out = Vec::with_capacity(self.pixels.len() * 4);
+        for (i, p) in self.pixels.iter().enumerate() {
+            let inv = inv_samples(p);
+            let e = &self.extra[i * stride + at..][..3];
+            out.extend([e[0] * inv, e[1] * inv, e[2] * inv]);
+            out.push((p.alpha * inv).clamp(0.0, 1.0));
+        }
+        out
+    }
+
+    /// One light-path AOV's mean radiance. `None` when the film is not
+    /// keeping them.
+    pub fn resolve_light_aov(&self, aov: LightAov) -> Option<Vec<f32>> {
+        self.layout
+            .light_aovs
+            .then(|| self.resolve_extra_rgb(aov.index() * 3))
+    }
+
+    /// Light group `k`'s mean radiance (`RaytraceSettings::light_groups`).
+    pub fn resolve_light_group(&self, k: usize) -> Option<Vec<f32>> {
+        (k < self.layout.light_groups).then(|| self.resolve_extra_rgb(self.layout.groups_at() + 3 * k))
+    }
+
+    /// Matte `k`'s coverage, one float a pixel in 0–1
+    /// (`RaytraceSettings::mattes`).
+    pub fn resolve_matte(&self, k: usize) -> Option<Vec<f32>> {
+        if k >= self.layout.mattes {
+            return None;
+        }
+        let (stride, at) = (self.layout.stride(), self.layout.mattes_at() + k);
+        Some(
+            self.pixels
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (self.extra[i * stride + at] * inv_samples(p)).clamp(0.0, 1.0))
+                .collect(),
+        )
+    }
+
+    /// Cryptomatte ranks of `kind` (0 object, 1 asset): per pixel,
+    /// [`CRYPTO_SLOTS`](super::cryptomatte::CRYPTO_SLOTS) (ID, coverage)
+    /// pairs, most coverage first, coverage the share of the pixel's samples
+    /// (0 in an unused rank). `None` without `RaytraceSettings::cryptomatte`.
+    pub fn resolve_cryptomatte(&self, kind: usize) -> Option<Vec<[f32; 2]>> {
+        if !self.layout.cryptomatte || kind > 1 {
+            return None;
+        }
+        let n = super::cryptomatte::CRYPTO_SLOTS;
+        let (stride, at) = (self.layout.stride(), self.layout.crypto_at() + kind * 2 * n);
+        let mut out = Vec::with_capacity(self.pixels.len() * n);
+        for (i, p) in self.pixels.iter().enumerate() {
+            let slots = &self.extra[i * stride + at..i * stride + at + 2 * n];
+            let mut ranks: Vec<[f32; 2]> = slots
+                .chunks(2)
+                .map(|s| if s[1] > 0.0 { [s[0], (s[1] * inv_samples(p)).clamp(0.0, 1.0)] } else { [0.0, 0.0] })
+                .collect();
+            ranks.sort_by(|a, b| b[1].total_cmp(&a[1]));
+            out.extend(ranks);
+        }
+        Some(out)
     }
 
     pub fn width(&self) -> u32 {
@@ -285,6 +433,7 @@ impl Film {
     /// moves — the film has no way to know that on its own.
     pub fn clear(&mut self) {
         self.pixels.fill(Pixel::default());
+        self.extra.fill(0.0);
         self.samples = 0;
     }
 
@@ -334,6 +483,11 @@ impl Film {
         }
         for (a, b) in self.pixels.iter_mut().zip(other.pixels.iter()) {
             a.merge_pixel(b);
+        }
+        if self.layout == other.layout {
+            for (a, b) in self.extra.iter_mut().zip(&other.extra) {
+                *a += b;
+            }
         }
         self.samples += other.samples;
     }

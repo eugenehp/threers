@@ -27,12 +27,14 @@ test('addQuad rejects bad input', () => {
   assert.equal(scene.objectCount(), 0)
 })
 
-// Minimal PNG decoder for 8-bit RGBA, non-interlaced (what encode_png writes).
+// A small PNG decoder for what `encode_png` writes: non-interlaced, in
+// whichever layout holds the pixels smallest — grey (1, 2, 4 or 8 bits), grey
+// and alpha, RGB, RGBA, or a palette (with `tRNS`) — back to RGBA8.
 function decodePng(buf) {
   assert.deepEqual([...buf.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
   let off = 8
-  let width = 0
-  let height = 0
+  let width = 0, height = 0, depth = 8, ctype = 6
+  let palette = Buffer.alloc(0), trns = Buffer.alloc(0)
   const idat = []
   while (off < buf.length) {
     const len = buf.readUInt32BE(off)
@@ -41,22 +43,28 @@ function decodePng(buf) {
     if (type === 'IHDR') {
       width = data.readUInt32BE(0)
       height = data.readUInt32BE(4)
-      assert.equal(data[8], 8, 'bit depth')
-      assert.equal(data[9], 6, 'RGBA colour type')
-    } else if (type === 'IDAT') idat.push(data)
+      depth = data[8]
+      ctype = data[9]
+      assert.equal(data[12], 0, 'not interlaced')
+    } else if (type === 'PLTE') palette = data
+    else if (type === 'tRNS') trns = data
+    else if (type === 'IDAT') idat.push(data)
     off += 12 + len
   }
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[ctype]
+  const bits = depth * channels
+  const stride = Math.ceil((width * bits) / 8)
+  const bpp = Math.max(1, bits >> 3)
   const raw = inflateSync(Buffer.concat(idat))
-  const stride = width * 4
-  const out = Buffer.alloc(stride * height)
+  const rows = []
+  let prev = Buffer.alloc(stride)
   for (let y = 0; y < height; y++) {
     const ft = raw[y * (stride + 1)]
-    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1))
-    const prev = y > 0 ? out.subarray((y - 1) * stride, y * stride) : null
+    const line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)))
     for (let i = 0; i < stride; i++) {
-      const a = i >= 4 ? out[y * stride + i - 4] : 0
-      const b = prev ? prev[i] : 0
-      const c = prev && i >= 4 ? prev[i - 4] : 0
+      const a = i >= bpp ? line[i - bpp] : 0
+      const b = prev[i]
+      const c = i >= bpp ? prev[i - bpp] : 0
       let v = line[i]
       if (ft === 1) v += a
       else if (ft === 2) v += b
@@ -66,9 +74,29 @@ function decodePng(buf) {
         const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c)
         v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c
       }
-      out[y * stride + i] = v & 0xff
+      line[i] = v & 0xff
     }
+    rows.push(line)
+    prev = line
   }
+  const out = Buffer.alloc(width * height * 4)
+  rows.forEach((line, y) => {
+    for (let x = 0; x < width; x++) {
+      const packed = depth < 8 ? (line[(x * depth) >> 3] >> (8 - depth - ((x * depth) & 7))) & ((1 << depth) - 1) : null
+      const o = (y * width + x) * 4
+      let px
+      if (ctype === 3) {
+        const k = packed ?? line[x]
+        px = [palette[k * 3], palette[k * 3 + 1], palette[k * 3 + 2], k < trns.length ? trns[k] : 255]
+      } else if (ctype === 0) {
+        const g = packed !== null ? Math.floor((packed * 255) / ((1 << depth) - 1)) : line[x]
+        px = [g, g, g, 255]
+      } else if (ctype === 4) px = [line[x * 2], line[x * 2], line[x * 2], line[x * 2 + 1]]
+      else if (ctype === 2) px = [line[x * 3], line[x * 3 + 1], line[x * 3 + 2], 255]
+      else px = [line[x * 4], line[x * 4 + 1], line[x * 4 + 2], line[x * 4 + 3]]
+      out.set(px, o)
+    }
+  })
   return { width, height, rgba: out }
 }
 

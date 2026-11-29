@@ -185,7 +185,7 @@ impl Renderer {
         // the texture budget rather than tidiness: WebGL2 allots sixteen units,
         // and this group together with the nine material maps asks for
         // seventeen.
-        let ltc = upload_ltc(&device, &queue);
+        let ltc = cookies::LtcCookies::new(&device, &queue);
         let env_entries: Vec<wgpu::BindGroupLayoutEntry> = vec![
             // 14: the `RectAreaLight` tables, filtered as three.js reads
             // them (`LinearFilter`).
@@ -301,9 +301,16 @@ impl Renderer {
         // three units are exactly what makes room for the capture's three, so
         // both layouts come to the same total and both fit inside WebGL2's
         // sixteen.
+        // Spot-light cookies on refracting glass need `ltc_tex` too — one
+        // texture unit more than the main layout's, which WebGL2 (sixteen
+        // across the layout) and a browser's WebGPU (sixteen a stage) do not
+        // have. Where they are counted per stage and there are more, the pass
+        // takes it, with a shader that reads it (`glass_cookie_shader_source`).
+        let glass_cookies = super::super::caps::supports_storage_buffers(&device)
+            && device.limits().max_sampled_textures_per_shader_stage > 16;
         let mut env_glass_entries: Vec<wgpu::BindGroupLayoutEntry> = env_entries
             .iter()
-            .filter(|e| matches!(e.binding, 0 | 1 | 8 | 13))
+            .filter(|e| matches!(e.binding, 0 | 1 | 8 | 13) || (glass_cookies && e.binding == 14))
             .cloned()
             .collect();
         env_glass_entries.extend([
@@ -1096,18 +1103,27 @@ impl Renderer {
         // Screen-space refraction glass: opaque single-surface pass (writes depth,
         // Less test, no blend — it composites the refracted/reflected background
         // itself), sampling the captured ss-color from env-group binding 9.
+        let glass_shader = glass_cookies.then(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("threers shader (glass with cookies)"),
+                source: wgpu::ShaderSource::Wgsl(
+                    super::super::shader::glass_cookie_shader_source().into(),
+                ),
+            })
+        });
+        let glass_module = glass_shader.as_ref().unwrap_or(&shader);
         let make_ss_glass_pipeline = |fmt: wgpu::TextureFormat, label: &str| {
             record(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&ss_glass_pipeline_layout),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: glass_module,
                     entry_point: Some("vs_main"),
                     buffers: &vertex_buffers,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: glass_module,
                     entry_point: Some("fs_ss_glass"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
@@ -3523,7 +3539,7 @@ impl Renderer {
             &point_shadow_sampler,
             &default_cube_uv_view,
             &env_uniform,
-            &ltc.1,
+            &ltc.view,
         );
         // The trimmed custom-pipeline environment, where there is one. Rebuilt
         // alongside `env_bind_group` whenever the scene environment changes.
@@ -3558,7 +3574,7 @@ impl Renderer {
             &point_shadow_sampler,
             &default_cube_uv_view,
             &no_env_uniform,
-            &ltc.1,
+            &ltc.view,
         );
         // Each draw's uniforms at an offset the device accepts for a binding.
         let mesh_stride = {
@@ -3717,6 +3733,7 @@ impl Renderer {
             tex_bgl,
             env_bgl,
             env_bgl_glass,
+            glass_cookies,
             ltc,
             custom_tex_bind_group,
             custom_tex_bgl,

@@ -624,7 +624,7 @@ pub fn picker<S: 'static, L: Into<String>>(
     selected: Option<usize>,
     set: impl Fn(&mut S, usize) + 'static,
 ) -> El<S> {
-    let set = std::rc::Rc::new(set);
+    let set: super::Choose<S, usize> = std::rc::Rc::new(set);
     let items = options.into_iter().enumerate().map(|(i, o)| {
         let o = o.into();
         let on = selected == Some(i);
@@ -640,12 +640,48 @@ pub fn picker<S: 'static, L: Into<String>>(
                     .token("border-color", Token::AccentText)
                     .bold()
             })
-            .semantics(Semantics::new(Role::Radio).label(o).checked(on))
+            .semantics(Semantics::new(Role::Radio).label(o).checked(on).tab_index(stop(on, selected, i)))
     });
+    let items: Vec<El<S>> = items.collect();
+    let n = items.len();
     // As wide as its column, so it wraps there.
-    hstack(8.0, items)
+    let group = hstack(8.0, items)
         .css("flex-wrap: wrap; align-self: stretch; min-width: 0")
-        .semantics(Semantics::new(Role::RadioGroup))
+        .semantics(Semantics::new(Role::RadioGroup));
+    arrows_choose(group, n, selected, set)
+}
+
+/// One stop for Tab in a group of choices: the chosen one (the first when
+/// none is), as a radio group is on the Mac and the web.
+fn stop(on: bool, selected: Option<usize>, i: usize) -> i32 {
+    if on || (selected.is_none() && i == 0) {
+        0
+    } else {
+        -1
+    }
+}
+
+/// The arrow keys move `group`'s choice (of `n`, each a child), and the
+/// focus with it.
+fn arrows_choose<S: 'static>(
+    group: El<S>,
+    n: usize,
+    selected: Option<usize>,
+    set: super::Choose<S, usize>,
+) -> El<S> {
+    group.on_key(move |s, ui, key, group, cx| {
+        let at = selected.unwrap_or(0);
+        let to = match ui.reading_key(group, key) {
+            "ArrowDown" | "ArrowRight" if n > 0 => (at + 1) % n,
+            "ArrowUp" | "ArrowLeft" if n > 0 => (at + n - 1) % n,
+            _ => return false,
+        };
+        set(s, to);
+        if let Some(&item) = ui.children(group).get(to) {
+            cx.focus(item);
+        }
+        true
+    })
 }
 
 /// A screen's header: its `icon` (SVG markup) on a tile in the accent, its
@@ -713,7 +749,7 @@ pub fn segmented<S: 'static, L: Into<String>>(
     selected: Option<usize>,
     set: impl Fn(&mut S, usize) + 'static,
 ) -> El<S> {
-    let set = std::rc::Rc::new(set);
+    let set: super::Choose<S, usize> = std::rc::Rc::new(set);
     let items = options.into_iter().enumerate().map(|(i, o)| {
         let o = o.into();
         let on = selected == Some(i);
@@ -727,14 +763,17 @@ pub fn segmented<S: 'static, L: Into<String>>(
                     .css("border-color: var(--border); box-shadow: 0 1px 3px rgba(0,0,0,0.18)")
             })
             .when(!on, |e| e.hover("opacity: 0.7"))
-            .semantics(Semantics::new(Role::Radio).label(o).checked(on))
+            .semantics(Semantics::new(Role::Radio).label(o).checked(on).tab_index(stop(on, selected, i)))
             .on_click(move |s: &mut S, _| set(s, i))
     });
-    hstack(2.0, items)
+    let items: Vec<El<S>> = items.collect();
+    let n = items.len();
+    let group = hstack(2.0, items)
         .padding(2.0)
         .corner_radius(9.0)
         .background(Token::Separator)
-        .semantics(Semantics::new(Role::RadioGroup))
+        .semantics(Semantics::new(Role::RadioGroup));
+    arrows_choose(group, n, selected, set)
 }
 
 /// A button that opens `options` in a menu under it (SwiftUI's `Menu`):
@@ -1071,6 +1110,32 @@ pub fn slider<S: 'static>(
     .css("display: flex; flex-direction: column; align-self: stretch")
 }
 
+/// [`slider`] with what its value stands for written beside it — `shown`,
+/// as the caller words it (a time in a recording, a percentage, a
+/// volume) — and kept as the view updates with each move: a scrubber.
+/// The words are read with it (`label: shown`).
+pub fn slider_showing<S: 'static>(
+    label: impl Into<String>,
+    shown: impl Into<String>,
+    value: crate::binding::Binding<S, f32>,
+    range: std::ops::RangeInclusive<f32>,
+    step: f32,
+) -> El<S> {
+    let (label, shown) = (label.into(), shown.into());
+    hstack(
+        10.0,
+        [
+            slider(label.clone(), value, range, step).css("flex: 1 1 0; min-width: 0"),
+            text(shown.clone())
+                .css("font-size: 12px; flex-shrink: 0; min-width: 56px; text-align: right")
+                .foreground(Token::SecondaryText)
+                .semantics(Semantics::new(Role::StaticText).label(format!("{label}: {shown}"))),
+        ],
+    )
+    .vertical_alignment(VerticalAlignment::Center)
+    .css("align-self: stretch")
+}
+
 /// A knob, turned to a value in `range`, `step` at a time, `size` pixels
 /// across (see [`pickers::knob`](crate::pickers::knob)): for a spatial UI's
 /// dials, and a mixer's. Hosted.
@@ -1201,22 +1266,6 @@ fn thinned(values: Vec<f32>) -> Vec<f32> {
         .collect()
 }
 
-#[cfg(test)]
-mod line_tests {
-    use super::*;
-
-    #[test]
-    fn a_long_line_is_thinned_and_keeps_its_spikes() {
-        let mut v: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.01).sin()).collect();
-        v[1234] = 9.0;
-        v[4321] = -7.0;
-        let t = thinned(v);
-        assert!(t.len() <= LINE_POINTS, "{}", t.len());
-        assert!(t.contains(&9.0) && t.contains(&-7.0));
-        assert_eq!(thinned(vec![1.0, 2.0, 3.0]), vec![1.0, 2.0, 3.0]);
-    }
-}
-
 fn line_chart_in<S: 'static>(
     name: String,
     values: Vec<f32>,
@@ -1336,4 +1385,20 @@ impl<S: 'static> El<S> {
 pub fn scroll_view<S: 'static>(children: impl IntoIterator<Item = El<S>>) -> El<S> {
     El::div("display: flex; flex-direction: column; overflow: auto; flex-grow: 1; min-height: 0")
         .children(children)
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_line_is_thinned_and_keeps_its_spikes() {
+        let mut v: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.01).sin()).collect();
+        v[1234] = 9.0;
+        v[4321] = -7.0;
+        let t = thinned(v);
+        assert!(t.len() <= LINE_POINTS, "{}", t.len());
+        assert!(t.contains(&9.0) && t.contains(&-7.0));
+        assert_eq!(thinned(vec![1.0, 2.0, 3.0]), vec![1.0, 2.0, 3.0]);
+    }
 }

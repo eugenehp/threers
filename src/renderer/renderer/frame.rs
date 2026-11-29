@@ -446,6 +446,12 @@ impl Renderer {
                 camera.position().z,
                 if reversed { 1.0 } else { 0.0 },
             ],
+            medium: scene.medium.filter(|m| m.density > 0.0).map_or([0.0; 4], |m| {
+                [m.density, m.anisotropy, MEDIUM_STEPS as f32, m.bounds.is_some() as u32 as f32]
+            }),
+            medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
+            medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
+            medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
             fog_color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b, 1.0],
             fog_params: [
                 scene.fog.near,
@@ -492,6 +498,8 @@ impl Renderer {
         // Every shadow-casting light, in the order its record takes. A light
         // names its record in its own `color[3]`.
         let mut casters: Vec<Caster> = Vec::new();
+        // Each spot light's `map`, by its index in `spot_lights`.
+        let mut spot_cookies: Vec<(usize, Arc<Texture>)> = Vec::new();
 
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum Topology {
@@ -671,6 +679,8 @@ impl Renderer {
             eclipse: [f32; 4],
             scatter: [f32; 4],
             aurora: [f32; 4],
+            /// `Material::subsurface`: mean free path rgb, weight.
+            subsurface: [f32; 4],
             shader_flags: u32,
             kind: MaterialKind,
             slots: MaterialTextureSlots,
@@ -1005,6 +1015,7 @@ impl Renderer {
                 eclipse,
                 scatter,
                 aurora,
+                subsurface: mat.subsurface(),
                 shader_flags,
                 kind: mat.kind(),
                 slots: mat.texture_slots(),
@@ -1120,7 +1131,13 @@ impl Renderer {
                             direction: [dir.x, dir.y, dir.z, 0.0],
                             color: [c.r * l.intensity, c.g * l.intensity, c.b * l.intensity, 0.0],
                             params: [l.distance, l.decay, cos_outer, cos_inner],
+                            // Through the shadow camera, built the same way
+                            // below (`Caster::Spot`).
+                            cookie: crate::renderer::cookie_layers::cookie_projection(p, dir, l.angle),
                         };
+                        if let Some(map) = &l.map {
+                            spot_cookies.push((n_spot, map.clone()));
+                        }
                         if l.cast_shadow && casters.len() < MAX_SHADOW_RECORDS {
                             casters.push(Caster::Spot {
                                 pos: p,
@@ -1424,6 +1441,7 @@ impl Renderer {
                         eclipse: [0.0; 4],
                         scatter: [if size_attenuation { 0.0 } else { 1.0 }, 0.0, 0.0, 0.0],
                         aurora: [0.0; 4],
+                        subsurface: [0.0; 4],
                         shader_flags: (if mat.tone_mapped() {
                             0
                         } else {
@@ -1552,6 +1570,34 @@ impl Renderer {
                             instance_buffers.len() - 1
                         });
                     for (material, range) in &items {
+                        // Glass — three.js's transmission, and the screen-space
+                        // refraction (`TransparencyMode::Refract`) — is drawn by
+                        // passes made for single meshes: the capture it refracts,
+                        // its depth and back faces, its shadow. So each copy of
+                        // it is a mesh draw of its own, routed as a mesh's is,
+                        // as three.js's transmission pass draws an instance.
+                        // (Its instance tint is left out: glass takes its colour
+                        // from its material.)
+                        let refracting = matches!(&**material, Material::Physical(pm)
+                            if pm.transmission > 0.0
+                                && pm.transparency == crate::materials::TransparencyMode::Refract);
+                        if (material.transmissive() || refracting) && !material.wireframe() {
+                            for t in &im.transforms {
+                                let mut d = make_draw(&im.geometry, material, obj, Topology::Triangle);
+                                let world = obj.matrix_world.multiply(t);
+                                d.model = world.elements;
+                                d.normal_matrix = mat3_to_mat4_array(&Matrix3::normal_matrix(&world));
+                                d.range = *range;
+                                if d.topology == Topology::TriangleAlpha
+                                    && material.transparency_mode() == crate::materials::TransparencyMode::Refract
+                                {
+                                    d.topology = Topology::Refract;
+                                    d.state = crate::materials::RenderState::DEFAULT;
+                                }
+                                draws.push(d);
+                            }
+                            continue;
+                        }
                         let mut d = make_draw(&im.geometry, material, obj, Topology::Instanced);
                         d.range = *range;
                         d.instance_buf_idx = idx;
@@ -2095,6 +2141,22 @@ impl Renderer {
         }
         frame_u.shadow_info = [casters.len() as u32, 0, 0, 0];
 
+        // The spot lights' cookies, into the layers after the LTC tables. A new
+        // set rebuilds that texture, and with it every bind group over it.
+        {
+            let maps: Vec<Arc<Texture>> = spot_cookies.iter().map(|(_, m)| m.clone()).collect();
+            let (distinct, which) = crate::renderer::cookie_layers::distinct(&maps);
+            let (layers, changed) = self.ltc.sync(&self.device, &self.queue, &distinct);
+            for ((spot, _), d) in spot_cookies.iter().zip(which) {
+                if let Some(layer) = layers[d] {
+                    frame_u.spot_lights[*spot].position[3] = (layer + 1) as f32;
+                }
+            }
+            if changed {
+                self.env_dirty = true;
+            }
+        }
+
         // Sync environment cubemap. Upload on first sight, rebuild bind group on change.
         // A cube texture is prefiltered first, as three.js's `WebGLCubeUVMaps`
         // does for every Standard/Physical environment.
@@ -2165,7 +2227,7 @@ impl Renderer {
                 &self.point_shadow_sampler,
                 cube_uv_view,
                 &self.env_uniform,
-                &self.ltc.1,
+                &self.ltc.view,
             );
             if let Some(bgl) = &self.custom_env_bgl {
                 // The trimmed custom environment follows the same cube and 2D
@@ -2282,7 +2344,7 @@ impl Renderer {
                     .as_ref()
                     .unwrap_or(&self.default_cube_uv_view),
                 &buf,
-                &self.ltc.1,
+                &self.ltc.view,
             );
             self.material_env_groups.insert(key, (buf, bg));
         }
@@ -2553,6 +2615,7 @@ impl Renderer {
                 },
                 morph_weights: bytemuck::cast(d.morph_weights),
                 clip_plane: d.clip_plane,
+                subsurface: d.subsurface,
             };
             let o = self.per_mesh[i].0 as usize;
             mesh_bytes[o..o + std::mem::size_of::<MeshUniforms>()]
@@ -4943,6 +5006,10 @@ impl Renderer {
                 // Built by hand rather than through `env_bind_group!`: this group
                 // has the capture where the macro puts the shadow maps, and the
                 // shadow maps are exactly what was dropped to make room for it.
+                let ltc_entry = [wgpu::BindGroupEntry {
+                    binding: 14,
+                    resource: wgpu::BindingResource::TextureView(&self.ltc.view),
+                }];
                 let glass_env_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("threers glass env bg"),
                     layout: &self.env_bgl_glass,
@@ -4983,7 +5050,10 @@ impl Renderer {
                             binding: 15,
                             resource: wgpu::BindingResource::TextureView(glass_shadow_view),
                         },
-                    ],
+                    ]
+                    .into_iter()
+                    .chain(ltc_entry.into_iter().filter(|_| self.glass_cookies))
+                    .collect::<Vec<_>>(),
                 });
                 // 4) Glass surface pass (Less + depth-write, opaque composite).
                 let glass_pipe = if linear_framebuffer {

@@ -63,6 +63,12 @@ use super::keymap::{key_name, Action, Keymap, Keystroke, Match};
 use super::text_field::KeyModifiers;
 use super::tree::{NodeId, Ui};
 
+mod drag;
+mod scroll;
+mod swipe;
+mod timers;
+mod touch;
+
 /// Which pointer button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PointerButton {
@@ -201,7 +207,7 @@ type FilesHandler<S> = Box<dyn FnMut(&mut S, &mut Ui, &[DroppedFile], f32, f32)>
 struct Repeat<S> {
     name: String,
     hold: HoldRepeat,
-    f: Box<dyn FnMut(&mut S, &mut Ui)>,
+    f: TimerFn<S>,
 }
 
 /// A press held on one: its timing, whether it has repeated, and, the
@@ -392,10 +398,13 @@ pub struct EventCx {
     propagate: bool,
     focus: Option<Option<NodeId>>,
     capture: Option<Option<NodeId>>,
+    /// The modifier keys held as the event came (a Shift-click), as the host
+    /// last said ([`Input::set_modifiers`]) or a key event carried.
+    pub modifiers: crate::text_field::KeyModifiers,
 }
 
 impl EventCx {
-    fn new(target: NodeId) -> Self {
+    pub(crate) fn new(target: NodeId) -> Self {
         EventCx {
             target,
             current: target,
@@ -405,6 +414,7 @@ impl EventCx {
             propagate: false,
             focus: None,
             capture: None,
+            modifiers: Default::default(),
         }
     }
 
@@ -508,6 +518,8 @@ type ActionHandler<S> = Box<dyn FnMut(&mut S, &mut Ui, &dyn Action, &mut EventCx
 /// state, handed to every listener.
 pub struct Input<S = ()> {
     pub keymap: Keymap,
+    /// The modifier keys held now (see [`Input::set_modifiers`]).
+    held: crate::text_field::KeyModifiers,
     listeners: HashMap<NodeId, Vec<(Phase, Listener<S>)>>,
     actions: HashMap<NodeId, Vec<(TypeId, ActionHandler<S>)>>,
     contexts: HashMap<NodeId, String>,
@@ -709,6 +721,7 @@ impl<S> Input<S> {
             text_targets: HashMap::new(),
             pan_target_x: None,
             pan_scrolled_x: None,
+            held: Default::default(),
             wheel_x: None,
             repeats: HashMap::new(),
             repeating: None,
@@ -1179,254 +1192,6 @@ impl<S> Input<S> {
         });
     }
 
-    /// Calls `f` once, `seconds` from the last [`tick`](Self::tick) (browsers'
-    /// `setTimeout`), from a later tick.
-    pub fn after(&mut self, seconds: f64, f: impl FnMut(&mut S, &mut Ui) + 'static) -> TimerId {
-        self.add_timer(seconds, None, Box::new(f))
-    }
-
-    /// Calls `f` every `seconds`, from ticks, until cancelled.
-    pub fn every(&mut self, seconds: f64, f: impl FnMut(&mut S, &mut Ui) + 'static) -> TimerId {
-        self.add_timer(seconds, Some(seconds.max(1e-3)), Box::new(f))
-    }
-
-    fn add_timer(&mut self, seconds: f64, every: Option<f64>, f: TimerFn<S>) -> TimerId {
-        self.next_timer += 1;
-        let id = TimerId(self.next_timer);
-        let due = self.now.unwrap_or(0.0) + seconds.max(0.0);
-        self.timers.push(Timer {
-            id,
-            due,
-            every,
-            f,
-            owner: None,
-        });
-        id
-    }
-
-    /// [`after`](Self::after), for as long as `node` is in the tree: the
-    /// timer goes with it.
-    pub fn after_for(
-        &mut self,
-        node: NodeId,
-        seconds: f64,
-        f: impl FnMut(&mut S, &mut Ui) + 'static,
-    ) -> TimerId {
-        let id = self.after(seconds, f);
-        self.own_timer(id, node);
-        id
-    }
-
-    /// [`every`](Self::every), for as long as `node` is in the tree.
-    pub fn every_for(
-        &mut self,
-        node: NodeId,
-        seconds: f64,
-        f: impl FnMut(&mut S, &mut Ui) + 'static,
-    ) -> TimerId {
-        let id = self.every(seconds, f);
-        self.own_timer(id, node);
-        id
-    }
-
-    fn own_timer(&mut self, id: TimerId, node: NodeId) {
-        if let Some(t) = self.timers.iter_mut().find(|t| t.id == id) {
-            t.owner = Some(node);
-        }
-    }
-
-    /// Calls `f` once, on the next dispatch or tick: after `node` is
-    /// built (a load to start, a field to focus).
-    pub fn on_appear(
-        &mut self,
-        node: NodeId,
-        mut f: impl FnMut(&mut Input<S>, &mut Ui, &mut S) + 'static,
-    ) {
-        self.on_after_dispatch(move |input, ui, state| {
-            if ui.contains(node) {
-                f(input, ui, state);
-            }
-            false
-        });
-    }
-
-    /// Calls `f` once, on the first dispatch or tick after `node` has gone
-    /// from the tree.
-    pub fn on_disappear(&mut self, node: NodeId, mut f: impl FnMut(&mut S, &mut Ui) + 'static) {
-        self.on_after_dispatch(move |_, ui, state| {
-            if ui.contains(node) {
-                return true;
-            }
-            f(state, ui);
-            false
-        });
-    }
-
-    /// Shows what `open` builds (a prompt, a popover, a palette: it returns
-    /// its root) while `presented` says so: the state decides, not a call. Checked after each
-    /// dispatch and tick. When the state stops asking, the root is removed
-    /// (the component tidies up: modality, focus); when it closes itself
-    /// (answered, dismissed), `dismissed` tells the state.
-    pub fn present(
-        &mut self,
-        presented: impl Fn(&S) -> bool + 'static,
-        mut dismissed: impl FnMut(&mut S) + 'static,
-        mut open: impl FnMut(&mut Ui, &mut Input<S>, &mut S) -> NodeId + 'static,
-    ) {
-        let mut shown: Option<NodeId> = None;
-        self.on_after_dispatch(move |input, ui, state| {
-            if let Some(n) = shown {
-                if !ui.contains(n) {
-                    shown = None;
-                    if presented(state) {
-                        dismissed(state);
-                    }
-                } else if !presented(state) {
-                    if input.modal() == Some(n) {
-                        input.set_modal(ui, state, None);
-                    }
-                    ui.remove(n);
-                    shown = None;
-                }
-            } else if presented(state) {
-                shown = Some(open(ui, input, state));
-            }
-            true
-        });
-    }
-
-    /// Stops a timer. Returns whether it was waiting.
-    pub fn cancel_timer(&mut self, id: TimerId) -> bool {
-        let before = self.timers.len();
-        self.timers.retain(|t| t.id != id);
-        self.timers.len() != before
-    }
-
-    /// Seconds until the next timer is due, from the last tick: a host that
-    /// sleeps between frames wakes then.
-    pub fn next_timer(&self) -> Option<f64> {
-        let now = self.now.unwrap_or(0.0);
-        self.timers
-            .iter()
-            .map(|t| (t.due - now).max(0.0))
-            .min_by(|a, b| a.total_cmp(b))
-    }
-
-    /// Calls `f` again and again while a press (a finger's, the primary
-    /// button's) is held on `node`, as `hold` times it, from ticks. Having
-    /// repeated, the press isn't a click or a tap when it's let go, nor a
-    /// long press before; off `node` it waits, and one that goes on to
-    /// scroll is over. A press let go before is a click as ever: give
-    /// `node` its [`on_click`](Self::on_click) too.
-    pub fn on_repeat(&mut self, node: NodeId, hold: HoldRepeat, f: impl FnMut(&mut S, &mut Ui) + 'static) {
-        self.repeats.insert(node, Repeat { name: String::new(), hold, f: Box::new(f) });
-    }
-
-    /// [`on_repeat`](Self::on_repeat) with a name, by which a press held is
-    /// carried to the next tree ([`carry_repeat`](Self::carry_repeat)) in a
-    /// UI that is built anew as it changes.
-    pub fn on_repeat_named(
-        &mut self,
-        node: NodeId,
-        name: impl Into<String>,
-        hold: HoldRepeat,
-        f: impl FnMut(&mut S, &mut Ui) + 'static,
-    ) {
-        self.repeats.insert(node, Repeat { name: name.into(), hold, f: Box::new(f) });
-    }
-
-    /// Whether a press held has repeated.
-    pub fn repeating(&self) -> bool {
-        self.repeating.as_ref().is_some_and(|r| r.fired)
-    }
-
-    /// A press at `(x, y)` that the host follows itself (its own gestures, a
-    /// tree built anew under it): held on something that repeats, it does,
-    /// till [`end_repeat`](Self::end_repeat). Whether it's on one.
-    pub fn press_repeat(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
-        self.repeating = ui.hit_test(x, y).and_then(|t| self.repeat_at(ui, t));
-        if let Some(r) = &mut self.repeating {
-            r.host = Some((x, y));
-        }
-        self.repeating.is_some()
-    }
-
-    /// The host's press moved: off what repeats, it waits.
-    pub fn move_repeat(&mut self, x: f32, y: f32) {
-        if let Some(at) = self.repeating.as_mut().and_then(|r| r.host.as_mut()) {
-            *at = (x, y);
-        }
-    }
-
-    /// The host's press is over; whether it repeated (then it's no click).
-    pub fn end_repeat(&mut self) -> bool {
-        self.repeating.take().is_some_and(|r| r.fired)
-    }
-
-    /// The press held in `old`, the input of the tree before, goes on in
-    /// this one: on what has the same name (nothing having it, it's over).
-    pub fn carry_repeat(&mut self, old: &mut Input<S>) {
-        let Some(r) = old.repeating.take() else { return };
-        let node = self.repeats.iter().find(|(_, n)| !n.name.is_empty() && n.name == r.name).map(|(n, _)| *n);
-        self.repeating = node.map(|node| Repeating { node, ..r });
-    }
-
-    /// Time passing for a press held, alone: for a host that does not call
-    /// [`tick`](Self::tick), which does this too. The steps made.
-    pub fn tick_repeat(&mut self, ui: &mut Ui, state: &mut S, time: f64) -> u32 {
-        let Some(mut r) = self.repeating.take() else { return 0 };
-        if (r.host.is_none() && self.pressed.is_none()) || !ui.contains(r.node) {
-            return 0;
-        }
-        if !r.hold.held() {
-            r.hold.press(time);
-        }
-        // off it, no steps are made (or owed)
-        let due = r.hold.steps(time);
-        let (x, y) = r.host.unwrap_or(self.pointer);
-        let on = ui.hit_test(x, y).is_some_and(|h| ui.ancestors(h).any(|a| a == r.node));
-        let made = if on { due } else { 0 };
-        if made > 0 && let Some(n) = self.repeats.get_mut(&r.node) {
-            r.fired = true;
-            for _ in 0..made {
-                (n.f)(state, ui);
-            }
-        }
-        self.repeating = Some(r);
-        if made > 0 {
-            self.run_after_hooks(ui, state);
-        }
-        made
-    }
-
-    fn repeat_at(&self, ui: &Ui, node: NodeId) -> Option<Repeating> {
-        let (node, n) = ui.ancestors(node).find_map(|n| self.repeats.get(&n).map(|r| (n, r)))?;
-        Some(Repeating { node, name: n.name.clone(), hold: n.hold, fired: false, host: None })
-    }
-
-    fn run_timers(&mut self, ui: &mut Ui, state: &mut S, time: f64) {
-        self.timers
-            .retain(|t| t.owner.is_none_or(|o| ui.contains(o)));
-        let mut due: Vec<Timer<S>> = vec![];
-        let mut i = 0;
-        while i < self.timers.len() {
-            if self.timers[i].due <= time {
-                due.push(self.timers.remove(i));
-            } else {
-                i += 1;
-            }
-        }
-        due.sort_by(|a, b| a.due.total_cmp(&b.due));
-        for mut t in due {
-            (t.f)(state, ui);
-            if let Some(every) = t.every {
-                // Due again an interval on (or on the next tick, if late).
-                t.due = (t.due + every).max(time);
-                self.timers.push(t);
-            }
-        }
-    }
-
     /// Types `keys` (`"cmd-a backspace h i enter"`: keystrokes as keymaps
     /// spell them, by spaces), for tests.
     pub fn simulate_keystrokes(
@@ -1473,6 +1238,9 @@ impl<S> Input<S> {
     /// Delivers `event` and does what follows from it. See the
     /// [module docs](self).
     pub fn dispatch(&mut self, ui: &mut Ui, state: &mut S, event: Event) -> Dispatched {
+        if let Event::Key { modifiers, .. } = &event {
+            self.held = *modifiers;
+        }
         let secondary = match event {
             Event::PointerDown {
                 x,
@@ -1518,6 +1286,24 @@ impl<S> Input<S> {
         hooks.retain_mut(|h| h(self, ui, state));
         hooks.append(&mut self.after_hooks);
         self.after_hooks = hooks;
+    }
+
+    /// The modifier keys held now, as the host's window says them (its
+    /// modifiers changed): a press then carries them ([`EventCx::modifiers`]).
+    /// A key event sets them too.
+    pub fn set_modifiers(&mut self, held: crate::text_field::KeyModifiers) {
+        self.held = held;
+    }
+
+    /// The modifier keys held now.
+    pub fn modifiers(&self) -> crate::text_field::KeyModifiers {
+        self.held
+    }
+
+    /// Draws the focus ring, as if the focus had come by keyboard: for
+    /// focus put back where it was after the tree is built anew.
+    pub fn show_focus(&mut self) {
+        self.focus_visible = true;
     }
 
     /// Whether focus last came from the keyboard (CSS `:focus-visible`).
@@ -1830,282 +1616,6 @@ impl<S> Input<S> {
         self.run_action(ui, state, t, action, &mut out)
     }
 
-    /// Makes `node` (and what is inside it) a drag source: a press there
-    /// that travels [`DRAG_THRESHOLD`] starts a drag carrying what `data`
-    /// returns (`None` declines). A drag never also clicks.
-    pub fn draggable<T: std::any::Any>(
-        &mut self,
-        node: NodeId,
-        mut data: impl FnMut(&mut S, &Ui) -> Option<T> + 'static,
-    ) {
-        self.drag_sources.insert(
-            node,
-            Box::new(move |s, ui| data(s, ui).map(|t| Box::new(t) as Box<dyn std::any::Any>)),
-        );
-    }
-
-    /// Calls `f` when a drag carrying a `T` is released over `node` (or
-    /// something inside it that does not take it first).
-    pub fn on_drop<T: std::any::Any>(
-        &mut self,
-        node: NodeId,
-        mut f: impl FnMut(&mut S, &mut Ui, &T, &mut EventCx) + 'static,
-    ) {
-        let handler: DropHandler<S> = Box::new(move |s, ui, data, cx| {
-            if let Some(t) = data.downcast_ref::<T>() {
-                f(s, ui, t, cx)
-            }
-        });
-        self.drop_targets
-            .entry(node)
-            .or_default()
-            .push((TypeId::of::<T>(), handler));
-    }
-
-    /// A node to show under the pointer while dragging: make it hidden
-    /// (`display: none`), and while a drag lasts it is shown, painted over
-    /// everything, and kept by the pointer. `None` for no preview.
-    pub fn set_drag_preview(&mut self, ui: &mut Ui, node: Option<NodeId>) {
-        self.preview = node.map(|n| {
-            let shown = match ui.style(n).display {
-                super::Display::None => super::Display::Block,
-                d => d,
-            };
-            (n, shown)
-        });
-    }
-
-    /// Makes the preview of each drag with `build`, given what is dragged,
-    /// the node it was dragged from and the root to add it under: a copy of
-    /// the dragged item, say. It is held where it
-    /// was grabbed, painted over everything, and removed when the drag
-    /// ends. Takes the place of [`set_drag_preview`](Self::set_drag_preview).
-    pub fn drag_preview_with(
-        &mut self,
-        build: impl FnMut(&mut S, &mut Ui, &dyn std::any::Any, NodeId, NodeId) -> NodeId + 'static,
-    ) {
-        self.preview_builder = Some(Box::new(build));
-    }
-
-    /// The node showing the drag, if one does.
-    pub fn drag_preview(&self) -> Option<NodeId> {
-        self.built_preview
-            .map(|(n, _)| n)
-            .or(self.drag.as_ref().and(self.preview.map(|(n, _)| n)))
-    }
-
-    /// What is being dragged, if anything.
-    pub fn dragging(&self) -> Option<&dyn std::any::Any> {
-        self.drag.as_ref().map(|d| d.data.as_ref())
-    }
-
-    /// The node a drag started from.
-    pub fn drag_source(&self) -> Option<NodeId> {
-        self.drag.as_ref().map(|d| d.source)
-    }
-
-    /// The drop target under the pointer that would take what is being
-    /// dragged: highlight it.
-    pub fn drag_over(&self) -> Option<NodeId> {
-        self.drag.as_ref().and_then(|d| d.over)
-    }
-
-    /// Ends a drag without dropping (Escape does this).
-    pub fn cancel_drag(&mut self, ui: &mut Ui) {
-        self.drag = None;
-        self.armed = None;
-        self.hide_preview(ui);
-    }
-
-    fn hide_preview(&mut self, ui: &mut Ui) {
-        if let Some((n, _)) = self.built_preview.take() {
-            ui.remove(n);
-        }
-        if let Some((n, _)) = self.preview.filter(|(n, _)| ui.contains(*n)) {
-            ui.undefer(n);
-            ui.unanchor(n);
-            ui.style_mut(n).display = super::Display::None;
-        }
-    }
-
-    /// The nearest node under `(x, y)` taking drops of `ty`.
-    fn drop_target(&self, ui: &Ui, x: f32, y: f32, ty: TypeId) -> Option<NodeId> {
-        let shown = self
-            .built_preview
-            .map(|(n, _)| n)
-            .or(self.preview.map(|(n, _)| n));
-        let hit = match shown {
-            Some(p) if ui.contains(p) => ui.hit_test_except(x, y, p),
-            _ => ui.hit_test(x, y),
-        }?;
-        ui.ancestors(hit).find(|n| {
-            self.drop_targets
-                .get(n)
-                .is_some_and(|hs| hs.iter().any(|(t, _)| *t == ty))
-        })
-    }
-
-    /// Starts or carries on a drag. Returns whether the move belonged to
-    /// one (and so goes no further).
-    fn drag_move(&mut self, ui: &mut Ui, state: &mut S, x: f32, y: f32) -> bool {
-        if self.drag.is_none() {
-            let Some((source, (sx, sy))) = self.armed else {
-                return false;
-            };
-            if ((x - sx).powi(2) + (y - sy).powi(2)).sqrt() < DRAG_THRESHOLD
-                || self.captured.is_some()
-            {
-                return false;
-            }
-            self.armed = None;
-            let data = match self.drag_sources.get_mut(&source) {
-                Some(f) => f(state, ui),
-                None => None,
-            };
-            let Some(data) = data else { return false };
-            self.pressed = None;
-            if let Some(build) = &mut self.preview_builder {
-                let r = ui.rect(source);
-                let root = ui.root();
-                let n = build(state, ui, data.as_ref(), source, root);
-                ui.defer(n, i32::MAX);
-                self.built_preview = Some((n, (sx - r.x, sy - r.y)));
-            } else if let Some((n, shown)) = self.preview.filter(|(n, _)| ui.contains(*n)) {
-                ui.style_mut(n).display = shown;
-                ui.defer(n, i32::MAX);
-            }
-            self.drag = Some(Drag {
-                source,
-                data,
-                over: None,
-            });
-        }
-        let ty = self
-            .drag
-            .as_ref()
-            .expect("dragging")
-            .data
-            .as_ref()
-            .type_id();
-        let over = self.drop_target(ui, x, y, ty);
-        self.drag.as_mut().expect("dragging").over = over;
-        // Whatever is under it listening for the drag's moves hears them.
-        let shown = self
-            .built_preview
-            .map(|(n, _)| n)
-            .or(self.preview.map(|(n, _)| n));
-        let hit = match shown {
-            Some(p) if ui.contains(p) => ui.hit_test_except(x, y, p),
-            _ => ui.hit_test(x, y),
-        };
-        if let Some(hit) = hit {
-            let listening: Vec<NodeId> = ui
-                .ancestors(hit)
-                .filter(|n| self.drag_move_handlers.contains_key(n))
-                .collect();
-            for n in listening {
-                let Some(mut hs) = self.drag_move_handlers.remove(&n) else {
-                    continue;
-                };
-                let data = self.drag.as_ref().expect("dragging").data.as_ref();
-                for (t, h) in &mut hs {
-                    if *t == ty {
-                        h(state, ui, data, x, y);
-                    }
-                }
-                self.drag_move_handlers.insert(n, hs);
-            }
-        }
-        self.pointer = (x, y);
-        use super::layers::{Anchor, AnchorTo, Corner, Fit};
-        if let Some((n, (gx, gy))) = self.built_preview.filter(|(n, _)| ui.contains(*n)) {
-            // Held where it was grabbed.
-            ui.anchor(
-                n,
-                Anchor::new(AnchorTo::Point(x - gx, y - gy), Corner::TopLeft).fit(Fit::None),
-            );
-        } else if let Some((n, _)) = self.preview.filter(|(n, _)| ui.contains(*n)) {
-            ui.anchor(
-                n,
-                Anchor::new(AnchorTo::Point(x, y), Corner::TopLeft)
-                    .offset(10.0, 10.0)
-                    .fit(Fit::Snap),
-            );
-        }
-        true
-    }
-
-    /// Releases a drag at `(x, y)`: the target there takes it, if one
-    /// does. Returns the target.
-    fn drop(&mut self, ui: &mut Ui, state: &mut S, x: f32, y: f32) -> Option<NodeId> {
-        let drag = self.drag.take()?;
-        self.hide_preview(ui);
-        let ty = drag.data.as_ref().type_id();
-        let target = self.drop_target(ui, x, y, ty)?;
-        let mut handlers = self.drop_targets.remove(&target)?;
-        let mut cx = EventCx::new(target);
-        cx.phase = Phase::Bubble;
-        for (t, f) in handlers.iter_mut() {
-            if *t == ty {
-                f(state, ui, drag.data.as_ref(), &mut cx);
-            }
-        }
-        if ui.contains(target) {
-            let added = self.drop_targets.remove(&target).unwrap_or_default();
-            handlers.extend(added);
-            self.drop_targets.insert(target, handlers);
-        }
-        let mut out = Dispatched::default();
-        self.apply(ui, state, &cx, &mut out);
-        Some(target)
-    }
-
-    /// A press at `(x0, y0)`, a move to `(x1, y1)` in a few steps, and a
-    /// release there: a drag, if it starts on a drag source.
-    pub fn drag(
-        &mut self,
-        ui: &mut Ui,
-        state: &mut S,
-        from: (f32, f32),
-        to: (f32, f32),
-    ) -> Dispatched {
-        let b = PointerButton::Primary;
-        self.dispatch(
-            ui,
-            state,
-            Event::PointerMove {
-                x: from.0,
-                y: from.1,
-            },
-        );
-        self.dispatch(
-            ui,
-            state,
-            Event::PointerDown {
-                x: from.0,
-                y: from.1,
-                button: b,
-            },
-        );
-        for k in 1..=4 {
-            let t = k as f32 / 4.0;
-            let (x, y) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
-            self.dispatch(ui, state, Event::PointerMove { x, y });
-        }
-        self.dispatch(
-            ui,
-            state,
-            Event::PointerUp {
-                x: to.0,
-                y: to.1,
-                button: b,
-            },
-        )
-    }
-
-    // Simulated input: what a test (or an automation) does instead of a
-    // person.
-
     /// A primary-button press and release at `(x, y)`.
     pub fn click(&mut self, ui: &mut Ui, state: &mut S, x: f32, y: f32) -> Dispatched {
         let button = PointerButton::Primary;
@@ -2165,7 +1675,12 @@ impl<S> Input<S> {
             ui.advance(dt);
         }
         ui.poll_jobs();
-        self.autoscroll(ui, dt);
+        if self.autoscroll(ui, dt) {
+            // What holds the pointer hears it again where it is, over what
+            // scrolled under it: a drag selecting goes on selecting.
+            let (x, y) = self.pointer;
+            self.dispatch(ui, state, Event::PointerMove { x, y });
+        }
         self.glide(ui, dt);
         self.settle_pull(ui, dt);
         self.run_timers(ui, state, time);
@@ -2310,14 +1825,15 @@ impl<S> Input<S> {
 
     /// While a captured pointer is held past the edge of the scrolling box
     /// around what holds it, scrolls that box toward it — faster the
-    /// further out it is — so a drag can select past what shows.
-    fn autoscroll(&mut self, ui: &mut Ui, dt: f32) {
+    /// further out it is — so a drag can select past what shows. Whether it
+    /// scrolled.
+    fn autoscroll(&mut self, ui: &mut Ui, dt: f32) -> bool {
         self.autoscrolling = false;
         let Some(held) = self.captured.filter(|&c| ui.contains(c)) else {
-            return;
+            return false;
         };
         let Some(scroller) = ui.scroll_container(held) else {
-            return;
+            return false;
         };
         let r = ui.rect(scroller);
         let y = self.pointer.1;
@@ -2325,7 +1841,7 @@ impl<S> Input<S> {
         let edge = crate::range_drag::EdgeScroll::with_config(crate::range_drag::EdgeConfig::past());
         let speed = edge.speed(r, y);
         if speed == 0.0 {
-            return;
+            return false;
         }
         self.autoscrolling = true;
         let (content, view, _) = ui.scroll_extent(scroller);
@@ -2334,6 +1850,7 @@ impl<S> Input<S> {
         if to != now {
             ui.set_scroll_top(scroller, to);
         }
+        to != now
     }
 
     /// Whether input wants another frame: a tooltip waiting to show, a
@@ -2364,296 +1881,6 @@ impl<S> Input<S> {
             || self.wheel_x.is_some()
             || pull_moving
             || swipe_moving
-    }
-
-    /// Makes `container`, a scrolling box, refresh when pulled down from its
-    /// top, as lists on a phone do: a finger dragging down with the box at
-    /// its top pulls it open (against growing resistance) instead of
-    /// scrolling, and letting go past [`PULL_THRESHOLD`] calls `f`. The pull
-    /// is then held open until [`finish_refresh`](Self::finish_refresh).
-    /// [`pull`](Self::pull) says how far it is open, for the app to draw an
-    /// indicator in.
-    pub fn on_refresh(&mut self, container: NodeId, f: impl FnMut(&mut S, &mut Ui) + 'static) {
-        self.refresh.insert(container, Box::new(f));
-    }
-
-    /// Calls `f`, once a finger has gone `reach` pixels `toward` one side
-    /// across `node` (or what is inside it), more that way than across: a
-    /// drawer swiped shut, a sidebar swiped in from a strip at the window's
-    /// edge. What is under the finger scrolls as it would, so it can sit on
-    /// a scrolling list; a finger that starts in a box scrolling the same
-    /// way (a wide table, swiped sideways) scrolls that instead.
-    pub fn on_swipe(
-        &mut self,
-        node: NodeId,
-        toward: Toward,
-        reach: f32,
-        mut f: impl FnMut(&mut S, &mut Ui) + 'static,
-    ) {
-        // how far the finger went since it began, and whether it has acted
-        let mut went = (0.0f32, 0.0f32, false);
-        self.on(node, Phase::Bubble, move |s, ui, e, cx| {
-            let &Event::Gesture(Gesture::Pan { dx, dy, phase, .. }) = e else {
-                return;
-            };
-            let sideways = matches!(toward, Toward::Left | Toward::Right);
-            let scrolls_so = |a: NodeId| {
-                let st = ui.style(a);
-                if sideways { st.scroll_x } else { st.scroll }
-            };
-            if ui
-                .ancestors(cx.target)
-                .take_while(|&a| a != cx.current)
-                .any(scrolls_so)
-            {
-                return;
-            }
-            if phase == GesturePhase::Began {
-                went = (0.0, 0.0, false);
-            }
-            went.0 += dx;
-            went.1 += dy;
-            let (along, across) = match toward {
-                Toward::Left => (-went.0, went.1),
-                Toward::Right => (went.0, went.1),
-                Toward::Up => (-went.1, went.0),
-                Toward::Down => (went.1, went.0),
-            };
-            if !went.2 && along >= reach && along > 1.5 * across.abs() {
-                went.2 = true;
-                f(s, ui);
-            }
-        });
-    }
-
-    /// Makes the rows of `container` (its children: a virtual list's rows)
-    /// swipe left to delete, as on a phone. A finger moving sideways on a
-    /// row slides it; let go past [`SWIPE_DELETE_SHARE`] of its width, `f`
-    /// is called with the row to delete; past half [`SWIPE_ACTION_WIDTH`],
-    /// it stays open on its action (a tap there is the app's to handle,
-    /// like any click); short of that, it closes. A tap anywhere else closes an open row and does nothing
-    /// else. [`swipe`](Self::swipe) says where the row is, for the app to
-    /// draw it.
-    pub fn on_swipe_delete(
-        &mut self,
-        container: NodeId,
-        f: impl FnMut(&mut S, &mut Ui, NodeId) + 'static,
-    ) {
-        self.swipe_delete.insert(container, Box::new(f));
-    }
-
-    /// The row slid sideways in `container`, while one is.
-    pub fn swipe(&self, container: NodeId) -> Option<Swipe> {
-        self.swipe.filter(|s| s.container == container)
-    }
-
-    /// Closes an open row.
-    pub fn close_swipe(&mut self) {
-        if let Some(s) = &mut self.swipe {
-            s.phase = SwipePhase::Closing;
-        }
-    }
-
-    /// The swipeable list and row under the touch, if any.
-    fn swipe_row(&self, ui: &Ui) -> Option<(NodeId, NodeId)> {
-        let t = self.touches.target.filter(|&t| ui.contains(t))?;
-        let mut child = t;
-        for n in ui.ancestors(t) {
-            if self.swipe_delete.contains_key(&n) {
-                return (n != t).then_some((n, child));
-            }
-            child = n;
-        }
-        None
-    }
-
-    /// A finger came down at `(x, y)` with a row open: closes it unless the
-    /// finger is on its action. Returns whether it closed one.
-    fn close_swipe_unless_on_action(&mut self, ui: &Ui, x: f32, y: f32) -> bool {
-        let Some(s) = self.swipe.filter(|s| s.phase == SwipePhase::Open) else {
-            return false;
-        };
-        if ui.contains(s.row) {
-            let r = ui.rect(s.row);
-            let along = if ui.nodes[s.row.0].rtl {
-                r.x + r.width - x
-            } else {
-                x - r.x
-            };
-            let on_action = y >= r.y
-                && y < r.y + r.height
-                && along >= r.width + s.offset
-                && along < r.width;
-            if on_action {
-                return false;
-            }
-        }
-        self.close_swipe();
-        true
-    }
-
-    /// The finger let go of a swiped row: deleted, held open, or closed.
-    fn release_swipe(&mut self, ui: &mut Ui, state: &mut S, cancel: bool) {
-        let Some(s) = &mut self.swipe else { return };
-        let width = ui.rect(s.row).width.max(1.0);
-        if !cancel && -s.offset >= width * SWIPE_DELETE_SHARE {
-            let (c, row) = (s.container, s.row);
-            self.swipe = None;
-            if let Some(mut f) = self.swipe_delete.remove(&c) {
-                f(state, ui, row);
-                self.swipe_delete.entry(c).or_insert(f);
-            }
-        } else if !cancel && -s.offset >= SWIPE_ACTION_WIDTH / 2.0 {
-            s.phase = SwipePhase::Open;
-        } else {
-            s.phase = SwipePhase::Closing;
-        }
-    }
-
-    /// Moves a released row toward where it rests: open on its action, or
-    /// closed.
-    fn settle_swipe(&mut self, ui: &Ui, dt: f32) {
-        let Some(s) = &mut self.swipe else { return };
-        if !ui.contains(s.row) {
-            self.swipe = None;
-            return;
-        }
-        let to = match s.phase {
-            SwipePhase::Open => -SWIPE_ACTION_WIDTH,
-            SwipePhase::Closing => 0.0,
-            SwipePhase::Dragging => return,
-        };
-        s.offset += (to - s.offset) * (1.0 - (-PULL_SPRING * dt).exp());
-        if (s.offset - to).abs() <= 0.5 {
-            s.offset = to;
-            if s.phase == SwipePhase::Closing {
-                self.swipe = None;
-            }
-        }
-    }
-
-    /// The pull to refresh on `container`, while one is open.
-    pub fn pull(&self, container: NodeId) -> Option<Pull> {
-        self.pull.filter(|p| p.container == container)
-    }
-
-    /// The refresh of `container` is done: its pull springs back closed.
-    pub fn finish_refresh(&mut self, container: NodeId) {
-        if let Some(p) = &mut self.pull
-            && p.container == container
-            && p.phase == PullPhase::Refreshing
-        {
-            p.phase = PullPhase::Settling;
-        }
-    }
-
-    /// A finger panned `finger_dy` (down positive): a pull to refresh takes
-    /// it if one is open or can open here, else it scrolls.
-    fn pan_by(&mut self, ui: &mut Ui, target: NodeId, finger_dy: f32) -> Option<NodeId> {
-        if !ui.contains(target) {
-            return None;
-        }
-        if let Some(p) = &mut self.pull
-            && matches!(p.phase, PullPhase::Pulling | PullPhase::Armed)
-        {
-            let c = p.container;
-            let mut rest = 0.0;
-            if finger_dy > 0.0 {
-                p.distance += pull_resisted(p.distance, finger_dy);
-            } else {
-                let back = (-finger_dy).min(p.distance);
-                p.distance -= back;
-                rest = -finger_dy - back;
-            }
-            p.phase = if p.distance >= PULL_THRESHOLD {
-                PullPhase::Armed
-            } else {
-                PullPhase::Pulling
-            };
-            if p.distance <= 0.0 {
-                self.pull = None;
-            }
-            // Pushed back past closed: the rest scrolls.
-            return if rest > 0.0 {
-                Self::scroll_chain(ui, target, 0.0, rest)
-            } else {
-                Some(c)
-            };
-        }
-        if finger_dy > 0.0 && self.pull.is_none() {
-            // The nearest refreshing box, with it and every scrolling box
-            // inside it at the top: there is nothing left to scroll up.
-            let mut at_top = true;
-            for n in ui.ancestors(target) {
-                if ui.style(n).scroll && ui.style(n).scroll_top > 0.0 {
-                    at_top = false;
-                }
-                if self.refresh.contains_key(&n) {
-                    if at_top {
-                        let distance = pull_resisted(0.0, finger_dy);
-                        let phase = if distance >= PULL_THRESHOLD {
-                            PullPhase::Armed
-                        } else {
-                            PullPhase::Pulling
-                        };
-                        self.pull = Some(Pull {
-                            container: n,
-                            distance,
-                            phase,
-                        });
-                        self.fling = None;
-                        return Some(n);
-                    }
-                    break;
-                }
-            }
-        }
-        Self::scroll_chain(ui, target, 0.0, -finger_dy)
-    }
-
-    /// The finger let go: an armed pull refreshes, any other springs back.
-    /// Returns whether a pull was open (so the release does not fling).
-    fn release_pull(&mut self, ui: &mut Ui, state: &mut S, cancel: bool) -> bool {
-        let Some(p) = &mut self.pull else {
-            return false;
-        };
-        match p.phase {
-            PullPhase::Armed if !cancel => {
-                p.phase = PullPhase::Refreshing;
-                let c = p.container;
-                if let Some(mut f) = self.refresh.remove(&c) {
-                    f(state, ui);
-                    self.refresh.entry(c).or_insert(f);
-                }
-                true
-            }
-            PullPhase::Pulling | PullPhase::Armed => {
-                p.phase = PullPhase::Settling;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Moves a pull that is settling or refreshing toward where it rests:
-    /// closed, or held at the threshold.
-    fn settle_pull(&mut self, ui: &Ui, dt: f32) {
-        let Some(p) = &mut self.pull else { return };
-        if !ui.contains(p.container) {
-            self.pull = None;
-            return;
-        }
-        let to = match p.phase {
-            PullPhase::Settling => 0.0,
-            PullPhase::Refreshing => PULL_THRESHOLD,
-            _ => return,
-        };
-        p.distance += (to - p.distance) * (1.0 - (-PULL_SPRING * dt).exp());
-        if p.phase == PullPhase::Settling && p.distance < 0.5 {
-            self.pull = None;
-        } else if p.phase == PullPhase::Refreshing && (p.distance - to).abs() <= 0.5 {
-            p.distance = to;
-        }
     }
 
     /// Whether a finger is down (so [`tick`](Self::tick) wants calling).
@@ -2734,410 +1961,6 @@ impl<S> Input<S> {
         }
         ui.ancestors(node)
             .find_map(|a| self.gesture_priority.get(&a).copied())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn touch(
-        &mut self,
-        ui: &mut Ui,
-        state: &mut S,
-        id: u64,
-        phase: TouchPhase,
-        x: f32,
-        y: f32,
-        time: f64,
-    ) -> Dispatched {
-        let mut out = Dispatched::default();
-        let b = PointerButton::Primary;
-        let primary = self.touches.down.first().map(|d| d.0);
-        match phase {
-            TouchPhase::Start => {
-                // A finger still down under this id lost its end on the way
-                // (a browser can drop it): it is gone, or every touch from
-                // now on would count as a second finger.
-                if self.touches.down.iter().any(|d| d.0 == id) {
-                    self.touch(ui, state, id, TouchPhase::Cancel, x, y, time);
-                }
-                // Typing: the fingers already down end their presses where
-                // they are, in order, and this one presses on its own.
-                if !self.touches.down.is_empty() && self.rolls_over(ui, x, y) {
-                    let earlier: Vec<(u64, (f32, f32))> =
-                        self.touches.down.iter().map(|d| (d.0, d.2)).collect();
-                    for (other, (ox, oy)) in earlier {
-                        self.touch(ui, state, other, TouchPhase::End, ox, oy, time);
-                    }
-                }
-                self.touches.down.push((id, (x, y), (x, y)));
-                match self.touches.down.len() {
-                    1 if self.close_swipe_unless_on_action(ui, x, y) => {
-                        // A row was open and this was not its action: the
-                        // touch only closes it, as on a phone.
-                        self.touches.mode = Some(TouchMode::Done);
-                    }
-                    1 => {
-                        // A finger down catches gliding content.
-                        self.carry = self.fling.take().map_or(0.0, |(_, v)| v);
-                        self.fling_x = None;
-                        self.pan_scrolled_x = None;
-                        self.pan_samples.clear();
-                        self.pan_samples.push((time, y));
-                        self.pan_samples_x.clear();
-                        self.pan_samples_x.push((time, x));
-                        self.touches.start_time = time;
-                        self.touches.mode = Some(TouchMode::Pending);
-                        self.touches.target = ui.hit_test(x, y);
-                        self.finger = true;
-                        out = self.dispatch(ui, state, Event::PointerDown { x, y, button: b });
-                        self.finger = false;
-                        // On a scrollbar's thumb, or captured: the finger
-                        // drags, as the mouse would, and does not pan.
-                        if self.thumb_drag.is_some() {
-                            self.touches.mode = Some(TouchMode::Drag);
-                        } else if let Some(c) = self.captured {
-                            self.touches.mode = Some(if Self::sideways(ui, c) {
-                                TouchMode::Held
-                            } else {
-                                TouchMode::Drag
-                            });
-                        }
-                    }
-                    2 if !matches!(self.touches.mode, Some(TouchMode::Drag | TouchMode::Held)) => {
-                        // A second finger: a pinch, and no click.
-                        self.pressed = None;
-                        if self.touches.mode == Some(TouchMode::Pan) {
-                            let (cx, cy) = self.touches.down[0].2;
-                            let end = Gesture::Pan {
-                                x: cx,
-                                y: cy,
-                                dx: 0.0,
-                                dy: 0.0,
-                                phase: GesturePhase::Ended,
-                            };
-                            self.gesture(ui, state, end, &mut out);
-                        }
-                        let (a, c) = (self.touches.down[0].2, self.touches.down[1].2);
-                        let start = ((a.0 - c.0).powi(2) + (a.1 - c.1).powi(2)).sqrt().max(1.0);
-                        self.touches.mode = Some(TouchMode::Pinch { start });
-                        let (mx, my) = ((a.0 + c.0) / 2.0, (a.1 + c.1) / 2.0);
-                        let g = Gesture::Pinch {
-                            x: mx,
-                            y: my,
-                            scale: 1.0,
-                            phase: GesturePhase::Began,
-                        };
-                        self.gesture(ui, state, g, &mut out);
-                    }
-                    _ => {}
-                }
-            }
-            TouchPhase::Move => {
-                let Some(finger) = self.touches.down.iter_mut().find(|d| d.0 == id) else {
-                    return out;
-                };
-                let last = finger.2;
-                finger.2 = (x, y);
-                let start = finger.1;
-                match self.touches.mode {
-                    Some(TouchMode::Drag) if Some(id) == primary => {
-                        out = self.dispatch(ui, state, Event::PointerMove { x, y });
-                    }
-                    Some(TouchMode::Held) if Some(id) == primary => {
-                        let (dx, dy) = (x - start.0, y - start.1);
-                        if (dx * dx + dy * dy).sqrt() > TOUCH_SLOP {
-                            if dx.abs() >= dy.abs() {
-                                // sideways: it was a drag of the control
-                                self.touches.mode = Some(TouchMode::Drag);
-                                out = self.dispatch(ui, state, Event::PointerMove { x, y });
-                            } else {
-                                // up or down: the page scrolls, as a phone's
-                                // does; the control's press is undone
-                                self.dispatch(ui, state, Event::PointerCancel);
-                                self.touches.mode = Some(TouchMode::Pending);
-                                self.touches.target = ui
-                                    .hit_test(start.0, start.1)
-                                    .and_then(|t| ui.ancestors(t).find(|&n| ui.style(n).scroll));
-                                // as if it had moved here from where it began
-                                if let Some(f) = self.touches.down.iter_mut().find(|d| d.0 == id) {
-                                    f.2 = last;
-                                }
-                                return self.touch(ui, state, id, TouchPhase::Move, x, y, time);
-                            }
-                        }
-                    }
-                    Some(TouchMode::Pending) => {
-                        let moved = ((x - start.0).powi(2) + (y - start.1).powi(2)).sqrt();
-                        let high = self.touches.target.is_some_and(|t| {
-                            self.priority_at(ui, t) == Some(GesturePriority::High)
-                        });
-                        if moved > TOUCH_SLOP && self.armed.is_some() && !high {
-                            // Pressed on something draggable: the finger
-                            // drags it, rather than scrolling what is under.
-                            self.touches.mode = Some(TouchMode::Drag);
-                            out = self.dispatch(ui, state, Event::PointerMove { x, y });
-                        } else if moved > TOUCH_SLOP
-                            && !high
-                            && (x - start.0).abs() > (y - start.1).abs()
-                            && let Some((container, row)) = self.swipe_row(ui)
-                        {
-                            // Sideways on a row of a swipeable list: the row
-                            // slides, from where it was if it was open.
-                            let base = self
-                                .swipe
-                                .filter(|s| s.row == row)
-                                .map_or(0.0, |s| s.offset);
-                            self.touches.mode = Some(TouchMode::Swipe { base });
-                            self.pressed = None;
-                            self.fling = None;
-                            let way = if ui.nodes[row.0].rtl { -1.0 } else { 1.0 };
-                            let offset = (base + (x - start.0) * way).min(0.0);
-                            self.swipe = Some(Swipe {
-                                container,
-                                row,
-                                offset,
-                                phase: SwipePhase::Dragging,
-                            });
-                        } else if moved > TOUCH_SLOP {
-                            self.touches.mode = Some(TouchMode::Pan);
-                            self.pressed = None;
-                            self.pan_target_x = self.touches.target;
-                            self.pan_axis = self.touches.target.map_or(PanAxis::Free, |t| {
-                                pan_axis(ui, t, x - start.0, y - start.1)
-                            });
-                            let began = Gesture::Pan {
-                                x,
-                                y,
-                                dx: x - start.0,
-                                dy: y - start.1,
-                                phase: GesturePhase::Began,
-                            };
-                            if !self.gesture(ui, state, began, &mut out)
-                                && let Some(t) = self.touches.target
-                            {
-                                out.scrolled = self.pan_both(ui, t, x - start.0, y - start.1);
-                            }
-                        }
-                    }
-                    Some(TouchMode::Pan) => {
-                        let (dx, dy) = (x - last.0, y - last.1);
-                        self.pan_samples.push((time, y));
-                        self.pan_samples_x.push((time, x));
-                        self.pan_samples_x
-                            .retain(|&(t, _)| t >= time - 4.0 * FLING_WINDOW);
-                        // Only the recent ones matter.
-                        let keep = time - 4.0 * FLING_WINDOW;
-                        self.pan_samples.retain(|&(t, _)| t >= keep);
-                        let g = Gesture::Pan {
-                            x,
-                            y,
-                            dx,
-                            dy,
-                            phase: GesturePhase::Changed,
-                        };
-                        if !self.gesture(ui, state, g, &mut out)
-                            && let Some(t) = self.touches.target
-                        {
-                            out.scrolled = self.pan_both(ui, t, dx, dy);
-                        }
-                    }
-                    Some(TouchMode::Swipe { base }) if Some(id) == primary => {
-                        if let Some(s) = &mut self.swipe {
-                            let width = ui.rect(s.row).width.max(1.0);
-                            let way = if ui.nodes[s.row.0].rtl { -1.0 } else { 1.0 };
-                            s.offset = (base + (x - start.0) * way).clamp(-width, 0.0);
-                        }
-                    }
-                    Some(TouchMode::Pinch { start }) if self.touches.down.len() >= 2 => {
-                        let (a, c) = (self.touches.down[0].2, self.touches.down[1].2);
-                        let d = ((a.0 - c.0).powi(2) + (a.1 - c.1).powi(2)).sqrt();
-                        let (mx, my) = ((a.0 + c.0) / 2.0, (a.1 + c.1) / 2.0);
-                        let g = Gesture::Pinch {
-                            x: mx,
-                            y: my,
-                            scale: d / start,
-                            phase: GesturePhase::Changed,
-                        };
-                        self.gesture(ui, state, g, &mut out);
-                    }
-                    _ => {}
-                }
-            }
-            TouchPhase::End | TouchPhase::Cancel => {
-                let Some(at) = self.touches.down.iter().position(|d| d.0 == id) else {
-                    return out;
-                };
-                let (_, _, (lx, ly)) = self.touches.down.remove(at);
-                let cancel = phase == TouchPhase::Cancel;
-                match self.touches.mode {
-                    Some(TouchMode::Pending) if !cancel => {
-                        let repeated = self.repeating();
-                        out = self.dispatch(ui, state, Event::PointerUp { x, y, button: b });
-                        if !repeated {
-                            let mut tap = Dispatched::default();
-                            self.gesture(ui, state, Gesture::Tap { x, y }, &mut tap);
-                        }
-                    }
-                    Some(TouchMode::Drag | TouchMode::Held) if Some(id) == primary => {
-                        if cancel {
-                            self.pressed = None;
-                            self.captured = None;
-                            self.thumb_drag = None;
-                        } else {
-                            out = self.dispatch(ui, state, Event::PointerUp { x, y, button: b });
-                        }
-                    }
-                    Some(TouchMode::Pan) => {
-                        let g = Gesture::Pan {
-                            x: lx,
-                            y: ly,
-                            dx: 0.0,
-                            dy: 0.0,
-                            phase: GesturePhase::Ended,
-                        };
-                        let prevented = self.gesture(ui, state, g, &mut out);
-                        // Let go of a pull: it refreshes or springs back, and
-                        // nothing glides.
-                        let prevented = self.release_pull(ui, state, cancel) || prevented;
-                        // A finger that lets go moving keeps the content
-                        // gliding, at the speed of its last movement; one
-                        // that stopped first does not.
-                        // The speed is the one up to its last move: a
-                        // browser can report the lift itself well after it
-                        // (Safari does), so timing back from the lift would
-                        // find too few moves and no speed.
-                        let moved = self.pan_samples.last().map_or(time, |&(t, _)| t);
-                        let rested = time - moved > FLING_REST;
-                        let recent: Vec<(f64, f32)> = self
-                            .pan_samples
-                            .iter()
-                            .copied()
-                            .filter(|&(t, _)| moved - t <= FLING_WINDOW)
-                            .collect();
-                        let v = match (recent.first(), recent.last()) {
-                            _ if rested => 0.0,
-                            (Some(&(t0, y0)), Some(&(t1, y1))) if t1 - t0 > 0.005 => {
-                                -(y1 - y0) / (t1 - t0) as f32
-                            }
-                            _ => 0.0,
-                        };
-                        // Flicking again the way it was already going
-                        // adds to the glide, as on a phone.
-                        // Flicking again the way it was still going fast adds
-                        // to the glide, and each flick in a row adds more: a
-                        // list of any length can be crossed in a few flicks.
-                        // One flick alone goes as far as ever.
-                        let again = v * self.carry > 0.0 && self.carry.abs() > FLING_STREAK_SPEED;
-                        self.streak = if again { self.streak + 1 } else { 0 };
-                        let (v, cap) = if again {
-                            let boost = FLING_BOOST.powi(self.streak.min(FLING_STREAK_MAX) as i32);
-                            // As fast as one glide over everything there is
-                            // to scroll, and no faster.
-                            let travel = self
-                                .touches
-                                .target
-                                .filter(|&t| ui.contains(t))
-                                .and_then(|t| ui.ancestors(t).find(|&n| ui.style(n).scroll))
-                                .map_or(0.0, |n| {
-                                    let (content, view, _) = ui.scroll_extent(n);
-                                    (content - view).max(0.0)
-                                });
-                            (
-                                (v + self.carry) * boost,
-                                FLING_MAX.max(travel * FLING_FRICTION),
-                            )
-                        } else {
-                            (v, FLING_MAX)
-                        };
-                        let v = v.clamp(-cap, cap);
-                        if !prevented
-                            && v.abs() > 100.0
-                            && let Some(t) = self.touches.target
-                        {
-                            self.fling = Some((t, v));
-                            // The glide is timed from the release.
-                            self.now = Some(time);
-                        }
-                        // Sideways, likewise (without the streak).
-                        let recent: Vec<(f64, f32)> = self
-                            .pan_samples_x
-                            .iter()
-                            .copied()
-                            .filter(|&(t, _)| moved - t <= FLING_WINDOW)
-                            .collect();
-                        let vx = match (recent.first(), recent.last()) {
-                            _ if rested || self.pan_axis == PanAxis::Y => 0.0,
-                            (Some(&(t0, x0)), Some(&(t1, x1))) if t1 - t0 > 0.005 => {
-                                -(x1 - x0) / (t1 - t0) as f32
-                            }
-                            _ => 0.0,
-                        };
-                        // A box that snaps eases onto the point nearest where
-                        // the glide would have stopped, instead of gliding.
-                        let snapping = self
-                            .pan_scrolled_x
-                            .filter(|&c| ui.contains(c) && ui.scroll_snap(c).is_some());
-                        if let Some(c) = snapping.filter(|_| !prevented) {
-                            let glide = if vx.abs() > 100.0 {
-                                vx.clamp(-FLING_MAX, FLING_MAX) / FLING_FRICTION
-                            } else {
-                                0.0
-                            };
-                            let way = if ui.nodes[c.0].rtl { -1.0 } else { 1.0 };
-                            let aim = ui.style(c).scroll_left + glide * way;
-                            ui.settle_x(c, aim);
-                        } else if !prevented
-                            && vx.abs() > 100.0
-                            && let Some(t) = self.pan_target_x
-                        {
-                            self.fling_x = Some((t, vx.clamp(-FLING_MAX, FLING_MAX)));
-                            self.now = Some(time);
-                        }
-                        self.carry = 0.0;
-                    }
-                    Some(TouchMode::Swipe { .. }) if Some(id) == primary => {
-                        self.release_swipe(ui, state, cancel);
-                    }
-                    Some(TouchMode::Pinch { start }) => {
-                        let rest: Vec<(f32, f32)> = self
-                            .touches
-                            .down
-                            .iter()
-                            .map(|d| d.2)
-                            .chain([(lx, ly)])
-                            .collect();
-                        let (a, c) = (rest[0], rest[rest.len() - 1]);
-                        let d = ((a.0 - c.0).powi(2) + (a.1 - c.1).powi(2)).sqrt();
-                        let g = Gesture::Pinch {
-                            x: (a.0 + c.0) / 2.0,
-                            y: (a.1 + c.1) / 2.0,
-                            scale: d / start,
-                            phase: GesturePhase::Ended,
-                        };
-                        self.gesture(ui, state, g, &mut out);
-                        self.touches.mode = Some(TouchMode::Done);
-                    }
-                    _ => {}
-                }
-                if !matches!(self.touches.mode, Some(TouchMode::Pan)) {
-                    // A finger that caught the content and let go without a
-                    // flick: no glide carries over to the next.
-                    self.carry = 0.0;
-                    self.streak = 0;
-                }
-                if cancel {
-                    self.pressed = None;
-                }
-                if self.touches.down.is_empty() {
-                    self.touches = Touches::default();
-                    // No finger hovers once lifted: hover styles stay on
-                    // what was tapped otherwise, as a phone's browser leaves
-                    // them, over the state the tap set.
-                    if self.drag.is_none() {
-                        self.hover(ui, state, f32::NEG_INFINITY, f32::NEG_INFINITY);
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// Turns the wheel by `dy` pixels with the pointer at `(x, y)`.
@@ -3238,6 +2061,7 @@ impl<S> Input<S> {
         for n in outside {
             if let Some(mut f) = self.click_outside.remove(&n) {
                 let mut cx = EventCx::new(n);
+                cx.modifiers = self.held;
                 cx.phase = Phase::Bubble;
                 f(state, ui, event, &mut cx);
                 if ui.contains(n) && !self.click_outside.contains_key(&n) {
@@ -3285,6 +2109,7 @@ impl<S> Input<S> {
 
     fn deliver_to_target(&mut self, ui: &mut Ui, state: &mut S, target: NodeId, event: &Event) {
         let mut cx = EventCx::new(target);
+        cx.modifiers = self.held;
         for phase in [Phase::Capture, Phase::Bubble] {
             cx.phase = phase;
             self.call(ui, state, target, event, &mut cx);
@@ -3295,6 +2120,7 @@ impl<S> Input<S> {
     fn deliver(&mut self, ui: &mut Ui, state: &mut S, target: NodeId, event: &Event) -> EventCx {
         let path: Vec<NodeId> = ui.ancestors(target).collect();
         let mut cx = EventCx::new(target);
+        cx.modifiers = self.held;
         cx.phase = Phase::Capture;
         for &n in path.iter().rev() {
             if cx.stopped {
@@ -3358,6 +2184,7 @@ impl<S> Input<S> {
         let ty = action.as_any().type_id();
         let path: Vec<NodeId> = ui.ancestors(target).collect();
         let mut cx = EventCx::new(target);
+        cx.modifiers = self.held;
         cx.phase = Phase::Bubble;
         let mut handled = false;
         for n in path {
@@ -3444,168 +2271,6 @@ impl<S> Input<S> {
         }
     }
 
-    /// Scrolls the innermost box under `target` that can still move by
-    /// Whether `n` (or the control it is in) slides sideways: a slider
-    /// wider than tall. A finger on one waits to see which way it goes.
-    fn sideways(ui: &Ui, n: NodeId) -> bool {
-        ui.ancestors(n).take(3).any(|a| {
-            let r = ui.rect(a);
-            ui.semantics(a).is_some_and(|s| s.role == Role::Slider) && r.width > r.height
-        })
-    }
-
-    /// `dy`, chaining outward from one at its end, as a page does.
-    /// A wheel notch: the innermost box that can move animates there, from
-    /// wherever it is, to where the notches so far are taking it.
-    fn scroll_smoothly_by(&mut self, ui: &mut Ui, target: NodeId, dy: f32) -> Option<NodeId> {
-        use super::animation::{Animation, Property, Value};
-        let chain: Vec<NodeId> = ui
-            .ancestors(target)
-            .filter(|&n| ui.style(n).scroll)
-            .collect();
-        for n in chain {
-            let (content, visible, _) = ui.scroll_extent(n);
-            let max = (content - visible).max(0.0);
-            let now = ui.style(n).scroll_top.clamp(0.0, max);
-            let from = self
-                .wheel_targets
-                .get(&n)
-                .copied()
-                .filter(|_| ui.is_animating(n))
-                .unwrap_or(now);
-            let to = (from + dy).clamp(0.0, max);
-            if to != from {
-                self.wheel_targets.insert(n, to);
-                ui.animate(
-                    n,
-                    Animation::new(
-                        Property::ScrollTop,
-                        Value::Number(now),
-                        Value::Number(to),
-                        NOTCH_SECONDS,
-                    )
-                    .easing(threers_math::easing::Easing::QuadOut),
-                );
-                return Some(n);
-            }
-        }
-        None
-    }
-
-    /// Scrolls the innermost box around `target` that scrolls sideways and
-    /// can move by `dx`.
-    fn scroll_chain_x(ui: &mut Ui, target: NodeId, dx: f32) -> Option<NodeId> {
-        if dx == 0.0 {
-            return None;
-        }
-        let chain: Vec<NodeId> = ui
-            .ancestors(target)
-            .filter(|&n| ui.style(n).scroll_x)
-            .collect();
-        for n in chain {
-            let (content, visible, _) = ui.scroll_extent_x(n);
-            let max = (content - visible).max(0.0);
-            let scrolled = ui.style(n).scroll_left.clamp(0.0, max);
-            let way = if ui.nodes[n.0].rtl { -1.0 } else { 1.0 };
-            let to = (scrolled + dx * way).clamp(0.0, max);
-            if to != scrolled {
-                // Scrolled directly: settling onto a snap point gives way.
-                ui.stop_animations(n, Some(super::animation::Property::ScrollLeft));
-                ui.style_mut(n).scroll_left = to;
-                return Some(n);
-            }
-        }
-        None
-    }
-
-    /// A finger panned by `(dx, dy)`: scrolls what the pan's axis allows,
-    /// sideways from the node it started on (as the vertical target follows
-    /// the box it scrolls, a sideways strip inside a page keeps moving).
-    fn pan_both(&mut self, ui: &mut Ui, t: NodeId, dx: f32, dy: f32) -> Option<NodeId> {
-        let down = if self.pan_axis == PanAxis::X {
-            None
-        } else {
-            self.pan_by(ui, t, dy)
-        };
-        let side = match (self.pan_axis, self.pan_target_x.filter(|&s| ui.contains(s))) {
-            (PanAxis::Y, _) | (_, None) => None,
-            (_, Some(s)) => Self::scroll_chain_x(ui, s, -dx),
-        };
-        if side.is_some() {
-            self.pan_scrolled_x = side;
-        }
-        self.follow(down);
-        down.or(side)
-    }
-
-    /// A pan scrolled `scrolled`: from now on it, and the fling after it,
-    /// move that box (and on to the boxes around it), not the node the
-    /// finger first touched. That node may be a row of a virtual list, which
-    /// is dropped as it scrolls out of sight; then the pan and the glide
-    /// would stop dead.
-    fn follow(&mut self, scrolled: Option<NodeId>) {
-        if scrolled.is_some() {
-            self.touches.target = scrolled;
-        }
-    }
-
-    /// Carries a fling on by `dt` seconds.
-    fn glide(&mut self, ui: &mut Ui, dt: f32) {
-        if let Some((target, v)) = self.fling_x {
-            if !ui.contains(target) {
-                self.fling_x = None;
-            } else if dt > 0.0 {
-                let decay = (-FLING_FRICTION * dt).exp();
-                let moved = Self::scroll_chain_x(ui, target, v * (1.0 - decay) / FLING_FRICTION);
-                let v = v * decay;
-                self.fling_x = (moved.is_some() && v.abs() > 20.0).then_some((target, v));
-            }
-        }
-        let Some((target, v)) = self.fling else {
-            return;
-        };
-        if !ui.contains(target) {
-            // Gone: nothing to glide, and no more frames wanted for it.
-            self.fling = None;
-            return;
-        }
-        if dt <= 0.0 {
-            return;
-        }
-        // Exactly what the decay covers in `dt`, so the glide goes as far
-        // at 30 frames a second as at 120.
-        let decay = (-FLING_FRICTION * dt).exp();
-        let distance = v * (1.0 - decay) / FLING_FRICTION;
-        let v = v * decay;
-        let moved = Self::scroll_chain(ui, target, 0.0, distance);
-        self.fling = (moved.is_some() && v.abs() > 20.0).then_some((target, v));
-    }
-
-    fn scroll_chain(ui: &mut Ui, target: NodeId, dx: f32, dy: f32) -> Option<NodeId> {
-        let sideways = Self::scroll_chain_x(ui, target, dx);
-        if dy == 0.0 {
-            return sideways;
-        }
-        let chain: Vec<NodeId> = ui
-            .ancestors(target)
-            .filter(|&n| ui.style(n).scroll)
-            .collect();
-        for n in chain {
-            let (content, visible, _) = ui.scroll_extent(n);
-            let max = (content - visible).max(0.0);
-            // From where it was last asked to be, which several events
-            // between two layouts move on from.
-            let scrolled = ui.style(n).scroll_top.clamp(0.0, max);
-            let to = (scrolled + dy).clamp(0.0, max);
-            if to != scrolled {
-                // Scrolled directly: any notch animating it gives way.
-                ui.stop_animations(n, Some(super::animation::Property::ScrollTop));
-                ui.set_scroll_top(n, to);
-                return Some(n);
-            }
-        }
-        None
-    }
 }
 
 /// The DOM `key` a keystroke would come with.

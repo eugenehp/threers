@@ -503,7 +503,7 @@ impl WebGltfParser {
                     let inner = match l {
                         crate::lights::Light::Directional(x) => Some(LightInner::Directional(*x)),
                         crate::lights::Light::Point(x) => Some(LightInner::Point(*x)),
-                        crate::lights::Light::Spot(x) => Some(LightInner::Spot(*x)),
+                        crate::lights::Light::Spot(x) => Some(LightInner::Spot(x.clone())),
                         _ => None,
                     };
                     if let Some(inner) = inner {

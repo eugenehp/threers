@@ -1330,10 +1330,14 @@ struct PointLight {
 };
 
 struct SpotLight {
+    /// w: the cookie's layer in `ltc_tex` (`SpotLight.map`), 0 for none.
     position  : vec4<f32>,
     direction : vec4<f32>,
     color     : vec4<f32>,
     params    : vec4<f32>,
+    /// The cookie's projection: xyz the shadow camera's right axis (its up is
+    /// `cross(right, direction)`), w `1 / tan(fov / 2)`.
+    cookie    : vec4<f32>,
 };
 
 /// Rectangular area light. `right`/`up` are half-extent vectors, so the corners
@@ -1384,6 +1388,12 @@ struct FrameUniforms {
     /// One record per shadow-casting light, which names it in its own
     /// `color.w` (record + 1; 0 for a light that casts none).
     shadows         : array<ShadowRecord, 16>,
+    /// `Scene::medium`: x density (0 for none), y anisotropy, z steps, w 1 if
+    /// bounded; the albedo; the box's corners.
+    medium          : vec4<f32>,
+    medium_albedo   : vec4<f32>,
+    medium_min      : vec4<f32>,
+    medium_max      : vec4<f32>,
 };
 
 /// A shadow-casting light's shadow (renderer.rs `ShadowRecordGpu`).
@@ -1466,6 +1476,9 @@ struct MeshUniforms {
     morph_weights : array<vec4<f32>, 16>,
     /// `Object3D::clip_plane`: xyz normal, w constant; all zero = no plane.
     clip_plane    : vec4<f32>,
+    /// `PhysicalMaterial` subsurface scattering: xyz the mean free path per
+    /// channel (world units), w the weight (0 = none).
+    subsurface    : vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame : FrameUniforms;
@@ -3142,8 +3155,172 @@ fn ibl_volume_refraction(
 }
 
 // three.js `RectAreaLightUniformsLib`'s tables, `ltc_1` (layer 0) and
-// `ltc_2` (layer 1), 64×64, sampled linearly.
+// `ltc_2` (layer 1), 64×64, sampled linearly — in the corner of each layer,
+// because the layers after them are the spot lights' cookies, which set the
+// layer size (`ltc_uv_scale`). One array for both since the mesh layout is
+// already at WebGL2's sixteen texture units.
 @group(3) @binding(14) var ltc_tex : texture_2d_array<f32>;
+
+// What turns a 64×64 table coordinate into the array layer's.
+fn ltc_uv_scale() -> f32 {
+    return 64.0 / f32(textureDimensions(ltc_tex).x);
+}
+
+// The cookie's mip level at `world_pos`: how many of its texels — at
+// `depth` along the light, where its frustum is `2 · depth / inv_tan` wide —
+// one screen pixel covers there. Worked out rather than taken from
+// derivatives, which the light loops' non-uniform control flow does not allow.
+fn cookie_lod(world_pos : vec3<f32>, depth : f32, inv_tan : f32) -> f32 {
+    let size = f32(textureDimensions(ltc_tex).x);
+    let texel = 2.0 * depth / max(inv_tan, 1e-6) / size;
+    let p11 = max(abs(frame.projection[1][1]), 1e-6);
+    var pixel = 2.0 / (p11 * max(frame.viewport_size.y, 1.0));
+    if (frame.projection[3][3] == 0.0) {
+        pixel = pixel * length(world_pos - frame.camera_position.xyz);
+    }
+    return max(log2(pixel / max(texel, 1e-9)), 0.0);
+}
+
+// three.js `spotLightMap`: the cookie `l` projects to `world_pos`, white for
+// a light with none or a point outside its frustum (three.js's
+// `inSpotLightMap`). Not in `incident_spot`, which `fs_ss_glass` shares and
+// whose layout has no `ltc_tex`.
+fn spot_cookie(world_pos : vec3<f32>, l : SpotLight) -> vec3<f32> {
+    let layer = i32(l.position.w + 0.5) - 1;
+    if (layer < 0) {
+        return vec3<f32>(1.0);
+    }
+    let dir = normalize(l.direction.xyz);
+    let right = l.cookie.xyz;
+    let up = cross(right, dir);
+    let v = world_pos - l.position.xyz;
+    let depth = dot(v, dir);
+    if (depth <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let ndc = vec2<f32>(dot(v, right), dot(v, up)) * (l.cookie.w / depth);
+    if (any(abs(ndc) >= vec2<f32>(1.0))) {
+        return vec3<f32>(1.0);
+    }
+    let uv = ndc * 0.5 + 0.5;
+    return textureSampleLevel(ltc_tex, env_sampler, uv, layer, cookie_lod(world_pos, depth, l.cookie.w)).rgb;
+}
+
+// A shadow at any point, for the medium's march: one compare, no filter and
+// no normal offset (a point in the air has no surface to lift off).
+fn shadow_hard(r : i32, p : vec3<f32>) -> f32 {
+    if (r < 0 || u32(r) >= frame.shadow_info.x) {
+        return 1.0;
+    }
+    let rec = frame.shadows[r];
+    let kind = rec.info.x;
+    let layer = i32(rec.info.y);
+    if (kind == 2u) {
+        let to_p = p - rec.extra.xyz;
+        let dist = length(to_p);
+        if (dist > rec.extra.w) { return 1.0; }
+        let f = point_shadow_face(to_p / max(dist, 1e-6));
+        return shadow_compare(2u, f.xy, layer + i32(f.z), dist / rec.extra.w - rec.params.x);
+    }
+    var cascade = 0u;
+    if (kind == 0u && rec.info.z > 1u) {
+        let view_depth = -(frame.view * vec4<f32>(p, 1.0)).z;
+        cascade = rec.info.z;
+        for (var c = 0u; c < rec.info.z; c = c + 1u) {
+            if (view_depth <= rec.extra[c]) {
+                cascade = c;
+                break;
+            }
+        }
+        if (cascade >= rec.info.z) { return 1.0; }
+    }
+    let q = rec.vp[cascade] * vec4<f32>(p, 1.0);
+    let ndc = q.xyz / max(q.w, 0.0001);
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    return shadow_compare(kind, uv, layer + i32(cascade), ndc.z - rec.params.x);
+}
+
+// Henyey–Greenstein, as the path tracer's `Medium::phase`.
+fn medium_phase(cos_t : f32) -> f32 {
+    let g = clamp(frame.medium.y, -0.99, 0.99);
+    let d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (4.0 * PI * d * sqrt(max(d, 1e-12)));
+}
+
+// `Scene::medium` between the camera and `world_pos`: the surface's light
+// dimmed by what the haze takes out, plus what the lights scatter into the
+// view ray along the way — each light's shadow (one compare) and a spot's
+// cookie included, so a gobo throws shafts. Single scattering, marched in
+// `frame.medium.z` steps jittered per pixel; the light's own way to each step
+// is not dimmed. Linear radiance in and out, before tone mapping.
+fn apply_medium(color : vec3<f32>, world_pos : vec3<f32>, frag : vec2<f32>) -> vec3<f32> {
+    let density = frame.medium.x;
+    if (density <= 0.0) {
+        return color;
+    }
+    let cam = frame.camera_position.xyz;
+    let to_p = world_pos - cam;
+    let dist = length(to_p);
+    if (dist <= 0.0) {
+        return color;
+    }
+    let dir = to_p / dist;
+    // The part of the view ray inside the medium's box.
+    var t0 = 0.0;
+    var t1 = dist;
+    if (frame.medium.w > 0.5) {
+        for (var a = 0u; a < 3u; a = a + 1u) {
+            let lo = frame.medium_min[a];
+            let hi = frame.medium_max[a];
+            if (abs(dir[a]) < 1e-9) {
+                if (cam[a] < lo || cam[a] > hi) { return color; }
+                continue;
+            }
+            var ta = (lo - cam[a]) / dir[a];
+            var tb = (hi - cam[a]) / dir[a];
+            if (ta > tb) { let k = ta; ta = tb; tb = k; }
+            t0 = max(t0, ta);
+            t1 = min(t1, tb);
+        }
+        if (t0 >= t1) { return color; }
+    }
+    let steps = max(u32(frame.medium.z), 1u);
+    let dt = (t1 - t0) / f32(steps);
+    // Interleaved gradient noise (Jimenez 2014): a different start a pixel.
+    let jitter = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715))));
+    let scatter = frame.medium_albedo.rgb * density;
+    var inscatter = vec3<f32>(0.0);
+    for (var k = 0u; k < steps; k = k + 1u) {
+        let t = t0 + (f32(k) + jitter) * dt;
+        let p = cam + dir * t;
+        var light = vec3<f32>(0.0);
+        let nd = frame.light_counts.x;
+        for (var i = 0u; i < min(nd, 8u); i = i + 1u) {
+            let l = frame.dir_lights[i];
+            let to_light = -normalize(l.direction.xyz);
+            let sh = shadow_hard(light_shadow_record(l.color.w), p);
+            light = light + l.color.rgb * sh * medium_phase(dot(dir, to_light));
+        }
+        for (var i = 0u; i < min(frame.light_counts.y, 8u); i = i + 1u) {
+            let l = frame.point_lights[i];
+            let inc = incident_point(p, l);
+            let sh = shadow_hard(light_shadow_record(l.color.w), p);
+            light = light + inc.color * sh * medium_phase(dot(dir, inc.dir));
+        }
+        for (var i = 0u; i < min(frame.light_counts.z, 8u); i = i + 1u) {
+            let l = frame.spot_lights[i];
+            let inc = incident_spot(p, l);
+            if (dot(inc.color, inc.color) <= 0.0) { continue; }
+            let sh = shadow_hard(light_shadow_record(l.color.w), p);
+            light = light + inc.color * spot_cookie(p, l) * sh * medium_phase(dot(dir, inc.dir));
+        }
+        inscatter = inscatter + light * exp(-density * (t - t0)) * dt;
+    }
+    return color * exp(-density * (t1 - t0)) + inscatter * scatter;
+}
 
 
 
@@ -3160,7 +3337,7 @@ fn rect_area_light(rl : RectLight, p : vec3<f32>, n : vec3<f32>, v : vec3<f32>, 
     let r1 = c - hw - hh;
     let r2 = c - hw + hh;
     let r3 = c + hw + hh;
-    let uv = ltc_uv(n, v, roughness);
+    let uv = ltc_uv(n, v, roughness) * ltc_uv_scale();
     let t1 = textureSampleLevel(ltc_tex, env_sampler, uv, 0, 0.0);
     let t2 = textureSampleLevel(ltc_tex, env_sampler, uv, 1, 0.0);
     let m_inv = mat3x3<f32>(
@@ -3186,6 +3363,33 @@ struct LightTerms {
     diffuse : vec3<f32>,
     specular : vec3<f32>,
 };
+
+// Subsurface scattering in the raster renderers (`PhysicalMaterial::
+// subsurface`), the way pre-integrated skin is shaded (Penner 2011) rather
+// than walked as the path tracer does: the subsurface share of one light's
+// diffuse. Light spreads under the surface about the mean free path `r`, so
+// where the surface curves (`curvature`, one over its radius) it wraps past
+// the terminator, further in the channels that travel further — the red edge
+// of a shadow on skin. And where the surface is thin — about twice the
+// curvature radius through — light from behind comes through, as
+// `exp(−thickness / r)`, unshadowed since the shadow map sees the object
+// itself in the way. `falloff` is the light's distance and cone, `shadow` its
+// shadow. Zero for a material without.
+fn sss_diffuse(n : vec3<f32>, l : vec3<f32>, diffuse_color : vec3<f32>, curvature : f32, falloff : f32, shadow : f32) -> vec3<f32> {
+    let ss = mesh.subsurface.w;
+    if (ss <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let r = max(mesh.subsurface.xyz, vec3<f32>(1e-6));
+    let ndl = dot(n, l);
+    // At most half a wrap: past that the energy-conserving form takes too
+    // much from the lit side.
+    let w = clamp(r * curvature, vec3<f32>(0.0), vec3<f32>(1.0)) * 0.5;
+    let wrapped = max((vec3<f32>(ndl) + w) / ((vec3<f32>(1.0) + w) * (vec3<f32>(1.0) + w)), vec3<f32>(0.0));
+    let thickness = 2.0 / max(curvature, 1e-4);
+    let through = exp(-thickness / r) * max(-ndl, 0.0);
+    return diffuse_color / PI * ss * (wrapped * shadow + through) * falloff;
+}
 
 fn pbr_direct_split(n : vec3<f32>, v : vec3<f32>, l : vec3<f32>, diffuse_color : vec3<f32>, lobe : SpecLobe) -> LightTerms {
     // Softened by the sun's angular size — see `soft_lambert`. `params11.w` is
@@ -3408,6 +3612,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             return vec4<f32>(framebuffer_encode(shadow_col), opacity * (1.0 - mask));
         }
         // three.js `meshbasic_frag` ends with `tonemapping_fragment` too.
+        col = apply_medium(col, in.world_pos, in.clip_pos.xy);
         col = apply_fog(apply_tone_mapping(col), in.view_z);
         if ((mesh.flags.z & FLAG_OPAQUE_OUT) != 0u) { a = 1.0; }
         return vec4<f32>(framebuffer_encode(col), a);
@@ -3907,7 +4112,9 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
                 inc = incident_point(in.world_pos, frame.point_lights[j - nd]);
                 if (receive) { shadow = shadow_factor_point(j - nd); }
             } else {
-                inc = incident_spot(in.world_pos, frame.spot_lights[j - nd - np]);
+                let sl = frame.spot_lights[j - nd - np];
+                inc = incident_spot(in.world_pos, sl);
+                inc.color = inc.color * spot_cookie(in.world_pos, sl);
                 if (receive) { shadow = shadow_factor_spot(j - nd - np); }
             }
             let color = inc.color * shadow;
@@ -3929,6 +4136,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         spec = spec * specular_strength_of(in.uv);
         var lit = base_color * (indirect + irr) * RECIP_PI_LP + spec + emissive;
         lit = apply_env_map(lit, n_geom, in.world_pos, specular_strength_of(in.uv));
+        lit = apply_medium(lit, in.world_pos, in.clip_pos.xy);
         lit = apply_tone_mapping(lit);
         lit = apply_fog(lit, in.view_z);
         return vec4<f32>(framebuffer_encode(lit), opacity);
@@ -3990,6 +4198,16 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     let RECIP_PI : f32 = 0.3183098861837907;
     let diffuse_color = albedo_lin * (1.0 - metalness);
     lit = lit + diffuse_color * (frame.ambient.rgb + light_map_irradiance(in.uv)) * ao * RECIP_PI;
+    // Subsurface scattering (`sss_diffuse`) takes this share of the direct
+    // diffuse, and needs the surface's curvature: how fast the normal turns
+    // per unit of surface, from their screen-space rates.
+    let sss_keep = 1.0 - mesh.subsurface.w;
+    var sss_curvature = 0.0;
+    if (mesh.subsurface.w > 0.0) {
+        let dn = fwidth(normalize(in.world_normal));
+        let dp = fwidth(in.world_pos);
+        sss_curvature = length(dn) / max(length(dp), 1e-6);
+    }
 
     // three.js r165 `lights_physical_fragment`: the specular lobe's inputs.
     // Standard has no `ior`: 0.04 at normal incidence and 1 at grazing.
@@ -4127,7 +4345,8 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         // is modelled as shadowing.
         let attenuation = sf_dir[i] * select(1.0, cloud_att * eclipse_att, i == 0u);
         let dt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
-        lit = lit + l.color.rgb * dt.diffuse * attenuation;
+        lit = lit + l.color.rgb * (dt.diffuse * sss_keep * attenuation
+            + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, 1.0, attenuation));
         spec_lit = spec_lit + l.color.rgb * dt.specular * attenuation;
 
         // Twilight. A hard Lambert terminator is what an airless body has; on
@@ -4195,7 +4414,8 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let att = punctual_attenuation(d, l.params.x, l.params.y);
         let sf_pt = sf_point[i];
         let pt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
-        lit = lit + l.color.rgb * att * sf_pt * pt.diffuse;
+        lit = lit + l.color.rgb * (att * sf_pt * pt.diffuse * sss_keep
+            + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, att, sf_pt));
         spec_lit = spec_lit + l.color.rgb * att * sf_pt * pt.specular;
         if (sheen_strength > 0.0) {
             sheen_lit = sheen_lit + l.color.rgb * att * sf_pt * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
@@ -4215,11 +4435,13 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         }
         let att = punctual_attenuation(d, l.params.x, l.params.y) * cone;
         let sf_sp = sf_spot[i];
+        let lc = l.color.rgb * spot_cookie(in.world_pos, l);
         let st = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
-        lit = lit + l.color.rgb * att * sf_sp * st.diffuse;
-        spec_lit = spec_lit + l.color.rgb * att * sf_sp * st.specular;
+        lit = lit + lc * (att * sf_sp * st.diffuse * sss_keep
+            + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, att, sf_sp));
+        spec_lit = spec_lit + lc * att * sf_sp * st.specular;
         if (sheen_strength > 0.0) {
-            sheen_lit = sheen_lit + l.color.rgb * att * sf_sp * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
+            sheen_lit = sheen_lit + lc * att * sf_sp * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
         }
     }
     // HemisphereLight is also indirect-diffuse and metals don't diffuse it.
@@ -4314,7 +4536,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             }
             let att = punctual_attenuation(d, l.params.x, l.params.y) * cone;
             let sf_sp = sf_spot[i];
-            cc_lit = cc_lit + l.color.rgb * att * sf_sp
+            cc_lit = cc_lit + l.color.rgb * spot_cookie(in.world_pos, l) * att * sf_sp
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
     }
@@ -4509,6 +4731,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         }
         lit = lit * (vec3<f32>(1.0) - cc_fresnel * cc) + cc_lit * cc;
     }
+    lit = apply_medium(lit, in.world_pos, in.clip_pos.xy);
     lit = apply_tone_mapping(lit);
     lit = apply_fog(lit, in.view_z);
     // The two `Glass` draws (see `GLASS_OUTPUT`): what is behind times `T`,
@@ -4897,6 +5120,8 @@ fn fs_ss_glass(in : VsOut) -> @location(0) vec4<f32> {
             shadow = glass_shadow(shadows, frame.point_lights[j - nd].color.w);
         } else {
             inc = incident_spot(in.world_pos, frame.spot_lights[j - nd - np]);
+            // `glass_cookie_shader_source` puts the cookie here; nothing else.
+            @@GLASS_SPOT_COOKIE@@
             shadow = glass_shadow(shadows, frame.spot_lights[j - nd - np].color.w);
         }
         let n_dot_l = clamp(dot(n, inc.dir), 0.0, 1.0);
@@ -5568,22 +5793,45 @@ pub(crate) fn shared_functions_wgsl() -> &'static str {
 
 /// [`SHADER_SOURCE`] with a material-map prelude in place.
 pub fn shader_source_with_maps(prelude: &str) -> String {
+    source_with(prelude, "")
+}
+
+/// Where `fs_ss_glass` takes a spot light's cookie, when its layout can hold
+/// `ltc_tex` (`glass_cookie_shader_source`); a token, since comments do not
+/// survive `wgsl!`.
+const GLASS_COOKIE_MARKER: &str = "@@GLASS_SPOT_COOKIE@@";
+
+fn source_with(prelude: &str, glass_cookie: &str) -> String {
     SHADER_SOURCE
         .replacen(MATERIAL_MAPS_MARKER, prelude, 1)
         .replacen(SHARED_FUNCTIONS_MARKER, shared_functions_wgsl(), 1)
+        .replacen(GLASS_COOKIE_MARKER, glass_cookie, 1)
+}
+
+fn legacy_prelude() -> String {
+    format!(
+        "{LEGACY_MATERIAL_MAPS}{}",
+        super::material_maps::legacy_extras()
+    )
 }
 
 /// The main shader with the legacy material-map layout — what every built-in
 /// pipeline and every custom shader material compiles against.
 pub fn legacy_shader_source() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| {
-        let prelude = format!(
-            "{LEGACY_MATERIAL_MAPS}{}",
-            super::material_maps::legacy_extras()
-        );
-        shader_source_with_maps(&prelude)
-    })
+    SOURCE.get_or_init(|| source_with(&legacy_prelude(), ""))
+}
+
+/// The refraction pass's shader where its layout has room for `ltc_tex`
+/// (`glass_cookies` in the renderer): [`legacy_shader_source`] with spot-light
+/// cookies in `fs_ss_glass`. Without that room — WebGL2, and a browser's
+/// WebGPU with its sixteen texture units a stage — the pass lights glass
+/// without them, from the main shader, which never reads `ltc_tex` there.
+pub fn glass_cookie_shader_source() -> String {
+    source_with(
+        &legacy_prelude(),
+        "inc.color = inc.color * spot_cookie(in.world_pos, frame.spot_lights[j - nd - np]);",
+    )
 }
 
 /// Fullscreen "sample one texture → write" — used for the screen-space glass

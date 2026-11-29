@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>threers — whiteboard</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #fbfbf8; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; outline: none; }
+    #status { position: fixed; inset: 0; display: grid; place-items: center; font: 14px system-ui, sans-serif; color: #888; }
+  </style>
+</head>
+<body>
+  <canvas id="board" tabindex="0"></canvas>
+  <div id="status">loading…</div>
+  <input id="open" type="file" accept=".board,.png" hidden>
+  <script type="module">
+    import init, { Board, set_font } from "../pkg-whiteboard/threers_whiteboard_web.js";
+
+    const KEY = "threers-whiteboard";
+    const canvas = document.getElementById("board");
+    const status = document.getElementById("status");
+    const opener = document.getElementById("open");
+
+    await init();
+    set_font(new Uint8Array(await (await fetch("../pkg-whiteboard/DejaVuSans.ttf")).arrayBuffer()));
+
+    function fit() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(innerWidth * dpr);
+      canvas.height = Math.round(innerHeight * dpr);
+      return dpr;
+    }
+    let dpr = fit();
+    const board = new Board(canvas, dpr, Math.random() * 2 ** 52, localStorage.getItem(KEY));
+    status.remove();
+    canvas.focus();
+
+    // Drawn on the next animation frame after something changed, and again
+    // when the board says it will look different (a caret's blink).
+    const start = performance.now();
+    let queued = false, timer = 0, saved = board.generation();
+    function frame() {
+      queued = false;
+      board.render((performance.now() - start) / 1000);
+      canvas.style.cursor = board.cursor();
+      for (let d; (d = board.take_download()); ) download(d[0], d[1]);
+      if (board.generation() !== saved) {
+        saved = board.generation();
+        try { localStorage.setItem(KEY, board.board_text()); } catch (_) {}
+      }
+      clearTimeout(timer);
+      const after = board.redraw_after();
+      if (after !== undefined) timer = setTimeout(redraw, after * 1000);
+    }
+    function redraw() {
+      if (!queued) { queued = true; requestAnimationFrame(frame); }
+    }
+
+    function download(name, bytes) {
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const a = Object.assign(document.createElement("a"), { href: url, download: name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function open(file) {
+      try {
+        board.load(file.name, new Uint8Array(await file.arrayBuffer()));
+      } catch (e) {
+        alert(`${file.name}: ${e}`);
+      }
+      redraw();
+    }
+    opener.addEventListener("change", () => opener.files[0] && open(opener.files[0]));
+    canvas.addEventListener("dragover", (e) => e.preventDefault());
+    canvas.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]);
+    });
+
+    // Pointer input in device pixels, with clicks counted as the native
+    // window counts them: within 400 ms and a few pixels of the last.
+    const px = (e) => [e.offsetX * dpr, e.offsetY * dpr];
+    let last = { t: 0, x: 0, y: 0, n: 0 };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.focus();
+      const [x, y] = px(e);
+      const near = e.timeStamp - last.t < 400 && Math.hypot(x - last.x, y - last.y) < 6 * dpr;
+      last = { t: e.timeStamp, x, y, n: near ? last.n + 1 : 1 };
+      board.pointer_down(x, y, last.n, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+      redraw();
+    });
+    canvas.addEventListener("pointermove", (e) => { board.pointer_move(...px(e)); redraw(); });
+    canvas.addEventListener("pointerup", (e) => { board.pointer_up(...px(e)); redraw(); });
+    canvas.addEventListener("pointercancel", (e) => { board.pointer_up(...px(e)); redraw(); });
+
+    // A trackpad pinch arrives as a wheel with ctrlKey; so does ctrl+wheel.
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1;
+      const [dx, dy] = [e.deltaX * unit * dpr, e.deltaY * unit * dpr];
+      if (e.ctrlKey || e.metaKey) board.pinch(Math.exp(-dy * 0.01 / dpr), ...px(e));
+      else board.wheel(dx, dy);
+      redraw();
+    }, { passive: false });
+
+    // Keys the board answers to are kept from the browser (⌘S saving the
+    // page, ⌘D bookmarking it, Backspace going back).
+    const OURS = new Set(["z", "y", "s", "e", "a", "d", "0", "=", "+", "-", "o"]);
+    canvas.addEventListener("keydown", (e) => {
+      const cmd = e.metaKey || e.ctrlKey;
+      if (cmd && e.key.toLowerCase() === "o" && !board.editing()) {
+        e.preventDefault();
+        opener.value = "";
+        opener.click();
+        return;
+      }
+      if (cmd && !OURS.has(e.key.toLowerCase())) return;
+      if (!cmd && /^F\d+$/.test(e.key)) return;
+      e.preventDefault();
+      const text = e.key.length === 1 || [...e.key].length === 1 ? e.key : undefined;
+      board.key(e.key, text, e.shiftKey, e.ctrlKey, e.altKey, e.metaKey);
+      redraw();
+    });
+
+    window.addEventListener("resize", () => {
+      dpr = fit();
+      board.resize(canvas.width, canvas.height, dpr);
+      redraw();
+    });
+
+    window.board = board;
+    redraw();
+  </script>
+</body>
+</html>

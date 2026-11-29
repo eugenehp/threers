@@ -52,8 +52,14 @@
 //! **Strand hair** ([`strands`]) takes the same [`FurGroom`] and
 //! [`FurMaterial`] to grow real curves from the surface instead, drawn as
 //! camera-facing ribbons — for manes, long hair and close-ups.
+//!
+//! **Grooming** ([`groom`]) shapes grown strands: guide curves they follow
+//! ([`HairGuide`], [`HairStrands::follow_guides`](strands::HairStrands::follow_guides)) and a comb
+//! ([`HairStrands::comb`](strands::HairStrands::comb)).
 
+pub mod groom;
 pub mod strands;
+pub use groom::HairGuide;
 
 use std::sync::Arc;
 
@@ -1975,7 +1981,8 @@ fn fs_main(in : VsOut) -> ThreersFragOut {
             cone = smoothstep(sl.params.z, sl.params.w, cos_angle);
         }
         let att = punctual_attenuation(d, sl.params.x, sl.params.y) * cone * shadow_factor_spot(k);
-        col = col + sl.color.rgb * att * fur_kajiya(t, n, v, l, albedo, h);
+        // `spot_cookie`: the light's `SpotLight.map`, white without one.
+        col = col + sl.color.rgb * spot_cookie(in.world_pos, sl) * att * fur_kajiya(t, n, v, l, albedo, h);
     }
     return frag_out(vec4<f32>(framebuffer_encode(apply_tone_mapping(apply_fog(col, in.view_z))), alpha), mask);
 }

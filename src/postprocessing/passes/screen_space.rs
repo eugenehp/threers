@@ -1,5 +1,6 @@
 //! The passes that read the scene's geometry back from depth and normal
-//! prepasses: SSAOPass, SAOPass, SSRPass and OutlinePass.
+//! prepasses: SSAOPass, SAOPass, SSRPass and OutlinePass, and threers's own
+//! MotionBlurPass.
 
 use std::sync::Arc;
 
@@ -533,6 +534,616 @@ impl Pass for SaoPass {
             "saoBlurRadius" => assign_f32(&mut self.sao_blur_radius, &value),
             "saoBlurStdDev" => assign_f32(&mut self.sao_blur_std_dev, &value),
             "saoBlurDepthCutoff" => assign_f32(&mut self.sao_blur_depth_cutoff, &value),
+            _ => false,
+        }
+    }
+
+    fn scene_slots(&self) -> Vec<(usize, usize)> {
+        vec![(self.scene, self.camera)]
+    }
+
+    fn set_scene_slot(&mut self, n: usize, scene: usize, camera: usize) {
+        if n == 0 {
+            self.scene = scene;
+            self.camera = camera;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// Camera motion blur, threers's own: each pixel smeared along the path it
+/// took across the screen since the last frame, found from a depth prepass
+/// and the camera's view-projection then and now. It blurs what the camera's
+/// own movement moves — a pan, a turn, a dolly — and not an object moving in
+/// front of a still camera, which would need per-object velocities.
+///
+/// `intensity` is the shutter as a fraction of the frame (1 smears the whole
+/// way, 0.5 is a 180° shutter); `samples` the taps along the path;
+/// `maxBlur` the longest path, in uv, so a cut does not smear the frame.
+/// The first frame, and the first after [`MotionBlurPass::reset`], is sharp.
+#[derive(Debug)]
+pub struct MotionBlurPass {
+    pub state: PassState,
+    pub scene: usize,
+    pub camera: usize,
+    pub intensity: f32,
+    pub samples: u32,
+    pub max_blur: f32,
+    width: u32,
+    height: u32,
+    depth_material: Arc<Material>,
+    depth_rt: Option<Target>,
+    previous: Option<[f32; 16]>,
+}
+
+impl MotionBlurPass {
+    pub fn new(scene: usize, camera: usize) -> Self {
+        Self {
+            state: PassState::default(),
+            scene,
+            camera,
+            intensity: 1.0,
+            samples: 16,
+            max_blur: 0.05,
+            width: 1,
+            height: 1,
+            depth_material: depth_material(false),
+            depth_rt: None,
+            previous: None,
+        }
+    }
+
+    /// Forget the last frame's camera — after a cut, so the next frame is
+    /// not smeared from where the camera was.
+    pub fn reset(&mut self) {
+        self.previous = None;
+    }
+}
+
+impl Pass for MotionBlurPass {
+    pass_common!("MotionBlurPass");
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        self.width = width.max(1);
+        self.height = height.max(1);
+    }
+
+    fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        _d: f32,
+        _m: bool,
+    ) {
+        let Some(camera) = ctx.camera(self.camera) else {
+            return;
+        };
+        let view_proj = camera.projection_matrix().multiply(&camera.view_matrix());
+        let previous = self.previous.replace(view_proj.elements);
+
+        let depth = ctx.target(&mut self.depth_rt, read.width(), read.height());
+        ctx.render_scene(
+            Dest::Target(&depth),
+            &SceneDraw {
+                scene: self.scene,
+                camera: self.camera,
+                override_material: Some(self.depth_material.clone()),
+                ..SceneDraw::default()
+            },
+        );
+        let mut cam = ctx.postfx_camera(self.camera);
+        cam.inv_proj = view_proj.invert().elements;
+        // No last frame: last frame's camera is this one, and nothing moves.
+        cam.proj = previous.unwrap_or(view_proj.elements);
+        let fx = Fx::new(kinds::MOTION_BLUR)
+            .input(read)
+            .hw_depth(&depth)
+            .camera(cam)
+            .p2([self.intensity, self.samples as f32, self.max_blur, 0.0]);
+        let dest = out(&self.state, write);
+        if self.state.clear && !self.state.render_to_screen {
+            ctx.clear(dest, Color::BLACK, 0.0);
+        }
+        ctx.fx(fx.blend(PostFxBlend::Overwrite), dest);
+    }
+
+    fn params(&self) -> Vec<ParamInfo> {
+        [
+            ("intensity", ParamKind::Float),
+            ("samples", ParamKind::Int),
+            ("maxBlur", ParamKind::Float),
+        ]
+        .into_iter()
+        .map(|(n, k)| ParamInfo::prop(n, k))
+        .collect()
+    }
+
+    fn get(&self, name: &str) -> Option<ParamValue> {
+        Some(match name {
+            "intensity" => ParamValue::Float(self.intensity),
+            "samples" => ParamValue::Int(self.samples as i32),
+            "maxBlur" => ParamValue::Float(self.max_blur),
+            _ => return None,
+        })
+    }
+
+    fn set(&mut self, name: &str, value: ParamValue) -> bool {
+        match name {
+            "intensity" => assign_f32(&mut self.intensity, &value),
+            "samples" => value
+                .as_i32()
+                .map(|v| self.samples = v.clamp(1, 64) as u32)
+                .is_some(),
+            "maxBlur" => assign_f32(&mut self.max_blur, &value),
+            _ => false,
+        }
+    }
+
+    fn scene_slots(&self) -> Vec<(usize, usize)> {
+        vec![(self.scene, self.camera)]
+    }
+
+    fn set_scene_slot(&mut self, n: usize, scene: usize, camera: usize) {
+        if n == 0 {
+            self.scene = scene;
+            self.camera = camera;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+/// three.js `GTAOPass.OUTPUT`.
+pub mod gtao_output {
+    pub const OFF: i32 = -1;
+    pub const DEFAULT: i32 = 0;
+    pub const DIFFUSE: i32 = 1;
+    pub const DEPTH: i32 = 2;
+    pub const NORMAL: i32 = 3;
+    pub const AO: i32 = 4;
+    pub const DENOISE: i32 = 5;
+}
+
+/// three.js `generateMagicSquare(size)`: the odd-order magic square,
+/// row-major.
+fn magic_square(size: usize) -> Vec<usize> {
+    let n = if size.is_multiple_of(2) {
+        size + 1
+    } else {
+        size
+    };
+    let mut square = vec![0usize; n * n];
+    let (mut i, mut j) = ((n / 2) as i64, n as i64 - 1);
+    let mut num = 1;
+    while num <= n * n {
+        if i == -1 && j == n as i64 {
+            j = n as i64 - 2;
+            i = 0;
+        } else {
+            if j == n as i64 {
+                j = 0;
+            }
+            if i < 0 {
+                i = n as i64 - 1;
+            }
+        }
+        let k = (i * n as i64 + j) as usize;
+        if square[k] != 0 {
+            j -= 2;
+            i += 1;
+            continue;
+        }
+        square[k] = num;
+        num += 1;
+        j += 1;
+        i -= 1;
+    }
+    square
+}
+
+/// A byte as a `Uint8Array` stores it: truncated, as a texel reads it.
+fn u8_texel(v: f64) -> f32 {
+    (v as i64).rem_euclid(256) as f32 / 255.0
+}
+
+/// three.js `generateMagicSquareNoise(5)`: rotation vectors at the magic
+/// square's angles, `n × n` texels.
+fn magic_square_noise() -> (u32, Vec<[f32; 4]>) {
+    let square = magic_square(5);
+    let count = square.len();
+    let texels = square
+        .iter()
+        .map(|&k| {
+            let angle = 2.0 * std::f64::consts::PI * k as f64 / count as f64;
+            [
+                u8_texel((angle.cos() * 0.5 + 0.5) * 255.0),
+                u8_texel((angle.sin() * 0.5 + 0.5) * 255.0),
+                127.0 / 255.0,
+                1.0,
+            ]
+        })
+        .collect();
+    (5, texels)
+}
+
+/// three.js `GTAOPass.generateNoise(64)`: four simplex channels, from the
+/// shared random stream.
+fn gtao_denoise_noise() -> (u32, Vec<[f32; 4]>) {
+    let size = 64usize;
+    let simplex = SimplexNoise::new();
+    let mut texels = vec![[0f32; 4]; size * size];
+    for i in 0..size {
+        for j in 0..size {
+            let (x, y, n) = (i as f64, j as f64, size as f64);
+            let c = |v: f64| u8_texel((v * 0.5 + 0.5) * 255.0);
+            texels[i * size + j] = [
+                c(simplex.noise(x, y)),
+                c(simplex.noise(x + n, y)),
+                c(simplex.noise(x, y + n)),
+                c(simplex.noise(x + n, y + n)),
+            ];
+        }
+    }
+    (size as u32, texels)
+}
+
+/// three.js `GTAOPass(scene, camera, width, height)`: ground-truth ambient
+/// occlusion (Jimenez et al.) from a normal-and-depth prepass, its Poisson
+/// denoise, multiplied over the frame.
+///
+/// The `aoParameters` (`updateGtaoMaterial`) are `radius`,
+/// `distanceExponent`, `thickness`, `distanceFallOff`, `scale`, `samples`
+/// and `screenSpaceRadius`; the `pdParameters` (`updatePdMaterial`) are
+/// `lumaPhi`, `depthPhi`, `normalPhi`, `pdRadius` (its `radius`),
+/// `pdRadiusExponent`, `pdRings` and `pdSamples`. As in three.js the denoise
+/// disk starts at radius exponent 1 although `pdRadiusExponent` reads 2: the
+/// shader's define is three.js's default until the exponent is changed.
+/// [`GtaoPass::set_scene_clip_box`] is `setSceneClipBox`. Its own G-buffer
+/// (`setGBuffer`) is not ported; the pass renders one.
+#[derive(Debug)]
+pub struct GtaoPass {
+    pub state: PassState,
+    pub scene: usize,
+    pub camera: usize,
+    pub output: i32,
+    pub blend_intensity: f32,
+    pub radius: f32,
+    pub distance_exponent: f32,
+    pub thickness: f32,
+    pub distance_fall_off: f32,
+    pub scale: f32,
+    pub samples: u32,
+    pub screen_space_radius: bool,
+    pub luma_phi: f32,
+    pub depth_phi: f32,
+    pub normal_phi: f32,
+    pub pd_radius: f32,
+    pd_rings: f32,
+    pd_radius_exponent: f32,
+    pd_samples: u32,
+    /// The disk the denoise shader was last built with: samples, rings,
+    /// radius exponent.
+    pd_disk: (u32, f32, f32),
+    clip_box: Option<([f32; 3], [f32; 3])>,
+    width: u32,
+    height: u32,
+    normal_material: Arc<Material>,
+    gtao_noise: (u32, Vec<[f32; 4]>),
+    pd_noise: (u32, Vec<[f32; 4]>),
+    gtao_noise_rt: Option<Target>,
+    pd_noise_rt: Option<Target>,
+    noise_uploaded: Option<(u32, u32)>,
+    normal_rt: Option<Target>,
+    gtao_rt: Option<Target>,
+    pd_rt: Option<Target>,
+}
+
+impl GtaoPass {
+    pub fn new(scene: usize, camera: usize, width: u32, height: u32) -> Self {
+        // three.js's constructor draws from `Math.random` for the UUIDs of
+        // what it makes — 12 before the denoise noise's SimplexNoise and 104
+        // after, counted by running r165's — so later passes see the stream
+        // where three.js leaves it.
+        let gtao_noise = magic_square_noise();
+        for _ in 0..12 {
+            random();
+        }
+        let pd_noise = gtao_denoise_noise();
+        for _ in 0..104 {
+            random();
+        }
+        Self {
+            state: PassState {
+                clear: true,
+                ..PassState::default()
+            },
+            scene,
+            camera,
+            output: gtao_output::DEFAULT,
+            blend_intensity: 1.0,
+            radius: 0.25,
+            distance_exponent: 1.0,
+            thickness: 1.0,
+            distance_fall_off: 1.0,
+            scale: 1.0,
+            samples: 16,
+            screen_space_radius: false,
+            luma_phi: 10.0,
+            depth_phi: 2.0,
+            normal_phi: 3.0,
+            pd_radius: 8.0,
+            pd_rings: 2.0,
+            pd_radius_exponent: 2.0,
+            pd_samples: 16,
+            pd_disk: (16, 2.0, 1.0),
+            clip_box: None,
+            width: width.max(1),
+            height: height.max(1),
+            normal_material: normal_material(),
+            gtao_noise,
+            pd_noise,
+            gtao_noise_rt: None,
+            pd_noise_rt: None,
+            noise_uploaded: None,
+            normal_rt: None,
+            gtao_rt: None,
+            pd_rt: None,
+        }
+    }
+
+    /// three.js `setSceneClipBox(box)`: occlusion only within `radius` of
+    /// the box, fading to none at its edge; `None` everywhere.
+    pub fn set_scene_clip_box(&mut self, bounds: Option<([f32; 3], [f32; 3])>) {
+        self.clip_box = bounds;
+    }
+
+    /// The denoise noise, `64 × 64` texels row-major.
+    #[cfg(test)]
+    pub(crate) fn denoise_noise(&self) -> &[[f32; 4]] {
+        &self.pd_noise.1
+    }
+
+    /// The magic-square rotation noise, `5 × 5` texels row-major.
+    #[cfg(test)]
+    pub(crate) fn rotation_noise(&self) -> &[[f32; 4]] {
+        &self.gtao_noise.1
+    }
+
+    fn rebuild_disk(&mut self) {
+        self.pd_disk = (self.pd_samples, self.pd_rings, self.pd_radius_exponent);
+    }
+}
+
+impl Pass for GtaoPass {
+    pass_common!("GTAOPass");
+
+    fn set_size(&mut self, width: u32, height: u32) {
+        self.width = width.max(1);
+        self.height = height.max(1);
+    }
+
+    fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        _d: f32,
+        _m: bool,
+    ) {
+        let (w, h) = (self.width, self.height);
+        let white = [1.0, 1.0, 1.0, 1.0];
+
+        let normal = ctx.target(&mut self.normal_rt, w, h);
+        ctx.render_scene(
+            Dest::Target(&normal),
+            &SceneDraw {
+                scene: self.scene,
+                camera: self.camera,
+                override_material: Some(self.normal_material.clone()),
+                visibility: Visibility::MeshesOnly,
+                clear: Some((Color::from_hex(0x7777ff), 1.0)),
+                ..SceneDraw::default()
+            },
+        );
+
+        let (gs, ps) = (self.gtao_noise.0, self.pd_noise.0);
+        let gtao_noise = ctx.target(&mut self.gtao_noise_rt, gs, gs);
+        let pd_noise = ctx.target(&mut self.pd_noise_rt, ps, ps);
+        if self.noise_uploaded != Some((gtao_noise.id(), pd_noise.id())) {
+            ctx.renderer
+                .upload_render_target_f16(gtao_noise.id(), &self.gtao_noise.1);
+            ctx.renderer
+                .upload_render_target_f16(pd_noise.id(), &self.pd_noise.1);
+            self.noise_uploaded = Some((gtao_noise.id(), pd_noise.id()));
+        }
+
+        let camera = ctx.postfx_camera(self.camera);
+        let perspective = if ctx.camera_is_perspective(self.camera) {
+            1.0
+        } else {
+            0.0
+        };
+        // The clip box, and the camera's world matrix to put it in view.
+        let mut extra = [[0f32; 4]; 6];
+        if let Some((lo, hi)) = self.clip_box {
+            extra[0] = [lo[0], lo[1], lo[2], 1.0];
+            extra[1] = [hi[0], hi[1], hi[2], 0.0];
+            let m = ctx.camera_world(self.camera).elements;
+            for c in 0..4 {
+                extra[2 + c] = [m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3]];
+            }
+        }
+        ctx.renderer.set_postfx_kernel(&extra);
+        let gtao = ctx.target(&mut self.gtao_rt, w, h);
+        ctx.fx(
+            Fx::new(kinds::GTAO)
+                .normal(&normal)
+                .hw_depth(&normal)
+                .noise(PostFxNoise::Color(gtao_noise.id()))
+                .camera(camera.clone())
+                .p2([
+                    self.radius,
+                    self.distance_exponent,
+                    self.thickness,
+                    self.distance_fall_off,
+                ])
+                .p3([
+                    self.scale,
+                    self.samples as f32,
+                    perspective,
+                    if self.screen_space_radius { 1.0 } else { 0.0 },
+                ])
+                .clear_color(white),
+            Dest::Target(&gtao),
+        );
+
+        let (samples, rings, exponent) = self.pd_disk;
+        let pd = ctx.target(&mut self.pd_rt, w, h);
+        ctx.fx(
+            Fx::new(kinds::POISSON_DENOISE)
+                .input(&gtao)
+                .normal(&normal)
+                .hw_depth(&normal)
+                .noise(PostFxNoise::Color(pd_noise.id()))
+                .camera(camera.clone())
+                .p2([
+                    self.luma_phi,
+                    self.depth_phi,
+                    self.normal_phi,
+                    self.pd_radius,
+                ])
+                .p3([samples as f32, rings, exponent, 0.0])
+                .clear_color(white),
+            Dest::Target(&pd),
+        );
+
+        let to_screen = self.state.render_to_screen;
+        let copy = |t: &Target| Fx::copy(t, 1.0).blend(PostFxBlend::Overwrite);
+        match self.output {
+            gtao_output::OFF => {}
+            gtao_output::DIFFUSE => ctx.fx(copy(read), out(&self.state, write)),
+            gtao_output::AO => ctx.fx(copy(&gtao), out(&self.state, write)),
+            gtao_output::DENOISE => ctx.fx(copy(&pd), out(&self.state, write)),
+            gtao_output::NORMAL => ctx.fx(copy(&normal), out(&self.state, write)),
+            gtao_output::DEPTH => ctx.fx(
+                Fx::new(kinds::GTAO_DEPTH)
+                    .hw_depth(&normal)
+                    .camera(camera)
+                    .p2([perspective, 0.0, 0.0, 0.0])
+                    .blend(PostFxBlend::Overwrite),
+                out(&self.state, write),
+            ),
+            gtao_output::DEFAULT => {
+                let Some(dest) = composite_dest(ctx, to_screen, write) else {
+                    return;
+                };
+                ctx.fx(copy(read), composite_into(to_screen, &dest));
+                ctx.fx(
+                    Fx::new(kinds::GTAO_BLEND)
+                        .input(&pd)
+                        .p2([self.blend_intensity, 0.0, 0.0, 0.0])
+                        .blend(PostFxBlend::Multiply),
+                    composite_into(to_screen, &dest),
+                );
+                if to_screen {
+                    ctx.present_stand_in(&dest);
+                }
+            }
+            // three.js warns of an unknown output and draws nothing.
+            _ => {}
+        }
+    }
+
+    fn params(&self) -> Vec<ParamInfo> {
+        [
+            ("output", ParamKind::Int),
+            ("blendIntensity", ParamKind::Float),
+            ("radius", ParamKind::Float),
+            ("distanceExponent", ParamKind::Float),
+            ("thickness", ParamKind::Float),
+            ("distanceFallOff", ParamKind::Float),
+            ("scale", ParamKind::Float),
+            ("samples", ParamKind::Int),
+            ("screenSpaceRadius", ParamKind::Bool),
+            ("lumaPhi", ParamKind::Float),
+            ("depthPhi", ParamKind::Float),
+            ("normalPhi", ParamKind::Float),
+            ("pdRadius", ParamKind::Float),
+            ("pdRadiusExponent", ParamKind::Float),
+            ("pdRings", ParamKind::Float),
+            ("pdSamples", ParamKind::Int),
+        ]
+        .into_iter()
+        .map(|(n, k)| ParamInfo::prop(n, k))
+        .collect()
+    }
+
+    fn get(&self, name: &str) -> Option<ParamValue> {
+        use ParamValue::{Bool, Float, Int};
+        Some(match name {
+            "output" => Int(self.output),
+            "blendIntensity" => Float(self.blend_intensity),
+            "radius" => Float(self.radius),
+            "distanceExponent" => Float(self.distance_exponent),
+            "thickness" => Float(self.thickness),
+            "distanceFallOff" => Float(self.distance_fall_off),
+            "scale" => Float(self.scale),
+            "samples" => Int(self.samples as i32),
+            "screenSpaceRadius" => Bool(self.screen_space_radius),
+            "lumaPhi" => Float(self.luma_phi),
+            "depthPhi" => Float(self.depth_phi),
+            "normalPhi" => Float(self.normal_phi),
+            "pdRadius" => Float(self.pd_radius),
+            "pdRadiusExponent" => Float(self.pd_radius_exponent),
+            "pdRings" => Float(self.pd_rings),
+            "pdSamples" => Int(self.pd_samples as i32),
+            _ => return None,
+        })
+    }
+
+    fn set(&mut self, name: &str, value: ParamValue) -> bool {
+        let count = |v: &ParamValue| v.as_i32().map(|n| n.clamp(1, 64) as u32);
+        match name {
+            "output" => value.as_i32().map(|v| self.output = v).is_some(),
+            "blendIntensity" => assign_f32(&mut self.blend_intensity, &value),
+            "radius" => assign_f32(&mut self.radius, &value),
+            "distanceExponent" => assign_f32(&mut self.distance_exponent, &value),
+            "thickness" => assign_f32(&mut self.thickness, &value),
+            "distanceFallOff" => assign_f32(&mut self.distance_fall_off, &value),
+            "scale" => assign_f32(&mut self.scale, &value),
+            "samples" => count(&value).map(|n| self.samples = n).is_some(),
+            "screenSpaceRadius" => assign_bool(&mut self.screen_space_radius, &value),
+            "lumaPhi" => assign_f32(&mut self.luma_phi, &value),
+            "depthPhi" => assign_f32(&mut self.depth_phi, &value),
+            "normalPhi" => assign_f32(&mut self.normal_phi, &value),
+            "pdRadius" => assign_f32(&mut self.pd_radius, &value),
+            // `updatePdMaterial`: a change to any of the three rebuilds the
+            // disk from all three.
+            "pdRadiusExponent" | "pdRings" | "pdSamples" => {
+                let ok = match name {
+                    "pdRadiusExponent" => value.as_f32().map(|v| {
+                        let changed = v != self.pd_radius_exponent;
+                        self.pd_radius_exponent = v;
+                        changed
+                    }),
+                    "pdRings" => value.as_f32().map(|v| {
+                        let changed = v != self.pd_rings;
+                        self.pd_rings = v;
+                        changed
+                    }),
+                    _ => count(&value).map(|n| {
+                        let changed = n != self.pd_samples;
+                        self.pd_samples = n;
+                        changed
+                    }),
+                };
+                if ok == Some(true) {
+                    self.rebuild_disk();
+                }
+                ok.is_some()
+            }
             _ => false,
         }
     }
@@ -1144,5 +1755,55 @@ impl Pass for OutlinePass {
             self.scene = scene;
             self.camera = camera;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::postprocessing::random::{seed_random, test_lock, unseed_random};
+
+    /// GTAOPass's noise textures byte for byte against three.js r165's own
+    /// constructor run in Node with `Math.random` the parity LCG from seed
+    /// 12345: the magic square, the denoise noise after the constructor's
+    /// UUID draws, and the stream where the constructor leaves it.
+    #[test]
+    fn gtao_noise_is_three_js_noise() {
+        let bytes = |t: &[[f32; 4]]| -> Vec<u8> {
+            t.iter()
+                .flatten()
+                .map(|v| (v * 255.0).round() as u8)
+                .collect()
+        };
+        #[rustfmt::skip]
+        let magic: [u8; 100] = [
+            46, 225, 127, 255, 220, 214, 127, 255, 220, 40, 127, 255, 46, 29, 127, 255,
+            24, 52, 127, 255, 239, 188, 127, 255, 195, 19, 127, 255, 166, 6, 127, 255,
+            8, 80, 127, 255, 73, 242, 127, 255, 255, 127, 127, 255, 135, 0, 127, 255,
+            1, 111, 127, 255, 103, 252, 127, 255, 250, 159, 127, 255, 103, 2, 127, 255,
+            1, 143, 127, 255, 135, 254, 127, 255, 166, 248, 127, 255, 250, 95, 127, 255,
+            8, 174, 127, 255, 24, 202, 127, 255, 195, 235, 127, 255, 239, 66, 127, 255,
+            73, 12, 127, 255,
+        ];
+        let (size, texels) = magic_square_noise();
+        assert_eq!(size, 5);
+        assert_eq!(bytes(&texels), magic);
+
+        let _guard = test_lock();
+        seed_random(12345);
+        let pass = GtaoPass::new(0, 0, 64, 64);
+        let next = random();
+        unseed_random();
+        assert_eq!(pass.pd_noise.0, 64);
+        let pd = bytes(&pass.pd_noise.1);
+        assert_eq!(
+            pd[..16],
+            [127, 200, 209, 85, 83, 21, 180, 73, 185, 216, 171, 174, 97, 82, 27, 143]
+        );
+        let hash = pd
+            .iter()
+            .fold(0u32, |h, &b| h.wrapping_mul(31).wrapping_add(b as u32));
+        assert_eq!(hash, 2_525_444_453);
+        assert_eq!(next, 0.364920312538743, "the stream after the constructor");
     }
 }

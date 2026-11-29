@@ -35,7 +35,7 @@ impl ExrLoader {
     /// [`parse_hdr`](Self::parse_hdr) instead: clipping a scene-referred image
     /// to 8 bits throws away most of what EXR is for.
     pub fn parse(bytes: &[u8]) -> Result<Texture, ExrError> {
-        Self::decode(bytes, false)
+        Self::decode(bytes, false, "")
     }
 
     /// Decode to `Rgba16Float`, keeping the source's range.
@@ -46,94 +46,63 @@ impl ExrLoader {
     /// almost entirely black; keeping it as half-float lets the renderer's tone
     /// mapping decide instead.
     pub fn parse_hdr(bytes: &[u8]) -> Result<Texture, ExrError> {
-        Self::decode(bytes, true)
+        Self::decode(bytes, true, "")
     }
 
-    fn decode(bytes: &[u8], hdr: bool) -> Result<Texture, ExrError> {
+    /// The layers of a multi-layer EXR — render passes, as a compositor and
+    /// `RaytraceRenderer::save_exr` write them: every name `L` with `L.R`,
+    /// `L.G` and `L.B` channels, sorted, and `""` first for plain `R`, `G`,
+    /// `B` when there are those.
+    pub fn layers(bytes: &[u8]) -> Result<Vec<String>, ExrError> {
+        let h = header(bytes)?;
+        let has = |n: &str| h.channels.iter().any(|(c, _, _)| c == n);
+        let mut out: Vec<String> = h
+            .channels
+            .iter()
+            .filter_map(|(c, _, _)| c.strip_suffix(".R"))
+            .filter(|l| has(&format!("{l}.G")) && has(&format!("{l}.B")))
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out.dedup();
+        if has("R") && has("G") && has("B") {
+            out.insert(0, String::new());
+        }
+        Ok(out)
+    }
+
+    /// [`parse_hdr`](Self::parse_hdr) of one layer (see [`Self::layers`]):
+    /// its `L.R`, `L.G`, `L.B` and, if present, `L.A`.
+    pub fn parse_layer_hdr(bytes: &[u8], layer: &str) -> Result<Texture, ExrError> {
+        Self::decode(bytes, true, layer)
+    }
+
+    /// One layer as linear RGBA `f32`, `width × height × 4` from the top
+    /// row: full precision, for what half floats would spoil — positions,
+    /// depths, and Cryptomatte IDs, whose bits are the ID. Returns the width,
+    /// the height and the values.
+    pub fn parse_layer_f32(bytes: &[u8], layer: &str) -> Result<(u32, u32, Vec<f32>), ExrError> {
+        let t = Self::decode_as(bytes, 2, layer)?;
+        let values = t.data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        Ok((t.width, t.height, values))
+    }
+
+    fn decode(bytes: &[u8], hdr: bool, layer: &str) -> Result<Texture, ExrError> {
+        Self::decode_as(bytes, hdr as u8, layer)
+    }
+
+    /// `mode` 0: 8-bit, clipped; 1: half floats; 2: full floats.
+    fn decode_as(bytes: &[u8], mode: u8, layer: &str) -> Result<Texture, ExrError> {
+        let hdr = mode > 0;
         if bytes.len() < 8 || bytes[0..4] != MAGIC {
             return Err(ExrError::BadMagic);
         }
-        // version: u32 LE — low byte version, high 24 bits = flags.
-        let mut pos = 8usize;
-        // Attribute table: triples of (name\0, type\0, size: u32 LE, data...)
-        // until a single null byte.
-        let mut data_window: Option<[i32; 4]> = None;
-        let mut compression: u8 = 0; // 0 == NONE
-        let mut channels_present: Vec<(String, u8, bool)> = Vec::new(); // (name, pixel_type, pLinear)
-        loop {
-            if pos >= bytes.len() {
-                return Err(ExrError::BadHeader);
-            }
-            if bytes[pos] == 0 {
-                pos += 1;
-                break;
-            }
-            // Read attribute name (zero-terminated).
-            let name_start = pos;
-            while pos < bytes.len() && bytes[pos] != 0 {
-                pos += 1;
-            }
-            if pos >= bytes.len() {
-                return Err(ExrError::BadHeader);
-            }
-            let name = String::from_utf8_lossy(&bytes[name_start..pos]).to_string();
-            pos += 1;
-            // Type.
-            let type_start = pos;
-            while pos < bytes.len() && bytes[pos] != 0 {
-                pos += 1;
-            }
-            if pos >= bytes.len() {
-                return Err(ExrError::BadHeader);
-            }
-            let attr_type = String::from_utf8_lossy(&bytes[type_start..pos]).to_string();
-            pos += 1;
-            // Size.
-            if pos + 4 > bytes.len() {
-                return Err(ExrError::BadHeader);
-            }
-            let size =
-                u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-                    as usize;
-            pos += 4;
-            if pos + size > bytes.len() {
-                return Err(ExrError::BadHeader);
-            }
-            let data = &bytes[pos..pos + size];
-            pos += size;
-            match name.as_str() {
-                "dataWindow" if attr_type == "box2i" && size >= 16 => {
-                    let read_i =
-                        |o| i32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
-                    data_window = Some([read_i(0), read_i(4), read_i(8), read_i(12)]);
-                }
-                "compression" if attr_type == "compression" && size >= 1 => {
-                    compression = data[0];
-                }
-                "channels" if attr_type == "chlist" => {
-                    let mut k = 0usize;
-                    while k < size {
-                        if data[k] == 0 {
-                            break;
-                        }
-                        let n_start = k;
-                        while k < size && data[k] != 0 {
-                            k += 1;
-                        }
-                        let cname = String::from_utf8_lossy(&data[n_start..k]).to_string();
-                        k += 1;
-                        if k + 16 > size {
-                            break;
-                        }
-                        let pixel_type = data[k];
-                        let p_linear = data[k + 4] != 0;
-                        k += 16;
-                        channels_present.push((cname, pixel_type, p_linear));
-                    }
-                }
-                _ => {}
-            }
-        }
+        let Header {
+            mut pos,
+            data_window,
+            compression,
+            channels: channels_present,
+        } = header(bytes)?;
         // 0 = NONE, 1 = RLE, 2 = ZIPS, 3 = ZIP, 4 = PIZ,
         // 5 = PXR24, 6 = B44, 7 = B44A, 8 = DWAA, 9 = DWAB.
         if compression > 9 {
@@ -155,10 +124,18 @@ impl ExrLoader {
                 .find(|(n, _, _)| n == name)
                 .map(|(_, t, _)| *t)
         };
-        let r_type = pixel_type_of("R").ok_or(ExrError::UnsupportedChannel)?;
-        let g_type = pixel_type_of("G").ok_or(ExrError::UnsupportedChannel)?;
-        let b_type = pixel_type_of("B").ok_or(ExrError::UnsupportedChannel)?;
-        let a_type = pixel_type_of("A");
+        let name = |c: &str| {
+            if layer.is_empty() {
+                c.to_string()
+            } else {
+                format!("{layer}.{c}")
+            }
+        };
+        let (rn, gn, bn, an) = (name("R"), name("G"), name("B"), name("A"));
+        let r_type = pixel_type_of(&rn).ok_or(ExrError::UnsupportedChannel)?;
+        let g_type = pixel_type_of(&gn).ok_or(ExrError::UnsupportedChannel)?;
+        let b_type = pixel_type_of(&bn).ok_or(ExrError::UnsupportedChannel)?;
+        let a_type = pixel_type_of(&an);
 
         // Scanlines in a chunk, by compressor.
         let scanlines_per_block = match compression {
@@ -192,7 +169,11 @@ impl ExrLoader {
             }
         };
 
-        let bpp = if hdr { 8 } else { 4 };
+        let bpp = match mode {
+            0 => 4,
+            1 => 8,
+            _ => 16,
+        };
 
         // Channel layout is fixed for the whole image, so work it out once. It
         // used to be re-derived per scanline — a sort of the channel list per
@@ -223,10 +204,10 @@ impl ExrLoader {
             })
             .collect();
         let (r_off, g_off, b_off, a_off) = (
-            offset_of("R"),
-            offset_of("G"),
-            offset_of("B"),
-            offset_of("A"),
+            offset_of(&rn),
+            offset_of(&gn),
+            offset_of(&bn),
+            offset_of(&an),
         );
 
         // Walk the block headers first, without decompressing. Each chunk is an
@@ -307,7 +288,11 @@ impl ExrLoader {
                         None => 1.0,
                     };
                     let o = x * bpp;
-                    if hdr {
+                    if mode == 2 {
+                        for (i, v) in [r, g, b, a].iter().enumerate() {
+                            row[o + i * 4..o + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                        }
+                    } else if hdr {
                         for (i, v) in [r, g, b, a].iter().enumerate() {
                             row[o + i * 2..o + i * 2 + 2]
                                 .copy_from_slice(&f32_to_f16(*v).to_le_bytes());
@@ -350,6 +335,9 @@ impl ExrLoader {
             }
         }
 
+        if mode == 2 {
+            return Ok(Texture::new(width as u32, height as u32, TextureFormat::Rgba32Float, rgba));
+        }
         if hdr {
             return Ok(Texture::new(
                 width as u32,
@@ -365,6 +353,109 @@ impl ExrLoader {
             rgba,
         ))
     }
+}
+
+/// What [`header`] reads: where the chunk table starts, and the attributes
+/// decoding needs.
+struct Header {
+    pos: usize,
+    data_window: Option<[i32; 4]>,
+    compression: u8,
+    /// (name, pixel type, pLinear), in the file's order.
+    channels: Vec<(String, u8, bool)>,
+}
+
+/// The attribute table, up to the chunk offsets.
+fn header(bytes: &[u8]) -> Result<Header, ExrError> {
+    if bytes.len() < 8 || bytes[0..4] != MAGIC {
+        return Err(ExrError::BadMagic);
+    }
+let mut pos = 8usize;
+    // Attribute table: triples of (name\0, type\0, size: u32 LE, data...)
+    // until a single null byte.
+    let mut data_window: Option<[i32; 4]> = None;
+    let mut compression: u8 = 0; // 0 == NONE
+    let mut channels_present: Vec<(String, u8, bool)> = Vec::new(); // (name, pixel_type, pLinear)
+    loop {
+        if pos >= bytes.len() {
+            return Err(ExrError::BadHeader);
+        }
+        if bytes[pos] == 0 {
+            pos += 1;
+            break;
+        }
+        // Read attribute name (zero-terminated).
+        let name_start = pos;
+        while pos < bytes.len() && bytes[pos] != 0 {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return Err(ExrError::BadHeader);
+        }
+        let name = String::from_utf8_lossy(&bytes[name_start..pos]).to_string();
+        pos += 1;
+        // Type.
+        let type_start = pos;
+        while pos < bytes.len() && bytes[pos] != 0 {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return Err(ExrError::BadHeader);
+        }
+        let attr_type = String::from_utf8_lossy(&bytes[type_start..pos]).to_string();
+        pos += 1;
+        // Size.
+        if pos + 4 > bytes.len() {
+            return Err(ExrError::BadHeader);
+        }
+        let size =
+            u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+                as usize;
+        pos += 4;
+        if pos + size > bytes.len() {
+            return Err(ExrError::BadHeader);
+        }
+        let data = &bytes[pos..pos + size];
+        pos += size;
+        match name.as_str() {
+            "dataWindow" if attr_type == "box2i" && size >= 16 => {
+                let read_i =
+                    |o| i32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+                data_window = Some([read_i(0), read_i(4), read_i(8), read_i(12)]);
+            }
+            "compression" if attr_type == "compression" && size >= 1 => {
+                compression = data[0];
+            }
+            "channels" if attr_type == "chlist" => {
+                let mut k = 0usize;
+                while k < size {
+                    if data[k] == 0 {
+                        break;
+                    }
+                    let n_start = k;
+                    while k < size && data[k] != 0 {
+                        k += 1;
+                    }
+                    let cname = String::from_utf8_lossy(&data[n_start..k]).to_string();
+                    k += 1;
+                    if k + 16 > size {
+                        break;
+                    }
+                    let pixel_type = data[k];
+                    let p_linear = data[k + 4] != 0;
+                    k += 16;
+                    channels_present.push((cname, pixel_type, p_linear));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(Header {
+        pos,
+        data_window,
+        compression,
+        channels: channels_present,
+    })
 }
 
 /// Undo the two byte-level transforms EXR applies before deflating.

@@ -57,7 +57,10 @@ pub struct Surface {
     /// Thin-walled glass: transmission goes straight through, crossing two
     /// faces of a wall with no inside.
     pub thin_walled: bool,
+    /// The share of the diffuse lobe that scatters under the surface
+    /// instead: the BSDF leaves it out and the integrator walks it.
     pub subsurface: f32,
+    /// Mean free path per channel, world units.
     pub subsurface_radius: Vector3,
 }
 
@@ -191,7 +194,12 @@ impl Bsdf {
         // highlight, and a lobe with probability 0 can never be sampled.
         let metallic = surface.metallic.clamp(0.0, 1.0);
         let transmission = surface.transmission.clamp(0.0, 1.0);
-        let w_diffuse = luminance(surface.base_color) * (1.0 - metallic) * (1.0 - transmission);
+        // What subsurface scattering takes of the diffuse lobe goes under the
+        // surface instead (the integrator's random walk).
+        let w_diffuse = luminance(surface.base_color)
+            * (1.0 - metallic)
+            * (1.0 - transmission)
+            * (1.0 - surface.subsurface.clamp(0.0, 1.0));
         let w_transmission = (1.0 - metallic) * transmission;
         let spec_weight = 1.0 - w_transmission;
         let w_specular = luminance(f0).max(0.04) * spec_weight;
@@ -266,13 +274,39 @@ impl Bsdf {
         self.eval_local(wo, wi)
     }
 
+    /// [`eval`](Self::eval) by lobe — diffuse (with sheen), glossy (specular
+    /// and clearcoat) and transmission, which sum to its value — for the
+    /// light-path AOVs. The density is the whole BSDF's.
+    pub fn eval_lobes(&self, wo_world: Vector3, wi_world: Vector3) -> ([Vector3; 3], f32) {
+        let shading_side = wi_world.dot(self.onb.n);
+        let geom_side = wi_world.dot(self.geom_normal);
+        if shading_side * geom_side < 0.0 {
+            return ([Vector3::ZERO; 3], 0.0);
+        }
+        let wo = self.onb.to_local(wo_world);
+        let wi = self.onb.to_local(wi_world);
+        if wo.z.abs() < 1e-6 {
+            return ([Vector3::ZERO; 3], 0.0);
+        }
+        self.eval_lobes_local(wo, wi)
+    }
+
     /// Density alone, for the BSDF side of an MIS weight.
     pub fn pdf(&self, wo_world: Vector3, wi_world: Vector3) -> f32 {
         self.eval(wo_world, wi_world).1
     }
 
     fn eval_local(&self, wo: Vector3, wi: Vector3) -> (Vector3, f32) {
-        let mut f = Vector3::ZERO;
+        let ([d, g, t], pdf) = self.eval_lobes_local(wo, wi);
+        (d + g + t, pdf)
+    }
+
+    /// The BSDF's value by lobe — `[diffuse + sheen, specular + clearcoat,
+    /// transmission]` — and its whole density.
+    fn eval_lobes_local(&self, wo: Vector3, wi: Vector3) -> ([Vector3; 3], f32) {
+        let mut glossy = Vector3::ZERO;
+        let mut diffuse = Vector3::ZERO;
+        let mut transmission = Vector3::ZERO;
         let mut pdf = 0.0f32;
         let reflecting = wo.z * wi.z > 0.0;
         let spec_smooth = self.ax.max(self.ay) < SMOOTH_ALPHA;
@@ -289,7 +323,7 @@ impl Bsdf {
             let d = ggx_d(hz, self.coat_alpha, self.coat_alpha);
             let g = smith_g2(wo, wi, self.coat_alpha, self.coat_alpha);
             let v = self.surface.clearcoat * d * g * fr / (4.0 * wo.z.abs() * wi.z.abs()).max(1e-9);
-            f = f + Vector3::new(v, v, v);
+            glossy = glossy + Vector3::new(v, v, v);
             if self.p_coat > 0.0 {
                 pdf += self.p_coat * vndf_reflect_pdf(wo, hz, self.coat_alpha, self.coat_alpha);
             }
@@ -303,21 +337,16 @@ impl Bsdf {
         // --- diffuse
         if self.p_diffuse > 0.0 && reflecting {
             let kd = 1.0 - schlick_scalar(luminance(self.f0), wo.z.abs());
-            let grazing = (1.0 - wo.z.abs()).max(0.0);
+            // The share subsurface scattering takes is the integrator's walk.
             let ss = self.surface.subsurface.clamp(0.0, 1.0);
-            let grazing2 = grazing * grazing;
-            let ss_boost = Vector3::new(
-                1.0 + ss * self.surface.subsurface_radius.x * grazing2,
-                1.0 + ss * self.surface.subsurface_radius.y * grazing2,
-                1.0 + ss * self.surface.subsurface_radius.z * grazing2,
-            );
-            let v = self.surface.base_color.mul_componentwise(ss_boost)
+            let v = self.surface.base_color
                 * ((1.0 - self.surface.metallic)
                     * (1.0 - self.surface.transmission)
+                    * (1.0 - ss)
                     * kd
                     * under_coat
                     / PI);
-            f = f + v;
+            diffuse = diffuse + v;
             pdf += self.p_diffuse * (wi.z.abs() / PI);
         }
 
@@ -331,7 +360,7 @@ impl Bsdf {
             let tint = self.surface.sheen_color * self.surface.sheen;
             let d = charlie_d(n_dot_h, self.sheen_alpha);
             let v = tint * (d * neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat);
-            f = f + v;
+            diffuse = diffuse + v;
             pdf += self.p_sheen * (n_dot_l / PI);
         }
 
@@ -345,7 +374,7 @@ impl Bsdf {
             let denom = (4.0 * wo.z.abs() * wi.z.abs()).max(1e-9);
             let ms = self.multiscatter_gain(wo.z.abs());
             let spec = fr * (d * g / denom * under_coat * self.spec_weight);
-            f = f + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z);
+            glossy = glossy + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z);
             pdf += self.p_specular * vndf_reflect_pdf(wo, hz, self.ax, self.ay);
         }
 
@@ -353,11 +382,11 @@ impl Bsdf {
         // Thin-walled transmission is a delta lobe, sampled and never evaluated.
         if self.p_transmission > 0.0 && !spec_smooth && !self.surface.thin_walled {
             let (ft, pt) = self.eval_transmission_local(wo, wi);
-            f = f + ft * under_coat;
+            transmission = transmission + ft * under_coat;
             pdf += self.p_transmission * pt;
         }
 
-        (f, pdf.max(0.0))
+        ([diffuse, glossy, transmission], pdf.max(0.0))
     }
 
     fn eval_transmission_local(&self, wo: Vector3, wi: Vector3) -> (Vector3, f32) {

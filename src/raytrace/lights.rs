@@ -19,6 +19,8 @@
 //! | Environment / world | yes | power heuristic |
 
 use crate::math::Vector3;
+use crate::textures::CpuTexture;
+use std::sync::Arc;
 
 use super::sampler::{uniform_cone, uniform_cone_pdf, Onb, Rng};
 use super::scene::{RaytraceScene, RtLight, World};
@@ -121,6 +123,7 @@ pub fn sample_analytic(light: &RtLight, point: Vector3, rng: &mut Rng) -> Option
             decay,
             cos_outer,
             cos_inner,
+            ..
         } => {
             let to = position - point;
             let d = to.length();
@@ -266,6 +269,8 @@ pub struct EmitterSample {
     /// The triangle that was chosen, so the caller can exclude it from the
     /// shadow test.
     pub triangle: u32,
+    /// The instance it emits through, or `NO_INSTANCE`.
+    pub instance: u32,
 }
 
 /// Pick an emissive triangle by the scene's area×luminance distribution, then a
@@ -276,7 +281,8 @@ pub fn sample_emissive(
     rng: &mut Rng,
 ) -> Option<EmitterSample> {
     let (entry, p_select) = scene.emissive.sample(rng.next_f32())?;
-    let tri = &scene.tris[entry.triangle as usize];
+    // An instanced emitter's triangle is placed in the world through its copy.
+    let tri = &scene.world_triangle(entry.triangle, entry.instance);
     let sh = &scene.shading[entry.triangle as usize];
 
     // Uniform barycentrics: the square root warps the unit square onto the
@@ -298,6 +304,7 @@ pub fn sample_emissive(
     if face.length_sq() <= 0.0 {
         return None;
     }
+    let area = 0.5 * face.length();
     // Mesh emitters radiate from both faces, as Blender's emission shader does;
     // a one-sided emitter would make a plane light vanish when flipped.
     let cos_light = (dir * -1.0).dot(face.normalize()).abs();
@@ -305,7 +312,7 @@ pub fn sample_emissive(
         return None;
     }
 
-    let pdf = p_select * d2 / (cos_light * entry.area);
+    let pdf = p_select * d2 / (cos_light * area);
     if !pdf.is_finite() || pdf <= 0.0 {
         return None;
     }
@@ -315,6 +322,13 @@ pub fn sample_emissive(
     if let Some(map) = &material.emissive_map {
         let uv = sh.uvs[0] * b0 + sh.uvs[1] * b1 + sh.uvs[2] * b2;
         radiance = radiance.mul_componentwise(map.sample_rgb(uv));
+    }
+    // An unlit surface's emission is its colour, which vertex colour tints —
+    // as where a path hits it, or the two estimates of the same light differ.
+    if material.unlit {
+        let tint = scene.instance_color(entry.instance);
+        let c = sh.colors[0] * b0 + sh.colors[1] * b1 + sh.colors[2] * b2;
+        radiance = radiance.mul_componentwise(Vector3::new(c.x * tint.x, c.y * tint.y, c.z * tint.z));
     }
     if radiance.length_sq() <= 0.0 {
         return None;
@@ -326,6 +340,7 @@ pub fn sample_emissive(
         radiance,
         pdf,
         triangle: entry.triangle,
+        instance: entry.instance,
     })
 }
 
@@ -334,12 +349,15 @@ pub fn sample_emissive(
 ///
 /// `cos_light` is the angle at the emitter, `distance` the length of the ray
 /// that reached it.
-pub fn emissive_pdf(scene: &RaytraceScene, triangle: u32, distance: f32, cos_light: f32) -> f32 {
-    let p_select = scene.emissive.probability_of(triangle);
+///
+/// `instance` is the hit's (`RtHit::instance`): a copy of an instanced
+/// emitter has its own entries, and its own area in the world.
+pub fn emissive_pdf(scene: &RaytraceScene, triangle: u32, instance: u32, distance: f32, cos_light: f32) -> f32 {
+    let p_select = scene.emissive.probability_of(triangle, instance);
     if p_select <= 0.0 || cos_light.abs() <= 1e-6 {
         return 0.0;
     }
-    let tri = &scene.tris[triangle as usize];
+    let tri = &scene.world_triangle(triangle, instance);
     let area = 0.5 * (tri[1] - tri[0]).cross(tri[2] - tri[0]).length();
     if area <= 0.0 {
         return 0.0;
@@ -379,6 +397,37 @@ pub fn sample_world(scene: &RaytraceScene, normal: Vector3, rng: &mut Rng) -> Op
 /// normal is `normal` — the other half of the MIS weight.
 pub fn world_pdf(world: &World, normal: Vector3, dir: Vector3) -> f32 {
     world.direction_pdf(normal, dir)
+}
+
+/// What `light`'s cookie multiplies its colour by at `point`: three.js's
+/// `spotLightMap`, projected as the raster renderers project it. White for a
+/// light with none and for a point outside its frustum.
+pub fn cookie_tint(light: &RtLight, cookies: &[Arc<CpuTexture>], point: Vector3) -> Vector3 {
+    let white = Vector3::new(1.0, 1.0, 1.0);
+    let RtLight::Spot {
+        position,
+        direction,
+        cookie: Some(c),
+        ..
+    } = *light
+    else {
+        return white;
+    };
+    let Some(tex) = cookies.get(c.texture as usize) else {
+        return white;
+    };
+    let v = point - position;
+    let depth = v.dot(direction);
+    if depth <= 0.0 {
+        return white;
+    }
+    let up = c.right.cross(direction);
+    let k = c.inv_tan / depth;
+    let (x, y) = (v.dot(c.right) * k, v.dot(up) * k);
+    if x.abs() >= 1.0 || y.abs() >= 1.0 {
+        return white;
+    }
+    tex.sample_rgb(crate::math::Vector2::new(x * 0.5 + 0.5, y * 0.5 + 0.5))
 }
 
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
@@ -536,6 +585,7 @@ mod tests {
             decay: 2.0,
             cos_outer: (0.2f32).cos(),
             cos_inner: (0.1f32).cos(),
+            cookie: None,
         };
         let mut rng = Rng::new(5, 5);
         assert!(sample_analytic(&light, Vector3::ZERO, &mut rng).is_some());
@@ -721,7 +771,7 @@ mod tests {
             let tri = &rt.tris[s.triangle as usize];
             let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
             let cos_light = (s.direction * -1.0).dot(face).abs();
-            let pdf = emissive_pdf(&rt, s.triangle, s.distance, cos_light);
+            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light);
             assert!(
                 (pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0),
                 "sample pdf {} vs emissive_pdf {}",
@@ -731,6 +781,59 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 1000, "only {checked} samples were usable");
+    }
+
+    /// The same, through copies of an instanced emitter scaled unevenly —
+    /// where a copy's triangles are not in its geometry's proportions, so the
+    /// pick inside it is weighted otherwise than a flat list would — and with
+    /// the probabilities of every copy's every triangle summing to one.
+    #[test]
+    fn instanced_emitter_pdfs_agree_with_their_samples() {
+        use crate::core::InstancedMesh;
+        use crate::geometries::SphereGeometry;
+        use crate::math::{Matrix4, Quaternion};
+        let mut scene = Scene::new();
+        let mut m = StandardMaterial::new(Color::BLACK);
+        m.emissive = Color::WHITE;
+        let mut im = InstancedMesh::new(SphereGeometry::new(0.5, 8, 6), Material::Standard(m), 5);
+        for k in 0..5 {
+            let f = k as f32;
+            im.set_matrix_at(
+                k,
+                Matrix4::compose(
+                    Vector3::new(f * 1.5 - 3.0, 0.5 * f, 4.0),
+                    Quaternion::from_axis_angle(Vector3::new(1.0, 1.0, 0.0).normalize(), 0.7 * f),
+                    Vector3::new(0.4 + 0.5 * f, 1.0, 2.5 - 0.4 * f),
+                ),
+            );
+        }
+        scene.add(Object3D::instanced_mesh(im));
+        let rt = RaytraceScene::build(&mut scene, &RaytraceSettings::default());
+        assert_eq!(rt.instances.len(), 5);
+
+        let mut sum = 0.0f64;
+        for k in 0..5u32 {
+            for l in &rt.emissive.local {
+                sum += rt.emissive.probability_of(l.triangle, k) as f64;
+            }
+        }
+        assert!((sum - 1.0).abs() < 1e-4, "the picks' probabilities sum to {sum}");
+
+        let mut rng = Rng::new(3, 7);
+        let mut checked = 0;
+        for _ in 0..4000 {
+            let Some(s) = sample_emissive(&rt, Vector3::ZERO, &mut rng) else {
+                continue;
+            };
+            assert_ne!(s.instance, crate::raytrace::bvh::NO_INSTANCE);
+            let tri = rt.world_triangle(s.triangle, s.instance);
+            let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
+            let cos_light = (s.direction * -1.0).dot(face).abs();
+            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light);
+            assert!((pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0), "sample pdf {} vs emissive_pdf {pdf}", s.pdf);
+            checked += 1;
+        }
+        assert!(checked > 2000, "only {checked} samples were usable");
     }
 
     /// Monte-Carlo irradiance from an emissive plane against the analytic value

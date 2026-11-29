@@ -60,10 +60,11 @@ struct PointLight {
 };
 
 struct SpotLight {
-    float4 position;
+    float4 position;    // w = the cookie's layer + 1 in `ltc`, 0 for none
     float4 direction;
     float4 color;
     float4 params;      // x = distance, y = decay, z = cos(outer), w = cos(inner)
+    float4 cookie;      // xyz = the shadow camera's right axis, w = 1 / tan(fov / 2)
 };
 
 /// A `RectAreaLight`: centre, colour × intensity, half width and half
@@ -127,6 +128,12 @@ struct Frame {
     /// One per shadow-casting light, which names it in its own `color.w`
     /// (record + 1).
     ShadowRecord shadows[16];
+    /// `Scene::medium`: x density (0 for none), y anisotropy, z steps, w 1 if
+    /// bounded; the albedo; the box's corners.
+    float4     medium;
+    float4     medium_albedo;
+    float4     medium_min;
+    float4     medium_max;
 };
 
 struct Draw {
@@ -176,6 +183,9 @@ struct Draw {
     // constant; what is behind it (dot(n, p) + c < 0) is cut away. A zero
     // normal: no plane.
     float4   clip;
+    // `PhysicalMaterial` subsurface scattering: xyz the mean free path per
+    // channel (world units), w the weight (0 = none) — `sss_diffuse`.
+    float4   subsurface;
 };
 
 /// Whether the world point `p` is cut away by the draw's clipping plane.
@@ -1356,6 +1366,49 @@ static inline float shadow_at(constant Frame &frame, int r, thread const ShadowM
                          ndc.z - rec.params.x, world_pos);
 }
 
+/// A shadow at any point, for the medium's march (the WGSL's
+/// `shadow_hard`): one compare, no filter, no normal offset.
+static inline float shadow_hard(constant Frame &frame, int r, thread const ShadowMaps &maps, float3 p) {
+    if (r < 0 || uint(r) >= frame.shadow_info.x) {
+        return 1.0;
+    }
+    constant ShadowRecord &rec = frame.shadows[r];
+    uint kind = rec.info.x;
+    int layer = int(rec.info.y);
+    float3 zero = float3(0.0);
+    if (kind == 2u) {
+        float3 to_p = p - rec.extra.xyz;
+        float dist = length(to_p);
+        if (dist > rec.extra.w) {
+            return 1.0;
+        }
+        return shadow_tap(maps, 2u, layer, to_p / max(dist, 1e-6), zero, zero, float2(0.0),
+                          dist / rec.extra.w - rec.params.x);
+    }
+    uint cascade = 0u;
+    if (kind == 0u && rec.info.z > 1u) {
+        float view_depth = -(frame.view[0] * float4(p, 1.0)).z;
+        cascade = rec.info.z;
+        for (uint c = 0u; c < rec.info.z; ++c) {
+            if (view_depth <= rec.extra[c]) {
+                cascade = c;
+                break;
+            }
+        }
+        if (cascade >= rec.info.z) {
+            return 1.0;
+        }
+    }
+    float4 q = rec.vp[cascade] * float4(p, 1.0);
+    float3 ndc = q.xyz / max(q.w, 1e-4);
+    float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    return shadow_tap(maps, kind, layer + int(cascade), float3(uv, 0.0), zero, zero, float2(0.0),
+                      ndc.z - rec.params.x);
+}
+
 /// The shadow of the light whose `color.w` is `color_w`, from a fragment's
 /// cache of every record's.
 static inline float cached_shadow(thread const float *cache, float color_w) {
@@ -1402,6 +1455,48 @@ static inline float3 pbr_specular_one(Surface s, float3 l, float3 light_color, f
 
 
 
+/// three.js `spotLightMap`: what the cookie of `sp` multiplies its colour by
+/// at `world_pos` — white with no cookie or outside its frustum (three.js's
+/// `inSpotLightMap`). The cookies are the layers of `ltc` after the tables.
+static inline float3 spot_cookie(SpotLight sp, float3 world_pos,
+                                 texture2d_array<float> ltc, sampler ltc_samp,
+                                 float pixel) {
+    int layer = int(sp.position.w + 0.5) - 1;
+    if (layer < 0) { return float3(1.0); }
+    float3 dir = normalize(sp.direction.xyz);
+    float3 right = sp.cookie.xyz;
+    float3 up = cross(right, dir);
+    float3 v = world_pos - sp.position.xyz;
+    float depth = dot(v, dir);
+    if (depth <= 0.0) { return float3(1.0); }
+    float2 ndc = float2(dot(v, right), dot(v, up)) * (sp.cookie.w / depth);
+    if (any(abs(ndc) >= float2(1.0))) { return float3(1.0); }
+    // The mip level: how many cookie texels one screen pixel (`pixel`, its
+    // world size here) covers, through a mipmapped sampler of its own.
+    constexpr sampler cookie_samp(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float texel = 2.0 * depth / max(sp.cookie.w, 1e-6) / float(ltc.get_width());
+    float lod = max(log2(pixel / max(texel, 1e-9)), 0.0);
+    return ltc.sample(cookie_samp, ndc * 0.5 + 0.5, uint(layer), level(lod)).rgb;
+}
+
+/// Subsurface scattering in the raster shader (`PhysicalMaterial::
+/// subsurface`), pre-integrated after Penner (2011) — the WGSL's
+/// `sss_diffuse`: the subsurface share of one light's diffuse, wrapped past
+/// the terminator by mean free path over curvature radius per channel, plus
+/// light through thin parts, `exp(-thickness / r)`, unshadowed.
+static inline float3 sss_diffuse(constant Draw &draw, float3 n, float3 l, float3 diffuse_color,
+                                 float curvature, float falloff, float shadow) {
+    float ss = draw.subsurface.w;
+    if (ss <= 0.0) { return float3(0.0); }
+    float3 r = max(draw.subsurface.xyz, float3(1e-6));
+    float ndl = dot(n, l);
+    float3 w = clamp(r * curvature, float3(0.0), float3(1.0)) * 0.5;
+    float3 wrapped = max((float3(ndl) + w) / ((1.0 + w) * (1.0 + w)), float3(0.0));
+    float thickness = 2.0 / max(curvature, 1e-4);
+    float3 through = exp(-thickness / r) * max(-ndl, 0.0);
+    return diffuse_color / M_PI_F * ss * (wrapped * shadow + through) * falloff;
+}
+
 /// `[diffuse, specular]`.
 static inline float2x3 rect_area_light(RectLight rl, float3 p, Surface s,
                                        texture2d_array<float> ltc, sampler ltc_samp) {
@@ -1412,7 +1507,9 @@ static inline float2x3 rect_area_light(RectLight rl, float3 p, Surface s,
     float3 r1 = c - hw - hh;
     float3 r2 = c - hw + hh;
     float3 r3 = c + hw + hh;
-    float2 uv = ltc_uv(s.n, s.v, s.roughness);
+    // The tables fill the 64×64 corner of layers the cookies may have made
+    // larger (`spot_cookie`).
+    float2 uv = ltc_uv(s.n, s.v, s.roughness) * (64.0 / float(ltc.get_width()));
     float4 t1 = ltc.sample(ltc_samp, uv, 0u, level(0.0));
     float4 t2 = ltc.sample(ltc_samp, uv, 1u, level(0.0));
     float3x3 m_inv = float3x3(float3(t1.x, 0.0, t1.y), float3(0.0, 1.0, 0.0), float3(t1.z, 0.0, t1.w));
@@ -1540,6 +1637,14 @@ static inline Shaded shade(Surface s,
     o.spec = float3(0.0);
     o.sheen = float3(0.0);
     o.cc = float3(0.0);
+    // Subsurface scattering (`sss_diffuse`) takes this share of the direct
+    // diffuse, and needs the surface's curvature: how fast the normal turns
+    // per unit of surface.
+    bool sss = pbr && draw.subsurface.w > 0.0;
+    float sss_keep = sss ? 1.0 - draw.subsurface.w : 1.0;
+    float sss_curvature = sss
+        ? (length(s.dndx) + length(s.dndy)) / max(length(dfdx(world_pos)) + length(dfdy(world_pos)), 1e-6)
+        : 0.0;
     // The first directional light is the sun a planet's terms are for: its
     // cloud shadow and eclipse (`planet`, zero for everything else).
     float sun_att = 1.0;
@@ -1563,11 +1668,13 @@ static inline Shaded shade(Surface s,
             float soft = soft_lambert(dot(s.n, l), sun_radius);
             float3 c = d.color.rgb * att;
             if (att > 0.0) {
-                o.lit += s.albedo * (1.0 - s.metalness) * (1.0 / M_PI_F) * soft * c;
+                o.lit += s.albedo * (1.0 - s.metalness) * (1.0 / M_PI_F) * soft * c * sss_keep;
                 o.spec += brdf_ggx(s, l) * soft * c;
             }
+            if (sss) { o.lit += d.color.rgb * sss_diffuse(draw, s.n, l, diffuse_color, sss_curvature, 1.0, att); }
         } else {
-            o.lit += shade_one(s, l, d.color.rgb, att, ramp, ramp_samp);
+            o.lit += shade_one(s, l, d.color.rgb, att, ramp, ramp_samp) * sss_keep;
+            if (sss) { o.lit += d.color.rgb * sss_diffuse(draw, s.n, l, diffuse_color, sss_curvature, 1.0, att); }
             if (pbr) { o.spec += pbr_specular_one(s, l, d.color.rgb, att); }
         }
         physical_direct(s, l, d.color.rgb * att, o);
@@ -1593,13 +1700,17 @@ static inline Shaded shade(Surface s,
         PointLight p = frame.pts[i];
         float3 to_light = p.position.xyz - world_pos;
         float dist = length(to_light);
-        float att = punctual_attenuation(dist, p.params.x, p.params.y);
-        att *= cached_shadow(shadow_cache, p.color.w);
+        float fall = punctual_attenuation(dist, p.params.x, p.params.y);
+        float sh = cached_shadow(shadow_cache, p.color.w);
+        float att = fall * sh;
         float3 l = to_light / max(dist, 1e-4);
-        o.lit += shade_one(s, l, p.color.rgb, att, ramp, ramp_samp);
+        o.lit += shade_one(s, l, p.color.rgb, att, ramp, ramp_samp) * sss_keep;
+        if (sss) { o.lit += p.color.rgb * sss_diffuse(draw, s.n, l, diffuse_color, sss_curvature, fall, sh); }
         if (pbr) { o.spec += pbr_specular_one(s, l, p.color.rgb, att); }
         physical_direct(s, l, p.color.rgb * att, o);
     }
+    // A screen pixel's size on the surface, for the cookies' mip level.
+    float cookie_pixel = length(fwidth(world_pos)) * 0.7071;
     for (uint i = 0u; i < frame.counts.z && i < 4u; ++i) {
         SpotLight sp = frame.spots[i];
         float3 to_light_vec = sp.position.xyz - world_pos;
@@ -1609,11 +1720,14 @@ static inline Shaded shade(Surface s,
         float cone = cos_angle > sp.params.z
                    ? smoothstep(sp.params.z, sp.params.w, cos_angle)
                    : 0.0;
-        float att = punctual_attenuation(dist, sp.params.x, sp.params.y) * cone;
-        att *= cached_shadow(shadow_cache, sp.color.w);
-        o.lit += shade_one(s, to_light, sp.color.rgb, att, ramp, ramp_samp);
-        if (pbr) { o.spec += pbr_specular_one(s, to_light, sp.color.rgb, att); }
-        physical_direct(s, to_light, sp.color.rgb * att, o);
+        float fall = punctual_attenuation(dist, sp.params.x, sp.params.y) * cone;
+        float sh = cached_shadow(shadow_cache, sp.color.w);
+        float att = fall * sh;
+        float3 lc = sp.color.rgb * spot_cookie(sp, world_pos, ltc, ltc_samp, cookie_pixel);
+        o.lit += shade_one(s, to_light, lc, att, ramp, ramp_samp) * sss_keep;
+        if (sss) { o.lit += lc * sss_diffuse(draw, s.n, to_light, diffuse_color, sss_curvature, fall, sh); }
+        if (pbr) { o.spec += pbr_specular_one(s, to_light, lc, att); }
+        physical_direct(s, to_light, lc * att, o);
     }
     // `RE_Direct_RectArea_Physical`: Standard and Physical only, and no
     // sheen or clearcoat, as in three.js.
@@ -1625,6 +1739,87 @@ static inline Shaded shade(Surface s,
         }
     }
     return o;
+}
+
+static inline float medium_phase(float cos_t, constant Frame &frame) {
+    float g = clamp(frame.medium.y, -0.99, 0.99);
+    float d = 1.0 + g * g - 2.0 * g * cos_t;
+    return (1.0 - g * g) / (4.0 * M_PI_F * d * sqrt(max(d, 1e-12)));
+}
+
+/// `Scene::medium` between the camera and `world_pos` (the WGSL's
+/// `apply_medium`): the surface's light dimmed by the haze, plus what the
+/// lights scatter into the view ray, shadowed and through the spots'
+/// cookies. Single scattering, jittered steps; linear, before tone mapping.
+static inline float3 apply_medium(float3 color, float3 world_pos, float2 frag, uint view_index,
+                                  constant Frame &frame, thread const ShadowMaps &maps,
+                                  texture2d_array<float> ltc, sampler ltc_samp) {
+    float density = frame.medium.x;
+    if (density <= 0.0) {
+        return color;
+    }
+    float3 cam = frame.camera_pos[view_index].xyz;
+    float3 to_p = world_pos - cam;
+    float dist = length(to_p);
+    if (dist <= 0.0) {
+        return color;
+    }
+    float3 dir = to_p / dist;
+    float t0 = 0.0;
+    float t1 = dist;
+    if (frame.medium.w > 0.5) {
+        for (uint a = 0u; a < 3u; ++a) {
+            float lo = frame.medium_min[a];
+            float hi = frame.medium_max[a];
+            if (abs(dir[a]) < 1e-9) {
+                if (cam[a] < lo || cam[a] > hi) { return color; }
+                continue;
+            }
+            float ta = (lo - cam[a]) / dir[a];
+            float tb = (hi - cam[a]) / dir[a];
+            t0 = max(t0, min(ta, tb));
+            t1 = min(t1, max(ta, tb));
+        }
+        if (t0 >= t1) { return color; }
+    }
+    uint steps = max(uint(frame.medium.z), 1u);
+    float dt = (t1 - t0) / float(steps);
+    float jitter = fract(52.9829189 * fract(dot(frag, float2(0.06711056, 0.00583715))));
+    float3 inscatter = float3(0.0);
+    for (uint k = 0u; k < steps; ++k) {
+        float t = t0 + (float(k) + jitter) * dt;
+        float3 p = cam + dir * t;
+        float3 light = float3(0.0);
+        for (uint i = 0u; i < frame.counts.x && i < 4u; ++i) {
+            DirLight d = frame.dir[i];
+            float3 to_light = -normalize(d.direction.xyz);
+            float sh = shadow_hard(frame, int(d.color.w + 0.5) - 1, maps, p);
+            light += d.color.rgb * sh * medium_phase(dot(dir, to_light), frame);
+        }
+        for (uint i = 0u; i < frame.counts.y && i < 8u; ++i) {
+            PointLight pt = frame.pts[i];
+            float3 v = pt.position.xyz - p;
+            float dl = length(v);
+            float sh = shadow_hard(frame, int(pt.color.w + 0.5) - 1, maps, p);
+            light += pt.color.rgb * punctual_attenuation(dl, pt.params.x, pt.params.y) * sh
+                   * medium_phase(dot(dir, v / max(dl, 1e-4)), frame);
+        }
+        for (uint i = 0u; i < frame.counts.z && i < 4u; ++i) {
+            SpotLight sp = frame.spots[i];
+            float3 v = sp.position.xyz - p;
+            float dl = length(v);
+            float3 l = v / max(dl, 1e-4);
+            float cos_angle = dot(-l, normalize(sp.direction.xyz));
+            if (cos_angle <= sp.params.z) { continue; }
+            float cone = smoothstep(sp.params.z, sp.params.w, cos_angle);
+            float sh = shadow_hard(frame, int(sp.color.w + 0.5) - 1, maps, p);
+            light += sp.color.rgb * spot_cookie(sp, p, ltc, ltc_samp, 0.0)
+                   * punctual_attenuation(dl, sp.params.x, sp.params.y) * cone * sh
+                   * medium_phase(dot(dir, l), frame);
+        }
+        inscatter += light * exp(-density * (t - t0)) * dt;
+    }
+    return color * exp(-density * (t1 - t0)) + inscatter * frame.medium_albedo.rgb * density;
 }
 
 /// How much of a fragment `view_dist` away the fog replaces, 0 to 1.
@@ -2504,6 +2699,11 @@ static inline float4 mesh_fragment(FIn in,
         // Fog in front of the glass veils what it lets through too.
         glass_t *= 1.0 - fog_amount(fog_depth(in.world_pos, in.view_index, frame), frame);
     }
+    {
+        ShadowMaps medium_maps = { shadow_map, spot_map, point_map, shadow_samp };
+        color = apply_medium(color, in.world_pos, in.position.xy, in.view_index, frame, medium_maps, ltc,
+                             env_atlas_samp);
+    }
     return float4(apply_fog(tone_map(color, frame, draw), fog_depth(in.world_pos, in.view_index, frame), frame), base.a);
 }
 
@@ -3200,7 +3400,9 @@ fragment FurOut fs_fur(FIn in [[stage_in]],
                        depth2d_array<float> shadow_map [[texture(6)]],
                        depth2d_array<float> spot_map [[texture(7)]],
                        depth2d_array<float> point_map [[texture(8)]],
-                       sampler shadow_samp [[sampler(11)]]) {
+                       sampler shadow_samp [[sampler(11)]],
+                       texture2d_array<float> ltc [[texture(28)]],
+                       sampler ltc_samp [[sampler(13)]]) {
     float h = in.uv3.x;
     // As `fs_main` in the WGSL: derivatives first, then which samples the
     // strands (or the hair's true width, `color.a` of its ribbon, across it
@@ -3296,6 +3498,8 @@ fragment FurOut fs_fur(FIn in [[stage_in]],
         float att = punctual_attenuation(dist, p.params.x, p.params.y) * cached_shadow(shadow_cache, p.color.w);
         col += p.color.rgb * att * fur_kajiya(fur, t, n, v, to_light / max(dist, 1e-4), albedo, h, spec_exp);
     }
+    // A screen pixel's size on the surface, for the cookies' mip level.
+    float cookie_pixel = length(fwidth(in.world_pos)) * 0.7071;
     for (uint i = 0u; i < frame.counts.z && i < 4u; ++i) {
         SpotLight sp = frame.spots[i];
         float3 to_light = sp.position.xyz - in.world_pos;
@@ -3305,7 +3509,8 @@ fragment FurOut fs_fur(FIn in [[stage_in]],
         float cone = cos_angle > sp.params.z ? smoothstep(sp.params.z, sp.params.w, cos_angle) : 0.0;
         float att = punctual_attenuation(dist, sp.params.x, sp.params.y) * cone
             * cached_shadow(shadow_cache, sp.color.w);
-        col += sp.color.rgb * att * fur_kajiya(fur, t, n, v, l, albedo, h, spec_exp);
+        col += sp.color.rgb * spot_cookie(sp, in.world_pos, ltc, ltc_samp, cookie_pixel) * att
+            * fur_kajiya(fur, t, n, v, l, albedo, h, spec_exp);
     }
     return {float4(apply_fog(tone_map(col, frame, draw), fog_depth(in.world_pos, in.view_index, frame), frame), 1.0), mask};
 }

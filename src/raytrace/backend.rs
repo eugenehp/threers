@@ -132,6 +132,7 @@ fn trace_one(
     x: u32,
     y: u32,
     pixel: &mut Pixel,
+    extra: &mut [f32],
     scratch: &mut Scratch,
 ) {
     let index = pixel.samples;
@@ -144,6 +145,48 @@ fn trace_one(
     let r = integrator.trace(origin, dir, &mut rng, scratch);
     pixel.add(r.radiance, r.alpha);
     pixel.add_aux(r.albedo, r.normal, r.depth);
+    // The extra passes, as `settings.extra_layout()` lays them out (empty
+    // when there are none).
+    if !extra.is_empty() {
+        let layout = settings.extra_layout();
+        let mut add = |at: usize, v: Vector3| {
+            extra[at] += v.x;
+            extra[at + 1] += v.y;
+            extra[at + 2] += v.z;
+        };
+        if layout.light_aovs {
+            for (i, v) in r.light.iter().enumerate() {
+                add(i * 3, *v);
+            }
+        }
+        for k in 0..layout.light_groups {
+            add(layout.groups_at() + 3 * k, r.groups[k]);
+        }
+        if let Some(m) = r.matte
+            && (m as usize) < layout.mattes
+        {
+            extra[layout.mattes_at() + m as usize] += 1.0;
+        }
+        if layout.cryptomatte
+            && let Some(ids) = r.crypto
+        {
+            let n = 2 * super::cryptomatte::CRYPTO_SLOTS;
+            for (k, id) in ids.into_iter().enumerate() {
+                let at = layout.crypto_at() + k * n;
+                super::cryptomatte::add_sample(&mut extra[at..at + n], id);
+            }
+        }
+    }
+}
+
+/// Pixel `i`'s extra passes in a row's or chunk's `extra`, or nothing.
+fn extra_of<'a>(extra: &'a mut [f32], settings: &RaytraceSettings, i: usize) -> &'a mut [f32] {
+    let stride = settings.extra_layout().stride();
+    if extra.is_empty() || stride == 0 {
+        &mut []
+    } else {
+        &mut extra[i * stride..(i + 1) * stride]
+    }
 }
 
 fn render_pixels_standard(
@@ -156,6 +199,7 @@ fn render_pixels_standard(
     y0: u32,
     row_width: u32,
     pixels: &mut [Pixel],
+    extra: &mut [f32],
     samples: u32,
 ) {
     let mut scratch = Scratch::default();
@@ -179,6 +223,7 @@ fn render_pixels_standard(
                 x,
                 y,
                 pixel,
+                extra_of(extra, settings, i),
                 &mut scratch,
             );
         }
@@ -195,6 +240,7 @@ fn render_pixels_redistributed(
     y0: u32,
     row_width: u32,
     pixels: &mut [Pixel],
+    extra: &mut [f32],
     samples: u32,
     chunk_index: usize,
     batch_seed: u32,
@@ -244,6 +290,7 @@ fn render_pixels_redistributed(
             x,
             y,
             pixel,
+            extra_of(extra, settings, pi),
             &mut scratch,
         );
         budget -= 1;
@@ -447,11 +494,26 @@ impl CpuBackend {
         let y0 = rect.y;
         let start = y0 as usize * fw as usize;
         let end = y_end as usize * fw as usize;
-        let rows = &mut film.pixels_mut()[start..end];
+        let stride = film.extras().stride();
+        let (pixels, extra) = film.pixels_and_extra_mut();
+        let rows = &mut pixels[start..end];
+        // A row's extra passes beside it, or nothing.
+        let light_rows: Vec<&mut [f32]> = if stride == 0 {
+            rows.chunks(fw as usize).map(|_| &mut [][..]).collect()
+        } else {
+            extra[start * stride..end * stride]
+                .chunks_mut(fw as usize * stride)
+                .collect()
+        };
 
-        let paint_row = |row_i: usize, full_row: &mut [Pixel]| {
+        let paint_row = |row_i: usize, full_row: &mut [Pixel], light_row: &mut [f32]| {
             let y = y0 + row_i as u32;
             let slice = &mut full_row[x0 as usize..x_end as usize];
+            let light = if light_row.is_empty() {
+                light_row
+            } else {
+                &mut light_row[x0 as usize * stride..x_end as usize * stride]
+            };
             if use_redist {
                 render_pixels_redistributed(
                     &integrator,
@@ -463,6 +525,7 @@ impl CpuBackend {
                     y,
                     row_w,
                     slice,
+                    light,
                     samples,
                     y as usize,
                     first_sample,
@@ -478,6 +541,7 @@ impl CpuBackend {
                     y,
                     row_w,
                     slice,
+                    light,
                     samples,
                 );
             }
@@ -487,13 +551,14 @@ impl CpuBackend {
         {
             use rayon::prelude::*;
             rows.par_chunks_mut(fw as usize)
+                .zip(light_rows.into_par_iter())
                 .enumerate()
-                .for_each(|(i, row)| paint_row(i, row));
+                .for_each(|(i, (row, light))| paint_row(i, row, light));
         }
         #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
         {
-            for (i, row) in rows.chunks_mut(fw as usize).enumerate() {
-                paint_row(i, row);
+            for (i, (row, light)) in rows.chunks_mut(fw as usize).zip(light_rows).enumerate() {
+                paint_row(i, row, light);
             }
         }
         Ok(())
@@ -527,7 +592,7 @@ impl RaytraceBackend for CpuBackend {
         let chunk = width as usize * rows;
         let use_redist = settings.sample_redistribution && settings.adaptive_threshold > 0.0;
 
-        let render_chunk = |chunk_index: usize, pixels: &mut [Pixel]| {
+        let render_chunk = |chunk_index: usize, pixels: &mut [Pixel], light: &mut [f32]| {
             let y0 = chunk_index * rows;
             if use_redist {
                 render_pixels_redistributed(
@@ -540,6 +605,7 @@ impl RaytraceBackend for CpuBackend {
                     y0 as u32,
                     width,
                     pixels,
+                    light,
                     samples,
                     chunk_index,
                     first_sample,
@@ -555,23 +621,33 @@ impl RaytraceBackend for CpuBackend {
                     y0 as u32,
                     width,
                     pixels,
+                    light,
                     samples,
                 );
             }
+        };
+        let stride = film.extras().stride();
+        let (pixels, extra) = film.pixels_and_extra_mut();
+        // Each chunk's extra passes beside it, or nothing.
+        let light_chunks: Vec<&mut [f32]> = if stride == 0 {
+            pixels.chunks(chunk).map(|_| &mut [][..]).collect()
+        } else {
+            extra.chunks_mut(chunk * stride).collect()
         };
 
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
             use rayon::prelude::*;
-            film.pixels_mut()
+            pixels
                 .par_chunks_mut(chunk)
+                .zip(light_chunks.into_par_iter())
                 .enumerate()
-                .for_each(|(ci, px)| render_chunk(ci, px));
+                .for_each(|(ci, (px, light))| render_chunk(ci, px, light));
         }
         #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
         {
-            for (ci, px) in film.pixels_mut().chunks_mut(chunk).enumerate() {
-                render_chunk(ci, px);
+            for (ci, (px, light)) in pixels.chunks_mut(chunk).zip(light_chunks).enumerate() {
+                render_chunk(ci, px, light);
             }
         }
 
@@ -603,9 +679,7 @@ pub fn intersect_box(
 /// distance along the view axis to whatever is there, or `None` if nothing is.
 pub fn probe_focus_distance(scene: &RaytraceScene, camera: &RtCamera) -> Option<f32> {
     let (origin, dir) = camera.ray(Vector2::new(0.0, 0.0), (0.5, 0.5));
-    let hit = scene
-        .bvh
-        .intersect(&scene.tris, origin, dir, 1e-4, f32::INFINITY)?;
+    let hit = scene.intersect(origin, dir, 1e-4, f32::INFINITY)?;
     // Project onto the view axis: the focal *plane* is flat, so a hit off to
     // one side is not at its own ray distance.
     let p = origin + dir * hit.t;

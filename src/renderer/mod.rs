@@ -23,6 +23,8 @@ pub mod ui_pass;
 #[cfg(feature = "ui")]
 pub use ui_pass::{UiPass, UiPassStats};
 pub mod colorspace;
+// Spot-light cookies in the rect-area light tables' texture array.
+pub(crate) mod cookie_layers;
 pub mod downsample;
 pub mod fullscreen;
 mod gpu_mesh;
@@ -192,6 +194,8 @@ pub use render_target::{CubeRenderTarget, RenderTarget};
 #[allow(unused_imports)] // only the Metal backend reads it from outside
 pub(crate) use renderer::stored_clear;
 pub use renderer::{halton, stratified_jitter, DEFAULT_CACHE_RETENTION};
+#[cfg(feature = "metal")]
+pub(crate) use renderer::MEDIUM_STEPS;
 pub use renderer::{OverlayInfo, PostFxCamera, Renderer, RendererOptions, ToneMapping};
 pub use renderer::{PostFxBlend, PostFxNoise, PostFxOp, PostFxOutput};
 pub use viewport::{PixelRect, ShadowMap, ViewportRect};

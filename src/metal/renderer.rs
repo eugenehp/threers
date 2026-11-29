@@ -135,10 +135,14 @@ struct PointLightGpu {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct SpotLightGpu {
+    /// w: the cookie's layer + 1 in `ltc`, 0 for none.
     position: [f32; 4],
     direction: [f32; 4],
     color: [f32; 4],
     params: [f32; 4],
+    /// The cookie's projection: the shadow camera's right axis, and
+    /// `1 / tan(fov / 2)`.
+    cookie: [f32; 4],
 }
 
 #[repr(C)]
@@ -176,6 +180,12 @@ pub(crate) struct FrameUniforms {
     /// One per shadow-casting light, which names it in its own `color[3]`
     /// (record + 1) — `ShadowRecord` in `shaders.metal`.
     shadows: [ShadowRecordGpu; MAX_SHADOW_RECORDS],
+    /// `Scene::medium`, as the wgpu renderer's (`apply_medium`): density,
+    /// anisotropy, steps, 1 if bounded; the albedo; the box's corners.
+    medium: [f32; 4],
+    medium_albedo: [f32; 4],
+    medium_min: [f32; 4],
+    medium_max: [f32; 4],
 }
 
 /// three.js's transmission render target: the opaque scene drawn linear and
@@ -223,6 +233,10 @@ impl Default for FrameUniforms {
             rects: [RectLightGpu::default(); MAX_RECT_LIGHTS],
             shadow_info: [0; 4],
             shadows: [ShadowRecordGpu::default(); MAX_SHADOW_RECORDS],
+            medium: [0.0; 4],
+            medium_albedo: [0.0; 4],
+            medium_min: [0.0; 4],
+            medium_max: [0.0; 4],
         }
     }
 }
@@ -359,6 +373,8 @@ pub(crate) struct DrawUniforms {
     /// The object's clipping plane (three.js `clippingPlanes`, one): normal
     /// and constant; zero, none (`Draw::clip` in the shader).
     clip: [f32; 4],
+    /// `Material::subsurface`: mean free path rgb, weight (`Draw::subsurface`).
+    subsurface: [f32; 4],
 }
 
 /// How many material maps a draw can bind, `MAP_*` in `shaders.metal`.
@@ -482,6 +498,7 @@ impl Default for DrawUniforms {
             map_xform: IDENTITY_XFORMS,
             planet: [[0.0; 4], [0.0; 4], [0.0; 4], [0.0; 4], [1.0, 0.0, 0.0, 0.0]],
             clip: [0.0; 4],
+            subsurface: [0.0; 4],
         }
     }
 }
@@ -939,8 +956,12 @@ pub struct MetalRenderer {
     /// device), made on first use.
     volume_maps: crate::volume::VolumeMaps,
     volume_gpu: Option<crate::marks::gpu::Gpu>,
-    /// three.js's `RectAreaLight` tables, at fragment texture 28.
+    /// three.js's `RectAreaLight` tables and the spot lights' cookies, at
+    /// fragment texture 28 ([`crate::renderer::cookie_layers`]).
     ltc: Owned,
+    /// The cookies `ltc` holds, and the layer each went to.
+    cookie_keys: Vec<crate::renderer::cookie_layers::CookieKey>,
+    cookie_layers: Vec<Option<u32>>,
     /// three.js's transmission render target — see [`MetalCapture`].
     transmission: Option<MetalCapture>,
     /// The capture the colour pass binds at fragment texture 29
@@ -1068,7 +1089,10 @@ impl MetalRenderer {
         );
         let white = white_texture(&device)?;
         let zero_volume = crate::metal::resources::zero_volume(&device)?;
-        let ltc = crate::metal::resources::upload_ltc(&device)?;
+        let ltc = crate::metal::resources::upload_ltc_cookies(
+            &device,
+            &crate::renderer::cookie_layers::Decoded::new(&[]),
+        )?;
         let capture_dummy = crate::metal::resources::black_texture_array(&device)?;
         let capture_depth_dummy = crate::metal::resources::new_texture_2d(
             &device,
@@ -1109,6 +1133,8 @@ impl MetalRenderer {
             volume_maps: Default::default(),
             volume_gpu: None,
             ltc,
+            cookie_keys: Vec::new(),
+            cookie_layers: Vec::new(),
             capture_dummy,
             capture_depth_dummy,
             transmission: None,
@@ -1756,6 +1782,7 @@ fn draw_uniforms(
             ]
         },
         clip: item.clip,
+        subsurface: material.subsurface(),
         // Filled in at bind time, where the pool and the uploaded set are known.
         map_samplers: [[0; 4]; 6],
         phys_flags: [0; 4],
@@ -2025,7 +2052,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<Vertex>(), 48);
         assert_eq!(std::mem::size_of::<DirLightGpu>(), 32);
         assert_eq!(std::mem::size_of::<PointLightGpu>(), 48);
-        assert_eq!(std::mem::size_of::<SpotLightGpu>(), 64);
+        // With the cookie row (`SpotLight.map`).
+        assert_eq!(std::mem::size_of::<SpotLightGpu>(), 80);
         assert_eq!(std::mem::size_of::<HemiLightGpu>(), 48);
         assert_eq!(
             std::mem::size_of::<DrawUniforms>(),
@@ -2035,7 +2063,7 @@ mod tests {
             // two `map_xform` rows a map; the five `planet` rows; and the
             // `clip` plane — the members `struct Draw` declares in
             // `shaders.metal`.
-            64 + 64 + 9 * 16 + 6 * 16 + 6 * 16 + 7 * 16 + 16 + 2 * MAP_COUNT * 16 + 5 * 16 + 16
+            64 + 64 + 9 * 16 + 6 * 16 + 6 * 16 + 7 * 16 + 16 + 2 * MAP_COUNT * 16 + 5 * 16 + 16 + 16
         );
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
@@ -2046,7 +2074,7 @@ mod tests {
                 + 16 * 6
                 + MAX_DIR_LIGHTS * 32
                 + MAX_POINT_LIGHTS * 48
-                + MAX_SPOT_LIGHTS * 64
+                + MAX_SPOT_LIGHTS * 80
                 + MAX_HEMI_LIGHTS * 48
                 + 16 + MAX_RECT_LIGHTS * 64 // rect_counts, rects
                 + 16 // shadow_info

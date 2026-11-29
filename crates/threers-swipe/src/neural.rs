@@ -301,11 +301,55 @@ impl NeuralLm {
         self.words.len() - 3
     }
 
-    /// Runs it on `device` from now on.
+    /// Runs it on `device` from now on. Not after
+    /// [`inference_only`](Self::inference_only): its weights are in the
+    /// pass compiled for the device it had, which it keeps.
     pub fn on_device(mut self, device: Device) -> Self {
+        if self.params.is_empty() {
+            return self;
+        }
         self.device = device;
         self.run = RefCell::default();
         self
+    }
+
+    /// Only to predict from now on: the forward pass compiled now, and the
+    /// weights kept only there. Compiling copies them in, so a model that
+    /// only predicts otherwise holds them twice (about 13 MB for the small
+    /// English one); a process short of memory (a keyboard extension)
+    /// wants them once. It can no longer be saved
+    /// ([`to_safetensors`](Self::to_safetensors) is an error) or moved to
+    /// another device.
+    ///
+    /// ```
+    /// use threers_swipe::neural::{NeuralConfig, NeuralLm, NeuralTrainConfig};
+    /// use threers_swipe::next_word::WordModel;
+    ///
+    /// let config = NeuralTrainConfig { model: NeuralConfig::tiny(), steps: 2, ..Default::default() };
+    /// let full = NeuralLm::train("the cat sat. the dog sat.", &config, |_, _| {}).unwrap();
+    /// let before = full.log_probs(&["the"], &["cat", "dog"]);
+    /// let lean = full.inference_only();
+    /// assert_eq!(lean.log_probs(&["the"], &["cat", "dog"]), before);
+    /// assert!(lean.to_safetensors().is_err());
+    /// ```
+    pub fn inference_only(mut self) -> Self {
+        if !self.params.is_empty() {
+            *self.run.get_mut() = Some(self.compile());
+            self.params = Vec::new();
+        }
+        self
+    }
+
+    /// The one-context forward pass, its weights set.
+    fn compile(&self) -> rlx::CompiledGraph {
+        let mut g = Graph::new("next_word");
+        let (_, logits) = forward(&mut g, &self.config, self.words.len(), 1);
+        g.set_outputs(vec![logits]);
+        let mut compiled = Session::new(self.device).compile(g);
+        for ((name, _), p) in specs(&self.config, self.words.len()).iter().zip(&self.params) {
+            compiled.set_param(name, p);
+        }
+        compiled
     }
 
     /// The K ids before the next word: a sentence's start padded with
@@ -330,16 +374,7 @@ impl NeuralLm {
             return lp.clone();
         }
         let mut run = self.run.borrow_mut();
-        let graph = run.get_or_insert_with(|| {
-            let mut g = Graph::new("next_word");
-            let (_, logits) = forward(&mut g, &self.config, self.words.len(), 1);
-            g.set_outputs(vec![logits]);
-            let mut compiled = Session::new(self.device).compile(g);
-            for ((name, _), p) in specs(&self.config, self.words.len()).iter().zip(&self.params) {
-                compiled.set_param(name, p);
-            }
-            compiled
-        });
+        let graph = run.get_or_insert_with(|| self.compile());
         let x: Vec<f32> = ids.iter().map(|&i| i as f32).collect();
         let mut z = graph.run(&[("context", &x)]).swap_remove(0);
         log_softmax(&mut z);
@@ -360,6 +395,9 @@ impl NeuralLm {
     }
 
     fn serialize(&self, dtype: Dtype) -> Result<Vec<u8>, String> {
+        if self.params.is_empty() {
+            return Err("inference only: the weights are in the compiled pass, not kept to save".into());
+        }
         let specs = specs(&self.config, self.words.len());
         let bytes: Vec<Vec<u8>> = self
             .params

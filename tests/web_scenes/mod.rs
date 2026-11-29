@@ -1883,3 +1883,62 @@ async fn graph_fur_draws_to_the_canvas() {
         assert!(coat_px >= 3, "{what}: no coat across the middle");
     }
 }
+
+/// A spot light's cookie (three.js `SpotLight.map`) draws: it lives in the
+/// layers of the rect-area light tables' texture, the one way it fits inside
+/// WebGL2's sixteen units, so this is the backend where that has to hold. The
+/// light sits at the camera and looks where it looks, so the cookie's left
+/// half, red, lands on the left of the frame and its green half on the right.
+#[wasm_bindgen_test]
+async fn a_spot_light_cookie_tints_its_light() {
+    let (shared, _canvas) = super::views_renderer().await;
+    let mut renderer = shared.borrow_mut();
+    reset(&mut renderer);
+
+    let n = 16u32;
+    let data: Vec<u8> = (0..n * n)
+        .flat_map(|i| if i % n < n / 2 { [255, 0, 0, 255] } else { [0, 255, 0, 255] })
+        .collect();
+    let cookie = threers::wasm::WebDataTexture::new(n, n, data);
+
+    let target = threers::wasm::WebRenderTarget::new(&renderer, 64, 64);
+    let mut scene = threers::wasm::WebScene::new();
+    let white = threers::wasm::WebColor::new(1.0, 1.0, 1.0);
+    let material = threers::wasm::WebMaterial::standard(&white, 1.0, 0.0);
+    scene.add(&threers::wasm::WebMesh::new(
+        &threers::wasm::WebGeometry::plane(8.0, 8.0),
+        &material,
+    ));
+    let mut spot = threers::wasm::WebLight::spot(&white, 40.0, 0.0, 0.6, 0.0, 2.0);
+    spot.set_direction(0.0, 0.0, -1.0);
+    spot.set_map_data(&cookie);
+    let h = scene.add_light(&spot);
+    scene.set_transform(
+        &h,
+        &threers::wasm::WebVector3::new(0.0, 0.0, 4.0),
+        &threers::wasm::WebEuler::new(0.0, 0.0, 0.0),
+    );
+
+    let mut camera = threers::wasm::WebCamera::perspective(60.0, 1.0, 0.1, 100.0);
+    camera.set_position(0.0, 0.0, 4.0);
+    renderer.set_render_target(target.id);
+    renderer.render(&mut scene, &camera);
+    renderer.render(&mut scene, &camera);
+    let pixels = read_target(&renderer, target.id, 64, 64).await;
+    let (mut red_left, mut green_right) = (0, 0);
+    for y in 24..40u32 {
+        for x in 0..64u32 {
+            let p = &pixels[((y * 64 + x) * 4) as usize..][..3];
+            if x < 28 && p[0] > 60 && p[0] > p[1] + 40 {
+                red_left += 1;
+            }
+            if x > 36 && p[1] > 60 && p[1] > p[0] + 40 {
+                green_right += 1;
+            }
+        }
+    }
+    assert!(
+        red_left > 200 && green_right > 200,
+        "the cookie's halves did not land: {red_left} red px on the left, {green_right} green on the right"
+    );
+}

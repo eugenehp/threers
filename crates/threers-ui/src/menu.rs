@@ -49,6 +49,8 @@ pub enum MenuItem {
         shortcut: Option<String>,
         disabled: bool,
         destructive: bool,
+        /// The current choice, of those it offers (a dropdown's): ticked.
+        checked: bool,
     },
     Separator,
     /// A title over the items after it.
@@ -68,6 +70,7 @@ impl MenuItem {
             shortcut: None,
             disabled: false,
             destructive: false,
+            checked: false,
         }
     }
 
@@ -102,6 +105,14 @@ impl MenuItem {
         self
     }
 
+    /// Ticked: the choice it stands for is the current one.
+    pub fn checked(mut self, on: bool) -> Self {
+        if let MenuItem::Action { checked, .. } = &mut self {
+            *checked = on;
+        }
+        self
+    }
+
     pub fn disabled(mut self, on: bool) -> Self {
         if let MenuItem::Action { disabled, .. } = &mut self {
             *disabled = on;
@@ -119,6 +130,16 @@ impl MenuItem {
             } | MenuItem::Submenu { .. }
         )
     }
+}
+
+/// How big a menu's items are: for a pointer, or (set on a screen's root,
+/// or on the button that opens it) for fingers — rows 44 px tall, larger
+/// text, as a phone's menus have them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuSize {
+    #[default]
+    Pointer,
+    Touch,
 }
 
 /// Where a menu opens.
@@ -302,6 +323,11 @@ fn build<S: 'static>(
     owner: Option<NodeId>,
 ) -> Rc<RefCell<Open>> {
     let parent = ui.root();
+    let touch = owner
+        .and_then(|o| ui.environment::<MenuSize>(o))
+        .or_else(|| ui.environment::<MenuSize>(parent))
+        .unwrap_or_default()
+        == MenuSize::Touch;
     let root = ui.add_box(
         parent,
         style! {
@@ -311,6 +337,16 @@ fn build<S: 'static>(
             max-height: 360px; overflow-y: auto;
         },
     );
+    if touch {
+        ui.update_style(root, |s| {
+            s.font_size = 17.0;
+            s.min_width = crate::Length::Px(220.0);
+            s.max_height = crate::Length::Px(440.0);
+            s.border_radius = crate::Length::Px(12.0);
+        });
+    }
+    // A tick's column, where any item can be ticked (a dropdown's choices).
+    let ticks = items.iter().any(|i| matches!(i, MenuItem::Action { checked: true, .. }));
     ui.set_semantics(root, Semantics::new(Role::Menu).tab_index(-1));
     // In the theme's colours (as a popover is).
     ui.token_style(
@@ -364,15 +400,39 @@ fn build<S: 'static>(
                 label,
                 shortcut,
                 disabled,
+                checked,
                 ..
             } => {
-                let r = ui.add_box(root, style! { display: flex; gap: 24px; justify-content: space-between; padding: 6px 10px; border-radius: 5px; });
-                ui.add_text(r, label.clone());
+                let r = ui.add_box(root, style! { display: flex; gap: 24px; justify-content: space-between; align-items: center; padding: 6px 10px; border-radius: 5px; });
+                if touch {
+                    ui.update_style(r, |s| {
+                        s.min_height = crate::Length::Px(44.0);
+                        s.padding.left = 14.0;
+                        s.padding.right = 14.0;
+                        s.border_radius = crate::Length::Px(8.0);
+                    });
+                }
+                if ticks {
+                    // the tick, or its room, before the label
+                    let lead = ui.add_box(r, style! { display: flex; align-items: center; gap: 8px; });
+                    let tick = ui.add_box(lead, style! { width: 16px; flex-shrink: 0; font-weight: bold; });
+                    if *checked {
+                        ui.add_text(tick, "✓");
+                    }
+                    ui.add_text(lead, label.clone());
+                    ui.update_style(r, |s| s.justify_content = crate::JustifyContent::FlexStart);
+                } else {
+                    ui.add_text(r, label.clone());
+                }
                 if let Some(s) = shortcut {
                     let k = ui.add_box(r, style! {});
                     ui.add_text(k, s.clone());
                 }
-                let mut sem = Semantics::new(Role::MenuItem).label(label.clone());
+                let mut sem = Semantics::new(Role::MenuItem)
+                    .label(label.clone());
+                if ticks {
+                    sem.checked = Some(*checked);
+                }
                 sem.disabled = *disabled;
                 ui.set_semantics(r, sem);
                 r

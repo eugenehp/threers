@@ -108,6 +108,7 @@ mod bsdf;
 mod bvh;
 mod camera;
 mod checkpoint;
+pub mod cryptomatte;
 mod denoise;
 pub mod denoise_net;
 mod distribution;
@@ -123,7 +124,6 @@ mod render;
 mod sampler;
 mod scene;
 mod settings;
-mod texture;
 
 pub mod gpu;
 
@@ -133,7 +133,7 @@ pub use backend::{
 pub use bsdf::{Bsdf, BsdfSample, Surface};
 pub use bvh::{RtBvh, RtHit};
 pub use camera::RtCamera;
-pub use checkpoint::{encode_exr_rgba, FilmCheckpoint};
+pub use checkpoint::{encode_exr_channels, encode_exr_layers, encode_exr_rgba, ExrChannel, FilmCheckpoint};
 pub use denoise::{denoise, DenoiseExample, DenoiseGuides, DenoiseParams};
 pub use denoise_net::{DenoiseError, Denoiser as NetDenoiser, Widths as NetWidths};
 pub use distribution::{
@@ -144,17 +144,21 @@ pub use fingerprint::SceneFingerprint;
 pub use hybrid::{HybridCompositor, HybridError, HybridParams};
 pub use integrator::{Integrator, PathResult, Scratch};
 pub use lights::{
-    distance_attenuation, emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf,
-    EmitterSample, LightSample,
+    cookie_tint, distance_attenuation, emissive_pdf, sample_analytic, sample_emissive, sample_world,
+    world_pdf, EmitterSample, LightSample,
 };
-pub use render::{ProgressiveFrame, ProgressiveOptions, RaytraceRenderer, RenderStats};
+pub use integrator::sss_single_scatter_albedo;
+pub use film::ExtraLayout;
+pub use render::{ProgressiveFrame, ProgressiveOptions, RaytraceRenderer, RenderStats, UtilityPasses};
 pub use sampler::{
     cosine_hemisphere, cosine_hemisphere_pdf, power_heuristic, uniform_cone, uniform_cone_pdf,
     uniform_sphere, Onb, Rng,
 };
 pub use scene::{
-    BuildReport, EmissiveSet, EmissiveTri, RaytraceScene, RtHemisphere, RtLight, RtMaterial,
+    BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter, RaytraceScene, RtCookie,
+    RtHemisphere, RtLight, RtMaterial, COPY_ENTRY,
     TriShading, World,
 };
-pub use settings::{Aov, BackgroundMode, RaytraceSettings};
-pub use texture::{CpuTexture, TextureCache};
+pub use settings::{Aov, BackgroundMode, LightAov, RaytraceSettings, MAX_LIGHT_GROUPS, MAX_MATTES};
+pub use crate::scene::Medium;
+pub use crate::textures::{CpuTexture, TextureCache};

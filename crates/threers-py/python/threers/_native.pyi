@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from os import PathLike
-from typing import Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypedDict, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, TypedDict, Union
 
 Point3 = Union["Vector3", Tuple[float, float, float], Sequence[float]]
 Point2 = Union[Tuple[float, float], Sequence[float]]
@@ -320,6 +320,8 @@ class Material:
         attenuation_color: int = ...,
         attenuation_distance: float = ...,
         dispersion: float = ...,
+        subsurface: float = ...,
+        subsurface_radius: Tuple[float, float, float] = ...,
     ) -> Material: ...
     @staticmethod
     def lambert(
@@ -361,6 +363,11 @@ class Material:
     def set_map(self, slot: MapSlot, texture: Optional[Texture]) -> None:
         """three.js ``material[slot] = texture``; ValueError for a slot this kind lacks."""
     def get_map(self, slot: MapSlot) -> Optional[Texture]: ...
+    def bake_layers(self, layers: List[Dict[str, Any]], size: Optional[int] = None) -> None:
+        """Mask-layered material (Arnold's ``aiLayerRGBA``) baked into this
+        Standard/Physical material's maps; each layer a dict with ``mask``
+        and any of ``channel``, ``invert``, ``color``, ``roughness``,
+        ``metalness``, ``emissive``."""
 
 class Texture:
     """three.js Texture: RGBA8 pixels (rows top first) plus sampling state."""
@@ -501,6 +508,7 @@ class Scene:
         distance: float = 0.0,
         decay: float = 2.0,
         cast_shadow: bool = False,
+        map: Optional[Texture] = None,
     ) -> int: ...
     def add_hemisphere_light(
         self, sky_color: int = 0xFFFFFF, ground_color: int = 0xFFFFFF, intensity: float = 1.0

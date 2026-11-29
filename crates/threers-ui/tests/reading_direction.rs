@@ -275,7 +275,7 @@ fn a_row_is_swiped_towards_its_start() {
         use threers_ui::input::TouchPhase::*;
         input.close_swipe();
         for (phase, x) in [(Start, 200.0), (Move, 200.0 + dx * 0.3), (Move, 200.0 + dx)] {
-            input.dispatch(&mut ui, &mut (), threers_ui::input::Event::Touch { id: 1, phase, x: x, y: 20.0, time: 0.0 });
+            input.dispatch(&mut ui, &mut (), threers_ui::input::Event::Touch { id: 1, phase, x, y: 20.0, time: 0.0 });
         }
         assert_eq!(input.swipe(list).is_some_and(|s| s.offset < -50.0), opens, "{dx}");
         input.dispatch(&mut ui, &mut (), threers_ui::input::Event::Touch { id: 1, phase: Cancel, x: 200.0, y: 20.0, time: 0.1 });

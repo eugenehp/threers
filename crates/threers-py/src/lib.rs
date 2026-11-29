@@ -634,8 +634,9 @@ impl PyScene {
 
     /// three.js ``SpotLight`` at ``position`` (default ``(0, 1, 0)``) aimed at
     /// ``target`` (default origin). ``angle`` is the cone half-angle in
-    /// radians (default π/3, max π/2); ``penumbra`` 0..1.
-    #[pyo3(signature = (color=0xffffff, intensity=1.0, position=None, target=None, angle=std::f64::consts::FRAC_PI_3, penumbra=0.0, distance=0.0, decay=2.0, cast_shadow=false))]
+    /// radians (default π/3, max π/2); ``penumbra`` 0..1. ``map``: a texture
+    /// projected through the cone (three.js ``SpotLight.map``, a gobo).
+    #[pyo3(signature = (color=0xffffff, intensity=1.0, position=None, target=None, angle=std::f64::consts::FRAC_PI_3, penumbra=0.0, distance=0.0, decay=2.0, cast_shadow=false, map=None))]
     #[allow(clippy::too_many_arguments)]
     fn add_spot_light(
         &mut self,
@@ -648,6 +649,7 @@ impl PyScene {
         distance: f64,
         decay: f64,
         cast_shadow: bool,
+        map: Option<PyRef<'_, PyTexture>>,
     ) -> PyResult<usize> {
         let pos = opt_vec(
             position,
@@ -676,6 +678,7 @@ impl PyScene {
         light.distance = non_neg(distance, "add_spot_light: distance")?;
         light.decay = non_neg(decay, "add_spot_light: decay")?;
         light.cast_shadow = cast_shadow;
+        light.map = map.map(|t| t.inner.clone());
         let mut obj = Object3D::light(light);
         obj.position = pos;
         Ok(self.push(obj))
@@ -2078,6 +2081,8 @@ struct MatOpts {
     attenuation_color: Option<u32>,
     attenuation_distance: Option<f64>,
     dispersion: Option<f64>,
+    subsurface: Option<f64>,
+    subsurface_radius: Option<(f64, f64, f64)>,
 }
 
 impl MatOpts {
@@ -2125,6 +2130,8 @@ impl MatOpts {
                     o.attenuation_distance = Some(v.extract().map_err(typed)?)
                 }
                 "dispersion" => o.dispersion = Some(v.extract().map_err(typed)?),
+                "subsurface" => o.subsurface = Some(v.extract().map_err(typed)?),
+                "subsurface_radius" => o.subsurface_radius = Some(v.extract().map_err(typed)?),
                 _ => {
                     return Err(PyTypeError::new_err(format!(
                         "Material.{}() got an unexpected keyword argument '{key}'",
@@ -2244,6 +2251,65 @@ impl PyMaterial {
 
     fn __repr__(&self) -> String {
         format!("Material.{}(…)", self.kind())
+    }
+
+    /// Mask-layered material (Arnold's ``aiLayerRGBA``), baked into this
+    /// Standard or Physical material's maps: ``layers`` is a list of dicts,
+    /// bottom first, each with ``mask`` (a Texture), and any of ``channel``
+    /// (``"r"``, ``"g"``, ``"b"``, ``"a"``, ``"luminance"``; default red),
+    /// ``invert``, ``color`` (hex), ``roughness``, ``metalness``,
+    /// ``emissive`` (hex). ``size``: the baked maps' side, default the
+    /// largest input's.
+    #[pyo3(signature = (layers, size=None))]
+    fn bake_layers(&mut self, layers: &Bound<'_, pyo3::types::PyList>, size: Option<u32>) -> PyResult<()> {
+        use threers::materials::{bake_layers, MaskChannel, MaterialLayer};
+        let mut out = Vec::new();
+        for item in layers.iter() {
+            let d = item
+                .cast::<PyDict>()
+                .map_err(|_| PyTypeError::new_err("bake_layers: each layer is a dict"))?;
+            let mask: PyRef<'_, PyTexture> = d
+                .get_item("mask")?
+                .ok_or_else(|| PyValueError::new_err("bake_layers: a layer needs a 'mask'"))?
+                .extract()?;
+            let channel: Option<String> = d.get_item("channel")?.map(|v| v.extract()).transpose()?;
+            let channel = match channel.as_deref() {
+                None | Some("r") => MaskChannel::Red,
+                Some("g") => MaskChannel::Green,
+                Some("b") => MaskChannel::Blue,
+                Some("a") => MaskChannel::Alpha,
+                Some("luminance") => MaskChannel::Luminance,
+                Some(c) => return Err(PyValueError::new_err(format!("bake_layers: unknown channel {c:?}"))),
+            };
+            let mut l = MaterialLayer::new(mask.inner.clone(), channel);
+            if let Some(v) = d.get_item("invert")? {
+                l.invert = v.extract()?;
+            }
+            if let Some(v) = d.get_item("color")? {
+                l.color = Some(hex(v.extract()?, "bake_layers: color")?);
+            }
+            if let Some(v) = d.get_item("roughness")? {
+                l.roughness = Some(unit(v.extract()?, "bake_layers: roughness")?);
+            }
+            if let Some(v) = d.get_item("metalness")? {
+                l.metalness = Some(unit(v.extract()?, "bake_layers: metalness")?);
+            }
+            if let Some(v) = d.get_item("emissive")? {
+                l.emissive = Some(hex(v.extract()?, "bake_layers: emissive")?);
+            }
+            out.push(l);
+        }
+        let kind = self.kind();
+        match &mut self.inner {
+            Material::Standard(m) => bake_layers(m, &out, size),
+            Material::Physical(m) => bake_layers(m, &out, size),
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "bake_layers: a {kind} material has no maps to bake into"
+                )))
+            }
+        }
+        Ok(())
     }
 
     /// three.js ``material[slot] = texture``: ``"map"``, ``"alphaMap"``,
@@ -2535,7 +2601,7 @@ impl PyMaterial {
         let all_line: &[MatKind] = &[
             Basic, Standard, Physical, Lambert, Phong, Toon, Normal, Line,
         ];
-        let fields: [(&str, bool, &[MatKind]); 30] = [
+        let fields: [(&str, bool, &[MatKind]); 32] = [
             (
                 "color",
                 o.color.is_some(),
@@ -2606,6 +2672,8 @@ impl PyMaterial {
                 &[Physical],
             ),
             ("dispersion", o.dispersion.is_some(), &[Physical]),
+            ("subsurface", o.subsurface.is_some(), &[Physical]),
+            ("subsurface_radius", o.subsurface_radius.is_some(), &[Physical]),
         ];
         for (name, set, allowed) in fields {
             if set && !allowed.contains(&kind) {
@@ -2713,6 +2781,15 @@ impl PyMaterial {
                         Some(d) => non_neg(d, "attenuation_distance")?,
                     },
                     dispersion: non_neg(o.dispersion.unwrap_or(0.0), "dispersion")?,
+                    subsurface: unit(o.subsurface.unwrap_or(0.0), "subsurface")?,
+                    subsurface_radius: {
+                        let (r, g, b) = o.subsurface_radius.unwrap_or((1.0, 0.2, 0.1));
+                        Vector3::new(
+                            non_neg(r, "subsurface_radius")?,
+                            non_neg(g, "subsurface_radius")?,
+                            non_neg(b, "subsurface_radius")?,
+                        )
+                    },
                     ..PhysicalMaterial::default()
                 })
             }

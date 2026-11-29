@@ -92,6 +92,10 @@ fn mark_report() -> String {
 /// the view moves (a gesture, a flight, a spin), and seconds still before
 /// it is drawn whole again.
 const MOVING_SCALE: f32 = 0.7;
+/// The moving frame's samples, and the seconds still before its renderer
+/// (its targets) is given back.
+const MOVING_SAMPLES: u32 = 2;
+const RELEASE_MOVING: f32 = 10.0;
 const STILL: f32 = 0.15;
 
 /// Seconds a reframe is flown in.
@@ -192,6 +196,15 @@ pub struct View<A: App> {
     moving: Option<threers::metal::MetalHeadlessRenderer>,
     /// seconds since a gesture or a flight last moved the view
     still_for: f32,
+    /// the offscreen renderer being made now is the moving one (fewer
+    /// samples: it is seen in motion, and smaller)
+    making_moving: bool,
+    /// seconds the view has moved without a break (a flow runs on and on)
+    moving_for: f32,
+    /// the scene's last picture (and whether drawn smaller): shown again,
+    /// not drawn, while a finger works the UI (a scroll repaints the UI
+    /// alone, at the display's pace, not the scene's)
+    last_scene: Option<(threers::metal::objc::Id, bool)>,
     surface: MetalSurface,
     scene: Scene,
     app: A,
@@ -324,6 +337,9 @@ impl<A: App> View<A> {
             recorder: None,
             moving: None,
             still_for: 1.0,
+            making_moving: false,
+            moving_for: 0.0,
+            last_scene: None,
             surface,
             scene,
             app,
@@ -430,6 +446,8 @@ impl<A: App> View<A> {
                     eprintln!("threers: resize: {e}");
                 }
                 self.camera.aspect = w as f32 / h as f32;
+                // its size no longer the screen's
+                self.last_scene = None;
             }
             k if k == Key::Touch as u32 => self.touch(a as u32, (b, c)),
             // a pinch the app takes (zooming a page); over, with no scale
@@ -482,7 +500,10 @@ impl<A: App> View<A> {
         let r = match slot {
             Some(r) => r,
             slot => {
-                slot.insert(threers::metal::MetalHeadlessRenderer::builder().size(w, h).msaa(SAMPLES).build_on(&device).map_err(|e| format!("{e:?}"))?)
+                // the moving frame's: half the samples (seen in motion; its
+                // targets a quarter of a full frame's memory)
+                let samples = if self.making_moving && !record { MOVING_SAMPLES } else { SAMPLES };
+                slot.insert(threers::metal::MetalHeadlessRenderer::builder().size(w, h).msaa(samples).build_on(&device).map_err(|e| format!("{e:?}"))?)
             }
         };
         r.resize(w, h).map_err(|e| format!("{e:?}"))?;
@@ -763,14 +784,13 @@ impl<A: App> View<A> {
             self.app.key_repeat(&name, held);
         }
         // THREERS_PERF: each 120 frames, how long apart they came and what
-        // building one took here (the GPU's share is the rest); the view
-        // spun so frames keep coming. THREERS_NO_AO: without the app's
-        // ambient occlusion, to compare.
+        // building one took here (the GPU's share is the rest). (Frames come
+        // while something moves: the app's spin, a flow.) THREERS_NO_AO:
+        // without the app's ambient occlusion, to compare.
         static PERF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*PERF.get_or_init(|| std::env::var_os("THREERS_PERF").is_some()) {
             return self.frame_inner();
         }
-        self.spin = true;
         let t0 = Instant::now();
         mark_reset();
         let drew = self.frame_inner();
@@ -963,20 +983,54 @@ impl<A: App> View<A> {
         let pass = next.attachments();
         // the app's ambient occlusion: the scene drawn offscreen with its
         // SSAO, on this device, then shown, the UI over it
-        if self.mode == Mode::Window && self.app.ambient_occlusion().is_some() && std::env::var_os("THREERS_NO_AO").is_none() {
+        // the app's ambient occlusion only when still: moving (a flow, a spin,
+        // a gesture) the scene is drawn straight to the screen, at its full
+        // size and without the occlusion pass and its offscreen targets — an
+        // iPad drew a flowing macaque at 60 frames a second so, 30 with them —
+        // and shaded again the moment it stops (its targets given back after
+        // a while of motion, below)
+        let still = self.still_for >= STILL;
+        if !still && self.moving_for > RELEASE_MOVING {
+            self.offscreen = None;
+            self.moving = None;
+            self.last_scene = None;
+        }
+        if still && self.mode == Mode::Window && self.app.ambient_occlusion().is_some() && std::env::var_os("THREERS_NO_AO").is_none() {
             let camera = self.camera.clone();
             // moving: the smaller frame (its own renderer, kept, so a
             // gesture's start allocates nothing), filtered up
-            let moving = self.still_for < STILL;
-            if moving {
-                std::mem::swap(&mut self.offscreen, &mut self.moving);
-            }
-            let (dw, dh) = if moving { (((w as f32) * MOVING_SCALE).round() as u32, ((h as f32) * MOVING_SCALE).round() as u32) } else { (w, h) };
-            let texture = self
-                .draw_offscreen(false, dw, dh, &camera, |r, scene| r.render_to_texture(scene, &camera));
-            if moving {
-                std::mem::swap(&mut self.offscreen, &mut self.moving);
-            }
+            let mut moving = self.still_for < STILL;
+            // a finger on the UI (a scroll, a slider): the scene as last drawn
+            let reuse = if self.on_ui() { self.last_scene } else { None };
+            let texture = match reuse {
+                Some((t, scaled)) => {
+                    moving = scaled;
+                    Ok(t)
+                }
+                None => {
+                    if moving {
+                        std::mem::swap(&mut self.offscreen, &mut self.moving);
+                    }
+                    self.making_moving = moving;
+                    let (dw, dh) = if moving { (((w as f32) * MOVING_SCALE).round() as u32, ((h as f32) * MOVING_SCALE).round() as u32) } else { (w, h) };
+                    let t = self.draw_offscreen(false, dw, dh, &camera, |r, scene| r.render_to_texture(scene, &camera));
+                    self.making_moving = false;
+                    if moving {
+                        std::mem::swap(&mut self.offscreen, &mut self.moving);
+                    }
+                    self.last_scene = t.as_ref().ok().map(|t| (*t, moving));
+                    // still a while: the moving frame's targets given back
+                    // (made again, once, when something next moves)
+                    if !moving && self.still_for > RELEASE_MOVING && self.moving.is_some() {
+                        self.moving = None;
+                    }
+                    // and moving a while (a flow running on): the whole frame's
+                    if moving && self.moving_for > RELEASE_MOVING && self.offscreen.is_some() {
+                        self.offscreen = None;
+                    }
+                    t
+                }
+            };
             let copy = |r: &mut threers::metal::MetalRenderer, t, p: &_| if moving { r.draw_texture_scaled(t, p) } else { r.draw_texture(t, p) };
             match texture {
                 Ok(t) => {
@@ -1095,8 +1149,9 @@ impl<A: App> View<A> {
             eprintln!("touchlog orbit dt {dt:.3} turn {:?} zoom {:.3} pan {:?} touch {} on_ui {} distance {:.4}", self.turn, self.zoom, self.pan, self.touch.is_some(), self.on_ui(), (self.camera.position - self.camera.target).length());
         }
         // what moves the view now (a finger, a pinch, two fingers, a flight)
-        let moving = self.turn != (0.0, 0.0) || self.pan != (0.0, 0.0) || self.zoom != 1.0 || self.flight.is_some() || (self.spin && self.touch.is_none());
+        let moving = self.turn != (0.0, 0.0) || self.pan != (0.0, 0.0) || self.zoom != 1.0 || self.flight.is_some() || (self.spin && self.touch.is_none()) || self.app.animating();
         self.still_for = if moving { 0.0 } else { self.still_for + dt };
+        self.moving_for = if moving { self.moving_for + dt } else { 0.0 };
         // flying to a reframe: eased there, any input ending it
         if let Some((p0, t0, p1, t1, t)) = self.flight.as_mut() {
             *t += dt;
