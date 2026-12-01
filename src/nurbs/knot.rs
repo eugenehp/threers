@@ -484,7 +484,7 @@ pub fn reseam_u(surface: &NurbsSurface, u0: f64) -> Option<NurbsSurface> {
 
 /// [`reseam_u`] in `v`.
 pub fn reseam_v(surface: &NurbsSurface, v0: f64) -> Option<NurbsSurface> {
-    Some(transposed(&reseam_u(&transposed(surface)?, v0)?)?)
+    transposed(&reseam_u(&transposed(surface)?, v0)?)
 }
 
 /// The surface with its parameters changed about.

@@ -891,7 +891,7 @@ impl Overlay {
         let solid = alpha >= 1.0
             && ix1 > ix0
             && iy1 > iy0
-            && (kept.is_some() || rgba[..iw * ih * 4].chunks_exact(4).all(|p| p[3] == 255));
+            && (kept.is_some() || rgba[..iw * ih * 4].as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let kept = kept.filter(|(k, kx, ky)| {
             ix0 as i32 >= *kx && iy0 as i32 >= *ky && ix1 as i32 - kx <= k.width as i32 && iy1 as i32 - ky <= k.height as i32
         });
@@ -918,7 +918,7 @@ impl Overlay {
                 let (ty0, fy) = (v.floor() as usize, v - v.floor());
                 let ty1 = (ty0 + 1).min(ih - 1);
                 let (r0, r1) = (&rgba[ty0 * iw * 4..][..iw * 4], &rgba[ty1 * iw * 4..][..iw * 4]);
-                for (dst, &(i0, i1, fx)) in out.chunks_exact_mut(4).zip(&cols) {
+                for (dst, &(i0, i1, fx)) in out.as_chunks_mut::<4>().0.iter_mut().zip(&cols) {
                     for k in 0..3 {
                         let (a, b) = (table[r0[i0 + k] as usize], table[r0[i1 + k] as usize]);
                         let (c, d) = (table[r1[i0 + k] as usize], table[r1[i1 + k] as usize]);

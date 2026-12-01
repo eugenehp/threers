@@ -52,7 +52,7 @@ pub fn silverman(values: &[f32]) -> f32 {
 /// standard deviation of `bandwidth`: each value a bell of area 1/n.
 pub fn kde(values: &[f32], bandwidth: f32, at: &[f32]) -> Vec<f32> {
     let v: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
-    if v.is_empty() || !(bandwidth > 0.0) {
+    if v.is_empty() || bandwidth.is_nan() || bandwidth <= 0.0 {
         return vec![0.0; at.len()];
     }
     let k = 1.0 / (v.len() as f32 * bandwidth * (2.0 * std::f32::consts::PI).sqrt());

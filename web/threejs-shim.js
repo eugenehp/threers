@@ -2,7 +2,7 @@ import init, {
     // renderer + scene + camera
     WebRenderer, WebRenderTarget, WebCubeRenderTarget, WebScene, WebCamera, WebObjectHandle,
     // geometries
-    WebGeometry, WebBufferGeometry, WebBufferAttribute,
+    WebGeometry, WebBufferGeometry, WebBufferAttribute, WebGeometryNodesSimulator,
     MeshBuilder as WebMeshBuilder, meshReport as _wasmMeshReport,
     // materials
     WebMaterial,
@@ -11788,6 +11788,88 @@ export const HorizontalBlurShader = _ppShader('HorizontalBlurShader', { tDiffuse
 export const VerticalBlurShader = _ppShader('VerticalBlurShader', { tDiffuse: { value: null }, v: { value: 1.0 / 512.0 } });
 export const KaleidoShader = _ppShader('KaleidoShader', { tDiffuse: { value: null }, sides: { value: 6.0 }, angle: { value: 0.0 } });
 export const MirrorShader = _ppShader('MirrorShader', { tDiffuse: { value: null }, side: { value: 1 } });
+// threers's own: barrel or pincushion distortion with radial chromatic
+// aberration; a painted Kuwahara filter; a curved, scanlined CRT; heat haze
+// (advance `time` each frame).
+export const LensDistortionShader = _ppShader('LensDistortionShader', {
+    tDiffuse: { value: null }, k1: { value: 0.15 }, k2: { value: 0.0 },
+    scale: { value: 1.0 }, chromatic: { value: 0.01 },
+});
+export const KuwaharaShader = _ppShader('KuwaharaShader', { tDiffuse: { value: null }, radius: { value: 4 } });
+export const CRTShader = _ppShader('CRTShader', {
+    tDiffuse: { value: null }, curvature: { value: 0.08 }, scanlines: { value: 0.4 },
+    lines: { value: 240.0 }, mask: { value: 0.25 },
+});
+export const HeatHazeShader = _ppShader('HeatHazeShader', {
+    tDiffuse: { value: null }, strength: { value: 0.004 }, scale: { value: 6.0 },
+    speed: { value: 2.0 }, time: { value: 0.0 },
+});
+// threers's own: AMD's contrast-adaptive sharpening; ordered dithering;
+// posterize; pen hatching; water drops on the lens (advance `time`).
+export const CASShader = _ppShader('CASShader', { tDiffuse: { value: null }, sharpness: { value: 0.5 } });
+export const DitherShader = _ppShader('DitherShader', {
+    tDiffuse: { value: null }, levels: { value: 4 }, scale: { value: 1 }, mono: { value: false },
+});
+export const PosterizeShader = _ppShader('PosterizeShader', { tDiffuse: { value: null }, levels: { value: 6 }, gamma: { value: 1 } });
+export const HatchingShader = _ppShader('HatchingShader', {
+    tDiffuse: { value: null }, spacing: { value: 6 }, thickness: { value: 1.2 }, tint: { value: 0 }, ink: { value: null },
+});
+export const LensDropsShader = _ppShader('LensDropsShader', {
+    tDiffuse: { value: null }, amount: { value: 0.35 }, size: { value: 8 }, time: { value: 0 }, refraction: { value: 0.06 },
+});
+// threers's own: exposure scopes; print looks; vision modes; VHS; a radial
+// zoom blur; letterbox and anamorphic squeeze; light leaks and a film
+// burn; lens frost; colour vision deficiency and its correction.
+export const ScopeShader = _ppShader('ScopeShader', {
+    tDiffuse: { value: null }, mode: { value: 0 }, threshold: { value: 0.95 }, time: { value: 0 }, color: { value: null },
+});
+export const PrintShader = _ppShader('PrintShader', {
+    tDiffuse: { value: null }, mode: { value: 0 }, misregistration: { value: 2 }, dot: { value: 6 }, grain: { value: 0.06 },
+    ink1: { value: null }, ink2: { value: null },
+});
+export const VisionShader = _ppShader('VisionShader', {
+    tDiffuse: { value: null }, mode: { value: 0 }, gain: { value: 4 }, noise: { value: 0.15 }, time: { value: 0 },
+});
+export const VHSShader = _ppShader('VHSShader', {
+    tDiffuse: { value: null }, amount: { value: 0.6 }, tracking: { value: 0.3 }, noise: { value: 0.5 }, time: { value: 0 },
+});
+export const ZoomBlurShader = _ppShader('ZoomBlurShader', {
+    tDiffuse: { value: null }, center: { value: new Vector2(0.5, 0.5) }, strength: { value: 0.15 }, samples: { value: 24 },
+});
+export const LetterboxShader = _ppShader('LetterboxShader', {
+    tDiffuse: { value: null }, aspect: { value: 2.39 }, squeeze: { value: 1 }, color: { value: null },
+});
+export const LightLeakShader = _ppShader('LightLeakShader', {
+    tDiffuse: { value: null }, amount: { value: 0.6 }, burn: { value: 0 }, time: { value: 0 }, seed: { value: 1 },
+});
+export const LensFrostShader = _ppShader('LensFrostShader', {
+    tDiffuse: { value: null }, amount: { value: 0.5 }, scale: { value: 6 }, blur: { value: 6 },
+});
+export const ColorVisionShader = _ppShader('ColorVisionShader', {
+    tDiffuse: { value: null }, mode: { value: 1 }, severity: { value: 1 }, daltonize: { value: false },
+});
+// threers's own: Panini and fisheye projection; retro palettes; stained
+// glass and pointillism; selective colour; chroma key; ASCII art; a real
+// lens's vignetting and breathing.
+export const PaniniShader = _ppShader('PaniniShader', {
+    tDiffuse: { value: null }, mode: { value: 0 }, fov: { value: 100 }, distance: { value: 1 }, fill: { value: 1 },
+    fisheye: { value: 180 },
+});
+export const PaletteShader = _ppShader('PaletteShader', {
+    tDiffuse: { value: null }, palette: { value: 0 }, dither: { value: 0.5 }, pixel: { value: 1 }, colors: { value: null },
+});
+export const MosaicShader = _ppShader('MosaicShader', { tDiffuse: { value: null }, mode: { value: 0 }, cell: { value: 16 }, lead: { value: 1.5 } });
+export const SelectiveColorShader = _ppShader('SelectiveColorShader', {
+    tDiffuse: { value: null }, hue: { value: 0 }, range: { value: 20 }, softness: { value: 15 },
+});
+export const ChromaKeyShader = _ppShader('ChromaKeyShader', {
+    tDiffuse: { value: null }, key: { value: null }, threshold: { value: 0.08 }, softness: { value: 0.06 }, spill: { value: 0.7 },
+    background: { value: null },
+});
+export const AsciiShader = _ppShader('AsciiShader', { tDiffuse: { value: null }, cell: { value: 8 }, colored: { value: false }, color: { value: null } });
+export const LensVignetteShader = _ppShader('LensVignetteShader', {
+    tDiffuse: { value: null }, fov: { value: 60 }, amount: { value: 1 }, breathing: { value: 1 },
+});
 // threers's own: ShaderPass(InvertShader) is InvertPass.
 export const InvertShader = _ppShader('InvertShader', { tDiffuse: { value: null }, amount: { value: 1.0 } });
 
@@ -11939,18 +12021,318 @@ export class GrainPass extends _Pass {
 }
 
 // threers's own: camera motion blur, from a depth prepass and the camera's
-// last frame (`intensity`, `samples`, `maxBlur`).
+// last frame (`intensity`, `samples`, `maxBlur`); with `perObject`, moving
+// meshes blur too.
 export class MotionBlurPass extends _Pass {
-    constructor(scene, camera, { intensity = 1.0, samples = 16, maxBlur = 0.05 } = {}) {
+    constructor(scene, camera, { intensity = 1.0, samples = 16, maxBlur = 0.05, perObject = false } = {}) {
         super(WebPass.motionBlurPass());
         this.scene = scene;
         this.camera = camera;
         this.intensity = intensity;
         this.samples = samples;
         this.maxBlur = maxBlur;
+        this.perObject = perObject;
     }
     /** Forget the last frame's camera, after a cut. */
     reset() { this._w.motionBlurReset(); }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: light shafts, a radial blur of an occlusion mask toward the
+// light on screen. With no `sources` the background lets light through near
+// `lightPosition` (a point, or with `directional` the direction to a sun);
+// with `sources` those meshes do and the light is their centre.
+export class GodRaysPass extends _Pass {
+    constructor(scene, camera, {
+        lightPosition = null, directional = false, sources = [], ignore = [],
+        color = null, intensity = 0.8, density = 1.0, decay = 0.97, samples = 64,
+        sunSize = null, resolution = 0.5,
+    } = {}) {
+        super(WebPass.godRaysPass());
+        this.scene = scene;
+        this.camera = camera;
+        if (lightPosition) this.lightPosition = lightPosition;
+        this.directional = directional;
+        this.sources = sources;
+        this.ignore = ignore;
+        if (color != null) this.color = color;
+        this.intensity = intensity;
+        this.density = density;
+        this.decay = decay;
+        this.samples = samples;
+        this.sunSize = sunSize ?? (sources.length ? 0 : 0.3);
+        this.resolution = resolution;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: a screen-space lens flare — ghosts, a halo and an
+// anamorphic streak from every pixel brighter than `threshold`.
+export class LensFlarePass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.lensFlarePass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: depth of field from a circle of confusion (`focus`,
+// `range`, `blur` in pixels, `samples`), or with `tiltShift` sharp in a band
+// (`center`, `band`, `feather`) across the screen; the aperture shapes the
+// bokeh (`blades`, `bladeRotation`, `squeeze`, `catEye`).
+export class DepthOfFieldPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.depthOfFieldPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: ink lines wherever depth jumps or the surface turns
+// (`depthThreshold`, `normalThreshold`, `thickness`, `opacity`, `color`, and
+// `paper` to draw on white).
+export class InkEdgesPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.inkEdgesPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: film's red glow around highlights (`threshold`, `radius`, `strength`, `color`).
+export class HalationPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.halationPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: exponential height fog lit by the sun (`color`, `density`, `falloff`,
+// `baseHeight`, `start`, `maxOpacity`, `skyDistance`, `sunColor`, `sunDirection`, `sunExponent`).
+export class HeightFogPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.heightFogPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: short screen-space shadows toward `lightDirection` (`length`,
+// `steps`, `thickness`, `intensity`).
+export class ContactShadowsPass extends _Pass {
+    constructor(scene, camera, lightDirection = null, options = {}) {
+        super(WebPass.contactShadowsPass());
+        this.scene = scene;
+        this.camera = camera;
+        if (lightDirection) this.lightDirection = lightDirection;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: one bounce of screen-space indirect light (`radius`, `rays`, `steps`,
+// `thickness`, `intensity`, `resolution`).
+export class SSGIPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.ssgiPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: screen-space subsurface scattering in `objects` (`width`, `strength`, `falloff`).
+export class SubsurfacePass extends _Pass {
+    constructor(scene, camera, objects = [], options = {}) {
+        super(WebPass.subsurfacePass());
+        this.scene = scene;
+        this.camera = camera;
+        this.objects = objects;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: temporal antialiasing that follows motion, in place of a RenderPass
+// (`feedback`, `gamma`, `jitter`); `reset()` after a cut.
+export class TemporalAAPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.temporalAaPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    reset() { this._w.temporalReset(); }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: an oil-paint look, anisotropic Kuwahara (`radius`, `sharpness`, `anisotropy`).
+export class OilPaintPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.oilPaintPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: pixel sorting of runs between `low` and `high` luminance (`iterations`, `vertical`).
+export class PixelSortPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.pixelSortPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: histogram-metered auto exposure (`low`, `high`, `key`, `speed`, `minEv`, `maxEv`); `reset()` after a cut.
+export class AutoExposurePass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.autoExposurePass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    reset() { this._w.temporalReset(); }
+}
+
+// threers's own: local tone mapping (`compression`, `detail`, `radius`).
+export class LocalToneMapPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.localToneMapPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: datamosh — the last picture carried along the motion, refreshed in blocks
+// (`amount`, `refresh`, `block`, `keyframeEvery`); `keyframe()` for the true picture.
+export class DatamoshPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.datamoshPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    keyframe() { this._w.datamoshKeyframe(); }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: a frame `t` of the way from the last to this one, along the motion;
+// `hold` reuses the pair (with the RenderPass disabled) for in-between frames.
+export class FrameInterpolationPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.frameInterpolationPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: rain (`mode` 0) or snow (1) hidden behind nearer things (`intensity`,
+// `speed`, `wind`, `size`, `color`, `lensDrops`).
+export class PrecipitationPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.precipitationPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: stereo 3D from depth — `mode` 0 red/cyan anaglyph, 1 side by side
+// (`separation`, `convergence`).
+export class StereoPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.stereoPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: a pencil sketch along the shapes (`length`, `density`, `edges`).
+export class PencilSketchPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.pencilSketchPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: temporal upscaling, in place of a RenderPass — the scene drawn at
+// `scale` and rebuilt full size over frames (`feedback`, `gamma`); `reset()` after a cut.
+export class TemporalUpscalePass extends _Pass {
+    constructor(scene, camera, scale = 0.67, options = {}) {
+        super(WebPass.temporalUpscalePass());
+        this.scene = scene;
+        this.camera = camera;
+        if (typeof scale === 'number') this.scale = scale;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    reset() { this._w.temporalReset(); }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: diffraction spikes from bright points (`threshold`, `blades`, `length`,
+// `falloff`, `rotation`, `chroma`, `intensity`, `color`).
+export class StarburstPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.starburstPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: exposure scopes — `mode` 1 false colour, 2 zebra, 3 focus peaking —
+// and a waveform and RGB histogram (`waveform`, `histogram`, `size`, `opacity`).
+export class ScopesPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.scopesPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: watercolour (`radius`, `edges`, `granulation`, `paper`, `wobble`).
+export class WatercolorPass extends _Pass {
+    constructor(options = {}) {
+        super(WebPass.watercolorPass());
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+}
+
+// threers's own: cel shading as a post pass (`bands`, `softness`, `outline`, `thickness`, `color`).
+export class CelShadingPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.celShadingPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: a rolling shutter that leans what moves (`readout`).
+export class RollingShutterPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.rollingShutterPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
+    _sceneRefs() { return [[this.scene, this.camera]]; }
+}
+
+// threers's own: underwater — absorption by distance and caustics (`absorption`, `color`,
+// `caustics`, `causticScale`, `speed`).
+export class UnderwaterPass extends _Pass {
+    constructor(scene, camera, options = {}) {
+        super(WebPass.underwaterPass());
+        this.scene = scene;
+        this.camera = camera;
+        for (const [k, v] of Object.entries(options)) this[k] = v;
+    }
     _sceneRefs() { return [[this.scene, this.camera]]; }
 }
 
@@ -14298,6 +14680,77 @@ export class TubeGeometry extends BufferGeometry {
         this.binormals = at(2);
         _fillFromWasm(this, result.geometry());
         result.free();
+    }
+}
+
+/**
+ * threers extension: geometry built by a Blender-style geometry node tree
+ * (`threers::geometry_nodes`; see docs/geometry_nodes.md for the nodes and
+ * the JSON form). `tree` is that JSON, as an object or a string; the result
+ * is realised (instances made real) into one geometry, with the tree's
+ * `color` and `uv` attributes. An invalid tree throws, naming the node.
+ *
+ *     const g = new THREE.GeometryNodesGeometry({
+ *         nodes: [
+ *             { id: 'ball', type: 'IcoSphere', inputs: { Radius: 1, Subdivisions: 3 } },
+ *             { id: 'lumpy', type: 'SetPosition', inputs: { Geometry: { node: 'ball' }, Offset: { node: 'off' } } },
+ *             { id: 'noise', type: 'NoiseTexture', inputs: { Scale: 2 } },
+ *             { id: 'off', type: 'VectorMath', inputs: { Operation: 'Scale', A: { node: 'n' }, Scale: { node: 'noise' } } },
+ *             { id: 'n', type: 'Normal' },
+ *         ],
+ *         output: { node: 'lumpy' },
+ *     });
+ */
+export class GeometryNodesGeometry extends BufferGeometry {
+    constructor(tree) {
+        super();
+        this.type = 'GeometryNodesGeometry';
+        this.parameters = { tree };
+        _fillFromWasm(this, WebGeometry.geometryNodes(typeof tree === 'string' ? tree : JSON.stringify(tree)));
+        this.computeBoundingSphere();
+    }
+}
+
+/**
+ * threers extension: a geometry node tree with Simulation zones, run frame
+ * by frame. `geometry` is a `BufferGeometry` refilled by each `step(dt)`;
+ * the zones keep their state between steps, as Blender's do along the
+ * timeline.
+ *
+ *     const sim = new THREE.GeometryNodesSimulation(tree);
+ *     const mesh = new THREE.Mesh(sim.geometry, material);
+ *     renderer.setAnimationLoop(() => { sim.step(1 / 60); renderer.render(scene, camera); });
+ */
+export class GeometryNodesSimulation {
+    constructor(tree) {
+        this._w = new WebGeometryNodesSimulator(typeof tree === 'string' ? tree : JSON.stringify(tree));
+        this.geometry = new BufferGeometry();
+        this.geometry.type = 'GeometryNodesGeometry';
+        _fillFromWasm(this.geometry, this._w.current());
+        this.geometry.computeBoundingSphere();
+    }
+
+    /** One frame `dt` seconds on; returns `geometry`, refilled. */
+    step(dt = 1 / 60) {
+        _fillFromWasm(this.geometry, this._w.step(dt));
+        this.geometry.computeBoundingSphere();
+        return this.geometry;
+    }
+
+    /** Back to the start. */
+    reset() {
+        this._w.reset();
+        _fillFromWasm(this.geometry, this._w.current());
+        return this.geometry;
+    }
+
+    get frame() {
+        return this._w.frame();
+    }
+
+    dispose() {
+        this._w.free();
+        this.geometry.dispose();
     }
 }
 
@@ -18894,6 +19347,7 @@ const THREE = {
     WireframeGeometry, ShapeGeometry, ConvexGeometry, DecalGeometry, TextGeometry,
     ParametricGeometry,
     QuadGeometry, // threers extension
+    GeometryNodesGeometry, GeometryNodesSimulation, // threers extension
     MeshBuilder, meshReport, // threers extension
     // Materials
     MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial,
@@ -18938,6 +19392,12 @@ const THREE = {
     VignetteShader, RGBShiftShader, SepiaShader, ColorifyShader, BleachBypassShader,
     TechnicolorShader, ColorCorrectionShader, SobelOperatorShader, HorizontalBlurShader,
     VerticalBlurShader, KaleidoShader, MirrorShader,
+    LensDistortionShader, KuwaharaShader, CRTShader, HeatHazeShader,
+    CASShader, DitherShader, PosterizeShader, HatchingShader, LensDropsShader,
+    ScopeShader, PrintShader, VisionShader, VHSShader, ZoomBlurShader, LetterboxShader,
+    LightLeakShader, LensFrostShader, ColorVisionShader,
+    PaniniShader, PaletteShader, MosaicShader, SelectiveColorShader, ChromaKeyShader,
+    AsciiShader, LensVignetteShader,
     // Helpers
     AxesHelper, GridHelper, BoxHelper, PolarGridHelper,
     DirectionalLightHelper, HemisphereLightHelper, PointLightHelper, SpotLightHelper,
@@ -19097,7 +19557,12 @@ const THREE = {
     CSS3DObject, CSS3DSprite, CSS3DRenderer,
     BokehPass, SAOPass, SMAAPass, TAARenderPass, SSAARenderPass, AfterimagePass, BloomPass,
     OutputPass, TransitionPass, RenderTransitionPass, LUTPass, RenderPixelatedPass,
-    AdaptiveToneMappingPass, InvertPass, SharpenPass, GrainPass, MotionBlurPass, GTAOPass,
+    AdaptiveToneMappingPass, InvertPass, SharpenPass, GrainPass, MotionBlurPass, GodRaysPass, LensFlarePass, DepthOfFieldPass, InkEdgesPass, GTAOPass,
+    HalationPass, HeightFogPass, ContactShadowsPass, SSGIPass, SubsurfacePass, TemporalAAPass,
+    OilPaintPass, PixelSortPass, AutoExposurePass, LocalToneMapPass,
+    TemporalUpscalePass, StarburstPass, ScopesPass, WatercolorPass, CelShadingPass,
+    RollingShutterPass, UnderwaterPass,
+    DatamoshPass, FrameInterpolationPass, PrecipitationPass, StereoPass, PencilSketchPass,
     // Missing tail — final constants and aliases for full canonical coverage.
     ConstantAlphaFactor: 211, OneMinusConstantAlphaFactor: 212,
     ConstantColorFactor: 213, OneMinusConstantColorFactor: 214,

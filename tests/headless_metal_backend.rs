@@ -622,12 +622,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // the blends, depth (SSAO, bokeh), an upload (SMAA's tables), a second
     // scene draw with overridden materials (outline), the 8-bit screen.
     use threers::postprocessing::{
-        BokehPass, EffectComposer, GrainPass, GtaoPass, InvertPass, MotionBlurPass, OutlinePass,
-        OutputPass, Pass, RenderPass, ShaderKind, ShaderPass, SharpenPass, SmaaPass, SsaoPass,
-        UnrealBloomPass,
+        AutoExposurePass, BokehPass, CelShadingPass, ContactShadowsPass, DatamoshPass,
+        DepthOfFieldPass, EffectComposer, FrameInterpolationPass, GodRaysPass, GrainPass,
+        GtaoPass, HalationPass, HeightFogPass, InkEdgesPass, InvertPass, LensFlarePass,
+        LocalToneMapPass, MotionBlurPass, OilPaintPass, OutlinePass, OutputPass, Pass,
+        PencilSketchPass, PixelSortPass, PrecipitationPass, RenderPass, RollingShutterPass,
+        ScopesPass, ShaderKind, ShaderPass, SharpenPass, SmaaPass, SsaoPass, SsgiPass,
+        StarburstPass, StereoPass, SubsurfacePass, TemporalAaPass, TemporalUpscalePass,
+        UnderwaterPass, UnrealBloomPass, WatercolorPass,
     };
     type MakePass = fn(threers::core::ObjectId) -> Box<dyn Pass>;
-    let chains: [(&str, MakePass); 12] = [
+    let chains: [(&str, MakePass); 64] = [
         ("bloom", |_| {
             Box::new(UnrealBloomPass::new(W, H, 1.2, 0.4, 0.3))
         }),
@@ -645,6 +650,97 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             Box::new(p)
         }),
         ("motion blur", |_| Box::new(MotionBlurPass::new(0, 0))),
+        ("per-object motion blur", |_| {
+            let mut p = MotionBlurPass::new(0, 0);
+            p.per_object = true;
+            Box::new(p)
+        }),
+        ("god rays", |id| Box::new(GodRaysPass::from_sources(0, 0, vec![id]))),
+        ("lens flare", |_| {
+            let mut p = LensFlarePass::new();
+            p.threshold = 0.6;
+            Box::new(p)
+        }),
+        ("depth of field", |_| Box::new(DepthOfFieldPass::new(0, 0, 3.0))),
+        ("ink edges", |_| Box::new(InkEdgesPass::new(0, 0))),
+        ("halation", |_| Box::new(HalationPass::new())),
+        ("height fog", |_| Box::new(HeightFogPass::new(0, 0))),
+        ("contact shadows", |_| {
+            Box::new(ContactShadowsPass::new(0, 0, [0.4, 1.0, 0.3]))
+        }),
+        ("ssgi", |_| Box::new(SsgiPass::new(0, 0))),
+        ("subsurface", |id| Box::new(SubsurfacePass::new(0, 0, vec![id]))),
+        // In place of the RenderPass before it, it draws the scene itself.
+        ("temporal aa", |_| Box::new(TemporalAaPass::new(0, 0))),
+        ("oil paint", |_| Box::new(OilPaintPass::new())),
+        ("pixel sort", |_| Box::new(PixelSortPass::new())),
+        ("auto exposure", |_| Box::new(AutoExposurePass::new())),
+        ("local tone map", |_| Box::new(LocalToneMapPass::new())),
+        ("cas", |_| Box::new(ShaderPass::new(ShaderKind::Cas))),
+        ("dither", |_| Box::new(ShaderPass::new(ShaderKind::Dither))),
+        ("posterize", |_| Box::new(ShaderPass::new(ShaderKind::Posterize))),
+        ("hatching", |_| Box::new(ShaderPass::new(ShaderKind::Hatching))),
+        ("temporal upscale", |_| Box::new(TemporalUpscalePass::new(0, 0, 0.5))),
+        ("bokeh shapes", |_| {
+            let mut p = DepthOfFieldPass::new(0, 0, 3.0);
+            p.blades = 6;
+            p.squeeze = 1.5;
+            p.cat_eye = 0.5;
+            Box::new(p)
+        }),
+        ("starburst", |_| {
+            let mut p = StarburstPass::new();
+            p.set("threshold", threers::postprocessing::ParamValue::Float(0.6));
+            Box::new(p)
+        }),
+        ("scopes", |_| {
+            let mut p = ScopesPass::new();
+            p.set("mode", threers::postprocessing::ParamValue::Int(1));
+            Box::new(p)
+        }),
+        ("watercolor", |_| Box::new(WatercolorPass::new())),
+        ("cel shading", |_| Box::new(CelShadingPass::new(0, 0))),
+        ("rolling shutter", |_| Box::new(RollingShutterPass::new(0, 0))),
+        ("underwater", |_| Box::new(UnderwaterPass::new(0, 0))),
+        ("print", |_| Box::new(ShaderPass::new(ShaderKind::Print))),
+        ("vision", |_| Box::new(ShaderPass::new(ShaderKind::Vision))),
+        ("vhs", |_| Box::new(ShaderPass::new(ShaderKind::Vhs))),
+        ("zoom blur", |_| Box::new(ShaderPass::new(ShaderKind::ZoomBlur))),
+        ("letterbox", |_| Box::new(ShaderPass::new(ShaderKind::Letterbox))),
+        ("light leak", |_| Box::new(ShaderPass::new(ShaderKind::LightLeak))),
+        ("lens frost", |_| Box::new(ShaderPass::new(ShaderKind::LensFrost))),
+        ("color vision", |_| Box::new(ShaderPass::new(ShaderKind::ColorVision))),
+        ("datamosh", |_| Box::new(DatamoshPass::new(0, 0))),
+        ("frame interpolation", |_| {
+            let mut p = FrameInterpolationPass::new(0, 0);
+            p.set("t", threers::postprocessing::ParamValue::Float(0.5));
+            Box::new(p)
+        }),
+        ("precipitation", |_| Box::new(PrecipitationPass::new(0, 0))),
+        ("stereo", |_| Box::new(StereoPass::new(0, 0))),
+        ("pencil", |_| Box::new(PencilSketchPass::new())),
+        ("panini", |_| Box::new(ShaderPass::new(ShaderKind::Panini))),
+        ("palette", |_| Box::new(ShaderPass::new(ShaderKind::Palette))),
+        ("mosaic", |_| Box::new(ShaderPass::new(ShaderKind::Mosaic))),
+        ("selective color", |_| Box::new(ShaderPass::new(ShaderKind::SelectiveColor))),
+        ("chroma key", |_| Box::new(ShaderPass::new(ShaderKind::ChromaKey))),
+        ("ascii", |_| Box::new(ShaderPass::new(ShaderKind::Ascii))),
+        ("lens vignette", |_| Box::new(ShaderPass::new(ShaderKind::LensVignette))),
+        ("lens drops", |_| {
+            let mut p = ShaderPass::new(ShaderKind::LensDrops);
+            p.set("amount", threers::postprocessing::ParamValue::Float(0.8));
+            Box::new(p)
+        }),
+        ("lens distortion", |_| {
+            Box::new(ShaderPass::new(ShaderKind::LensDistortion))
+        }),
+        ("kuwahara", |_| Box::new(ShaderPass::new(ShaderKind::Kuwahara))),
+        ("crt", |_| Box::new(ShaderPass::new(ShaderKind::Crt))),
+        ("heat haze", |_| {
+            let mut p = ShaderPass::new(ShaderKind::HeatHaze);
+            p.set("time", threers::postprocessing::ParamValue::Float(0.5));
+            Box::new(p)
+        }),
         ("sharpen", |_| Box::new(SharpenPass::new(1.0))),
         ("grain", |_| Box::new(GrainPass::new(0.1, 2.0, true))),
         ("invert", |_| Box::new(InvertPass::new(1.0))),

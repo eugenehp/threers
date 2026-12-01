@@ -101,19 +101,19 @@ impl HairStrands {
             let target = (along.normalize() + normal * 0.15).normalize();
             let mut at = root;
             let mut prev = root;
-            for j in 1..n {
-                let piece = strand[j] - prev;
-                prev = strand[j];
+            for (j, s) in strand.iter_mut().enumerate().take(n).skip(1) {
+                let piece = *s - prev;
+                prev = *s;
                 let l = piece.length();
                 if l <= 0.0 {
-                    strand[j] = at;
+                    *s = at;
                     continue;
                 }
                 let t = j as f32 / (n - 1) as f32;
                 let w = (amount * t.sqrt()).clamp(0.0, 1.0);
                 let dir = (piece * (1.0 / l)).lerp(target, w).normalize();
                 at = at + dir * l;
-                strand[j] = at;
+                *s = at;
             }
         }
     }

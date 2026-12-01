@@ -39,7 +39,7 @@ fn drops_scene(with_drops: bool) -> Scene {
     // Stripes, so refraction shows as stripes bent out of line.
     let side = 64u32;
     let stripes: Vec<u8> = (0..side * side)
-        .flat_map(|i| if (i % side / 4) % 2 == 0 { [20, 20, 20, 255] } else { [220, 220, 220, 255] })
+        .flat_map(|i| if (i % side / 4).is_multiple_of(2) { [20, 20, 20, 255] } else { [220, 220, 220, 255] })
         .collect();
     let mut m = BasicMaterial::new(Color::WHITE);
     m.map = Some(Arc::new(Texture::new(side, side, TextureFormat::Rgba8Unorm, stripes)));

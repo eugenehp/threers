@@ -1213,7 +1213,9 @@ impl RaytraceScene {
         // world-space triangle, with a BVH of its own; then a transform a copy
         // and a tree over the copies' bounds.
         out.flat_count = out.tris.len() as u32;
-        let mut blas_of: HashMap<(usize, u32, Option<(u32, u32)>, ObjTag), u32> = HashMap::new();
+        // Geometry, material slot, span and tag: one BLAS each.
+        type BlasKey = (usize, u32, Option<(u32, u32)>, ObjTag);
+        let mut blas_of: HashMap<BlasKey, u32> = HashMap::new();
         for (draw, slot) in blas_jobs {
             let key = (Arc::as_ptr(&draw.geometry) as usize, slot, draw.span, draw.tag);
             let blas = *blas_of.entry(key).or_insert_with(|| {
@@ -1588,7 +1590,7 @@ impl RaytraceScene {
         // World-space emitters, one entry each.
         for i in 0..self.flat_count as usize {
             let w = weight(self, i) * area(self.tris[i]);
-            if !(w > 0.0) {
+            if w.is_nan() || w <= 0.0 {
                 continue;
             }
             total += w;

@@ -307,3 +307,43 @@ fn every_target_draws_them() {
     );
     assert!(msaa.renderer().last_frame_multisampled());
 }
+
+#[test]
+fn multisampled_opaque_lines_are_smooth_at_the_edge() {
+    // A slanted opaque line: single-sampled its pixels are lit or not;
+    // multisampled each of a pixel's samples is tested on its own
+    // (`fs_wide_lines_msaa`), so the edge has the shades between. The
+    // native backends only: WebGL cannot write a sample mask.
+    let Some(mut plain) = renderer() else { return };
+    let mut msaa = HeadlessRenderer::builder()
+        .size(W, H)
+        .color_format(wgpu::TextureFormat::Rgba8Unorm)
+        .build()
+        .unwrap();
+    msaa.set_msaa(4);
+    let slant = [-0.6, -0.25, 0.0, 0.6, 0.25, 0.0];
+    let shades = |px: &[u8]| {
+        (0..W * H)
+            .map(|i| px[(i * 4) as usize])
+            .filter(|&r| r > 20 && r < 235)
+            .count()
+    };
+    let draw = |r: &mut HeadlessRenderer| {
+        r.render_to_rgba(
+            &mut scene_with(vec![lines(&slant, None, material(3.0, 1.0))]),
+            &camera(),
+        )
+    };
+    let hard = draw(&mut plain);
+    let soft = draw(&mut msaa);
+    assert_eq!(shades(&hard), 0, "single-sampled, an opaque line has no shades");
+    assert!(
+        shades(&soft) > 60,
+        "multisampled, its edge is shaded: {} pixels",
+        shades(&soft)
+    );
+    // as heavy as it is: the same ink down its middle either way
+    let ink = |px: &[u8]| (0..H).map(|v| at(px, W / 2, v) as u32).sum::<u32>();
+    let (a, b) = (ink(&hard) as f32, ink(&soft) as f32);
+    assert!((a - b).abs() < 0.25 * a, "ink {a} single-sampled, {b} multisampled");
+}

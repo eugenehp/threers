@@ -1,11 +1,25 @@
 //! three.js's post-processing passes (`examples/jsm/postprocessing`, r165,
 //! with AdaptiveToneMappingPass from r152).
 
+mod atmosphere;
 mod basic;
 mod bloom;
+mod common;
+mod depth_fx;
 mod effects;
+mod god_rays;
+mod ink;
+mod lighting;
+mod optics;
+mod painterly;
 mod render_variants;
+mod scopes;
 mod screen_space;
+mod stylise;
+mod temporal;
+mod tone;
+mod underwater;
+mod upscale;
 
 pub use basic::{
     fxaa_pass, ClearMaskPass, ClearPass, CopyPass, CubeTexturePass, DrawContext, DrawPass,
@@ -16,6 +30,11 @@ pub use effects::{
     AfterimagePass, BokehPass, DotScreenPass, FilmPass, GlitchPass, GrainPass, HalftonePass,
     InvertPass, LutPass, SharpenPass, SmaaPass,
 };
+pub use atmosphere::{ContactShadowsPass, HeightFogPass};
+pub use god_rays::GodRaysPass;
+pub use ink::InkEdgesPass;
+pub use lighting::{SsgiPass, SubsurfacePass};
+pub use optics::{DepthOfFieldPass, HalationPass, LensFlarePass, StarburstPass};
 pub use render_variants::{
     AdaptiveToneMappingPass, RenderPixelatedPass, RenderTransitionPass, SsaaRenderPass,
     TaaRenderPass, JITTER_VECTORS,
@@ -23,4 +42,14 @@ pub use render_variants::{
 pub use screen_space::{
     gtao_output, sao_output, ssao_output, ssr_output, GtaoPass, MotionBlurPass, OutlinePass,
     SaoPass, SsaoPass, SsrPass,
+};
+pub use stylise::{OilPaintPass, PixelSortPass};
+pub use temporal::TemporalAaPass;
+pub use tone::{AutoExposurePass, LocalToneMapPass};
+pub use depth_fx::{PrecipitationPass, StereoPass};
+pub use painterly::{CelShadingPass, PencilSketchPass, WatercolorPass};
+pub use scopes::ScopesPass;
+pub use underwater::UnderwaterPass;
+pub use upscale::{
+    DatamoshPass, FrameInterpolationPass, RollingShutterPass, TemporalUpscalePass,
 };

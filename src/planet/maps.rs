@@ -1574,8 +1574,8 @@ mod tests {
             values: vec![1.0; (w * h) as usize],
         };
         // One row of ocean, so the water class is exercised too.
-        for x in 0..w as usize {
-            field.values[x] = 0.0;
+        for v in field.values.iter_mut().take(w as usize) {
+            *v = 0.0;
         }
         let mut albedo = vec![0u8; (w * h * 4) as usize];
         for i in 0..(w * h) as usize {

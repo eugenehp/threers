@@ -2512,7 +2512,7 @@ fn metal_lights_the_atlas_cortex_as_wgpu_does() {
         s
     };
     let mean = |px: &[u8]| {
-        let lit: Vec<f64> = px.chunks_exact(4).filter(|p| p[0] > 8).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 3.0).collect();
+        let lit: Vec<f64> = px.as_chunks::<4>().0.iter().filter(|p| p[0] > 8).map(|p| (p[0] as f64 + p[1] as f64 + p[2] as f64) / 3.0).collect();
         lit.iter().sum::<f64>() / lit.len().max(1) as f64
     };
     let Some(mut w) = threers::HeadlessRenderer::builder().size(N, N).build().ok() else {

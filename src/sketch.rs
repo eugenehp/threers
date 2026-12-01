@@ -246,6 +246,8 @@ pub struct SketchOptions {
     pub ime: bool,
     /// See [`ask_to_close`](Self::ask_to_close).
     pub ask_to_close: bool,
+    /// See [`refine`](Self::refine).
+    pub refine: u32,
 }
 
 impl SketchOptions {
@@ -330,6 +332,19 @@ impl SketchOptions {
         self.ask_to_close = on;
         self
     }
+
+    /// While the picture holds still ([`Frame::still`]), draw it again up
+    /// to `samples` times, each through a camera jittered within the
+    /// pixel, and show their mean: the scene antialiased as finely as that
+    /// many samples a pixel, faces' outlines and lines alike, once it stops
+    /// moving (as a CAD view or a product shot wants). Any frame that is
+    /// not still shows the plain picture and starts again. The frames are
+    /// asked for by the loop itself, also [`on_demand`](Self::on_demand).
+    /// `0` or `1` is off, the default. On the wgpu renderer only.
+    pub fn refine(mut self, samples: u32) -> Self {
+        self.refine = samples;
+        self
+    }
 }
 
 /// The keyboard's modifiers as an event found them.
@@ -380,6 +395,9 @@ pub enum SketchEvent {
     Pinch { scale: f32, x: f32, y: f32, ended: bool },
     /// The window asked to close (with [`SketchOptions::ask_to_close`]).
     Close,
+    /// A file dragged from the system and dropped on the window (one event
+    /// a file, when several are dropped together).
+    DropFile(std::path::PathBuf),
 }
 
 /// The pointer's shape over the window ([`Frame::cursor`]).
@@ -408,6 +426,7 @@ impl Default for SketchOptions {
             on_demand: false,
             ime: false,
             ask_to_close: false,
+            refine: 0,
         }
     }
 }
@@ -492,6 +511,11 @@ pub struct Frame<'a> {
     pub ime_area: Option<[f32; 4]>,
     /// Set to retitle the window (a document opened, its name changed).
     pub title: Option<String>,
+    /// Set when this frame shows exactly what the last one did (no input
+    /// moved the camera, nothing in the scene changed): with
+    /// [`SketchOptions::refine`], it is then drawn again more finely
+    /// rather than afresh. `false` each frame until set.
+    pub still: bool,
     /// Whether the system shows windows dark (its appearance, as it is now:
     /// a change is a [`SketchEvent::Appearance`] too).
     pub dark_appearance: bool,
@@ -569,6 +593,8 @@ where
         let mut press_run: Option<(Instant, Vector2, u32)> = None;
         let retain_overlay = options.retain_overlay;
         let on_demand = options.on_demand;
+        // Frames drawn of the picture as it now stands (see `refine`).
+        let mut refined: u32 = 0;
         if options.ime {
             window.set_ime_allowed(true);
         }
@@ -597,6 +623,7 @@ where
                 WindowEvent::Ime(Ime::Preedit(text, cursor)) => events.push(SketchEvent::Compose { text, cursor }),
                 WindowEvent::Ime(Ime::Commit(text)) => events.push(SketchEvent::Commit(text)),
                 WindowEvent::Focused(on) => events.push(SketchEvent::Focus(on)),
+                WindowEvent::DroppedFile(path) => events.push(SketchEvent::DropFile(path)),
                 WindowEvent::ThemeChanged(t) => {
                     dark_appearance = t == winit::window::Theme::Dark;
                     events.push(SketchEvent::Appearance(dark_appearance));
@@ -771,6 +798,7 @@ where
                         redraw_after: None,
                         ime_area,
                         title: None,
+                        still: false,
                         dark_appearance,
                         cursor,
                         presented,
@@ -781,7 +809,8 @@ where
                     };
                     draw(&mut f);
                     let wants_exit = f.exit;
-                    let redraw_after = f.redraw_after;
+                    let mut redraw_after = f.redraw_after;
+                    let still = f.still;
                     let f_refresh = f.refresh_rate;
                     if let Some(t) = f.title.take() {
                         win.set_title(&t);
@@ -808,7 +837,30 @@ where
 
                     // Hidden or minimised: `render_frame` skips the frame.
                     let refresh = f_refresh.unwrap_or(60.0).max(1.0);
+                    // Refining a still picture: a jittered sample more in
+                    // the running mean, until there are enough of them.
+                    let refining = options.refine > 1 && still && refined > 0 && refined < options.refine;
+                    if options.refine > 1
+                        && let Some(r) = view.renderer()
+                    {
+                        if refining {
+                            if !r.taa() {
+                                r.set_taa(true);
+                                r.set_taa_converge(true);
+                                r.set_taa_blit(true);
+                                r.reset_taa();
+                            }
+                        } else if !(still && refined >= options.refine) && r.taa() {
+                            r.set_taa(false);
+                        }
+                    }
                     presented = view.render_frame(&mut scene, &camera, quad_view.as_mut(), Some(&mut overlay));
+                    if options.refine > 1 {
+                        refined = if still { refined.saturating_add(1) } else { 1 };
+                        if refined < options.refine && view.renderer().is_some() {
+                            redraw_after = Some(redraw_after.map_or(0.0, |s| s.min(0.0)));
+                        }
+                    }
                     if wants_exit {
                         target.exit();
                     }

@@ -48,6 +48,9 @@ mod scene_graph;
 mod particles;
 pub use particles::WebParticleSystem;
 mod shapes;
+// Geometry node trees from JSON (`threers::geometry_nodes`).
+mod geometry_nodes;
+pub use geometry_nodes::WebGeometryNodesSimulator;
 // TimeSmear: the offline echo filter over a captured clip.
 mod time_smear;
 pub use time_smear::WebTimeSmear;

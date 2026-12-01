@@ -232,8 +232,8 @@ impl Body {
                     if d.abs() <= clear {
                         continue;
                     }
-                    if let Some((j, was)) = last {
-                        if was * d < 0.0 {
+                    if let Some((j, was)) = last
+                        && was * d < 0.0 {
                             let (mut x, mut y) = (points[j], points[i]);
                             for k in j..i {
                                 // The step it goes over in.
@@ -272,7 +272,6 @@ impl Body {
                                 out.push(Tangle::EdgeThroughFace { edge, face, at });
                             }
                         }
-                    }
                     last = Some((i, d));
                 }
             }

@@ -910,8 +910,14 @@ impl MetalRenderer {
             let material = &item.material;
             let point_sprites = item.primitive == primitive::POINT;
             let layered_draw = views_per_draw > 1;
+            // the material's `line_width` when wider than a pixel (as the
+            // wgpu renderer draws it), else the renderer's `set_line_width`
+            let line_width = match &**material {
+                Material::Line(m) if m.line_width > 1.0 => m.line_width,
+                _ => self.line_width,
+            };
             let wide = item.primitive == primitive::LINE
-                && self.line_width > 0.0
+                && line_width > 0.0
                 && !layered_draw
                 && slim_lines_enabled();
             // Both halves have to be true: a mesh with a skeleton whose
@@ -1452,7 +1458,7 @@ impl MetalRenderer {
             if wide {
                 // misc.y is the point size, which a line never uses — the quad
                 // path reads its width in pixels from the same slot.
-                draw_u.misc[1] = self.line_width;
+                draw_u.misc[1] = line_width;
                 // misc.x, otherwise unused: whether the quad blends, and so
                 // can draw coverage rather than cut at half.
                 draw_u.misc[0] = if item.transparent { 1.0 } else { 0.0 };

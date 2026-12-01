@@ -196,7 +196,7 @@ fn filters_from_afar(backend: &str, mut render: impl FnMut(&mut Scene) -> Vec<u8
     let s = 1024u32;
     let data: Vec<u8> = (0..s * s)
         .flat_map(|i| {
-            let v = if (i % s + i / s) % 2 == 0 { 255 } else { 0 };
+            let v = if (i % s + i / s).is_multiple_of(2) { 255 } else { 0 };
             [v, v, v, 255]
         })
         .collect();
@@ -385,7 +385,8 @@ fn fur_and_sand_are_tinted_by_the_cookie() {
             .collect();
         Arc::new(Texture::new(s, s, TextureFormat::Rgba8Unorm, data))
     };
-    let objects: [(&str, Box<dyn Fn() -> Object3D>); 2] = [
+    type Make = Box<dyn Fn() -> Object3D>;
+    let objects: [(&str, Make); 2] = [
         ("fur", Box::new(|| {
             let mut o = fur_object(PlaneGeometry::new(8.0, 8.0), &FurMaterial::default());
             o.rotate_x(-std::f32::consts::FRAC_PI_2);

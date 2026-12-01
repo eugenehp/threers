@@ -107,7 +107,9 @@ pub(in crate::charts::plot) fn violin(
     let count = tick_count(st, h - top - BOTTOM);
     let y = ScaleLinear::new([lo, hi], [h - BOTTOM, top]).nice(count);
     // Each set's density, all on one scale: a fatter violin has more there.
-    let shapes: Vec<Vec<Option<(Vec<f32>, Vec<f32>)>>> = (0..m)
+    // Per set and column: the density's samples and values, if any.
+    type Shape = Option<(Vec<f32>, Vec<f32>)>;
+    let shapes: Vec<Vec<Shape>> = (0..m)
         .map(|k| {
             (0..n)
                 .map(|i| {

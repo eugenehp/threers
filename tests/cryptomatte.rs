@@ -78,9 +78,9 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     let left = crypto_id("left");
     let mut worst = 0.0f32;
     let (mut inside, mut edge) = (0, 0);
-    for i in 0..(N * N) as usize {
+    for (i, &named) in named.iter().enumerate().take((N * N) as usize) {
         let c = coverage_of(&objects, i, left);
-        worst = worst.max((c - named[i]).abs());
+        worst = worst.max((c - named).abs());
         let p = pixel(&objects, i);
         let total: f32 = p.iter().map(|r| r[1]).sum();
         assert!(total <= 1.0 + 1e-5, "{backend}: pixel {i} covered {total}");

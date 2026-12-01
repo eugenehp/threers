@@ -1,5 +1,9 @@
 use super::*;
 
+/// What collecting a frame gives: its uniforms, the draws, the counts, the
+/// shadow casters and the textures each view slot binds.
+type Collected = (FrameUniforms, Vec<DrawItem>, MetalRenderStats, Casters, Vec<(usize, Arc<Texture>)>);
+
 impl MetalRenderer {
     /// Drop cache entries no frame has touched in [`cache_retention`](Self::set_cache_retention)
     /// frames.
@@ -17,7 +21,7 @@ impl MetalRenderer {
         scene: &Scene,
         views: &[RenderView],
         pass: &PassAttachments,
-    ) -> (FrameUniforms, Vec<DrawItem>, MetalRenderStats, Casters, Vec<(usize, Arc<Texture>)>) {
+    ) -> Collected {
         // View 0 is the one the traversal uses: its layer mask decides what is
         // drawn and its position orders the transparent items. Two eyes a few
         // centimetres apart do not disagree about either.

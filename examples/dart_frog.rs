@@ -932,7 +932,7 @@ impl Sim {
     fn pose(&self) -> Pose {
         let t = self.t;
         let dir = Vector3::new(HEADING.cos(), 0.0, -HEADING.sin());
-        let flying = t >= TAKE_OFF && t < TAKE_OFF + FLIGHT;
+        let flying = (TAKE_OFF..TAKE_OFF + FLIGHT).contains(&t);
         let frog_at = if t < TAKE_OFF {
             FROG_AT
         } else if flying {
@@ -1150,7 +1150,7 @@ fn main() {
             }
             None => raster.as_mut().unwrap().render_to_rgba(&mut shot.scene, &cam),
         };
-        if i % keep_every == 0 && kept.len() < 6 {
+        if i.is_multiple_of(keep_every) && kept.len() < 6 {
             kept.push(px.clone());
         }
         px

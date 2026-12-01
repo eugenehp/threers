@@ -572,6 +572,11 @@ impl Ui {
         );
     }
 
+    /// `id` and what is inside it, cut to `visible` (a magnifier's view).
+    pub(crate) fn paint_node_in(&self, id: NodeId, painter: &mut dyn Painter, opacity: f32, visible: Rect) {
+        self.paint_node(id, painter, opacity, false, visible);
+    }
+
     /// Whether `id` can be left undrawn: nothing of it shows in `visible`
     /// (its box, its shadows' reach), and nothing inside it can show
     /// elsewhere (it has nothing inside, or it clips what it has).
@@ -582,6 +587,7 @@ impl Ui {
         let node = &self.nodes[id.0];
         if !(node.children.is_empty() || s.clip)
             || self.env.reflections.contains_key(&id)
+            || self.env.magnifiers.contains_key(&id)
             || self.env.effects.contains_key(&id)
             || self.transform3d(id).is_some()
         {
@@ -645,6 +651,10 @@ impl Ui {
             s
         };
         if s.display == Display::None {
+            return;
+        }
+        // A magnifier does not show itself, nor another magnifier.
+        if self.magnifying() && self.env.magnifiers.contains_key(&id) {
             return;
         }
 
@@ -1222,6 +1232,7 @@ impl Ui {
         } else {
             visible
         };
+        self.paint_magnified(id, painter, opacity);
         for c in self.paint_order_iter(id) {
             if self.nodes[c.0].deferred.is_some() {
                 continue;

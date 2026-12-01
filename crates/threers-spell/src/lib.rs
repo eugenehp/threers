@@ -144,18 +144,16 @@ fn suffixed(w: &str, depth: u8) -> bool {
     if let Some(s) = strip("'s").or_else(|| strip("s'")) {
         return base(s) || base(&format!("{s}s"));
     }
-    if let Some(s) = strip("ies").or_else(|| strip("ied")) {
-        if base(&format!("{s}y")) {
+    if let Some(s) = strip("ies").or_else(|| strip("ied"))
+        && base(&format!("{s}y")) {
             return true;
         }
-    }
     // comparatives of -y adjectives, from bases of four letters or more
     // (easy, busy, happy): else "thier" would be "thy" compared
-    if let Some(s) = strip("ier").or_else(|| strip("iest")).or_else(|| strip("ily")) {
-        if s.len() >= 3 && base(&format!("{s}y")) {
+    if let Some(s) = strip("ier").or_else(|| strip("iest")).or_else(|| strip("ily"))
+        && s.len() >= 3 && base(&format!("{s}y")) {
             return true;
         }
-    }
     for suffix in ["es", "s", "ed", "d", "ing", "er", "ers", "est", "ly", "ness", "ment", "ments", "able", "ings", "ful"] {
         if let Some(s) = strip(suffix) {
             // -d only after an e (baked), -ed not after one ("wierd" isn't "wier" + d)
@@ -180,11 +178,10 @@ fn suffixed(w: &str, depth: u8) -> bool {
 /// one (desktop, clipboard, sidebar): words the list can't have them all of.
 fn english_derived(w: &str) -> bool {
     for prefix in ["un", "re", "non", "pre", "sub", "over", "under", "multi", "auto", "self", "out", "mis", "dis", "de", "co", "inter"] {
-        if let Some(rest) = w.strip_prefix(prefix) {
-            if rest.len() >= 3 && english_inflected(rest) {
+        if let Some(rest) = w.strip_prefix(prefix)
+            && rest.len() >= 3 && english_inflected(rest) {
                 return true;
             }
-        }
     }
     if w.len() >= 6 {
         // (split between letters: an accented one is two bytes or more)
@@ -295,11 +292,10 @@ impl Speller {
     /// (lower is likelier).
     fn prior(&self, w: &str) -> f32 {
         let mut p = 0.0;
-        if self.english {
-            if let Some(rank) = english::common_rank(w) {
+        if self.english
+            && let Some(rank) = english::common_rank(w) {
                 p -= 0.6 - 0.3 * (rank as f32 / english::COMMON.len() as f32);
             }
-        }
         if let Some(c) = self.own.get(w) {
             p -= (0.15 * (1.0 + c).ln()).min(0.6);
         } else if self.english && !self.screen.contains_key(w) && !english_inflected(w) {
@@ -358,15 +354,14 @@ impl Speller {
         let mut one = Vec::new();
         Self::edits(w.as_bytes(), &mut one);
         for (e, cost) in &one {
-            if let Ok(s) = std::str::from_utf8(e) {
-                if self.knows(s) {
+            if let Ok(s) = std::str::from_utf8(e)
+                && self.knows(s) {
                     let c = cost + self.prior(s);
                     let slot = best.entry(e.clone()).or_insert((f32::MAX, f32::MAX));
                     if c < slot.0 {
                         *slot = (c, *cost);
                     }
                 }
-            }
         }
         // two edits away, only for words long enough not to be anything:
         // the second a likely slip (swapped, a neighbour, a double), and
@@ -384,15 +379,14 @@ impl Speller {
                     if *cost2 > 0.7 {
                         continue;
                     }
-                    if let Ok(s) = std::str::from_utf8(e2) {
-                        if s != w && self.knows_listed(s) {
+                    if let Ok(s) = std::str::from_utf8(e2)
+                        && s != w && self.knows_listed(s) {
                             let c = cost + cost2 + self.prior(s);
                             let slot = best.entry(e2.clone()).or_insert((f32::MAX, f32::MAX));
                             if c < slot.0 {
                                 *slot = (c, cost + cost2);
                             }
                         }
-                    }
                 }
             }
         }
@@ -417,13 +411,11 @@ impl Speller {
     /// typed without their apostrophe ("dont") get it.
     pub fn autocorrect(&self, word: &str) -> Option<String> {
         let w = word.to_lowercase();
-        if self.english {
-            if let Some(c) = english::contraction(&w) {
-                if !self.own.contains_key(&w) && !self.screen.contains_key(&w) {
+        if self.english
+            && let Some(c) = english::contraction(&w)
+                && !self.own.contains_key(&w) && !self.screen.contains_key(&w) {
                     return Some(in_case_of(word, c));
                 }
-            }
-        }
         let letters = word.chars().count();
         // a capital past the first letter: an identifier or acronym (NSView, userId, NASA)
         if letters < 3 || word.chars().skip(1).any(|c| c.is_uppercase()) || self.is_correct(word) {

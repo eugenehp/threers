@@ -137,7 +137,13 @@ impl MetalRenderer {
             // already).
             let alpha = self.slot_texture(item.material.texture_slots().alpha_map.as_ref(), true);
             draw_u.extra[0] = alpha.is_some() as u32;
-            let cut = item.material.alpha_test() > 0.0 && (draw_u.flags[1] == 1 || alpha.is_some());
+            // The share of light a transmissive caster lets through, in
+            // `pbr.w` (the toon flag, which no shadow stage reads): the
+            // fragment stage drops that share of texels, dithered, so the
+            // filter makes it a partial shadow — as the wgpu pass does.
+            // Always written, so a toon flag never reads as one.
+            draw_u.pbr[3] = shadow_pass_through(&item.material, draw_u.base_color);
+            let cut = (item.material.alpha_test() > 0.0 && (draw_u.flags[1] == 1 || alpha.is_some())) || draw_u.pbr[3] > 0.0;
             let want = match (radial, cut, cut_pipeline) {
                 (false, true, Some(p)) => p,
                 _ => pipeline,
@@ -294,4 +300,24 @@ impl MetalRenderer {
         }
         Ok(())
     }
+}
+
+/// The share of light a caster lets through its shadow, as the wgpu
+/// renderer works it out: thin glass (a physical material with
+/// `transmission`, no `thickness` or in `Glass` transparency) passes what
+/// Fresnel does not reflect at either face at normal incidence, filtered by
+/// its colour (`base_color`, linear) and scaled by its transmission. Zero
+/// for every other caster, solid glass included.
+fn shadow_pass_through(material: &Material, base_color: [f32; 4]) -> f32 {
+    let Material::Physical(m) = material else {
+        return 0.0;
+    };
+    if !(m.transmission > 0.0 && (m.thickness <= 0.0 || m.transparency == crate::materials::TransparencyMode::Glass)) {
+        return 0.0;
+    }
+    let ior = m.ior.max(1.0);
+    let f0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
+    let keep = (1.0 - f0) * (1.0 - f0);
+    let mean = (base_color[0] + base_color[1] + base_color[2]) / 3.0 * keep;
+    (m.transmission * mean).clamp(0.0, 1.0)
 }

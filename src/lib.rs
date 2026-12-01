@@ -205,6 +205,7 @@ pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;
 pub mod compositing;
+pub mod geometry_nodes;
 pub mod controls;
 pub mod core;
 pub mod curves;

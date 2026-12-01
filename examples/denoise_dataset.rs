@@ -622,7 +622,8 @@ fn write_tile(
             }
         }
     }
-    // Albedo.
+    // Albedo, a plane at a time.
+    #[allow(clippy::needless_range_loop)]
     for c in 0..3 {
         for y in 0..TILE {
             for x in 0..TILE {
@@ -630,7 +631,8 @@ fn write_tile(
             }
         }
     }
-    // Normal.
+    // Normal, a plane at a time.
+    #[allow(clippy::needless_range_loop)]
     for c in 0..3 {
         for y in 0..TILE {
             for x in 0..TILE {

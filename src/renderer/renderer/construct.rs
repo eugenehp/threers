@@ -1843,8 +1843,17 @@ impl Renderer {
             make_point_pipeline(color_format, true, 1, "threers point alpha pipeline");
         // `LineSegments` wider than a pixel: a capsule a segment
         // (`vs_wide_lines` / `fs_wide_lines`), opaque or blended, as points are.
+        // Multisampled and opaque, a wide line's samples are each tested
+        // (`fs_wide_lines_msaa`) where the shader may write the sample mask.
+        let wide_line_mask = super::super::caps::supports_storage_buffers(&device)
+            && super::sample_mask_is_cheap();
         let make_wide_line_pipeline =
             |fmt: wgpu::TextureFormat, blend: bool, samples: u32, label: &str| {
+                let fragment = if samples > 1 && !blend && wide_line_mask {
+                    "fs_wide_lines_msaa"
+                } else {
+                    "fs_wide_lines"
+                };
                 record(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(&pipeline_layout),
@@ -1856,7 +1865,7 @@ impl Renderer {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
-                        entry_point: Some("fs_wide_lines"),
+                        entry_point: Some(fragment),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: fmt,
                             blend: Some(if blend {

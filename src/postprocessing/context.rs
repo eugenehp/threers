@@ -1,7 +1,7 @@
 //! What a pass is handed each frame: the renderer, the scenes and cameras,
 //! where the screen is, and the operations it is built from.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::target::{ensure, Target, INTERMEDIATE_FORMAT};
@@ -206,6 +206,70 @@ pub mod kinds {
     pub const POISSON_DENOISE: u32 = 88;
     pub const GTAO_BLEND: u32 = 89;
     pub const GTAO_DEPTH: u32 = 90;
+    pub const GOD_RAYS: u32 = 91;
+    pub const ADD_SCALED: u32 = 92;
+    pub const LENS_FLARE: u32 = 93;
+    pub const STREAK: u32 = 94;
+    pub const LENS_DISTORTION: u32 = 95;
+    pub const INK_EDGES: u32 = 96;
+    pub const DOF_COC: u32 = 97;
+    pub const DOF_GATHER: u32 = 98;
+    pub const KUWAHARA: u32 = 99;
+    pub const CRT: u32 = 100;
+    pub const HEAT_HAZE: u32 = 101;
+    pub const MOTION_TILE_MAX: u32 = 102;
+    pub const MOTION_NEIGHBOR_MAX: u32 = 103;
+    pub const MOTION_GATHER: u32 = 104;
+    pub const CAS: u32 = 105;
+    pub const DITHER: u32 = 106;
+    pub const POSTERIZE: u32 = 107;
+    pub const HATCHING: u32 = 108;
+    pub const HEIGHT_FOG: u32 = 109;
+    pub const CONTACT_SHADOWS: u32 = 110;
+    pub const SSGI: u32 = 111;
+    pub const SSGI_DENOISE: u32 = 112;
+    pub const SSGI_COMPOSITE: u32 = 113;
+    pub const TAA_RESOLVE: u32 = 114;
+    pub const STRUCTURE_TENSOR: u32 = 115;
+    pub const ANISO_KUWAHARA: u32 = 116;
+    pub const PIXEL_SORT: u32 = 117;
+    pub const LENS_DROPS: u32 = 118;
+    pub const LOG_LUMINANCE: u32 = 119;
+    pub const LUMINANCE_HISTOGRAM: u32 = 120;
+    pub const EXPOSURE_ADAPT: u32 = 121;
+    pub const APPLY_EXPOSURE: u32 = 122;
+    pub const LOCAL_TONE: u32 = 123;
+    pub const SSS_BLUR: u32 = 124;
+    pub const UPSCALE_RESOLVE: u32 = 125;
+    pub const STARBURST: u32 = 126;
+    pub const SCOPE: u32 = 127;
+    pub const WAVEFORM: u32 = 128;
+    pub const RGB_HISTOGRAM: u32 = 129;
+    pub const SCOPE_OVERLAY: u32 = 130;
+    pub const WATERCOLOR: u32 = 131;
+    pub const PRINT: u32 = 132;
+    pub const CEL: u32 = 133;
+    pub const VISION: u32 = 134;
+    pub const VHS: u32 = 135;
+    pub const ZOOM_BLUR: u32 = 136;
+    pub const ROLLING_SHUTTER: u32 = 137;
+    pub const LETTERBOX: u32 = 138;
+    pub const LIGHT_LEAK: u32 = 139;
+    pub const UNDERWATER: u32 = 140;
+    pub const LENS_FROST: u32 = 141;
+    pub const COLOR_VISION: u32 = 142;
+    pub const PANINI: u32 = 143;
+    pub const DATAMOSH: u32 = 144;
+    pub const PALETTE: u32 = 145;
+    pub const PRECIPITATION: u32 = 146;
+    pub const PENCIL: u32 = 147;
+    pub const MOSAIC: u32 = 148;
+    pub const SELECTIVE_COLOR: u32 = 149;
+    pub const CHROMA_KEY: u32 = 150;
+    pub const ASCII: u32 = 151;
+    pub const STEREO: u32 = 152;
+    pub const FRAME_INTERP: u32 = 153;
+    pub const LENS_VIGNETTE: u32 = 154;
 }
 
 /// Which objects a scene render draws.
@@ -238,6 +302,10 @@ pub struct SceneDraw {
     /// A material for the listed meshes (and their descendants) and another
     /// for every other mesh — SSRPass's metalness pass.
     pub override_by_selection: Option<(Vec<ObjectId>, Arc<Material>, Arc<Material>)>,
+    /// A material of its own for each listed mesh (not its descendants),
+    /// ahead of the overrides above — MotionBlurPass's velocities, each
+    /// mesh with its own last-frame transform.
+    pub per_object: HashMap<ObjectId, Arc<Material>>,
     pub visibility: Visibility,
     /// Clear to this colour and alpha first, in place of the scene's
     /// background — `renderer.setClearColor(c, a); renderer.clear()` with
@@ -492,13 +560,16 @@ impl<'a, 's> PassContext<'a, 's> {
                     }
                 }
             }
-            let chosen = match &selection {
-                Some((set, on, off)) => Some(if set.contains(&id) {
-                    on.clone()
-                } else {
-                    off.clone()
-                }),
-                None => draw.override_material.clone(),
+            let chosen = match draw.per_object.get(&id) {
+                Some(m) => Some(m.clone()),
+                None => match &selection {
+                    Some((set, on, off)) => Some(if set.contains(&id) {
+                        on.clone()
+                    } else {
+                        off.clone()
+                    }),
+                    None => draw.override_material.clone(),
+                },
             };
             let material = match (&chosen, &mut obj.kind) {
                 (Some(m), ObjectKind::Mesh(mesh)) => {

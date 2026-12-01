@@ -773,12 +773,25 @@ vertex ShadowCutOut vs_shadow_cut(uint vid [[vertex_id]],
     return o;
 }
 
-/// Whether a shadow caster's fragment is cut away: below `alphaTest` in its
-/// map's alpha. A caster with no map, or no test, is never cut.
+/// Interleaved gradient noise (Jimenez), as the wgpu shadow pass has it: a
+/// per-texel threshold that tiles without visible structure under a
+/// shadow filter.
+static inline float interleaved_gradient_noise(float2 p) {
+    return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+/// Whether a shadow caster's fragment is cut away: one of the share of
+/// texels a transmissive caster lets through (`pbr.w` in the shadow pass —
+/// dithered, so the shadow filter averages it into a partial shadow, as
+/// wgpu's `shadow_cut` does), or below `alphaTest` in its map's alpha. A
+/// caster with no map, or no test, is otherwise never cut.
 /// Its `alphaMap`'s green channel too, as three.js's depth material takes it.
 static inline bool shadow_cut(constant Draw &draw, texture2d<float> base_map,
                               sampler samp, texture2d<float> alpha_map,
-                              sampler alpha_samp, float2 uv) {
+                              sampler alpha_samp, float2 uv, float2 frag) {
+    if (draw.pbr.w > interleaved_gradient_noise(floor(frag))) {
+        return true;
+    }
     bool has_map = draw.flags.y == 1u;
     bool has_alpha = draw.extra.x == 1u;
     if (draw.pbr.z <= 0.0 || !(has_map || has_alpha)) {
@@ -800,7 +813,7 @@ fragment void fs_shadow_cut(ShadowCutOut in [[stage_in]],
                             texture2d<float> alpha_map [[texture(1)]],
                             sampler samp [[sampler(0)]],
                             sampler alpha_samp [[sampler(1)]]) {
-    if (shadow_cut(draw, base_map, samp, alpha_map, alpha_samp, in.uv)) {
+    if (shadow_cut(draw, base_map, samp, alpha_map, alpha_samp, in.uv, in.position.xy)) {
         discard_fragment();
     }
 }
@@ -841,7 +854,7 @@ fragment ShadowDepth fs_shadow_point(ShadowPointOut in [[stage_in]],
                                      texture2d<float> alpha_map [[texture(1)]],
                                      sampler samp [[sampler(0)]],
                                      sampler alpha_samp [[sampler(1)]]) {
-    if (shadow_cut(draw, base_map, samp, alpha_map, alpha_samp, in.uv)) {
+    if (shadow_cut(draw, base_map, samp, alpha_map, alpha_samp, in.uv, in.position.xy)) {
         discard_fragment();
     }
     float radius = max(frame.point_shadow_pos.w, 1e-4);

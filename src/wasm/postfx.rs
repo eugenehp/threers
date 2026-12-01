@@ -296,6 +296,180 @@ impl WebPass {
         Self::of(pp::MotionBlurPass::new(0, 0))
     }
 
+    /// `GodRaysPass(scene, camera)` — threers's own light shafts; the light
+    /// and the rest are set as properties.
+    #[wasm_bindgen(js_name = godRaysPass)]
+    pub fn god_rays_pass() -> WebPass {
+        Self::of(pp::GodRaysPass::new(0, 0, [0.0, 0.0, 0.0]))
+    }
+
+    /// `LensFlarePass()` — threers's own ghosts, halo and streak from what
+    /// is bright.
+    #[wasm_bindgen(js_name = lensFlarePass)]
+    pub fn lens_flare_pass() -> WebPass {
+        Self::of(pp::LensFlarePass::new())
+    }
+
+    /// `DepthOfFieldPass(scene, camera)` — threers's own circle-of-confusion
+    /// depth of field, or tilt-shift.
+    #[wasm_bindgen(js_name = depthOfFieldPass)]
+    pub fn depth_of_field_pass() -> WebPass {
+        Self::of(pp::DepthOfFieldPass::new(0, 0, 10.0))
+    }
+
+    /// `InkEdgesPass(scene, camera)` — threers's own line art from depth and
+    /// normals.
+    #[wasm_bindgen(js_name = inkEdgesPass)]
+    pub fn ink_edges_pass() -> WebPass {
+        Self::of(pp::InkEdgesPass::new(0, 0))
+    }
+
+    /// `HalationPass()` — threers's own red glow around highlights.
+    #[wasm_bindgen(js_name = halationPass)]
+    pub fn halation_pass() -> WebPass {
+        Self::of(pp::HalationPass::new())
+    }
+
+    /// `HeightFogPass(scene, camera)` — threers's own exponential height fog.
+    #[wasm_bindgen(js_name = heightFogPass)]
+    pub fn height_fog_pass() -> WebPass {
+        Self::of(pp::HeightFogPass::new(0, 0))
+    }
+
+    /// `ContactShadowsPass(scene, camera)` — threers's own screen-space contact shadows.
+    #[wasm_bindgen(js_name = contactShadowsPass)]
+    pub fn contact_shadows_pass() -> WebPass {
+        Self::of(pp::ContactShadowsPass::new(0, 0, [0.0, 1.0, 0.0]))
+    }
+
+    /// `SSGIPass(scene, camera)` — threers's own one-bounce screen-space GI.
+    #[wasm_bindgen(js_name = ssgiPass)]
+    pub fn ssgi_pass() -> WebPass {
+        Self::of(pp::SsgiPass::new(0, 0))
+    }
+
+    /// `SubsurfacePass(scene, camera, objects)` — threers's own screen-space SSS.
+    #[wasm_bindgen(js_name = subsurfacePass)]
+    pub fn subsurface_pass() -> WebPass {
+        Self::of(pp::SubsurfacePass::new(0, 0, Vec::new()))
+    }
+
+    /// `TemporalAAPass(scene, camera)` — threers's own TAA with motion.
+    #[wasm_bindgen(js_name = temporalAaPass)]
+    pub fn temporal_aa_pass() -> WebPass {
+        Self::of(pp::TemporalAaPass::new(0, 0))
+    }
+
+    /// `OilPaintPass()` — threers's own anisotropic Kuwahara.
+    #[wasm_bindgen(js_name = oilPaintPass)]
+    pub fn oil_paint_pass() -> WebPass {
+        Self::of(pp::OilPaintPass::new())
+    }
+
+    /// `PixelSortPass()` — threers's own pixel sorting.
+    #[wasm_bindgen(js_name = pixelSortPass)]
+    pub fn pixel_sort_pass() -> WebPass {
+        Self::of(pp::PixelSortPass::new())
+    }
+
+    /// `AutoExposurePass()` — threers's own histogram auto exposure.
+    #[wasm_bindgen(js_name = autoExposurePass)]
+    pub fn auto_exposure_pass() -> WebPass {
+        Self::of(pp::AutoExposurePass::new())
+    }
+
+    /// `LocalToneMapPass()` — threers's own local tone mapping.
+    #[wasm_bindgen(js_name = localToneMapPass)]
+    pub fn local_tone_map_pass() -> WebPass {
+        Self::of(pp::LocalToneMapPass::new())
+    }
+
+    /// `DatamoshPass(scene, camera)` — threers's own datamosh.
+    #[wasm_bindgen(js_name = datamoshPass)]
+    pub fn datamosh_pass() -> WebPass {
+        Self::of(pp::DatamoshPass::new(0, 0))
+    }
+
+    /// `FrameInterpolationPass(scene, camera)` — threers's own in-between frames.
+    #[wasm_bindgen(js_name = frameInterpolationPass)]
+    pub fn frame_interpolation_pass() -> WebPass {
+        Self::of(pp::FrameInterpolationPass::new(0, 0))
+    }
+
+    /// `PrecipitationPass(scene, camera)` — threers's own rain and snow.
+    #[wasm_bindgen(js_name = precipitationPass)]
+    pub fn precipitation_pass() -> WebPass {
+        Self::of(pp::PrecipitationPass::new(0, 0))
+    }
+
+    /// `StereoPass(scene, camera)` — threers's own anaglyph and side-by-side 3D.
+    #[wasm_bindgen(js_name = stereoPass)]
+    pub fn stereo_pass() -> WebPass {
+        Self::of(pp::StereoPass::new(0, 0))
+    }
+
+    /// `PencilSketchPass()` — threers's own pencil sketch.
+    #[wasm_bindgen(js_name = pencilSketchPass)]
+    pub fn pencil_sketch_pass() -> WebPass {
+        Self::of(pp::PencilSketchPass::new())
+    }
+
+    /// DatamoshPass's `keyframe`: the true picture next frame.
+    #[wasm_bindgen(js_name = datamoshKeyframe)]
+    pub fn datamosh_keyframe(&self) {
+        self.downcast::<pp::DatamoshPass, _>(|p| p.keyframe());
+    }
+
+    /// `TemporalUpscalePass(scene, camera)` — threers's own temporal upscaling.
+    #[wasm_bindgen(js_name = temporalUpscalePass)]
+    pub fn temporal_upscale_pass() -> WebPass {
+        Self::of(pp::TemporalUpscalePass::new(0, 0, 0.67))
+    }
+
+    /// `StarburstPass()` — threers's own diffraction spikes.
+    #[wasm_bindgen(js_name = starburstPass)]
+    pub fn starburst_pass() -> WebPass {
+        Self::of(pp::StarburstPass::new())
+    }
+
+    /// `ScopesPass()` — threers's own exposure scopes.
+    #[wasm_bindgen(js_name = scopesPass)]
+    pub fn scopes_pass() -> WebPass {
+        Self::of(pp::ScopesPass::new())
+    }
+
+    /// `WatercolorPass()` — threers's own watercolour.
+    #[wasm_bindgen(js_name = watercolorPass)]
+    pub fn watercolor_pass() -> WebPass {
+        Self::of(pp::WatercolorPass::new())
+    }
+
+    /// `CelShadingPass(scene, camera)` — threers's own cel shading.
+    #[wasm_bindgen(js_name = celShadingPass)]
+    pub fn cel_shading_pass() -> WebPass {
+        Self::of(pp::CelShadingPass::new(0, 0))
+    }
+
+    /// `RollingShutterPass(scene, camera)` — threers's own rolling shutter.
+    #[wasm_bindgen(js_name = rollingShutterPass)]
+    pub fn rolling_shutter_pass() -> WebPass {
+        Self::of(pp::RollingShutterPass::new(0, 0))
+    }
+
+    /// `UnderwaterPass(scene, camera)` — threers's own underwater look.
+    #[wasm_bindgen(js_name = underwaterPass)]
+    pub fn underwater_pass() -> WebPass {
+        Self::of(pp::UnderwaterPass::new(0, 0))
+    }
+
+    /// TemporalAAPass's, TemporalUpscalePass's and AutoExposurePass's `reset`: start over.
+    #[wasm_bindgen(js_name = temporalReset)]
+    pub fn temporal_reset(&self) {
+        self.downcast::<pp::TemporalAaPass, _>(|p| p.reset());
+        self.downcast::<pp::AutoExposurePass, _>(|p| p.reset());
+        self.downcast::<pp::TemporalUpscalePass, _>(|p| p.reset());
+    }
+
     /// GTAOPass's `setSceneClipBox`: `min`, `max` as `[x, y, z]`, or
     /// neither to clear it.
     #[wasm_bindgen(js_name = gtaoSetSceneClipBox)]

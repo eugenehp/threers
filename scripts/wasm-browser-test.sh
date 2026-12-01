@@ -17,6 +17,14 @@
 # The download happens once and is cached; pass a different directory in
 # `BROWSER_CACHE` to put it somewhere other than the default.
 #
+# `CHROME_VERSION` pins the browser (and its matching driver) when the latest
+# stable one does not work with the runner — Chrome 158's driver output made
+# `wasm-bindgen-test-runner` fail with "missing field `chunk`" before any
+# test ran. Anything `@puppeteer/browsers` takes: `157`, `157.0.7832.0`,
+# `stable` (the default).
+#
+#   CHROME_VERSION=157 FEATURES=webgl TEST=webgl scripts/wasm-browser-test.sh
+#
 # By default Chrome runs with no WebGPU adapter and WebGL2 from SwiftShader —
 # exactly the right environment for testing the WebGL one. `WEBGPU=1` instead
 # launches it with `--enable-unsafe-webgpu`, which in headless Chrome on macOS
@@ -50,8 +58,8 @@ fi
 
 mkdir -p "$cache"
 # The two have to be the same version or chromedriver refuses to drive it.
-driver=$(npx --yes @puppeteer/browsers install chromedriver@stable --path "$cache" 2>/dev/null | tail -1 | sed 's/^[^ ]* //')
-chrome=$(npx --yes @puppeteer/browsers install chrome@stable --path "$cache" 2>/dev/null | tail -1 | sed 's/^[^ ]* //')
+driver=$(npx --yes @puppeteer/browsers install chromedriver@${CHROME_VERSION:-stable} --path "$cache" 2>/dev/null | tail -1 | sed 's/^[^ ]* //')
+chrome=$(npx --yes @puppeteer/browsers install chrome@${CHROME_VERSION:-stable} --path "$cache" 2>/dev/null | tail -1 | sed 's/^[^ ]* //')
 [[ -x "$driver" ]] || { echo "no chromedriver at '$driver'" >&2; exit 1 }
 [[ -x "$chrome" ]] || { echo "no chrome at '$chrome'" >&2; exit 1 }
 # Downloaded binaries are quarantined, and a quarantined chromedriver dies with

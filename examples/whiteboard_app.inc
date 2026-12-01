@@ -397,7 +397,7 @@ fn hatch_lines(polygon: &[Vector2], degrees: f32, gap: f32) -> Vec<(Vector2, Vec
             }
         }
         xs.sort_by(f32::total_cmp);
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             out.push((back(pair[0], y), back(pair[1], y)));
         }
         y += gap;
@@ -816,11 +816,11 @@ impl View {
         self.zoom * self.sf
     }
 
-    fn to_screen(&self, p: Vector2) -> Vector2 {
+    fn to_screen(self, p: Vector2) -> Vector2 {
         (p - self.scroll) * self.scale()
     }
 
-    fn to_board(&self, p: Vector2) -> Vector2 {
+    fn to_board(self, p: Vector2) -> Vector2 {
         self.scroll + p * (1.0 / self.scale())
     }
 }
@@ -1664,12 +1664,11 @@ impl App {
 
     fn finish_editing(&mut self) {
         let Some(Editing { id, .. }) = self.editing.take() else { return };
-        if let Some(el) = self.get_mut(id) {
-            if el.text.trim().is_empty() {
+        if let Some(el) = self.get_mut(id)
+            && el.text.trim().is_empty() {
                 el.deleted = true;
                 el.version += 1;
             }
-        }
         self.commit();
     }
 
@@ -1914,9 +1913,9 @@ impl App {
         self.rasters.retain(|id, _| live.contains(id));
 
         // The caret.
-        if let Some(edit) = &self.editing {
-            if let Some(el) = self.get(edit.id) {
-                if (self.now * 2.0) as i64 % 2 == 0 {
+        if let Some(edit) = &self.editing
+            && let Some(el) = self.get(edit.id)
+                && (self.now * 2.0) as i64 % 2 == 0 {
                     let before = &el.text[..edit.caret];
                     let row = before.matches('\n').count();
                     let line = before.rsplit('\n').next().unwrap_or("");
@@ -1929,8 +1928,6 @@ impl App {
                     ov.stroke_weight(1.5 * u);
                     ov.line(at.x, at.y + lh * 0.1, at.x, at.y + lh * 0.9);
                 }
-            }
-        }
 
         // The selection.
         ov.no_fill();
@@ -1944,8 +1941,8 @@ impl App {
             let p = 4.0 * u;
             ov.rect(a.x - p, a.y - p, b.x - a.x + 2.0 * p, b.y - a.y + 2.0 * p);
         }
-        if let [id] = self.selected[..] {
-            if let Some(el) = self.get(id) {
+        if let [id] = self.selected[..]
+            && let Some(el) = self.get(id) {
                 for (_, at) in self.handles(el) {
                     let s = view.to_screen(at);
                     ov.fill(Color::WHITE);
@@ -1954,7 +1951,6 @@ impl App {
                     ov.rounded_rect(s.x - 4.0 * u, s.y - 4.0 * u, 8.0 * u, 8.0 * u, 2.0 * u);
                 }
             }
-        }
         if let Drag::Select { start, now, .. } = &self.drag {
             let (a, b) = (view.to_screen(*start), view.to_screen(*now));
             ov.fill_alpha(color(ACCENT), 0.08);
@@ -2108,12 +2104,11 @@ impl App {
             sh - 24.0 * u,
             &format!("{count} elements  ·  {:.0}%", self.view.zoom * 100.0),
         );
-        if let Some((message, at)) = &self.status {
-            if self.now - at < 3.0 {
+        if let Some((message, at)) = &self.status
+            && self.now - at < 3.0 {
                 ov.fill(color(0x2f9e44));
                 ov.text(14.0 * u, sh - 44.0 * u, message);
             }
-        }
     }
 
     fn cursor(&self) -> Pointer {

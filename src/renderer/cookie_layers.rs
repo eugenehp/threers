@@ -109,7 +109,7 @@ impl Decoded {
     /// map that then does not bind as a 2D array.
     pub fn layer_count(&self) -> u32 {
         let n = 2 + self.cookies.len() as u32;
-        if n % 6 == 0 {
+        if n.is_multiple_of(6) {
             n + 1
         } else {
             n
@@ -210,7 +210,7 @@ mod tests {
         let s = 256u32;
         let data: Vec<u8> = (0..s * s)
             .flat_map(|i| {
-                let v = if (i % s + i / s) % 2 == 0 { 255 } else { 0 };
+                let v = if (i % s + i / s).is_multiple_of(2) { 255 } else { 0 };
                 [v, v, v, 255]
             })
             .collect();

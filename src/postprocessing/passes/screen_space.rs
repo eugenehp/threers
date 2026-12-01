@@ -2,11 +2,14 @@
 //! prepasses: SSAOPass, SAOPass, SSRPass and OutlinePass, and threers's own
 //! MotionBlurPass.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::basic::out;
 use crate::core::ObjectId;
-use crate::materials::{BasicMaterial, Material, NormalMaterial};
+use crate::core::ObjectKind;
+use crate::materials::{BasicMaterial, Material, NormalMaterial, ShaderMaterial};
+use crate::math::Matrix4;
 use crate::math::Color;
 use crate::postprocessing::context::{kinds, Dest, Fx, PassContext, SceneDraw, Visibility};
 use crate::postprocessing::params::{assign_bool, assign_f32, ParamInfo, ParamKind, ParamValue};
@@ -17,12 +20,12 @@ use crate::postprocessing::upload;
 use crate::renderer::{PostFxBlend, PostFxNoise};
 use crate::textures::Texture;
 
-fn normal_material() -> Arc<Material> {
+pub(super) fn normal_material() -> Arc<Material> {
     Arc::new(Material::Normal(NormalMaterial::new()))
 }
 
 /// An opaque material for a depth-only pass, both faces drawn.
-fn depth_material(double_sided: bool) -> Arc<Material> {
+pub(super) fn depth_material(double_sided: bool) -> Arc<Material> {
     let mut m = BasicMaterial::new(Color::WHITE);
     if double_sided {
         m.side = 2;
@@ -555,8 +558,13 @@ impl Pass for SaoPass {
 /// Camera motion blur, threers's own: each pixel smeared along the path it
 /// took across the screen since the last frame, found from a depth prepass
 /// and the camera's view-projection then and now. It blurs what the camera's
-/// own movement moves — a pan, a turn, a dolly — and not an object moving in
-/// front of a still camera, which would need per-object velocities.
+/// own movement moves — a pan, a turn, a dolly. With `perObject` it blurs
+/// what moves too: each mesh draws its own velocity, from its transform this
+/// frame and last, and McGuire et al.'s reconstruction filter (2012) smears
+/// it — past its own silhouette over what is behind, as a shutter would —
+/// where the camera-only blur leaves a moving object's outline hard. Meshes
+/// are taken as rigid: a skinned mesh's bones and an instanced mesh's
+/// per-instance matrices moving do not count, only the whole object.
 ///
 /// `intensity` is the shutter as a fraction of the frame (1 smears the whole
 /// way, 0.5 is a 180° shutter); `samples` the taps along the path;
@@ -572,9 +580,115 @@ pub struct MotionBlurPass {
     pub max_blur: f32,
     width: u32,
     height: u32,
+    pub per_object: bool,
     depth_material: Arc<Material>,
     depth_rt: Option<Target>,
     previous: Option<[f32; 16]>,
+    velocity: VelocityPrepass,
+    tile_rt: Option<Target>,
+    neighbor_rt: Option<Target>,
+}
+
+/// A mesh's screen velocity this frame, in texture-space uv: `u_data` 0–3
+/// take this frame's world positions to last frame's (the last model matrix
+/// times the inverse of this one), 4–7 are last frame's view-projection.
+const VELOCITY_WGSL: &str = r#"
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    let back = mat4x4<f32>(u_data.data[0], u_data.data[1], u_data.data[2], u_data.data[3]);
+    let last_vp = mat4x4<f32>(u_data.data[4], u_data.data[5], u_data.data[6], u_data.data[7]);
+    let now = frame.view_proj * vec4<f32>(in.world_pos, 1.0);
+    let then = last_vp * (back * vec4<f32>(in.world_pos, 1.0));
+    var v = vec2<f32>(0.0);
+    if (then.w > 1e-6) {
+        v = (now.xy / now.w - then.xy / then.w) * vec2<f32>(0.5, -0.5);
+    }
+    return vec4<f32>(v, 0.0, 1.0);
+}
+"#;
+
+/// Each mesh's screen velocity, drawn with its own [`VELOCITY_WGSL`]
+/// material fed its transform last frame and this: texture-space uv per
+/// frame in rg, alpha 1 where a mesh was drawn, and the depth alongside.
+/// Shared by MotionBlurPass and TemporalAaPass.
+#[derive(Debug, Default)]
+pub(super) struct VelocityPrepass {
+    materials: HashMap<ObjectId, Arc<Material>>,
+    previous_models: HashMap<ObjectId, Matrix4>,
+    rt: Option<Target>,
+}
+
+impl VelocityPrepass {
+    /// Forget last frame's transforms: every mesh reads as still.
+    pub(super) fn reset(&mut self) {
+        self.previous_models.clear();
+    }
+
+    /// The velocities drawn last, kept until the next draw.
+    pub(super) fn last(&self) -> Option<Target> {
+        self.rt.clone()
+    }
+
+    /// Draw the velocities, `last_vp` being last frame's (unjittered)
+    /// view-projection; meshes gone from the scene are forgotten.
+    pub(super) fn render(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        scene: usize,
+        camera: usize,
+        width: u32,
+        height: u32,
+        last_vp: &[f32; 16],
+    ) -> Target {
+        let mut now = HashMap::new();
+        if let Some(s) = ctx.scene_mut(scene) {
+            for (id, obj) in s.arena.nodes.iter() {
+                if matches!(
+                    obj.kind,
+                    ObjectKind::Mesh(_) | ObjectKind::SkinnedMesh(_) | ObjectKind::InstancedMesh(_)
+                ) {
+                    now.insert(id, obj.matrix_world);
+                }
+            }
+        }
+        let col = |e: &[f32; 16], c: usize| [e[c * 4], e[c * 4 + 1], e[c * 4 + 2], e[c * 4 + 3]];
+        let mut overrides = HashMap::new();
+        for (&id, model) in &now {
+            let last = self.previous_models.get(&id).copied().unwrap_or(*model);
+            let back = last.multiply(&model.invert()).elements;
+            let material = self.materials.entry(id).or_insert_with(|| {
+                Arc::new(Material::Shader(ShaderMaterial::new(VELOCITY_WGSL)))
+            });
+            if let Material::Shader(m) = &**material {
+                m.set_data(&[
+                    col(&back, 0),
+                    col(&back, 1),
+                    col(&back, 2),
+                    col(&back, 3),
+                    col(last_vp, 0),
+                    col(last_vp, 1),
+                    col(last_vp, 2),
+                    col(last_vp, 3),
+                ]);
+            }
+            overrides.insert(id, material.clone());
+        }
+        self.materials.retain(|id, _| now.contains_key(id));
+        self.previous_models = now;
+        let velocity = ctx.target(&mut self.rt, width, height);
+        ctx.render_scene(
+            Dest::Target(&velocity),
+            &SceneDraw {
+                scene,
+                camera,
+                per_object: overrides,
+                visibility: Visibility::MeshesOnly,
+                clear: Some((Color::BLACK, 0.0)),
+                ..SceneDraw::default()
+            },
+        );
+        velocity
+    }
 }
 
 impl MotionBlurPass {
@@ -588,16 +702,83 @@ impl MotionBlurPass {
             max_blur: 0.05,
             width: 1,
             height: 1,
+            per_object: false,
             depth_material: depth_material(false),
             depth_rt: None,
             previous: None,
+            velocity: VelocityPrepass::default(),
+            tile_rt: None,
+            neighbor_rt: None,
         }
     }
 
-    /// Forget the last frame's camera — after a cut, so the next frame is
-    /// not smeared from where the camera was.
+    /// Forget the last frame's camera and objects — after a cut, so the next
+    /// frame is not smeared from where they were.
     pub fn reset(&mut self) {
         self.previous = None;
+        self.velocity.reset();
+    }
+
+    /// The per-object path: a velocity prepass, its tile and neighbour
+    /// maxima, and the gather.
+    fn render_per_object(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        write: &Target,
+        read: &Target,
+        view_proj: Matrix4,
+        previous: Option<[f32; 16]>,
+    ) {
+        let last_vp = previous.unwrap_or(view_proj.elements);
+        let (w, h) = (read.width(), read.height());
+        let velocity = self
+            .velocity
+            .render(ctx, self.scene, self.camera, w, h, &last_vp);
+        let mut cam = ctx.postfx_camera(self.camera);
+        cam.inv_proj = view_proj.invert().elements;
+        cam.proj = last_vp;
+        let perspective = if ctx.camera_is_perspective(self.camera) {
+            1.0
+        } else {
+            0.0
+        };
+        // Tiles as wide as the longest blur, in pixels.
+        let tile = ((self.max_blur * w.max(h) as f32 * 0.5).ceil() as u32).clamp(1, 64);
+        let p2 = [self.intensity, self.samples as f32, self.max_blur, tile as f32];
+        let p3 = [perspective, 0.0, 0.0, 0.0];
+        let (tw, th) = (w.div_ceil(tile), h.div_ceil(tile));
+        let tiles = ctx.target(&mut self.tile_rt, tw, th);
+        let neighbors = ctx.target(&mut self.neighbor_rt, tw, th);
+        let over = PostFxBlend::Overwrite;
+        ctx.fx(
+            Fx::new(kinds::MOTION_TILE_MAX)
+                .normal(&velocity)
+                .hw_depth(&velocity)
+                .camera(cam.clone())
+                .p2(p2)
+                .p3(p3)
+                .blend(over),
+            Dest::Target(&tiles),
+        );
+        ctx.fx(
+            Fx::new(kinds::MOTION_NEIGHBOR_MAX)
+                .input(&tiles)
+                .blend(over),
+            Dest::Target(&neighbors),
+        );
+        let fx = Fx::new(kinds::MOTION_GATHER)
+            .input(read)
+            .depth(&neighbors)
+            .normal(&velocity)
+            .hw_depth(&velocity)
+            .camera(cam)
+            .p2(p2)
+            .p3(p3);
+        let dest = out(&self.state, write);
+        if self.state.clear && !self.state.render_to_screen {
+            ctx.clear(dest, Color::BLACK, 0.0);
+        }
+        ctx.fx(fx.blend(over), dest);
     }
 }
 
@@ -622,6 +803,10 @@ impl Pass for MotionBlurPass {
         };
         let view_proj = camera.projection_matrix().multiply(&camera.view_matrix());
         let previous = self.previous.replace(view_proj.elements);
+        if self.per_object {
+            self.render_per_object(ctx, write, read, view_proj, previous);
+            return;
+        }
 
         let depth = ctx.target(&mut self.depth_rt, read.width(), read.height());
         ctx.render_scene(
@@ -654,6 +839,7 @@ impl Pass for MotionBlurPass {
             ("intensity", ParamKind::Float),
             ("samples", ParamKind::Int),
             ("maxBlur", ParamKind::Float),
+            ("perObject", ParamKind::Bool),
         ]
         .into_iter()
         .map(|(n, k)| ParamInfo::prop(n, k))
@@ -665,6 +851,7 @@ impl Pass for MotionBlurPass {
             "intensity" => ParamValue::Float(self.intensity),
             "samples" => ParamValue::Int(self.samples as i32),
             "maxBlur" => ParamValue::Float(self.max_blur),
+            "perObject" => ParamValue::Bool(self.per_object),
             _ => return None,
         })
     }
@@ -677,6 +864,7 @@ impl Pass for MotionBlurPass {
                 .map(|v| self.samples = v.clamp(1, 64) as u32)
                 .is_some(),
             "maxBlur" => assign_f32(&mut self.max_blur, &value),
+            "perObject" => assign_bool(&mut self.per_object, &value),
             _ => false,
         }
     }

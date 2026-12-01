@@ -83,7 +83,7 @@ impl ExrLoader {
     /// the height and the values.
     pub fn parse_layer_f32(bytes: &[u8], layer: &str) -> Result<(u32, u32, Vec<f32>), ExrError> {
         let t = Self::decode_as(bytes, 2, layer)?;
-        let values = t.data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let values = t.data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
         Ok((t.width, t.height, values))
     }
 

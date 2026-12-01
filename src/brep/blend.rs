@@ -1187,10 +1187,10 @@ fn blend_straight(
                     }
                     let apex = solve3(rows, rhs).ok_or(unsupported.clone())?;
                     let apex = parts.vertex(apex);
-                    for k in 0..3 {
+                    for (k, point) in corner.points.iter().enumerate() {
                         let (i, j) = ((k + 1) % 3, (k + 2) % 3);
                         let (ci, cj) = (which(i), which(j));
-                        let to = corner.points[k].ok_or(unsupported.clone())?;
+                        let to = point.ok_or(unsupported.clone())?;
                         parts.edges.push(Edge {
                             surfaces: pair(chosen[ci].surface, chosen[cj].surface),
                             vertices: vec![apex, to],
@@ -1206,15 +1206,15 @@ fn blend_straight(
                     // Aimed so the patch sits on the equator at `u = 0`, as far
                     // from the poles and the branch cut as a sphere allows.
                     let mut towards = [0.0; 3];
-                    for i in 0..3 {
+                    for &face in &corner.faces {
                         let (_, out) =
-                            plane_normals(body, corner.faces[i]).ok_or(unsupported.clone())?;
+                            plane_normals(body, face).ok_or(unsupported.clone())?;
                         towards = v3::add(towards, v3::scale(out, convex));
                     }
                     let towards = v3::normalize(towards).ok_or(unsupported.clone())?;
-                    for i in 0..3 {
+                    for &face in &corner.faces {
                         let (_, out) =
-                            plane_normals(body, corner.faces[i]).ok_or(unsupported.clone())?;
+                            plane_normals(body, face).ok_or(unsupported.clone())?;
                         if v3::dot(towards, out) * convex < 0.2 {
                             return Err(unsupported);
                         }

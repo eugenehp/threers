@@ -335,6 +335,9 @@ impl NurbsSurface {
         let mut aders = [[[0.0f64; 3]; 3]; 3];
         let mut wders = [[0.0f64; 3]; 3];
         let mut sums = [[[0.0f64; 4]; 3]; 3];
+        // `r` is a row of poles: it places the row and picks column `r` of
+        // every derivative's basis.
+        #[allow(clippy::needless_range_loop)]
         for r in 0..=p {
             // Along v first, whose poles lie one after another.
             let mut row = [[0.0f64; 4]; 3];

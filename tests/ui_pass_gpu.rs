@@ -1322,7 +1322,7 @@ fn emoji_are_drawn_in_their_colours() {
         [0.0, 0.0, 0.0, 1.0],
     );
     let (mut coloured, mut grey) = (0, 0);
-    for p in image.chunks_exact(4) {
+    for p in image.as_chunks::<4>().0 {
         match p[0].abs_diff(p[2]) {
             60.. => coloured += 1,
             _ if p[0] > 60 => grey += 1,

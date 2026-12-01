@@ -98,6 +98,9 @@ pub struct TouchConfig {
     pub firm_press_selects: bool,
     /// The edit menu's built-in actions, in order: over a selection, at a
     /// bare caret, and over text that is only read.
+    /// A magnifier over the text while a finger moves the caret or a
+    /// selection's end (see [`TouchSelection::magnifier_focus`]).
+    pub magnifier: bool,
     pub selection_actions: Vec<EditAction>,
     pub caret_actions: Vec<EditAction>,
     pub read_actions: Vec<EditAction>,
@@ -121,6 +124,7 @@ impl Default for TouchConfig {
             hold_caret: true,
             hold_selects_word: false,
             firm_press_selects: true,
+            magnifier: true,
             selection_actions: vec![
                 Cut, Copy, Paste, SelectAll, LookUp, Translate, Share, Uppercase, Lowercase,
                 Capitalize,
@@ -255,6 +259,20 @@ pub struct TouchSelection {
     /// or pasting.
     read_only: bool,
     config: TouchConfig,
+    /// Where the finger down is now.
+    finger: Option<(f32, f32)>,
+}
+
+/// Where a magnifier looks while a finger moves the caret or a
+/// selection's end: the finger, the point it shows (across where the
+/// finger points, down the middle of the caret's line), and that line's
+/// height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MagnifierFocus {
+    pub finger: (f32, f32),
+    pub focus: (f32, f32),
+    /// The caret's line (its box).
+    pub line: Rect,
 }
 
 impl TouchSelection {
@@ -401,6 +419,10 @@ impl TouchSelection {
         caret_at: &mut dyn FnMut(usize) -> Rect,
     ) -> bool {
         let before = (field.anchor, field.caret, field.text.len());
+        self.finger = match phase {
+            TouchPhase::Start | TouchPhase::Move => Some((x, y)),
+            TouchPhase::End | TouchPhase::Cancel => None,
+        };
         match phase {
             TouchPhase::Start => {
                 if let Some(end) = self.handle_at(field, x, y, caret_at) {
@@ -590,6 +612,27 @@ impl TouchSelection {
         field.anchor = index;
         field.caret = index;
         changed
+    }
+
+    /// While a finger moves the caret (held, or dragged), or a selection's
+    /// end (a handle, or words after a second tap), where a magnifier
+    /// should look, as iOS's loupe does; `None` otherwise, and with
+    /// [`TouchConfig::magnifier`] off.
+    pub fn magnifier_focus(&self, field: &TextField, caret_at: &mut dyn FnMut(usize) -> Rect) -> Option<MagnifierFocus> {
+        if !self.config.magnifier {
+            return None;
+        }
+        let finger = self.finger?;
+        // across: where the finger points (a handle's, less its offset from
+        // the caret it took)
+        let x = match self.press? {
+            Press::Handle { dx, .. } => finger.0 - dx,
+            Press::Text { long: true, .. } | Press::Text { words: Some(_), moved: true, .. } => finger.0,
+            Press::Text { moved: true, words: None, .. } if self.config.drag_caret => finger.0,
+            _ => return None,
+        };
+        let line = caret_at(field.caret);
+        Some(MagnifierFocus { finger, focus: (x, line.y + line.height / 2.0), line })
     }
 
     /// Whether the finger down is the selection's: on a handle, or held

@@ -69,7 +69,7 @@ fn covered(dest: Rect, clip: Option<Rect>, frame: (u32, u32)) -> Option<[u32; 4]
     }
     let (x0, y0) = (x0.round().clamp(0.0, fw), y0.round().clamp(0.0, fh));
     let (x1, y1) = (x1.round().clamp(0.0, fw), y1.round().clamp(0.0, fh));
-    (x1 > x0 && y1 > y0).then(|| [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
+    (x1 > x0 && y1 > y0).then_some([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32])
 }
 
 /// `a` within `b`, or an empty rectangle.
@@ -200,7 +200,7 @@ impl crate::ui::Painter for Recorder<'_> {
     fn image(&mut self, rect: Rect, image: &crate::ui::image::ImageRef, opacity: f32) {
         let id = image.id();
         self.seen.insert(id);
-        let opaque = *self.opaque.entry(id).or_insert_with(|| image.rgba.chunks_exact(4).all(|p| p[3] == 255));
+        let opaque = *self.opaque.entry(id).or_insert_with(|| image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         let k = self.scale;
         let dest = Rect { x: rect.x * k, y: rect.y * k, width: rect.width * k, height: rect.height * k };
         let Some(clip) = covered(dest, self.clips.last().copied(), self.frame) else { return };

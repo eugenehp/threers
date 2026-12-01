@@ -105,7 +105,7 @@ fn class(c: char) -> Class {
         0x09CE | 0x09F0 | 0x09F1 | 0x0D7A..=0x0D7F => return Class::Consonant,
         0x0B71 => return Class::Consonant,
         0x0BCD | 0x0C4D | 0x0CCD | 0x0D4D | 0x0D3B | 0x0D3C => {
-            return if matches!(v, 0x0D3B | 0x0D3C) { Class::Halant } else { Class::Halant };
+            return Class::Halant;
         }
         _ => {}
     }
@@ -359,7 +359,7 @@ pub fn shape(glyph_of: &impl Fn(char) -> Option<u16>, gsub: Option<&Gsub<'_>>, s
                 apply_at(gsub, &tag, b"half", &mut buf, &mut places, Some(Place::Pre));
             } else if let Some(r) = places.iter().position(|p| *p == Place::Reph) {
                 // a reph formed: after the base and what's below it, before the vowel signs
-                let to = places.iter().rposition(|p| matches!(p, Place::Base | Place::Below)).map_or(buf.len() - 1, |i| i);
+                let to = places.iter().rposition(|p| matches!(p, Place::Base | Place::Below)).unwrap_or(buf.len() - 1);
                 if to > r {
                     let (g, k, p) = (buf.glyphs.remove(r), buf.clusters.remove(r), places.remove(r));
                     buf.glyphs.insert(to, g);

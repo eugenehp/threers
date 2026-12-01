@@ -274,7 +274,7 @@ impl MetalUi {
             self.shift_pixels(c.view, px as i32);
             // what is over the box, and did not move with it: where it is,
             // and where its pixels went
-            for r in over(ui, c.node, c.view) {
+            for r in over(ui, c.node, c.view, k) {
                 let went = Rect { y: r.y - px / k, ..r };
                 paint.extend([r, went].map(|r| clip(r, c.view)).into_iter().filter(|r| r.width > 0.0 && r.height > 0.0));
             }
@@ -463,7 +463,11 @@ impl MetalUi {
 
 /// Where what is drawn over `node` (not in it: what comes after it, or is
 /// deferred) reaches into `view`, a pixel past its edges.
-fn over(ui: &Ui, node: NodeId, view: Rect) -> Vec<Rect> {
+fn over(ui: &Ui, node: NodeId, view: Rect, k: f32) -> Vec<Rect> {
+    // (a pixel round each, for the faint edge of one not on whole device
+    // pixels; one that is reaches no further: a sidebar beside the box, its
+    // edge on the box's, touches none of it)
+    let whole = |v: f32| (v * k - (v * k).round()).abs() < 0.01;
     let mut out = vec![];
     let mut passed = false;
     // in the order it is painted; what `node` holds left out
@@ -480,7 +484,8 @@ fn over(ui: &Ui, node: NodeId, view: Rect) -> Vec<Rect> {
         let drawn = s.background.is_some() || s.border != crate::ui::Edges::default() || ui.children(n).is_empty();
         if drawn && (passed || ui.deferred_priority(n).is_some()) {
             let r = ui.rect(n);
-            let r = clip(Rect { x: r.x - 1.0, y: r.y - 1.0, width: r.width + 2.0, height: r.height + 2.0 }, view);
+            let m = if [r.x, r.y, r.x + r.width, r.y + r.height].into_iter().all(whole) { 0.0 } else { 1.0 };
+            let r = clip(Rect { x: r.x - m, y: r.y - m, width: r.width + 2.0 * m, height: r.height + 2.0 * m }, view);
             if r.width > 0.0 && r.height > 0.0 {
                 out.push(r);
             }

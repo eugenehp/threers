@@ -3556,6 +3556,49 @@ fn fs_wide_lines(in : VsOut, @builtin(front_facing) front_facing : bool) -> @loc
     return vec4<f32>(c.rgb, select(c.a, c.a * cover, blended));
 }
 
+// `fs_wide_lines` multisampled: which of the pixel's four samples the
+// stroke covers, each tested where it lies (the standard 4x pattern, which
+// Metal, Vulkan and Direct3D share), given as the sample mask. An opaque line
+// is then smoothed at its edge as a triangle is, and still writes depth and
+// does not blend (blended, round ends overlapping at a joint would draw
+// twice); one cut at the pixel's centre is in or out with all its samples.
+// Only where a shader may write the mask (not WebGL).
+struct WideLineMsaaOut {
+    @location(0) color : vec4<f32>,
+    @builtin(sample_mask) mask : u32,
+};
+
+@fragment
+fn fs_wide_lines_msaa(in : VsOut, @builtin(front_facing) front_facing : bool) -> WideLineMsaaOut {
+    let across = in.local_pos.x;
+    let along = in.local_pos.y;
+    let len = in.local_pos.z;
+    // Both are affine on screen: their value at a sample is the centre's
+    // and the derivatives times its offset.
+    let g_across = vec2<f32>(dpdx(across), dpdy(across));
+    let g_along = vec2<f32>(dpdx(along), dpdy(along));
+    let half = mesh.params.x * 0.5;
+    let offsets = array<vec2<f32>, 4>(
+        vec2<f32>(-0.125, -0.375),
+        vec2<f32>(0.375, -0.125),
+        vec2<f32>(-0.375, 0.125),
+        vec2<f32>(0.125, 0.375),
+    );
+    var mask = 0u;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let o = offsets[i];
+        let a = across + dot(g_across, o);
+        let l = along + dot(g_along, o);
+        let past = select(max(l - len, 0.0), -l, l < 0.0);
+        if (length(vec2<f32>(a, past)) <= half) {
+            mask = mask | (1u << i);
+        }
+    }
+    if (mask == 0u) { discard; }
+    let c = shade_main(in, front_facing);
+    return WideLineMsaaOut(c, mask);
+}
+
 // What `shade_main` found passes through a blended surface, per channel, as
 // the factor the blend multiplies what is behind by (encoded, as the blend
 // works); negative when it returned before working it out, its colour then

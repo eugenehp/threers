@@ -879,7 +879,7 @@ impl<'a> Integrator<'a> {
             // worth fewer steps than one still carrying light.
             let h = [tp[0] * albedo[0], tp[1] * albedo[1], tp[2] * albedo[2]];
             let total = h[0] + h[1] + h[2];
-            if !(total > 0.0) || !total.is_finite() {
+            if total.is_nan() || total <= 0.0 || !total.is_finite() {
                 return None;
             }
             let w = [h[0] / total, h[1] / total, h[2] / total];

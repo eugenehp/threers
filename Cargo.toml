@@ -479,6 +479,10 @@ name = "model_view"
 required-features = ["ui"]
 
 [[test]]
+name = "bidi_agrees"
+required-features = ["ui", "captions"]
+
+[[test]]
 name = "system_clipboard"
 required-features = ["clipboard"]
 
@@ -952,6 +956,11 @@ half = "2"
 name = "pipeline"
 harness = false
 
+# What evaluating geometry-node fields costs, in wall and CPU time.
+[[bench]]
+name = "geometry_nodes"
+harness = false
+
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 # The browser suites' video player test (`tests/web_video`); a dev-dependency
 # back on this crate, which integration tests allow.
@@ -1037,6 +1046,10 @@ required-features = ["metal"]
 
 [[test]]
 name = "headless_metal_backend"
+required-features = ["metal"]
+
+[[test]]
+name = "metal_shadow_transmission"
 required-features = ["metal"]
 
 [[test]]

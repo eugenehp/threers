@@ -225,6 +225,101 @@ pub enum ShaderKind {
     Kaleido,
     /// `MirrorShader`: `side`: 0 left onto right, 1 right onto left, 2 top down, 3 bottom up.
     Mirror,
+    /// `LensDistortionShader`, threers's own: barrel (`k1`, `k2` positive)
+    /// or pincushion distortion, `k1` the corners' move; `scale` zooms past
+    /// the edges and `chromatic` distorts red and blue apart.
+    LensDistortion,
+    /// `KuwaharaShader`, threers's own: `radius` in texels; a painted look.
+    Kuwahara,
+    /// `CRTShader`, threers's own: `curvature`, `scanlines` (their depth),
+    /// `lines` (how many down the screen) and `mask` (the aperture grille's
+    /// depth).
+    Crt,
+    /// `HeatHazeShader`, threers's own: `strength` in uv, `scale` (waves
+    /// across the screen), `speed`, and `time`, which the page advances.
+    HeatHaze,
+    /// `CASShader`, threers's own: AMD's contrast-adaptive sharpening,
+    /// `sharpness` 0–1; sharper edges without an unsharp mask's halos.
+    Cas,
+    /// `DitherShader`, threers's own: ordered (Bayer) dithering to `levels`
+    /// per channel in cells `scale` pixels wide; `mono` dithers the
+    /// luminance alone (`levels` 2 is 1-bit).
+    Dither,
+    /// `PosterizeShader`, threers's own: `levels` steps per channel, spaced
+    /// by `gamma`.
+    Posterize,
+    /// `HatchingShader`, threers's own: pen hatching, more layers of lines
+    /// the darker it is; `spacing` and `thickness` in pixels, `ink` its
+    /// colour, `tint` how much of the frame's colour the paper takes.
+    Hatching,
+    /// `LensDropsShader`, threers's own: water drops on the lens — `amount`
+    /// (the share of cells with one), `size` (cells down the screen),
+    /// `time` (they slide), `refraction`.
+    LensDrops,
+    /// `ScopeShader`, threers's own exposure aids: `mode` 0 false colour
+    /// (zones of the encoded luminance painted), 1 zebra stripes over
+    /// `threshold`, 2 focus peaking (edges sharper than `threshold` in
+    /// `color`); `time` moves the zebra.
+    Scope,
+    /// `PrintShader`, threers's own: `mode` 0 CMYK plates out of register by
+    /// `misregistration` pixels, 1 a two-ink risograph (`ink1` the darks,
+    /// `ink2` the colour) in grainy stipple, 2 newsprint halftone `dot`
+    /// pixels apart; `grain` in the paper.
+    Print,
+    /// `VisionShader`, threers's own: `mode` 0 night vision (amplified by
+    /// `gain`, `noise`, `time`), 1 thermal (an iron palette), 2 infrared
+    /// film.
+    Vision,
+    /// `VHSShader`, threers's own: chroma bleed (`amount`), a rolling
+    /// tracking band (`tracking`), line jitter and dropouts (`noise`),
+    /// `time`.
+    Vhs,
+    /// `ZoomBlurShader`, threers's own: a radial blur toward `center` over
+    /// `strength` of the distance, `samples` taps.
+    ZoomBlur,
+    /// `LetterboxShader`, threers's own: bars of `color` framing `aspect`,
+    /// and an anamorphic `squeeze` stretching the picture wide.
+    Letterbox,
+    /// `LightLeakShader`, threers's own: warm leaks from the edges by
+    /// `amount`, drifting with `time` from `seed`, and a film burn opening
+    /// as `burn` goes 0 to 1.
+    LightLeak,
+    /// `LensFrostShader`, threers's own: frost growing in from the edges
+    /// with `amount`, crystals `scale` across, blurring `blur` pixels.
+    LensFrost,
+    /// `ColorVisionShader`, threers's own: colour vision deficiency (Machado
+    /// et al. 2009) — `mode` 0 protanopia, 1 deuteranopia, 2 tritanopia at
+    /// `severity`; with `daltonize`, the correction for it instead.
+    ColorVision,
+    /// `PaniniShader`, threers's own wide-angle projection of a frame drawn
+    /// with a `fov`° vertical field: `mode` 0 Panini (straight verticals,
+    /// the wide shot's stretched edges brought back, by `distance`, scaled
+    /// by `fill` to keep the width), 1 an equidistant fisheye `fisheye`°
+    /// across the diagonal.
+    Panini,
+    /// `PaletteShader`, threers's own: the nearest colour of `palette` (0
+    /// Game Boy, 1 CGA, 2 PICO-8, 3 one-bit, 4 your `colors`, four sRGB
+    /// colours) after an ordered dither of `dither` steps, in cells `pixel`
+    /// wide.
+    Palette,
+    /// `MosaicShader`, threers's own: `mode` 0 stained glass (Voronoi cells
+    /// `cell` pixels across, leaded `lead` pixels), 1 pointillism.
+    Mosaic,
+    /// `SelectiveColorShader`, threers's own: black and white except colours
+    /// within `range`° of `hue`, fading over `softness`°.
+    SelectiveColor,
+    /// `ChromaKeyShader`, threers's own: what is near `key` (sRGB) in chroma
+    /// — within `threshold`, fading over `softness` — replaced by
+    /// `background` (linear), the key's spill pulled out by `spill`.
+    ChromaKey,
+    /// `AsciiShader`, threers's own: the frame drawn in 5 × 5 characters in
+    /// cells `cell` pixels square, in `color` or, with `colored`, the
+    /// cell's own.
+    Ascii,
+    /// `LensVignetteShader`, threers's own: the cos⁴ falloff of a real lens
+    /// of `fov`° vertical field, by `amount`, and lens breathing — the
+    /// picture scaled by `breathing`.
+    LensVignette,
 }
 
 impl ShaderKind {
@@ -257,6 +352,31 @@ impl ShaderKind {
             "VerticalBlurShader" => Self::VerticalBlur,
             "KaleidoShader" => Self::Kaleido,
             "MirrorShader" => Self::Mirror,
+            "LensDistortionShader" => Self::LensDistortion,
+            "KuwaharaShader" => Self::Kuwahara,
+            "CRTShader" => Self::Crt,
+            "HeatHazeShader" => Self::HeatHaze,
+            "CASShader" => Self::Cas,
+            "DitherShader" => Self::Dither,
+            "PosterizeShader" => Self::Posterize,
+            "HatchingShader" => Self::Hatching,
+            "LensDropsShader" => Self::LensDrops,
+            "ScopeShader" => Self::Scope,
+            "PrintShader" => Self::Print,
+            "VisionShader" => Self::Vision,
+            "VHSShader" => Self::Vhs,
+            "ZoomBlurShader" => Self::ZoomBlur,
+            "LetterboxShader" => Self::Letterbox,
+            "LightLeakShader" => Self::LightLeak,
+            "LensFrostShader" => Self::LensFrost,
+            "ColorVisionShader" => Self::ColorVision,
+            "PaniniShader" => Self::Panini,
+            "PaletteShader" => Self::Palette,
+            "MosaicShader" => Self::Mosaic,
+            "SelectiveColorShader" => Self::SelectiveColor,
+            "ChromaKeyShader" => Self::ChromaKey,
+            "AsciiShader" => Self::Ascii,
+            "LensVignetteShader" => Self::LensVignette,
             _ => return None,
         })
     }
@@ -289,6 +409,31 @@ impl ShaderKind {
             Self::VerticalBlur => "VerticalBlurShader",
             Self::Kaleido => "KaleidoShader",
             Self::Mirror => "MirrorShader",
+            Self::LensDistortion => "LensDistortionShader",
+            Self::Kuwahara => "KuwaharaShader",
+            Self::Crt => "CRTShader",
+            Self::HeatHaze => "HeatHazeShader",
+            Self::Cas => "CASShader",
+            Self::Dither => "DitherShader",
+            Self::Posterize => "PosterizeShader",
+            Self::Hatching => "HatchingShader",
+            Self::LensDrops => "LensDropsShader",
+            Self::Scope => "ScopeShader",
+            Self::Print => "PrintShader",
+            Self::Vision => "VisionShader",
+            Self::Vhs => "VHSShader",
+            Self::ZoomBlur => "ZoomBlurShader",
+            Self::Letterbox => "LetterboxShader",
+            Self::LightLeak => "LightLeakShader",
+            Self::LensFrost => "LensFrostShader",
+            Self::ColorVision => "ColorVisionShader",
+            Self::Panini => "PaniniShader",
+            Self::Palette => "PaletteShader",
+            Self::Mosaic => "MosaicShader",
+            Self::SelectiveColor => "SelectiveColorShader",
+            Self::ChromaKey => "ChromaKeyShader",
+            Self::Ascii => "AsciiShader",
+            Self::LensVignette => "LensVignetteShader",
         }
     }
 
@@ -368,6 +513,135 @@ impl ShaderKind {
             Self::VerticalBlur => vec![("v", Float(1.0 / 512.0))],
             Self::Kaleido => vec![("sides", Float(6.0)), ("angle", Float(0.0))],
             Self::Mirror => vec![("side", Int(1))],
+            Self::LensDistortion => vec![
+                ("k1", Float(0.15)),
+                ("k2", Float(0.0)),
+                ("scale", Float(1.0)),
+                ("chromatic", Float(0.01)),
+            ],
+            Self::Kuwahara => vec![("radius", Int(4))],
+            Self::Crt => vec![
+                ("curvature", Float(0.08)),
+                ("scanlines", Float(0.4)),
+                ("lines", Float(240.0)),
+                ("mask", Float(0.25)),
+            ],
+            Self::HeatHaze => vec![
+                ("strength", Float(0.004)),
+                ("scale", Float(6.0)),
+                ("speed", Float(2.0)),
+                ("time", Float(0.0)),
+            ],
+            Self::Cas => vec![("sharpness", Float(0.5))],
+            Self::Dither => vec![
+                ("levels", Float(4.0)),
+                ("scale", Float(1.0)),
+                ("mono", Bool(false)),
+            ],
+            Self::Posterize => vec![("levels", Float(6.0)), ("gamma", Float(1.0))],
+            Self::Hatching => vec![
+                ("spacing", Float(6.0)),
+                ("thickness", Float(1.2)),
+                ("tint", Float(0.0)),
+                ("ink", Color([0.05, 0.05, 0.08])),
+            ],
+            Self::LensDrops => vec![
+                ("amount", Float(0.35)),
+                ("size", Float(8.0)),
+                ("time", Float(0.0)),
+                ("refraction", Float(0.06)),
+            ],
+            Self::Scope => vec![
+                ("mode", Int(0)),
+                ("threshold", Float(0.95)),
+                ("time", Float(0.0)),
+                ("color", Color([1.0, 0.15, 0.15])),
+            ],
+            Self::Print => vec![
+                ("mode", Int(0)),
+                ("misregistration", Float(2.0)),
+                ("dot", Float(6.0)),
+                ("grain", Float(0.06)),
+                ("ink1", Color([0.0, 0.18, 0.5])),
+                ("ink2", Color([1.0, 0.06, 0.32])),
+            ],
+            Self::Vision => vec![
+                ("mode", Int(0)),
+                ("gain", Float(4.0)),
+                ("noise", Float(0.15)),
+                ("time", Float(0.0)),
+            ],
+            Self::Vhs => vec![
+                ("amount", Float(0.6)),
+                ("tracking", Float(0.3)),
+                ("noise", Float(0.5)),
+                ("time", Float(0.0)),
+            ],
+            Self::ZoomBlur => vec![
+                ("center", Vec2([0.5, 0.5])),
+                ("strength", Float(0.15)),
+                ("samples", Int(24)),
+            ],
+            Self::Letterbox => vec![
+                ("aspect", Float(2.39)),
+                ("squeeze", Float(1.0)),
+                ("color", Color([0.0, 0.0, 0.0])),
+            ],
+            Self::LightLeak => vec![
+                ("amount", Float(0.6)),
+                ("burn", Float(0.0)),
+                ("time", Float(0.0)),
+                ("seed", Float(1.0)),
+            ],
+            Self::LensFrost => vec![
+                ("amount", Float(0.5)),
+                ("scale", Float(6.0)),
+                ("blur", Float(6.0)),
+            ],
+            Self::ColorVision => vec![
+                ("mode", Int(1)),
+                ("severity", Float(1.0)),
+                ("daltonize", Bool(false)),
+            ],
+            Self::Panini => vec![
+                ("mode", Int(0)),
+                ("fov", Float(100.0)),
+                ("distance", Float(1.0)),
+                ("fill", Float(1.0)),
+                ("fisheye", Float(180.0)),
+            ],
+            Self::Palette => vec![
+                ("palette", Int(0)),
+                ("dither", Float(0.5)),
+                ("pixel", Float(1.0)),
+                (
+                    "colors",
+                    Floats(vec![0.0, 0.0, 0.0, 0.33, 0.33, 0.33, 0.67, 0.67, 0.67, 1.0, 1.0, 1.0]),
+                ),
+            ],
+            Self::Mosaic => vec![("mode", Int(0)), ("cell", Float(16.0)), ("lead", Float(1.5))],
+            Self::SelectiveColor => vec![
+                ("hue", Float(0.0)),
+                ("range", Float(20.0)),
+                ("softness", Float(15.0)),
+            ],
+            Self::ChromaKey => vec![
+                ("key", Color([0.0, 0.69, 0.25])),
+                ("threshold", Float(0.08)),
+                ("softness", Float(0.06)),
+                ("spill", Float(0.7)),
+                ("background", Color([0.0, 0.0, 0.0])),
+            ],
+            Self::Ascii => vec![
+                ("cell", Float(8.0)),
+                ("colored", Bool(false)),
+                ("color", Color([0.6, 1.0, 0.6])),
+            ],
+            Self::LensVignette => vec![
+                ("fov", Float(60.0)),
+                ("amount", Float(1.0)),
+                ("breathing", Float(1.0)),
+            ],
         }
     }
 }
@@ -599,6 +873,173 @@ pub(crate) fn shader_fx(kind: ShaderKind, u: &Uniforms, read: &Target) -> Fx {
         ShaderKind::Mirror => Fx::new(kinds::MIRROR)
             .input(read)
             .p2([u.f("side"), 0.0, 0.0, 0.0]),
+        ShaderKind::LensDistortion => Fx::new(kinds::LENS_DISTORTION).input(read).p2([
+            u.f("k1"),
+            u.f("k2"),
+            u.f("scale"),
+            u.f("chromatic"),
+        ]),
+        ShaderKind::Kuwahara => Fx::new(kinds::KUWAHARA)
+            .input(read)
+            .p2([u.f("radius"), 0.0, 0.0, 0.0]),
+        ShaderKind::Crt => Fx::new(kinds::CRT).input(read).p2([
+            u.f("curvature"),
+            u.f("scanlines"),
+            u.f("lines"),
+            u.f("mask"),
+        ]),
+        ShaderKind::HeatHaze => Fx::new(kinds::HEAT_HAZE).input(read).p2([
+            u.f("strength"),
+            u.f("scale"),
+            u.f("speed"),
+            u.f("time"),
+        ]),
+        ShaderKind::Cas => Fx::new(kinds::CAS)
+            .input(read)
+            .p2([u.f("sharpness"), 0.0, 0.0, 0.0]),
+        ShaderKind::Dither => Fx::new(kinds::DITHER).input(read).p2([
+            u.f("levels"),
+            u.f("scale"),
+            if u.b("mono") { 1.0 } else { 0.0 },
+            0.0,
+        ]),
+        ShaderKind::Posterize => Fx::new(kinds::POSTERIZE).input(read).p2([
+            u.f("levels"),
+            u.f("gamma"),
+            0.0,
+            0.0,
+        ]),
+        ShaderKind::Hatching => {
+            let ink = u.v3("ink");
+            Fx::new(kinds::HATCHING)
+                .input(read)
+                .p2([u.f("spacing"), u.f("thickness"), u.f("tint"), 0.0])
+                .p3([ink[0], ink[1], ink[2], 0.0])
+        }
+        ShaderKind::LensDrops => Fx::new(kinds::LENS_DROPS).input(read).p2([
+            u.f("amount"),
+            u.f("size"),
+            u.f("time"),
+            u.f("refraction"),
+        ]),
+        ShaderKind::Scope => {
+            let c = u.v3("color");
+            Fx::new(kinds::SCOPE)
+                .input(read)
+                .p2([u.f("mode"), u.f("threshold"), u.f("time"), 0.0])
+                .p3([c[0], c[1], c[2], 0.0])
+        }
+        ShaderKind::Print => {
+            let (a, b) = (u.v3("ink1"), u.v3("ink2"));
+            let mut fx = Fx::new(kinds::PRINT)
+                .input(read)
+                .p2([u.f("mode"), u.f("misregistration"), u.f("dot"), u.f("grain")])
+                .p3([a[0], a[1], a[2], 0.0]);
+            // The second ink rides in the camera block, as the halftone's
+            // greyscale flag does.
+            fx.op.camera.proj[..3].copy_from_slice(&b);
+            fx
+        }
+        ShaderKind::Vision => Fx::new(kinds::VISION).input(read).p2([
+            u.f("mode"),
+            u.f("gain"),
+            u.f("noise"),
+            u.f("time"),
+        ]),
+        ShaderKind::Vhs => Fx::new(kinds::VHS).input(read).p2([
+            u.f("amount"),
+            u.f("tracking"),
+            u.f("noise"),
+            u.f("time"),
+        ]),
+        ShaderKind::ZoomBlur => {
+            let c = u.v2("center");
+            Fx::new(kinds::ZOOM_BLUR)
+                .input(read)
+                .p2([c[0], c[1], u.f("strength"), u.f("samples")])
+        }
+        ShaderKind::Letterbox => {
+            let c = u.v3("color");
+            Fx::new(kinds::LETTERBOX)
+                .input(read)
+                .p2([u.f("aspect"), u.f("squeeze"), 0.0, 0.0])
+                .p3([c[0], c[1], c[2], 0.0])
+        }
+        ShaderKind::LightLeak => Fx::new(kinds::LIGHT_LEAK).input(read).p2([
+            u.f("amount"),
+            u.f("burn"),
+            u.f("time"),
+            u.f("seed"),
+        ]),
+        ShaderKind::LensFrost => Fx::new(kinds::LENS_FROST).input(read).p2([
+            u.f("amount"),
+            u.f("scale"),
+            u.f("blur"),
+            0.0,
+        ]),
+        ShaderKind::ColorVision => Fx::new(kinds::COLOR_VISION).input(read).p2([
+            u.f("mode"),
+            u.f("severity"),
+            if u.b("daltonize") { 1.0 } else { 0.0 },
+            0.0,
+        ]),
+        ShaderKind::Panini => {
+            let fisheye = u.f("mode") > 0.5;
+            Fx::new(kinds::PANINI).input(read).p2([
+                u.f("mode"),
+                u.f("fov"),
+                if fisheye { u.f("fisheye") } else { u.f("distance") },
+                u.f("fill"),
+            ])
+        }
+        ShaderKind::Palette => {
+            let mut fx = Fx::new(kinds::PALETTE).input(read).p2([
+                u.f("palette"),
+                u.f("dither"),
+                u.f("pixel"),
+                0.0,
+            ]);
+            // Four custom colours ride in the camera block, a column each.
+            if let Some(ParamValue::Floats(c)) = u.0.get("colors") {
+                for (i, rgb) in c.chunks(3).take(4).enumerate() {
+                    for (j, v) in rgb.iter().enumerate() {
+                        fx.op.camera.proj[i * 4 + j] = *v;
+                    }
+                }
+            }
+            fx
+        }
+        ShaderKind::Mosaic => Fx::new(kinds::MOSAIC)
+            .input(read)
+            .p2([u.f("mode"), u.f("cell"), u.f("lead"), 0.0]),
+        ShaderKind::SelectiveColor => Fx::new(kinds::SELECTIVE_COLOR).input(read).p2([
+            u.f("hue"),
+            u.f("range"),
+            u.f("softness"),
+            0.0,
+        ]),
+        ShaderKind::ChromaKey => {
+            let (k, b) = (u.v3("key"), u.v3("background"));
+            let mut fx = Fx::new(kinds::CHROMA_KEY)
+                .input(read)
+                .p2([u.f("threshold"), u.f("softness"), u.f("spill"), 0.0])
+                .p3([k[0], k[1], k[2], 0.0]);
+            fx.op.camera.proj[..3].copy_from_slice(&b);
+            fx
+        }
+        ShaderKind::Ascii => {
+            let c = u.v3("color");
+            Fx::new(kinds::ASCII)
+                .input(read)
+                .p2([u.f("cell"), if u.b("colored") { 1.0 } else { 0.0 }, 0.0, 0.0])
+                .p3([c[0], c[1], c[2], 0.0])
+        }
+        ShaderKind::LensVignette => Fx::new(kinds::LENS_VIGNETTE).input(read).p2([
+            u.f("fov"),
+            u.f("amount"),
+            u.f("breathing"),
+            0.0,
+        ]),
     }
 }
 

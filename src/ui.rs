@@ -215,7 +215,7 @@ impl OverlayPainter<'_> {
         #[cfg(all(metal_backend, feature = "ui"))]
         if r.width * r.height >= crate::metal::warp::WORTH
             && image.rgba.len() <= 16 << 20
-            && (opacity < 1.0 || image.rgba.chunks_exact(4).any(|p| p[3] < 255))
+            && (opacity < 1.0 || image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255))
         {
             let what = crate::metal::warp::Fill::Image {
                 rect: [r.x, r.y, r.width, r.height],
@@ -290,7 +290,7 @@ fn scaled(r: Rect, image: &image::Image) -> Option<(std::rc::Rc<Scaled>, i32, i3
         };
         let had = match had {
             Some(s) => Some(s),
-            None if image.rgba.chunks_exact(4).all(|p| p[3] == 255) => {
+            None if image.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255) => {
                 let (x, y) = (fx as f32 / 64.0, fy as f32 / 64.0);
                 let (w, h) = ((x + r.width).ceil() as u32 + 1, (y + r.height).ceil() as u32 + 1);
                 let mut o = Overlay::new(w, h);
@@ -449,6 +449,11 @@ impl OverlayPainter<'_> {
 /// drawn there is to stay, and the pixel.
 type Corners = Vec<(i32, i32, f32, [u8; 4])>;
 
+
+/// A rounded clip set aside while something is drawn unclipped: its rect
+/// and radius, or none.
+type RoundCut = Option<(Rect, f32)>;
+
 impl OverlayPainter<'_> {
     /// The pixels of `r` (overlay pixels) the rounded clips cut, before
     /// something is drawn there that knows only their boxes.
@@ -486,7 +491,7 @@ impl OverlayPainter<'_> {
 
     /// When rounded clips cut something drawn within `r` (overlay pixels):
     /// it is to be drawn as if they did not, then [`uncut`](Self::uncut).
-    fn cut(&mut self, r: Rect) -> Option<(Corners, Vec<Option<(Rect, f32)>>)> {
+    fn cut(&mut self, r: Rect) -> Option<(Corners, Vec<RoundCut>)> {
         if self.rounds.iter().all(Option::is_none) {
             return None;
         }
@@ -1477,8 +1482,12 @@ const PAD: f32 = 6.0;
 /// A small path's picture: its size, its pixels.
 type Icon = std::rc::Rc<(u32, u32, Vec<u8>)>;
 
+/// An icon's path data and the pixel sizes it is drawn at.
+type IconKey = (Vec<String>, Vec<u32>);
+
 thread_local! {
-    static ICONS: std::cell::RefCell<std::collections::HashMap<(Vec<String>, Vec<u32>), Icon>> = Default::default();
+    /// Drawn icons by their paths and sizes.
+    static ICONS: std::cell::RefCell<std::collections::HashMap<IconKey, Icon>> = Default::default();
 }
 
 /// `d` drawn at `rect` (and no further right or down than its box and the
@@ -1594,7 +1603,10 @@ mod tests {
                 })
                 .fold(f64::MAX, f64::min)
         };
-        let each = |n: usize| (0..=n).map(|i| crate::curves::Curve2::get_point(&path.curve_path, i as f32 / n as f32)).count();
+        let each = |n: usize| (0..=n).fold(0, |k, i| {
+            std::hint::black_box(crate::curves::Curve2::get_point(&path.curve_path, i as f32 / n as f32));
+            k + 1
+        });
         println!("whole {:.1} us", time(&|| drawn_points(path, 2.0, 96).len()));
         println!("cut {:.1} us", time(&|| path.get_points(96).len()));
         println!("cut, each alone (a tenth) {:.1} us", time(&|| each(2300)));

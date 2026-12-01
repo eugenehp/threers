@@ -764,14 +764,14 @@ mod tests {
             assert!((28.0..=44.0).contains(&adv), "{s}: {adv}");
             let b = e.raster_of(g, 32.0, 0.0);
             let color = b.color.as_ref().unwrap();
-            let ink = color.chunks_exact(4).filter(|p| p[3] > 200).count();
+            let ink = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200).count();
             assert!(ink > 200, "{s}: {ink}");
             // (Apple's families and keycaps are grey: the rest have colour)
-            let colourful = color.chunks_exact(4).filter(|p| p[3] > 200 && p[0].abs_diff(p[1]).max(p[1].abs_diff(p[2])) > 40).count();
+            let colourful = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0].abs_diff(p[1]).max(p[1].abs_diff(p[2])) > 40).count();
             assert!(matches!(s, "👨‍👩‍👧" | "1️⃣") || colourful > 30, "{s}: in colour ({colourful})");
             if let Some(dir) = std::env::var_os("THREERS_EMOJI_OUT") {
                 let straight: Vec<u8> = color
-                    .chunks_exact(4)
+                    .as_chunks::<4>().0.iter()
                     .flat_map(|p| if p[3] == 0 { [0, 0, 0, 0] } else { [(p[0] as u32 * 255 / p[3] as u32) as u8, (p[1] as u32 * 255 / p[3] as u32) as u8, (p[2] as u32 * 255 / p[3] as u32) as u8, p[3]] })
                     .collect();
                 let path = std::path::Path::new(&dir).join(format!("seq-{}.png", s.chars().next().unwrap() as u32));
@@ -804,7 +804,9 @@ mod tests {
     #[test]
     fn the_systems_emoji_in_colour() {
         let Some(e) = ColorGlyphs::system() else {
-            assert!(!cfg!(target_os = "macos"), "a Mac has Apple Color Emoji");
+            if cfg!(target_os = "macos") {
+                panic!("a Mac has Apple Color Emoji");
+            }
             return;
         };
         assert!(e.has('😀') && !e.has('1'), "{e:?}");
@@ -812,7 +814,7 @@ mod tests {
         let color = g.color.as_ref().expect("in colour");
         assert!(g.width >= 24 && g.width <= 40 && g.height >= 24 && g.height <= 40, "{}×{}", g.width, g.height);
         // an orange fox: some pixels far more red than blue
-        let orange = color.chunks_exact(4).filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
         assert!(orange > 20, "{orange}");
         // around the baseline: mostly above it
         assert!(g.offset_y < -(g.height as i32) / 2, "{}", g.offset_y);
@@ -826,7 +828,7 @@ mod tests {
         let e = ColorGlyphs::open(std::path::Path::new(&path)).unwrap();
         let g = e.raster('🦊', 32.0, 0.0);
         let color = g.color.as_ref().expect("in colour");
-        let orange = color.chunks_exact(4).filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
         assert!(orange > 20, "{e:?}: {orange}");
         eprintln!("{e:?}: 🦊 {}×{} at {}", g.width, g.height, g.offset_y);
     }
@@ -838,7 +840,7 @@ mod tests {
     fn the_system_draws_emoji_too() {
         let g = coretext::raster('🦊', 32.0, 0.0).expect("Core Text has the fox");
         let color = g.color.as_ref().unwrap();
-        let orange = color.chunks_exact(4).filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
+        let orange = color.as_chunks::<4>().0.iter().filter(|p| p[3] > 200 && p[0] as i32 - p[2] as i32 > 100).count();
         assert!(orange > 20, "{orange}");
         assert!(coretext::raster('a', 32.0, 0.0).is_none_or(|g| g.color.is_some()));
         // the rows and columns with ink, from the pen at the baseline
@@ -888,7 +890,9 @@ mod tests {
     #[test]
     fn text_draws_emoji_in_colour() {
         if !crate::captions::CaptionFont::use_color_emoji() {
-            assert!(!cfg!(target_os = "macos"), "a Mac has Apple Color Emoji");
+            if cfg!(target_os = "macos") {
+                panic!("a Mac has Apple Color Emoji");
+            }
             return;
         }
         let (w, h) = (200u32, 60u32);
@@ -902,7 +906,7 @@ mod tests {
         style.outline_color = [0, 0, 0, 0];
         p.set_style(style);
         assert!(p.draw_text_at(&mut frame, w, h, 4.0, 4.0, "ab🦊"));
-        let px: Vec<&[u8]> = frame.chunks_exact(4).filter(|p| p[3] > 200).collect();
+        let px: Vec<&[u8; 4]> = frame.as_chunks::<4>().0.iter().filter(|p| p[3] > 200).collect();
         let white = px.iter().filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count();
         let orange = px.iter().filter(|p| p[0] as i32 - p[2] as i32 > 100).count();
         assert!(white > 20 && orange > 20, "white {white}, orange {orange}");

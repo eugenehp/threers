@@ -988,15 +988,10 @@ impl RaytraceRenderer {
             return false;
         }
         let threshold = self.settings.adaptive_threshold;
-        if threshold > 0.0
-            && self
+        !(threshold > 0.0 && self
                 .film
                 .converged_fraction(threshold, self.settings.adaptive_min_samples)
-                >= 1.0
-        {
-            return false;
-        }
-        true
+                >= 1.0)
     }
 
     /// True when every pixel met the adaptive threshold (or adaptive is off and

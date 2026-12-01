@@ -10,6 +10,8 @@ use crate::charts::plot::dot;
 /// has no value. Ties go to the series first given.
 pub(in crate::charts::plot) fn ranks(series: &[Series], n: usize) -> Vec<Vec<Option<usize>>> {
     let mut out = vec![vec![None; n]; series.len()];
+    // `i` is a column, across every series at once.
+    #[allow(clippy::needless_range_loop)]
     for i in 0..n {
         let mut here: Vec<(usize, f32)> = (0..series.len()).filter_map(|k| Some((k, value_of(series, k, i)?))).collect();
         here.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -66,8 +68,8 @@ pub(in crate::charts::plot) fn bump(
         // of one, level into the other, the turn halfway.
         let mut d = String::new();
         let mut prev: Option<(f32, f32)> = None;
-        for i in 0..n {
-            let Some(r) = ranked[k][i] else {
+        for (i, &r) in ranked[k].iter().enumerate().take(n) {
+            let Some(r) = r else {
                 prev = None;
                 continue;
             };
@@ -90,8 +92,8 @@ pub(in crate::charts::plot) fn bump(
         ui.token_style(halo, &[("color", st.surface)]);
         let line = ui.add_path(marks, over.clone(), vec![d], [0.0, 0.0, aw, h], Some(2.5), false);
         p.apply(ui, line, "color");
-        for i in 0..n {
-            let Some(r) = ranked[k][i] else { continue };
+        for (i, &r) in ranked[k].iter().enumerate().take(n) {
+            let Some(r) = r else { continue };
             let dt = dot(ui, marks, *p, st.surface);
             ui.update_style(dt, |s| {
                 s.display = crate::Display::Block;

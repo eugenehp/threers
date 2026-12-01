@@ -122,6 +122,7 @@ pub mod keymap;
 pub mod layers;
 mod layout;
 pub mod legibility;
+pub mod magnifier;
 pub mod matched;
 pub mod material;
 pub mod menu;

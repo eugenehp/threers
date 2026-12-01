@@ -19,7 +19,7 @@ pub struct LineBasicMaterial {
     /// pixel taking the share of it the line covers, so a 0.3-pixel line
     /// draws at 0.3 of its colour instead of lighting whole pixels or none
     /// (opaque, it stays a line primitive). On the WebGPU/WebGL2 renderer; the Metal
-    /// renderer has its own `set_line_width`.
+    /// renderer draws it wider than a pixel, else its own `set_line_width`.
     pub line_width: f32,
     pub dashed: bool,
     pub dash_scale: f32,

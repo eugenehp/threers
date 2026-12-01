@@ -2998,7 +2998,7 @@ impl<'a> Builder<'a> {
         let mut letters = Vec::with_capacity((w * h) as usize);
         let mut emoji = vec![0u8; drawn.len()];
         let mut any = false;
-        for (i, (p, q)) in drawn.chunks_exact(4).zip(again.chunks_exact(4)).enumerate() {
+        for (i, (p, q)) in drawn.as_chunks::<4>().0.iter().zip(again.as_chunks::<4>().0).enumerate() {
             let own = p[3] > 0 && p == q;
             letters.push(if own { 0 } else { p[3] });
             if own {
@@ -3026,7 +3026,7 @@ impl<'a> Builder<'a> {
         match placed {
             Some((x, y)) => {
                 let slot = if any {
-                    self.uploads.images.push((x, y, w, h, emoji.into()));
+                    self.uploads.images.push((x, y, w, h, emoji));
                     Slot { x, y, w, h }
                 } else {
                     none

@@ -1,0 +1,5866 @@
+[
+ {
+  "type": "MeshGrid",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Size X",
+    "kind": "value"
+   },
+   {
+    "name": "Size Y",
+    "kind": "value"
+   },
+   {
+    "name": "Vertices X",
+    "kind": "value"
+   },
+   {
+    "name": "Vertices Y",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "MeshCube",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "UvSphere",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Segments",
+    "kind": "value"
+   },
+   {
+    "name": "Rings",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "IcoSphere",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Subdivisions",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "Cylinder",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Vertices",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Depth",
+    "kind": "value"
+   },
+   {
+    "name": "Fill",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "Cone",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Vertices",
+    "kind": "value"
+   },
+   {
+    "name": "Radius Top",
+    "kind": "value"
+   },
+   {
+    "name": "Radius Bottom",
+    "kind": "value"
+   },
+   {
+    "name": "Depth",
+    "kind": "value"
+   },
+   {
+    "name": "Fill",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "MeshLine",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Count",
+    "kind": "value"
+   },
+   {
+    "name": "Start Location",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "MeshCircle",
+  "group": "Mesh primitives",
+  "inputs": [
+   {
+    "name": "Vertices",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Fill Type",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "CurveLine",
+  "group": "Curve primitives",
+  "inputs": [
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "End",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveCircle",
+  "group": "Curve primitives",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveSpiral",
+  "group": "Curve primitives",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Rotations",
+    "kind": "value"
+   },
+   {
+    "name": "Start Radius",
+    "kind": "value"
+   },
+   {
+    "name": "End Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Height",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "QuadraticBezier",
+  "group": "Curve primitives",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "Middle",
+    "kind": "value"
+   },
+   {
+    "name": "End",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "SetPosition",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Transform",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Translation",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "JoinGeometry",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "DeleteGeometry",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "SeparateGeometry",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Selection",
+   "Inverted"
+  ]
+ },
+ {
+  "type": "MergeByDistance",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Distance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "ConvexHull",
+  "group": "Geometry",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Convex Hull"
+  ]
+ },
+ {
+  "type": "SubdivideMesh",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Level",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "SubdivisionSurface",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Level",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "ExtrudeMesh",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Offset Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Individual",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Top",
+   "Side"
+  ]
+ },
+ {
+  "type": "Triangulate",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "FlipFaces",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "MeshBoolean",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh 1",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mesh 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Operation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ],
+  "feature": "bvh-csg"
+ },
+ {
+  "type": "MeshToPoints",
+  "group": "Mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "DistributePointsOnFaces",
+  "group": "Points and instances",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Density",
+    "kind": "value"
+   },
+   {
+    "name": "Density Factor",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points",
+   "Normal",
+   "Rotation"
+  ]
+ },
+ {
+  "type": "InstanceOnPoints",
+  "group": "Points and instances",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Instance",
+    "kind": "geometry"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "RealizeInstances",
+  "group": "Points and instances",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "PointsToVertices",
+  "group": "Points and instances",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "ResampleCurve",
+  "group": "Curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveToMesh",
+  "group": "Curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Profile Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Fill Caps",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "FillCurve",
+  "group": "Curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "StoreNamedAttribute",
+  "group": "Attributes",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Name",
+    "kind": "value"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "CaptureAttribute",
+  "group": "Attributes",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry",
+   "Attribute"
+  ]
+ },
+ {
+  "type": "SetShadeSmooth",
+  "group": "Attributes",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Shade Smooth",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Position",
+  "group": "Field inputs",
+  "inputs": [],
+  "outputs": [
+   "Position"
+  ]
+ },
+ {
+  "type": "Normal",
+  "group": "Field inputs",
+  "inputs": [],
+  "outputs": [
+   "Normal"
+  ]
+ },
+ {
+  "type": "Index",
+  "group": "Field inputs",
+  "inputs": [],
+  "outputs": [
+   "Index"
+  ]
+ },
+ {
+  "type": "ID",
+  "group": "Field inputs",
+  "inputs": [],
+  "outputs": [
+   "ID"
+  ]
+ },
+ {
+  "type": "NamedAttribute",
+  "group": "Field inputs",
+  "inputs": [
+   {
+    "name": "Name",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Attribute"
+  ]
+ },
+ {
+  "type": "Value",
+  "group": "Field inputs",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "Integer",
+  "group": "Field inputs",
+  "inputs": [
+   {
+    "name": "Integer",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Integer"
+  ]
+ },
+ {
+  "type": "Boolean",
+  "group": "Field inputs",
+  "inputs": [
+   {
+    "name": "Boolean",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Boolean"
+  ]
+ },
+ {
+  "type": "Vector",
+  "group": "Field inputs",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Vector"
+  ]
+ },
+ {
+  "type": "Math",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Operation",
+    "kind": "value"
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "BooleanMath",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Operation",
+    "kind": "value",
+    "choices": [
+     "And",
+     "Or",
+     "Not",
+     "Not And",
+     "Not Or",
+     "Equal",
+     "Not Equal",
+     "Imply",
+     "Subtract"
+    ]
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Boolean"
+  ]
+ },
+ {
+  "type": "Compare",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Data Type",
+    "kind": "value",
+    "choices": [
+     "Float",
+     "Integer",
+     "Vector",
+     "Color"
+    ]
+   },
+   {
+    "name": "Operation",
+    "kind": "value",
+    "choices": [
+     "Less Than",
+     "Less Than or Equal",
+     "Greater Than",
+     "Greater Than or Equal",
+     "Equal",
+     "Not Equal",
+     "Brighter",
+     "Darker"
+    ]
+   },
+   {
+    "name": "Mode",
+    "kind": "value"
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   },
+   {
+    "name": "C",
+    "kind": "value"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Epsilon",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Result"
+  ]
+ },
+ {
+  "type": "Switch",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Switch",
+    "kind": "value"
+   },
+   {
+    "name": "True",
+    "kind": "value"
+   },
+   {
+    "name": "False",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Output"
+  ]
+ },
+ {
+  "type": "Mix",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Data Type",
+    "kind": "value",
+    "choices": [
+     "Float",
+     "Vector",
+     "Color"
+    ]
+   },
+   {
+    "name": "Blend Type",
+    "kind": "value"
+   },
+   {
+    "name": "Factor Mode",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp Factor",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp Result",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Result"
+  ]
+ },
+ {
+  "type": "MapRange",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "From Min",
+    "kind": "value"
+   },
+   {
+    "name": "From Max",
+    "kind": "value"
+   },
+   {
+    "name": "To Min",
+    "kind": "value"
+   },
+   {
+    "name": "To Max",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Interpolation Type",
+    "kind": "value",
+    "choices": [
+     "Linear",
+     "Stepped Linear",
+     "Smooth Step",
+     "Smoother Step"
+    ]
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Result",
+   "Vector"
+  ]
+ },
+ {
+  "type": "CombineXYZ",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "X",
+    "kind": "value"
+   },
+   {
+    "name": "Y",
+    "kind": "value"
+   },
+   {
+    "name": "Z",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Vector"
+  ]
+ },
+ {
+  "type": "SeparateXYZ",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "X",
+   "Y",
+   "Z"
+  ]
+ },
+ {
+  "type": "RandomValue",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Data Type",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Probability",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "NoiseTexture",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Detail",
+    "kind": "value"
+   },
+   {
+    "name": "Roughness",
+    "kind": "value"
+   },
+   {
+    "name": "Lacunarity",
+    "kind": "value"
+   },
+   {
+    "name": "Distortion",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Gain",
+    "kind": "value"
+   },
+   {
+    "name": "Noise Type",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Fac",
+   "Color"
+  ]
+ },
+ {
+  "type": "AlignEulerToVector",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "AccumulateField",
+  "group": "Field utilities",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Group ID",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Leading",
+   "Trailing",
+   "Total"
+  ]
+ },
+ {
+  "type": "SampleIndex",
+  "group": "Sampling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Index",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Clamp",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "SampleNearest",
+  "group": "Sampling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Sample Position",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "GeometryProximity",
+  "group": "Sampling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Source Position",
+    "kind": "value"
+   },
+   {
+    "name": "Target Element",
+    "kind": "value",
+    "choices": [
+     "Points",
+     "Edges",
+     "Faces"
+    ]
+   }
+  ],
+  "outputs": [
+   "Position",
+   "Distance"
+  ]
+ },
+ {
+  "type": "Raycast",
+  "group": "Sampling",
+  "inputs": [
+   {
+    "name": "Target Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Source Position",
+    "kind": "value"
+   },
+   {
+    "name": "Ray Direction",
+    "kind": "value"
+   },
+   {
+    "name": "Ray Length",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Is Hit",
+   "Hit Position",
+   "Hit Normal",
+   "Hit Distance"
+  ]
+ },
+ {
+  "type": "AttributeStatistic",
+  "group": "Queries",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Attribute",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Data Type",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mean",
+   "Median",
+   "Sum",
+   "Min",
+   "Max",
+   "Range",
+   "Standard Deviation",
+   "Count"
+  ]
+ },
+ {
+  "type": "BoundingBox",
+  "group": "Queries",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Bounding Box",
+   "Min",
+   "Max"
+  ]
+ },
+ {
+  "type": "DomainSize",
+  "group": "Queries",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Component",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Point Count",
+   "Edge Count",
+   "Face Count",
+   "Face Corner Count",
+   "Spline Count",
+   "Instance Count"
+  ],
+  "outputsVary": true
+ },
+ {
+  "type": "SetCurveRadius",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveToPoints",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points",
+   "Tangent",
+   "Normal",
+   "Rotation"
+  ]
+ },
+ {
+  "type": "MeshToCurve",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "Points",
+  "group": "Elements",
+  "inputs": [
+   {
+    "name": "Count",
+    "kind": "value"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "DuplicateElements",
+  "group": "Elements",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value",
+    "choices": [
+     "Point",
+     "Face",
+     "Instance"
+    ]
+   }
+  ],
+  "outputs": [
+   "Geometry",
+   "Duplicate Index"
+  ]
+ },
+ {
+  "type": "ScaleElements",
+  "group": "Elements",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Center",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "SplitEdges",
+  "group": "Elements",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "TranslateInstances",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Translation",
+    "kind": "value"
+   },
+   {
+    "name": "Local Space",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "RotateInstances",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Local Space",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "ScaleInstances",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "Repeat",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Body",
+    "kind": "value"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "ForEachElement",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Body",
+    "kind": "value"
+   },
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Simulation",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Body",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "VoronoiTexture",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Detail",
+    "kind": "value"
+   },
+   {
+    "name": "Roughness",
+    "kind": "value"
+   },
+   {
+    "name": "Lacunarity",
+    "kind": "value"
+   },
+   {
+    "name": "Smoothness",
+    "kind": "value"
+   },
+   {
+    "name": "Exponent",
+    "kind": "value"
+   },
+   {
+    "name": "Randomness",
+    "kind": "value"
+   },
+   {
+    "name": "Feature",
+    "kind": "value"
+   },
+   {
+    "name": "Distance",
+    "kind": "value",
+    "choices": [
+     "Euclidean",
+     "Manhattan",
+     "Chebychev",
+     "Minkowski"
+    ]
+   }
+  ],
+  "outputs": [
+   "Distance",
+   "Color",
+   "Position",
+   "Radius"
+  ]
+ },
+ {
+  "type": "WhiteNoiseTexture",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Color"
+  ]
+ },
+ {
+  "type": "WaveTexture",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Distortion",
+    "kind": "value"
+   },
+   {
+    "name": "Wave Type",
+    "kind": "value",
+    "choices": [
+     "Bands",
+     "Rings"
+    ]
+   }
+  ],
+  "outputs": [
+   "Fac",
+   "Color"
+  ]
+ },
+ {
+  "type": "GradientTexture",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Gradient Type",
+    "kind": "value",
+    "choices": [
+     "Linear",
+     "Radial",
+     "Spherical"
+    ]
+   }
+  ],
+  "outputs": [
+   "Fac",
+   "Color"
+  ]
+ },
+ {
+  "type": "ColorRamp",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Fac",
+    "kind": "value"
+   },
+   {
+    "name": "Stops",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Color"
+  ]
+ },
+ {
+  "type": "FloatCurve",
+  "group": "Textures",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Points",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "Clamp",
+  "group": "More utilities",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Result"
+  ]
+ },
+ {
+  "type": "VectorRotate",
+  "group": "More utilities",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Center",
+    "kind": "value"
+   },
+   {
+    "name": "Type",
+    "kind": "value"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Vector"
+  ]
+ },
+ {
+  "type": "IntegerMath",
+  "group": "More utilities",
+  "inputs": [
+   {
+    "name": "Operation",
+    "kind": "value"
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "SplineParameter",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Factor",
+   "Length",
+   "Index"
+  ]
+ },
+ {
+  "type": "SplineLength",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Length"
+  ]
+ },
+ {
+  "type": "FaceArea",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Area"
+  ]
+ },
+ {
+  "type": "EdgeLength",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Length"
+  ]
+ },
+ {
+  "type": "MeshIsland",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Island Index"
+  ]
+ },
+ {
+  "type": "MaterialIndex",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Material Index"
+  ]
+ },
+ {
+  "type": "CurveTilt",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Tilt"
+  ]
+ },
+ {
+  "type": "Radius",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Radius"
+  ]
+ },
+ {
+  "type": "InstanceRotation",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "InstanceScale",
+  "group": "More inputs",
+  "inputs": [],
+  "outputs": [
+   "Scale"
+  ]
+ },
+ {
+  "type": "BezierSegment",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "Start Handle",
+    "kind": "value"
+   },
+   {
+    "name": "End Handle",
+    "kind": "value"
+   },
+   {
+    "name": "End",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveArc",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Start Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Sweep Angle",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "Star",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Inner Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Outer Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Twist",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve",
+   "Outer Points"
+  ]
+ },
+ {
+  "type": "Quadrilateral",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Width",
+    "kind": "value"
+   },
+   {
+    "name": "Height",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "ReverseCurve",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "SubdivideCurve",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Cuts",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "TrimCurve",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "End",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "FilletCurve",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveLength",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Length"
+  ]
+ },
+ {
+  "type": "SetCurveTilt",
+  "group": "More curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Tilt",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "DualMesh",
+  "group": "More mesh",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Dual Mesh"
+  ]
+ },
+ {
+  "type": "SetMaterialIndex",
+  "group": "More mesh",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Material Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "VolumeCube",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Density",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "PointsToVolume",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "MeshToVolume",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Volume"
+  ]
+ },
+ {
+  "type": "VolumeToMesh",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Threshold",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "DistributePointsInVolume",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Density",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Threshold",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "SampleVolume",
+  "group": "Volumes",
+  "inputs": [
+   {
+    "name": "Volume",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "SetSplineType",
+  "group": "Curve types",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Spline Type",
+    "kind": "value",
+    "choices": [
+     "Poly",
+     "Bezier",
+     "NURBS",
+     "Catmull Rom"
+    ]
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "SetSplineResolution",
+  "group": "Curve types",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "SetSplineCyclic",
+  "group": "Curve types",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Cyclic",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "SetHandlePositions",
+  "group": "Curve types",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Left",
+     "Right",
+     "Both"
+    ]
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "CurveHandlePositions",
+  "group": "Curve types",
+  "inputs": [],
+  "outputs": [
+   "Left",
+   "Right"
+  ]
+ },
+ {
+  "type": "StringToCurves",
+  "group": "Text",
+  "inputs": [
+   {
+    "name": "String",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Font",
+    "kind": "value"
+   },
+   {
+    "name": "Character Spacing",
+    "kind": "value"
+   },
+   {
+    "name": "Word Spacing",
+    "kind": "value"
+   },
+   {
+    "name": "Line Spacing",
+    "kind": "value"
+   },
+   {
+    "name": "Align X",
+    "kind": "value"
+   },
+   {
+    "name": "Pivot Point",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve Instances",
+   "Line",
+   "Pivot Point"
+  ]
+ },
+ {
+  "type": "UVUnwrap",
+  "group": "UV",
+  "inputs": [
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Seam",
+    "kind": "value"
+   },
+   {
+    "name": "Margin",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "UV"
+  ]
+ },
+ {
+  "type": "PackUVIslands",
+  "group": "UV",
+  "inputs": [
+   {
+    "name": "UV",
+    "kind": "value"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Margin",
+    "kind": "value"
+   },
+   {
+    "name": "Rotate",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "UV"
+  ]
+ },
+ {
+  "type": "SetHandleType",
+  "group": "Handles",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Handle Type",
+    "kind": "value",
+    "choices": [
+     "Free",
+     "Auto",
+     "Vector",
+     "Align"
+    ]
+   },
+   {
+    "name": "Mode",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ },
+ {
+  "type": "HandleTypeSelection",
+  "group": "Handles",
+  "inputs": [
+   {
+    "name": "Handle Type",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Selection"
+  ]
+ },
+ {
+  "type": "Bake",
+  "group": "Baking",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "EdgeAngle",
+  "group": "Topology",
+  "inputs": [],
+  "outputs": [
+   "Unsigned Angle",
+   "Signed Angle"
+  ]
+ },
+ {
+  "type": "EdgeNeighbors",
+  "group": "Topology",
+  "inputs": [],
+  "outputs": [
+   "Face Count"
+  ]
+ },
+ {
+  "type": "FaceNeighbors",
+  "group": "Topology",
+  "inputs": [],
+  "outputs": [
+   "Vertex Count",
+   "Face Count"
+  ]
+ },
+ {
+  "type": "VertexNeighbors",
+  "group": "Topology",
+  "inputs": [],
+  "outputs": [
+   "Vertex Count",
+   "Face Count"
+  ]
+ },
+ {
+  "type": "IsFacePlanar",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Threshold",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Planar"
+  ]
+ },
+ {
+  "type": "CornersOfFace",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Face Index",
+    "kind": "value"
+   },
+   {
+    "name": "Weights",
+    "kind": "value"
+   },
+   {
+    "name": "Sort Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Corner Index",
+   "Total"
+  ]
+ },
+ {
+  "type": "CornersOfVertex",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Vertex Index",
+    "kind": "value"
+   },
+   {
+    "name": "Weights",
+    "kind": "value"
+   },
+   {
+    "name": "Sort Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Corner Index",
+   "Total"
+  ]
+ },
+ {
+  "type": "EdgesOfVertex",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Vertex Index",
+    "kind": "value"
+   },
+   {
+    "name": "Weights",
+    "kind": "value"
+   },
+   {
+    "name": "Sort Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Edge Index",
+   "Total"
+  ]
+ },
+ {
+  "type": "EdgesOfCorner",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Corner Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Next Edge Index",
+   "Previous Edge Index"
+  ]
+ },
+ {
+  "type": "FaceOfCorner",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Corner Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Face Index",
+   "Index in Face"
+  ]
+ },
+ {
+  "type": "VertexOfCorner",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Corner Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Vertex Index"
+  ]
+ },
+ {
+  "type": "OffsetCornerInFace",
+  "group": "Topology",
+  "inputs": [
+   {
+    "name": "Corner Index",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Corner Index"
+  ]
+ },
+ {
+  "type": "EdgeVertices",
+  "group": "Topology",
+  "inputs": [],
+  "outputs": [
+   "Vertex Index 1",
+   "Vertex Index 2",
+   "Position 1",
+   "Position 2"
+  ]
+ },
+ {
+  "type": "PointsOfCurve",
+  "group": "Curve topology",
+  "inputs": [
+   {
+    "name": "Curve Index",
+    "kind": "value"
+   },
+   {
+    "name": "Weights",
+    "kind": "value"
+   },
+   {
+    "name": "Sort Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Point Index",
+   "Total"
+  ]
+ },
+ {
+  "type": "CurveOfPoint",
+  "group": "Curve topology",
+  "inputs": [
+   {
+    "name": "Point Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve Index",
+   "Index in Curve"
+  ]
+ },
+ {
+  "type": "OffsetPointInCurve",
+  "group": "Curve topology",
+  "inputs": [
+   {
+    "name": "Point Index",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Is Valid Offset",
+   "Point Index"
+  ]
+ },
+ {
+  "type": "EndpointSelection",
+  "group": "Curve topology",
+  "inputs": [
+   {
+    "name": "Start Size",
+    "kind": "value"
+   },
+   {
+    "name": "End Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Selection"
+  ]
+ },
+ {
+  "type": "ShortestEdgePaths",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "End Vertex",
+    "kind": "value"
+   },
+   {
+    "name": "Edge Cost",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Next Vertex Index",
+   "Total Cost"
+  ]
+ },
+ {
+  "type": "EdgePathsToSelection",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Start Vertices",
+    "kind": "value"
+   },
+   {
+    "name": "Next Vertex Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Selection"
+  ]
+ },
+ {
+  "type": "EdgePathsToCurves",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Start Vertices",
+    "kind": "value"
+   },
+   {
+    "name": "Next Vertex Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curves"
+  ]
+ },
+ {
+  "type": "EdgesToFaceGroups",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Boundary Edges",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Face Group ID"
+  ]
+ },
+ {
+  "type": "FaceGroupBoundaries",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Face Group ID",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Boundary Edges"
+  ]
+ },
+ {
+  "type": "IndexOfNearest",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Group ID",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Index",
+   "Has Neighbor"
+  ]
+ },
+ {
+  "type": "SampleUVSurface",
+  "group": "Paths and groups",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Source UV Map",
+    "kind": "value"
+   },
+   {
+    "name": "Sample UV",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Is Valid"
+  ]
+ },
+ {
+  "type": "GeometryToInstance",
+  "group": "Instances",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "Cloner",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Linear",
+     "Radial",
+     "Grid",
+     "Honeycomb",
+     "Object"
+    ]
+   },
+   {
+    "name": "Clones",
+    "kind": "geometry"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Start Angle",
+    "kind": "value"
+   },
+   {
+    "name": "End Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Align",
+    "kind": "value"
+   },
+   {
+    "name": "Count X",
+    "kind": "value"
+   },
+   {
+    "name": "Count Y",
+    "kind": "value"
+   },
+   {
+    "name": "Count Z",
+    "kind": "value"
+   },
+   {
+    "name": "Spacing",
+    "kind": "value"
+   },
+   {
+    "name": "Points",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Instances",
+   "Clone Index",
+   "Clone Factor"
+  ]
+ },
+ {
+  "type": "PlainEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "StepEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "RandomEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Uniform Scale",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "ShaderEffector",
+  "group": "MoGraph",
+  "inputs": [],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "FormulaEffector",
+  "group": "MoGraph",
+  "inputs": [],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "TargetEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Target",
+    "kind": "geometry"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "PushApartEffector",
+  "group": "MoGraph",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "SphericalField",
+  "group": "Falloffs",
+  "inputs": [
+   {
+    "name": "Center",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "LinearField",
+  "group": "Falloffs",
+  "inputs": [
+   {
+    "name": "Origin",
+    "kind": "value"
+   },
+   {
+    "name": "Direction",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "BoxField",
+  "group": "Falloffs",
+  "inputs": [
+   {
+    "name": "Center",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "RadialField",
+  "group": "Falloffs",
+  "inputs": [
+   {
+    "name": "Center",
+    "kind": "value"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "Bend",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Twist",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Taper",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Bulge",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Shear",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Wave",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Direction",
+    "kind": "value"
+   },
+   {
+    "name": "Amplitude",
+    "kind": "value"
+   },
+   {
+    "name": "Wavelength",
+    "kind": "value"
+   },
+   {
+    "name": "Phase",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Radial",
+     "Linear"
+    ]
+   },
+   {
+    "name": "Origin",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Spherify",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Lattice",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Smooth",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Displace",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Direction",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Explode",
+  "group": "Deformers",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Distance",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "Clip",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Origin",
+    "kind": "value"
+   },
+   {
+    "name": "Normal",
+    "kind": "value"
+   },
+   {
+    "name": "Cap",
+    "kind": "value"
+   },
+   {
+    "name": "Invert",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "VoronoiFracture",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Instances",
+   "Piece",
+   "Inner"
+  ]
+ },
+ {
+  "type": "Solidify",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Thickness",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Rim"
+  ]
+ },
+ {
+  "type": "Mirror",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Merge Distance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Wireframe",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Thickness",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Joints",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "VoxelRemesh",
+  "group": "Modeling",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Smooth",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "Formula",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Formula",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "CheckerTexture",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Mortar Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Fac",
+   "Color"
+  ]
+ },
+ {
+  "type": "BrickTexture",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Mortar Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Fac",
+   "Color"
+  ]
+ },
+ {
+  "type": "HashValue",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Hash"
+  ]
+ },
+ {
+  "type": "BlurAttribute",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Weight",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "EvaluateAtIndex",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Index",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "EvaluateOnDomain",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value"
+  ]
+ },
+ {
+  "type": "SampleCurve",
+  "group": "Fields",
+  "inputs": [
+   {
+    "name": "Curves",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Factor",
+     "Length"
+    ]
+   },
+   {
+    "name": "Curve Index",
+    "kind": "value"
+   },
+   {
+    "name": "Value",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Value",
+   "Position",
+   "Tangent",
+   "Normal"
+  ]
+ },
+ {
+  "type": "SeparateComponents",
+  "group": "Components",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Curve",
+   "Point Cloud",
+   "Instances",
+   "Volume"
+  ]
+ },
+ {
+  "type": "SplitToInstances",
+  "group": "Components",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Group ID",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances",
+   "Group ID"
+  ]
+ },
+ {
+  "type": "InstancesToPoints",
+  "group": "Components",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "PointsToCurves",
+  "group": "Components",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Curve Group ID",
+    "kind": "value"
+   },
+   {
+    "name": "Weight",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curves"
+  ]
+ },
+ {
+  "type": "MeshToSDF",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Band Width",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "PointsToSDF",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Band Width",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "FieldToSDF",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Min",
+    "kind": "value"
+   },
+   {
+    "name": "Max",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Band Width",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "StrutsToSDF",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Thickness",
+    "kind": "value"
+   },
+   {
+    "name": "Smooth",
+    "kind": "value"
+   },
+   {
+    "name": "Voxel Size",
+    "kind": "value"
+   },
+   {
+    "name": "Band Width",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "SDFBoolean",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Grid 1",
+    "kind": "geometry"
+   },
+   {
+    "name": "Grid 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Operation",
+    "kind": "value",
+    "choices": [
+     "Union",
+     "Intersect",
+     "Difference"
+    ]
+   },
+   {
+    "name": "Smooth",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "SDFOffset",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Grid",
+    "kind": "geometry"
+   },
+   {
+    "name": "Distance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "SDFSmooth",
+  "group": "SDF",
+  "inputs": [
+   {
+    "name": "Grid",
+    "kind": "geometry"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Grid"
+  ]
+ },
+ {
+  "type": "Decimate",
+  "group": "Mesh operations",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Ratio",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "InsetFaces",
+  "group": "Mesh operations",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Thickness",
+    "kind": "value"
+   },
+   {
+    "name": "Depth",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Top",
+   "Side"
+  ]
+ },
+ {
+  "type": "SmoothByAngle",
+  "group": "Mesh operations",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "AttributeWrangle",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 3",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 4",
+    "kind": "geometry"
+   },
+   {
+    "name": "Run Over",
+    "kind": "value"
+   },
+   {
+    "name": "Snippet",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "PointWrangle",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 3",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 4",
+    "kind": "geometry"
+   },
+   {
+    "name": "Run Over",
+    "kind": "value"
+   },
+   {
+    "name": "Snippet",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ],
+  "alias": "AttributeWrangle"
+ },
+ {
+  "type": "PrimitiveWrangle",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 3",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 4",
+    "kind": "geometry"
+   },
+   {
+    "name": "Run Over",
+    "kind": "value"
+   },
+   {
+    "name": "Snippet",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ],
+  "alias": "AttributeWrangle"
+ },
+ {
+  "type": "VertexWrangle",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 3",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 4",
+    "kind": "geometry"
+   },
+   {
+    "name": "Run Over",
+    "kind": "value"
+   },
+   {
+    "name": "Snippet",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ],
+  "alias": "AttributeWrangle"
+ },
+ {
+  "type": "DetailWrangle",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 2",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 3",
+    "kind": "geometry"
+   },
+   {
+    "name": "Input 4",
+    "kind": "geometry"
+   },
+   {
+    "name": "Run Over",
+    "kind": "value"
+   },
+   {
+    "name": "Snippet",
+    "kind": "code"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ],
+  "alias": "AttributeWrangle"
+ },
+ {
+  "type": "CopyToPoints",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Pack and Instance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "RemoveNamedAttribute",
+  "group": "Code",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Name",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "RidgedNoiseTexture",
+  "group": "Terrain",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Fac"
+  ]
+ },
+ {
+  "type": "ThermalErosion",
+  "group": "Terrain",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Iterations",
+    "kind": "value"
+   },
+   {
+    "name": "Talus Angle",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh"
+  ]
+ },
+ {
+  "type": "HydraulicErosion",
+  "group": "Terrain",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Droplets",
+    "kind": "value"
+   },
+   {
+    "name": "Erosion",
+    "kind": "value"
+   },
+   {
+    "name": "Deposition",
+    "kind": "value"
+   },
+   {
+    "name": "Evaporation",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Flow",
+   "Deposit"
+  ]
+ },
+ {
+  "type": "Terrace",
+  "group": "Terrain",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   },
+   {
+    "name": "Smoothness",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "FieldToImage",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Value",
+    "kind": "value"
+   },
+   {
+    "name": "Resolution",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageNoise",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageCells",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Colors",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "TileGenerator",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "X Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Y Amount",
+    "kind": "value"
+   },
+   {
+    "name": "Gap",
+    "kind": "value"
+   },
+   {
+    "name": "Offset",
+    "kind": "value"
+   },
+   {
+    "name": "Bevel",
+    "kind": "value"
+   },
+   {
+    "name": "Height Variation",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageGradient",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Radial",
+    "kind": "value"
+   },
+   {
+    "name": "Shape",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageShape",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Resolution",
+    "kind": "value"
+   },
+   {
+    "name": "Radial",
+    "kind": "value"
+   },
+   {
+    "name": "Shape",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   },
+   {
+    "name": "Softness",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "Levels",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "In Low",
+    "kind": "value"
+   },
+   {
+    "name": "In High",
+    "kind": "value"
+   },
+   {
+    "name": "Gamma",
+    "kind": "value"
+   },
+   {
+    "name": "Out Low",
+    "kind": "value"
+   },
+   {
+    "name": "Out High",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageBlur",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "InvertImage",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "Warp",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Warp Image",
+    "kind": "value"
+   },
+   {
+    "name": "Intensity",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "Blend",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Foreground",
+    "kind": "geometry"
+   },
+   {
+    "name": "Background",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value"
+   },
+   {
+    "name": "Opacity",
+    "kind": "value"
+   },
+   {
+    "name": "Mask",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "GradientMap",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Stops",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "HeightToNormal",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "Curvature",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Height",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Image"
+  ]
+ },
+ {
+  "type": "ImageTexture",
+  "group": "Images",
+  "inputs": [
+   {
+    "name": "Image",
+    "kind": "geometry"
+   },
+   {
+    "name": "Vector",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Color"
+  ]
+ },
+ {
+  "type": "EmitParticles",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Source",
+    "kind": "geometry"
+   },
+   {
+    "name": "Rate",
+    "kind": "value"
+   },
+   {
+    "name": "Velocity",
+    "kind": "value"
+   },
+   {
+    "name": "Normal Speed",
+    "kind": "value"
+   },
+   {
+    "name": "Spread",
+    "kind": "value"
+   },
+   {
+    "name": "Lifetime Min",
+    "kind": "value"
+   },
+   {
+    "name": "Lifetime Max",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Frame",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Particles"
+  ]
+ },
+ {
+  "type": "ParticleForces",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Gravity",
+    "kind": "value"
+   },
+   {
+    "name": "Drag",
+    "kind": "value"
+   },
+   {
+    "name": "Turbulence",
+    "kind": "value"
+   },
+   {
+    "name": "Turbulence Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Attractor",
+    "kind": "value"
+   },
+   {
+    "name": "Attractor Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Vortex",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Particles"
+  ]
+ },
+ {
+  "type": "ParticleIntegrate",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Particles"
+  ]
+ },
+ {
+  "type": "ParticleCollide",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Ground",
+    "kind": "value"
+   },
+   {
+    "name": "Ground Height",
+    "kind": "value"
+   },
+   {
+    "name": "Collider",
+    "kind": "geometry"
+   },
+   {
+    "name": "Bounce",
+    "kind": "value"
+   },
+   {
+    "name": "Friction",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Particles"
+  ]
+ },
+ {
+  "type": "ParticleTrails",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Trails",
+    "kind": "value"
+   },
+   {
+    "name": "Length",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Trails"
+  ]
+ },
+ {
+  "type": "ParticleInteract",
+  "group": "Particles",
+  "inputs": [
+   {
+    "name": "Particles",
+    "kind": "geometry"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Flock",
+     "Fluid",
+     "Repel"
+    ]
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Separation",
+    "kind": "value"
+   },
+   {
+    "name": "Alignment",
+    "kind": "value"
+   },
+   {
+    "name": "Cohesion",
+    "kind": "value"
+   },
+   {
+    "name": "Max Speed",
+    "kind": "value"
+   },
+   {
+    "name": "Rest Density",
+    "kind": "value"
+   },
+   {
+    "name": "Stiffness",
+    "kind": "value"
+   },
+   {
+    "name": "Viscosity",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   },
+   {
+    "name": "Delta Time",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Particles"
+  ]
+ },
+ {
+  "type": "Bevel",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Mesh",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Width",
+    "kind": "value"
+   },
+   {
+    "name": "Segments",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Mesh",
+   "Bevel"
+  ]
+ },
+ {
+  "type": "SignalEffector",
+  "group": "More",
+  "inputs": [
+   {
+    "name": "Instances",
+    "kind": "geometry"
+   },
+   {
+    "name": "Position",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Scale",
+    "kind": "value"
+   },
+   {
+    "name": "Time",
+    "kind": "value"
+   },
+   {
+    "name": "Frequency",
+    "kind": "value"
+   },
+   {
+    "name": "Speed",
+    "kind": "value"
+   },
+   {
+    "name": "Strength",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "SelfPruning",
+  "group": "PCG",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Radius",
+    "kind": "value"
+   },
+   {
+    "name": "Priority",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "DensityFilter",
+  "group": "PCG",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Density",
+    "kind": "value"
+   },
+   {
+    "name": "Lower",
+    "kind": "value"
+   },
+   {
+    "name": "Upper",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "PointsDifference",
+  "group": "PCG",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Distance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "WeightedRandom",
+  "group": "PCG",
+  "inputs": [
+   {
+    "name": "Weights",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Index"
+  ]
+ },
+ {
+  "type": "Partition",
+  "group": "PCG",
+  "inputs": [
+   {
+    "name": "Body",
+    "kind": "value"
+   },
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Cell Size",
+    "kind": "value"
+   },
+   {
+    "name": "Seed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "Series",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "Step",
+    "kind": "value"
+   },
+   {
+    "name": "Count",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Series"
+  ]
+ },
+ {
+  "type": "DataRange",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Start",
+    "kind": "value"
+   },
+   {
+    "name": "End",
+    "kind": "value"
+   },
+   {
+    "name": "Steps",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Range"
+  ]
+ },
+ {
+  "type": "ConstructPoint",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "X",
+    "kind": "value"
+   },
+   {
+    "name": "Y",
+    "kind": "value"
+   },
+   {
+    "name": "Z",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Point"
+  ]
+ },
+ {
+  "type": "DeconstructPoint",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Point",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "X",
+   "Y",
+   "Z"
+  ]
+ },
+ {
+  "type": "GraftTree",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Tree",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Tree"
+  ]
+ },
+ {
+  "type": "FlattenTree",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Tree",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Tree"
+  ]
+ },
+ {
+  "type": "SimplifyTree",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Tree",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Tree"
+  ]
+ },
+ {
+  "type": "ListItem",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "List",
+    "kind": "value"
+   },
+   {
+    "name": "Index",
+    "kind": "value"
+   },
+   {
+    "name": "Wrap",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Item"
+  ]
+ },
+ {
+  "type": "ListLength",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "List",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Length"
+  ]
+ },
+ {
+  "type": "CrossReference",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "A",
+   "B"
+  ]
+ },
+ {
+  "type": "PartitionList",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "List",
+    "kind": "value"
+   },
+   {
+    "name": "Size",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Chunks"
+  ]
+ },
+ {
+  "type": "ShiftList",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "List",
+    "kind": "value"
+   },
+   {
+    "name": "Shift",
+    "kind": "value"
+   },
+   {
+    "name": "Wrap",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "List"
+  ]
+ },
+ {
+  "type": "ReverseList",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "List",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "List"
+  ]
+ },
+ {
+  "type": "DataMath",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Operation",
+    "kind": "value",
+    "choices": [
+     "Add",
+     "Subtract",
+     "Multiply",
+     "Divide",
+     "Power",
+     "Minimum",
+     "Maximum",
+     "Modulo",
+     "Sine",
+     "Cosine",
+     "Absolute",
+     "Square Root"
+    ]
+   },
+   {
+    "name": "A",
+    "kind": "value"
+   },
+   {
+    "name": "B",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Result"
+  ]
+ },
+ {
+  "type": "PointsToData",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "DataToPoints",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   }
+  ],
+  "outputs": [
+   "Points"
+  ]
+ },
+ {
+  "type": "DataToCurves",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Closed",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curves"
+  ]
+ },
+ {
+  "type": "DataToAttribute",
+  "group": "Data trees",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Data",
+    "kind": "value"
+   },
+   {
+    "name": "Name",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "CombineColor",
+  "group": "Colors",
+  "inputs": [
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "RGB",
+     "HSV",
+     "HSL"
+    ]
+   },
+   {
+    "name": "Red",
+    "kind": "value"
+   },
+   {
+    "name": "Green",
+    "kind": "value"
+   },
+   {
+    "name": "Blue",
+    "kind": "value"
+   },
+   {
+    "name": "Alpha",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Color"
+  ]
+ },
+ {
+  "type": "SeparateColor",
+  "group": "Colors",
+  "inputs": [
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "RGB",
+     "HSV",
+     "HSL"
+    ]
+   },
+   {
+    "name": "Color",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Red",
+   "Green",
+   "Blue",
+   "Alpha"
+  ]
+ },
+ {
+  "type": "FloatToInteger",
+  "group": "Switches",
+  "inputs": [
+   {
+    "name": "Rounding Mode",
+    "kind": "value",
+    "choices": [
+     "Round",
+     "Floor",
+     "Ceiling",
+     "Truncate"
+    ]
+   },
+   {
+    "name": "Float",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Integer"
+  ]
+ },
+ {
+  "type": "IndexSwitch",
+  "group": "Switches",
+  "inputs": [
+   {
+    "name": "Index",
+    "kind": "value"
+   },
+   {
+    "name": "Item 0",
+    "kind": "value"
+   },
+   {
+    "name": "Item 1",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Output"
+  ]
+ },
+ {
+  "type": "MenuSwitch",
+  "group": "Switches",
+  "inputs": [
+   {
+    "name": "Menu",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Output"
+  ]
+ },
+ {
+  "type": "SortElements",
+  "group": "Element order",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Group ID",
+    "kind": "value"
+   },
+   {
+    "name": "Sort Key",
+    "kind": "value"
+   },
+   {
+    "name": "Domain",
+    "kind": "value",
+    "choices": [
+     "Point",
+     "Face",
+     "Curve",
+     "Instance"
+    ]
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "SetID",
+  "group": "Element order",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "ID",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "InterpolateCurves",
+  "group": "Hair curves",
+  "inputs": [
+   {
+    "name": "Guide Curves",
+    "kind": "geometry"
+   },
+   {
+    "name": "Guide Up",
+    "kind": "value"
+   },
+   {
+    "name": "Guide Group ID",
+    "kind": "value"
+   },
+   {
+    "name": "Points",
+    "kind": "geometry"
+   },
+   {
+    "name": "Point Up",
+    "kind": "value"
+   },
+   {
+    "name": "Point Group ID",
+    "kind": "value"
+   },
+   {
+    "name": "Max Neighbors",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curves",
+   "Closest Index",
+   "Closest Weight"
+  ]
+ },
+ {
+  "type": "SetCurveNormal",
+  "group": "Hair curves",
+  "inputs": [
+   {
+    "name": "Curve",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Mode",
+    "kind": "value",
+    "choices": [
+     "Minimum Twist",
+     "Z Up",
+     "Free"
+    ]
+   },
+   {
+    "name": "Normal",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Curve"
+  ]
+ }
+]

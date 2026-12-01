@@ -1388,6 +1388,64 @@ async fn composer_chains_keep_the_marker_top_left() {
         }),
         ("motion blur", |_, _| vec![WebPass::motion_blur_pass()]),
         ("gtao", |w, h| vec![WebPass::gtao_pass(w, h)]),
+        // threers's own passes. Pixel sorting is left out: moving bright
+        // pixels along a row is what it is for.
+        ("god rays", |_, _| vec![WebPass::god_rays_pass()]),
+        ("lens flare", |_, _| vec![WebPass::lens_flare_pass()]),
+        ("depth of field", |_, _| vec![WebPass::depth_of_field_pass()]),
+        ("ink edges", |_, _| vec![WebPass::ink_edges_pass()]),
+        ("halation", |_, _| vec![WebPass::halation_pass()]),
+        // Dark fog and no sun: this camera looks along -z, into the default
+        // sun, and the far-plane background is sky — white fog around a
+        // white marker would leave nothing to find.
+        ("height fog", |_, _| {
+            let p = WebPass::height_fog_pass();
+            let dark = js_sys::Array::of3(&0.1.into(), &0.1.into(), &0.1.into());
+            let none = js_sys::Array::of3(&0.0.into(), &0.0.into(), &0.0.into());
+            assert!(p.set("color", dark.into()) && p.set("sunColor", none.into()));
+            vec![p]
+        }),
+        ("contact shadows", |_, _| vec![WebPass::contact_shadows_pass()]),
+        ("ssgi", |_, _| vec![WebPass::ssgi_pass()]),
+        ("subsurface", |_, _| vec![WebPass::subsurface_pass()]),
+        ("temporal aa", |_, _| vec![WebPass::temporal_aa_pass()]),
+        ("oil paint", |_, _| vec![WebPass::oil_paint_pass()]),
+        ("auto exposure", |_, _| vec![WebPass::auto_exposure_pass()]),
+        ("local tone map", |_, _| vec![WebPass::local_tone_map_pass()]),
+        ("temporal upscale", |_, _| vec![WebPass::temporal_upscale_pass()]),
+        ("starburst", |_, _| vec![WebPass::starburst_pass()]),
+        ("scopes", |_, _| vec![WebPass::scopes_pass()]),
+        ("watercolor", |_, _| vec![WebPass::watercolor_pass()]),
+        ("cel shading", |_, _| vec![WebPass::cel_shading_pass()]),
+        ("rolling shutter", |_, _| vec![WebPass::rolling_shutter_pass()]),
+        ("underwater", |_, _| vec![WebPass::underwater_pass()]),
+        ("datamosh", |_, _| vec![WebPass::datamosh_pass()]),
+        ("frame interpolation", |_, _| vec![WebPass::frame_interpolation_pass()]),
+        ("precipitation", |_, _| vec![WebPass::precipitation_pass()]),
+        ("pencil", |_, _| vec![WebPass::pencil_sketch_pass()]),
+        ("own shaders", |_, _| {
+            [
+                "LensDistortionShader",
+                "KuwaharaShader",
+                "CRTShader",
+                "HeatHazeShader",
+                "CASShader",
+                "DitherShader",
+                "PosterizeShader",
+                "HatchingShader",
+                "LensDropsShader",
+                "PrintShader",
+                "VisionShader",
+                "ZoomBlurShader",
+                "LensFrostShader",
+                "ColorVisionShader",
+                "SelectiveColorShader",
+                "LensVignetteShader",
+            ]
+            .into_iter()
+            .map(WebPass::shader_pass)
+            .collect()
+        }),
     ];
     let mut wrong = Vec::new();
     for (name, make) in chains {

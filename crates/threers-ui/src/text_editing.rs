@@ -30,7 +30,17 @@ use crate::rich_text::TextRun;
 use crate::text_field::{KeyModifiers, TextField};
 use crate::text_touch::{EditAction, Request, TouchConfig, TouchSelection};
 use crate::tree::{NodeId, Rect, Ui};
+use crate::magnifier::Magnifier;
 use crate::{style, Display, Length, Role, Semantics, TextMeasure};
+
+/// The magnifier's size, as iOS's loupe: a capsule over the text.
+const LOUPE_SIZE: (f32, f32) = (140.0, 48.0);
+/// How far above the caret's line it floats.
+const LOUPE_GAP: f32 = 22.0;
+/// How tall a line of text shows in it, at least: small text is magnified
+/// more, within these zooms.
+const MAGNIFIED_LINE: f32 = 28.0;
+const LOUPE_ZOOM: (f32, f32) = (1.25, 4.0);
 
 /// A text field: its box, its text node, its caret, and where its
 /// [`TextField`] is in the app's state.
@@ -85,6 +95,8 @@ pub struct TextEditing<S> {
     /// A finger has been used: handles and the menu show.
     touch_mode: bool,
     handles: [NodeId; 2],
+    /// The magnifier over the text while a finger moves the caret or an end.
+    loupe: NodeId,
     menu: NodeId,
     menu_items: Vec<(NodeId, NodeId)>,
     menu_entries: Vec<MenuEntry>,
@@ -121,6 +133,14 @@ impl<S: 'static> TextEditing<S> {
             ui.defer(h, 30);
             h
         });
+        // Over the handles (made after them, at their priority): it shows
+        // what is below them, not them.
+        let loupe = ui.add_box(
+            root,
+            style! { display: none; position: absolute; pointer-events: none; background: #ffffff; border: 1px solid rgba(0,0,0,0.12); box-shadow: 0 4px 14px rgba(0,0,0,0.3); },
+        );
+        ui.appearance_style(loupe, crate::states::Appearance::Dark, "background: #1c1c1e; border: 1px solid rgba(255,255,255,0.18)");
+        ui.defer(loupe, 30);
         let menu = ui.add_box(
             root,
             style! { display: none; position: absolute; flex-direction: row; border-radius: 8px; background: #2b303b; box-shadow: 0 6px 18px rgba(0,0,0,0.5); overflow: hidden; color: #fcfcfc; user-select: none; },
@@ -183,6 +203,7 @@ impl<S: 'static> TextEditing<S> {
             time: None,
             touch_mode: false,
             handles,
+            loupe,
             menu,
             menu_items,
             menu_entries: vec![],
@@ -984,7 +1005,43 @@ impl<S: 'static> TextEditing<S> {
                 let inside = |y: f32| if text.is_some() { y } else { y.clamp(area.y, area.y + area.height) };
                 ((clamp(a.x) + clamp(b.x)) / 2.0, inside(a.y), inside(a.y + a.height))
             });
+        // The magnifier: above the caret's line (below it at the window's
+        // top), across from the finger, larger for smaller text.
+        let window = ui.rect(ui.root());
+        let loupe_at = sel.magnifier_focus(model, &mut caret_at).filter(|_| editing).map(|f| {
+            let zoom = (MAGNIFIED_LINE / f.line.height.max(1.0)).clamp(LOUPE_ZOOM.0, LOUPE_ZOOM.1);
+            let (w, h) = LOUPE_SIZE;
+            let left = (f.finger.0 - w / 2.0).clamp(window.x + 4.0, (window.x + window.width - w - 4.0).max(window.x + 4.0));
+            let above = f.line.y - LOUPE_GAP - h;
+            let top = if above >= window.y + 4.0 { above } else { f.line.y + f.line.height + LOUPE_GAP };
+            let focus = (clamp(f.focus.0), f.focus.1);
+            (left, top, focus, zoom)
+        });
         self.menu_field = if self.page.is_some() { None } else { focused };
+        let root = ui.root();
+        match loupe_at {
+            Some((left, top, focus, zoom)) => {
+                let (w, h) = LOUPE_SIZE;
+                let mut s = ui.style(self.loupe).clone();
+                s.display = Display::Block;
+                s.unmirrored = true;
+                s.left = Length::Px(left);
+                s.top = Length::Px(top);
+                s.width = Length::Px(w);
+                s.height = Length::Px(h);
+                s.border_radius = Length::Px(h / 2.0);
+                if &s != ui.style(self.loupe) {
+                    ui.set_style(self.loupe, s);
+                }
+                ui.set_magnifier(self.loupe, Some(Magnifier { source: root, focus, zoom }));
+            }
+            None => {
+                if ui.style(self.loupe).display != Display::None {
+                    ui.update_style(self.loupe, |s| s.display = Display::None);
+                }
+                ui.set_magnifier(self.loupe, None);
+            }
+        }
         for (k, &h) in self.handles.iter().enumerate() {
             let mut s = ui.style(h).clone();
             match handles_at.and_then(|at| at[k]) {
@@ -1076,7 +1133,8 @@ impl<S: 'static> TextEditing<S> {
     }
 
     fn hide(&mut self, ui: &mut Ui) {
-        for n in self.handles.into_iter().chain([self.menu]) {
+        ui.set_magnifier(self.loupe, None);
+        for n in self.handles.into_iter().chain([self.loupe, self.menu]) {
             if ui.style(n).display != Display::None {
                 ui.update_style(n, |s| s.display = Display::None);
             }

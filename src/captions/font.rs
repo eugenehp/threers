@@ -1590,15 +1590,11 @@ impl CaptionFont {
         // platform's own, where one's been given
         if gid == 0 && !c.is_whitespace() && !c.is_control() {
             let key = (c as u32, (size * 4.0).round() as u32);
-            if !self.rastered.contains_key(&key) {
+            self.rastered.entry(key).or_insert_with(|| {
                 let drawn = SYSTEM_RASTERIZER.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r(c, size));
-                if let Some(g) = drawn {
-                    self.rastered.insert(key, g);
-                } else {
-                    // (none: the box, and not asked again)
-                    self.rastered.insert(key, GlyphBitmap::default());
-                }
-            }
+                // (none: the box, and not asked again)
+                drawn.unwrap_or_default()
+            });
             if self.rastered.get(&key).is_some_and(|g| !g.is_blank()) {
                 return &self.rastered[&key];
             }
@@ -2003,7 +1999,7 @@ impl CaptionFont {
         // lines as it wraps them measures the same words in every line it
         // tries. No substitution reaches across a space (a ligature, a
         // contextual form), and kerning is the glyph walk's, after this.
-        if chars.len() > 1 && chars[..chars.len() - 1].iter().any(|c| *c == ' ') {
+        if chars.len() > 1 && chars[..chars.len() - 1].contains(&' ') {
             let mut out = Vec::with_capacity(chars.len());
             let mut start = 0;
             for i in 0..chars.len() {

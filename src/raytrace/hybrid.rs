@@ -174,10 +174,10 @@ impl Img {
         let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
         let (ax, ay) = (fx - x0 as f32, fy - y0 as f32);
         let mut c = [0.0f32; 3];
-        for k in 0..3 {
+        for (k, v) in c.iter_mut().enumerate() {
             let top = self.at(x0, y0)[k] * (1.0 - ax) + self.at(x1, y0)[k] * ax;
             let bot = self.at(x0, y1)[k] * (1.0 - ax) + self.at(x1, y1)[k] * ax;
-            c[k] = top * (1.0 - ay) + bot * ay;
+            *v = top * (1.0 - ay) + bot * ay;
         }
         c
     }
@@ -393,7 +393,7 @@ impl HybridCompositor {
         // down pyramid
         let levels = p.bloom_levels.clamp(1, 8) as usize;
         let mut pyr = vec![bright.half()];
-        while pyr.len() < levels && pyr.last().map_or(false, |m| m.w > 1 || m.h > 1) {
+        while pyr.len() < levels && pyr.last().is_some_and(|m| m.w > 1 || m.h > 1) {
             let n = pyr.last().unwrap().half();
             pyr.push(n);
         }

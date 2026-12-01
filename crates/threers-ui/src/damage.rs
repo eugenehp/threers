@@ -34,6 +34,9 @@ pub struct Node {
     /// any: `visible` is then where it is seen.
     pub turned: Option<[f32; 9]>,
     pub children: usize,
+    /// The part of the page it shows magnified, if it is a
+    /// [magnifier](crate::magnifier): it changes with what is there.
+    pub magnifies: Option<Rect>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +119,7 @@ pub fn collect(ui: &Ui) -> Vec<Node> {
             deferred: ui.deferred_priority(id),
             turned,
             children: ui.children(id).len(),
+            magnifies: ui.magnified_area(id),
         });
         // What its children can show in: cut to it if it clips (where it is
         // seen, when it is turned).
@@ -144,6 +148,7 @@ pub fn collect(ui: &Ui) -> Vec<Node> {
             deferred: None,
             turned: None,
             children: ui.children(id).len(),
+            magnifies: None,
         });
         for &child in ui.children(id) {
             hidden(ui, out, child);
@@ -199,6 +204,15 @@ pub fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
+/// Where `n` shows: nowhere (`None`) if the boxes round it cut
+/// all of it away. (Its `visible` is then a line along their edge, which
+/// whole pixels would make a band, and that band, held whole with the text
+/// it meets, most of the window: a list's rows scrolled out of sight above.)
+fn shown(n: &Node) -> Option<Rect> {
+    let empty = |r: Rect| r.width <= 0.0 || r.height <= 0.0;
+    (!empty(n.visible) || empty(n.rect)).then_some(n.visible)
+}
+
 fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
@@ -227,6 +241,18 @@ fn changed(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option<Vec<
             }
         }
     }
+    // A magnifier shows what changed under the part it magnifies.
+    let mut seen = Vec::new();
+    for b in next {
+        if let Some(area) = b.magnifies
+            && rects.iter().any(|r| intersects(*r, area)) {
+                let r = snap(b.visible, width, height);
+                if r.width > 0.0 && r.height > 0.0 {
+                    seen.push(r);
+                }
+            }
+    }
+    rects.extend(seen);
     Some(rects)
 }
 
@@ -266,6 +292,7 @@ fn paints_nothing(n: &Node) -> bool {
         && (s.border.horizontal() + s.border.vertical() == 0.0 || clear(s.border_color))
         && s.box_shadow.is_empty()
         && s.backdrop_blur == 0.0
+        && n.magnifies.is_none()
         && s.mask.is_none()
         && !s.scroll
         && !s.scroll_x
@@ -352,7 +379,9 @@ fn changed_tree(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option
     // a subtree's nodes, all damaged where they show
     fn all(nodes: &[Node], at: usize, size: usize, out: &mut Vec<Rect>, damage: &mut dyn FnMut(Rect, &mut Vec<Rect>)) {
         for n in nodes[at..at + size].iter().filter(|n| !paints_nothing(n)) {
-            damage(n.visible, out);
+            if let Some(r) = shown(n) {
+                damage(r, out);
+            }
         }
     }
     // the children's subtrees' starts, of the node at `i`
@@ -374,8 +403,9 @@ fn changed_tree(prev: &[Node], next: &[Node], width: f32, height: f32) -> Option
         // (a box that paints nothing itself, moved or resized: nothing of
         // its own to paint again; what's in it says what of it changed)
         if !same_but_children(a, b) && !(paints_nothing(a) && paints_nothing(b)) {
-            damage(a.visible, &mut rects);
-            damage(b.visible, &mut rects);
+            for r in [shown(a), shown(b)].into_iter().flatten() {
+                damage(r, &mut rects);
+            }
         }
         let (pk, nk) = (kids(prev, &ps, p), kids(next, &ns, n));
         // a list built only where it shows, other rows of it now: each row
@@ -603,12 +633,11 @@ fn changed_aligned(prev: &[Node], next: &[Node], width: f32, height: f32) -> Opt
     let paired = prev[..head].iter().zip(&next[..head]).chain(prev[prev.len() - tail..].iter().zip(&next[next.len() - tail..]));
     for (a, b) in paired {
         if a != b {
-            damage(a.visible);
-            damage(b.visible);
+            shown(a).into_iter().chain(shown(b)).for_each(&mut damage);
         }
     }
     for a in prev[head..prev.len() - tail].iter().chain(&next[head..next.len() - tail]) {
-        damage(a.visible);
+        shown(a).into_iter().for_each(&mut damage);
     }
     Some(rects)
 }

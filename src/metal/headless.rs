@@ -868,7 +868,7 @@ mod draw_texture_tests {
         let pass = window.target().attachments();
         window.renderer_mut().draw_texture(texture, &pass).unwrap();
         let px = window.read_rgba().unwrap();
-        for p in px.chunks_exact(4).step_by(37) {
+        for p in px.as_chunks::<4>().0.iter().step_by(37) {
             assert!(p[0] > 200 && p[2] < 40, "red over blue: {p:?}");
         }
     }

@@ -154,7 +154,7 @@ fn segment(run: &str, script: Script) -> Vec<usize> {
     let mut prev = 0;
     for &e in &ends {
         let known = words.contains(&run[at[prev]..at[e]]);
-        let prev_known = out.last().map_or(true, |&o: &usize| {
+        let prev_known = out.last().is_none_or(|&o: &usize| {
             let s = out.len().checked_sub(2).map_or(0, |i| out[i]);
             words.contains(&run[s..o])
         });

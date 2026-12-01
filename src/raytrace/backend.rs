@@ -159,8 +159,8 @@ fn trace_one(
                 add(i * 3, *v);
             }
         }
-        for k in 0..layout.light_groups {
-            add(layout.groups_at() + 3 * k, r.groups[k]);
+        for (k, &g) in r.groups.iter().enumerate().take(layout.light_groups) {
+            add(layout.groups_at() + 3 * k, g);
         }
         if let Some(m) = r.matte
             && (m as usize) < layout.mattes

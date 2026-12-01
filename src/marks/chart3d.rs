@@ -1372,9 +1372,9 @@ impl Build {
         let bws: Vec<f32> = (0..n).map(|i| crate::math::silverman(set(i))).collect();
         // The axis past each set's ends by two bandwidths.
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        for i in 0..n {
+        for (i, &bw) in bws.iter().enumerate().take(n) {
             if let (Some(a), Some(b)) = (set(i).first(), set(i).last()) {
-                (lo, hi) = (lo.min(a - 2.0 * bws[i]), hi.max(b + 2.0 * bws[i]));
+                (lo, hi) = (lo.min(a - 2.0 * bw), hi.max(b + 2.0 * bw));
             }
         }
         if !lo.is_finite() {

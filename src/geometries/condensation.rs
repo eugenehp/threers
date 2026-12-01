@@ -253,8 +253,7 @@ mod tests {
         let mesh = condensation(&ball, Matrix4::identity(), water_material(), &options);
         assert!(mesh.count() > 400, "only {} drops", mesh.count());
         let mut small = 0;
-        for i in 0..mesh.count() {
-            let m = mesh.transforms[i];
+        for m in mesh.transforms.iter().take(mesh.count()) {
             let e = &m.elements;
             let o = Vector3::new(e[12], e[13], e[14]);
             let up = Vector3::new(e[4], e[5], e[6]);

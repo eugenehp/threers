@@ -51,7 +51,7 @@ pub fn box_project_uvs(geometry: &mut BufferGeometry, scale: f32) -> usize {
     let mut extra: Vec<u32> = Vec::new();
     let mut vertex_chart: Vec<u8> = vec![0; vertices];
     let mut new_index = Vec::with_capacity(index.len());
-    for t in index.chunks_exact(3) {
+    for t in index.as_chunks::<3>().0 {
         let c = chart(t);
         for &v in t {
             let id = match first[v as usize] {

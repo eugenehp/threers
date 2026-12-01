@@ -417,6 +417,10 @@ pub(crate) struct Env {
     pub jobs: Rc<std::cell::RefCell<crate::jobs::Jobs>>,
     /// Painting a reflection now (it does not reflect again).
     pub reflecting: std::cell::Cell<bool>,
+    /// Boxes showing another part of the page magnified.
+    pub magnifiers: HashMap<NodeId, crate::magnifier::Magnifier>,
+    /// Painting a magnifier's view now (magnifiers in it show nothing).
+    pub magnifying: std::cell::Cell<bool>,
 }
 
 /// A box's spacing and fixed sizes as given, before the text scale.

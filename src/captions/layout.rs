@@ -122,12 +122,12 @@ fn text_key(text: &str, style: &CaptionStyle) -> u64 {
     let mut h: u64 = text.len() as u64;
     let mut mix = |w: u64| h = (h.rotate_left(5) ^ w).wrapping_mul(K);
     let bytes = text.as_bytes();
-    let mut words = bytes.chunks_exact(8);
-    for w in &mut words {
-        mix(u64::from_le_bytes(w.try_into().expect("eight")));
+    let (words, rest) = bytes.as_chunks::<8>();
+    for w in words {
+        mix(u64::from_le_bytes(*w));
     }
     let mut tail = [0u8; 8];
-    tail[..words.remainder().len()].copy_from_slice(words.remainder());
+    tail[..rest.len()].copy_from_slice(rest);
     mix(u64::from_le_bytes(tail));
     mix(style.font_size.to_bits() as u64 | (style.letter_spacing.to_bits() as u64) << 32);
     mix(style.line_height.to_bits() as u64);
