@@ -8,6 +8,10 @@ mod cone_geometry;
 mod convex_geometry;
 mod cylinder_geometry;
 mod decal_geometry;
+/// Condensation grown by simulation: nucleation, growth, merging, runs.
+pub mod drop_physics;
+/// Liquid splashes as meshes: crowns, jets, drops and spray.
+pub mod splash;
 pub(crate) mod displacement;
 mod edges_geometry;
 mod extrude_geometry;
@@ -80,7 +84,11 @@ pub use polyhedron_geometry::{
 pub use quad_geometry::QuadGeometry;
 pub use ring_geometry::RingGeometry;
 pub use box_uv::box_project_uvs;
-pub use condensation::{condensation, droplet_geometry, water_material, CondensationOptions};
+pub use drop_physics::{condensation_haze, drops_to_mesh, simulate_condensation, simulate_condensation_runs, DropPhysics, Run, SimDrop};
+pub use splash::{crown_splash, liquid_from_particles, particle_splash, particle_surface, CrownSplash, Impact, ParticleSplash};
+pub use condensation::{
+    condensation, droplet_geometry, irregular_droplet_geometry, water_material, CondensationOptions,
+};
 pub use scatter::{
     scatter_instanced_mesh, scatter_matrices, scatter_points, ScatterOptions, ScatterPoint,
 };

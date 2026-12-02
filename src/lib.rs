@@ -201,11 +201,18 @@ pub mod assembly;
 /// [`threers-audio`](https://docs.rs/threers-audio) crate (`audio` feature).
 #[cfg(feature = "audio")]
 pub use threers_audio as audio;
+/// Radiant Foam (3D Delaunay/Voronoi foams and their ray traversal) and
+/// editable subsurface scattering on it: the
+/// [`threers-foam`](https://docs.rs/threers-foam) crate (`foam` feature).
+#[cfg(feature = "foam")]
+pub use threers_foam as foam;
 pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;
 pub mod compositing;
 pub mod geometry_nodes;
+/// ICC press profiles: soft proofs and gamut checks for print.
+pub mod icc;
 pub mod controls;
 pub mod core;
 pub mod curves;
@@ -458,7 +465,7 @@ pub use helpers::{
     VertexNormalsHelper, VertexTangentsHelper,
 };
 pub use lights::{
-    AmbientLight, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
+    AmbientLight, AreaShape, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
     ShadowSettings, ShadowType, SpotLight,
 };
 pub use loaders::{

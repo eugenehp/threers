@@ -9,6 +9,8 @@ mod cpu;
 mod cube_texture;
 mod data_texture;
 mod depth_texture;
+/// Textures made from numbers: softbox gradients and surface wear.
+pub mod procedural;
 mod stream;
 mod texture;
 pub mod udim;

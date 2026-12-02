@@ -110,6 +110,7 @@ pub mod query;
 pub mod scad;
 pub mod shape;
 pub mod snapshot;
+pub mod staging;
 pub mod solver;
 pub mod tendon;
 pub mod trimesh;

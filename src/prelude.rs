@@ -78,7 +78,7 @@ pub use crate::geometries::{
     RingGeometry, SphereGeometry, TorusGeometry, TorusKnotGeometry, TubeGeometry,
 };
 pub use crate::lights::{
-    AmbientLight, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
+    AmbientLight, AreaShape, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
     ShadowSettings, ShadowType, SpotLight,
 };
 pub use crate::materials::{

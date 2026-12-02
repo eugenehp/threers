@@ -521,15 +521,17 @@ impl<A: App> View<A> {
 
     /// The next frame of a turn being recorded ([`crate::record_turn`]):
     /// the camera turned about its target, `made / frames` of a whole turn,
-    /// drawn offscreen at the window's size (at most 1920 wide, even), as
-    /// BGRA for the shell's video writer.
+    /// drawn offscreen at the window's size (its longer side at most 1920,
+    /// even: a portrait iPad's 2388 tall is past the H.264 encoder's 2304,
+    /// and its writer then fails without a word), as BGRA for the shell's
+    /// video writer.
     fn record_frame(&mut self, w: u32, h: u32) {
         let Ok(mut rec) = crate::RECORDING.lock() else { return };
         let Some(r) = rec.as_mut() else { return };
         if crate::FRAME.lock().map_or(true, |f| f.is_some()) || r.made >= r.frames {
             return;
         }
-        let k = (1920.0 / w as f32).min(1.0);
+        let k = (1920.0 / w.max(h) as f32).min(1.0);
         let (vw, vh) = (((w as f32 * k) as u32) & !1, ((h as f32 * k) as u32) & !1);
         let angle = std::f32::consts::TAU * r.made as f32 / r.frames as f32;
         // Rodrigues: the camera's offset from its target turned about its up

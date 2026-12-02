@@ -46,7 +46,69 @@ pub enum ToneMapping {
     AgX,
 }
 
+/// A look on top of [`ToneMapping::AgX`] — Blender's AgX looks, which grade
+/// the image in AgX's log encoding before its curve, so contrast pivots on
+/// middle grey and highlights stay inside the shoulder. Product renders
+/// usually want a little more contrast than AgX's base:
+/// [`MediumHighContrast`](Self::MediumHighContrast) is the common choice.
+///
+/// The values are Blender 5.1's (`datafiles/colormanagement/config.ocio`):
+/// an OCIO `GradingPrimaryTransform` in log style, contrast about a pivot of
+/// 0.4 on the AgX log scale (−12.47 to +12.53 stops, so 0.4 is 0.18), then
+/// saturation about Rec. 709 luma. *Punchy*, a tone-curve transform, is not
+/// here. Other tone mappings ignore the look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum AgxLook {
+    /// AgX as it is — Blender's *Base Contrast*, which grades by nothing.
+    #[default]
+    None,
+    VeryLowContrast,
+    LowContrast,
+    MediumLowContrast,
+    MediumHighContrast,
+    HighContrast,
+    VeryHighContrast,
+    /// Black and white, by Rec. 2020 luminance before the curve.
+    Greyscale,
+}
+
+impl AgxLook {
+    /// Contrast and saturation, as Blender's config gives them.
+    fn grade(self) -> Option<(f32, f32)> {
+        match self {
+            AgxLook::None | AgxLook::Greyscale => None,
+            AgxLook::VeryLowContrast => Some((0.7, 1.15)),
+            AgxLook::LowContrast => Some((0.8, 1.1)),
+            AgxLook::MediumLowContrast => Some((0.9, 1.05)),
+            AgxLook::MediumHighContrast => Some((1.2, 1.0)),
+            AgxLook::HighContrast => Some((1.4, 0.95)),
+            AgxLook::VeryHighContrast => Some((1.57, 0.9)),
+        }
+    }
+
+    /// The grade on a colour already in Blender's *AgX Log* encoding
+    /// (`(log2 x + 12.47393) / 25`), as OCIO applies it: contrast about 0.4,
+    /// then saturation about Rec. 709 luma. Unclamped, as OCIO leaves it.
+    pub fn grade_log(self, v: [f32; 3]) -> [f32; 3] {
+        let Some((contrast, saturation)) = self.grade() else {
+            return v;
+        };
+        const PIVOT: f32 = 0.4;
+        let c = v.map(|x| (x - PIVOT) * contrast + PIVOT);
+        let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        c.map(|x| luma + saturation * (x - luma))
+    }
+}
+
 impl ToneMapping {
+    /// [`apply`](Self::apply) with an AgX look; other mappings ignore it.
+    pub fn apply_with_look(self, c: [f32; 3], look: AgxLook) -> [f32; 3] {
+        match self {
+            ToneMapping::AgX => agx_look_cpu(c, look),
+            _ => self.apply(c),
+        }
+    }
+
     /// The mode index the WGSL side switches on.
     #[doc(hidden)]
     pub fn shader_mode(self) -> f32 {
@@ -129,6 +191,11 @@ fn neutral_cpu(c: [f32; 3]) -> [f32; 3] {
 /// AgX, matching `agx_tonemap` in the shader. Column-major 3x3s, applied as
 /// `m * v`, so the rows below are the shader's columns.
 fn agx_cpu(c: [f32; 3]) -> [f32; 3] {
+    agx_look_cpu(c, AgxLook::None)
+}
+
+/// [`agx_cpu`] with a look applied in its log encoding, before the curve.
+fn agx_look_cpu(c: [f32; 3], look: AgxLook) -> [f32; 3] {
     fn mul(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
         [
             m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
@@ -159,7 +226,19 @@ fn agx_cpu(c: [f32; 3]) -> [f32; 3] {
     const MIN_EV: f32 = -12.473_93;
     const MAX_EV: f32 = 4.026_069;
 
+    // Blender's AgX Log spans 25 stops from the same floor; this curve's
+    // encoding spans `MAX_EV - MIN_EV`. The look is graded on Blender's.
+    const BLENDER_SPAN: f32 = 25.0;
+
     let mut v = mul(INSET, mul(TO_2020, c));
+    if look == AgxLook::Greyscale {
+        let y = 0.258_923_54 * v[0] + 0.610_498_5 * v[1] + 0.130_577_93 * v[2];
+        v = [y; 3];
+    }
+    if look.grade().is_some() {
+        let log = v.map(|x| (x.max(1e-10).log2() - MIN_EV) / BLENDER_SPAN);
+        v = look.grade_log(log).map(|b| (b * BLENDER_SPAN + MIN_EV).exp2());
+    }
     for x in v.iter_mut() {
         *x = ((x.max(1e-10).log2() - MIN_EV) / (MAX_EV - MIN_EV)).clamp(0.0, 1.0);
         let (x2, x4) = (*x * *x, *x * *x * *x * *x);
@@ -178,4 +257,54 @@ fn agx_cpu(c: [f32; 3]) -> [f32; 3] {
         v[1].clamp(0.0, 1.0),
         v[2].clamp(0.0, 1.0),
     ]
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// The outputs are Blender 5.1's bundled PyOpenColorIO 2.5 (run with
+    /// `Blender -b --python`) applying High Contrast's
+    /// `GradingPrimaryTransform` — log style, contrast 1.4, saturation 0.95,
+    /// pivot −0.2 — to these inputs.
+    #[test]
+    fn the_log_grade_matches_blender_s_ocio() {
+        let cases = [
+            ([0.2, 0.5, 0.7], [0.137_546_21, 0.536_546_17, 0.802_546_14]),
+            ([0.9, 0.1, 0.3], [1.056_916_2, -0.007_083_594_8, 0.258_916_4]),
+            ([0.45, 0.45, 0.2], [0.468_736_47, 0.468_736_47, 0.136_236_52]),
+            ([1.2, -0.1, 0.5], [1.451_379, -0.277_620_97, 0.520_378_95]),
+        ];
+        for (input, want) in cases {
+            let got = AgxLook::HighContrast.grade_log(input);
+            for k in 0..3 {
+                assert!((got[k] - want[k]).abs() < 1e-5, "{input:?}: {got:?} against {want:?}");
+            }
+        }
+        // Medium High Contrast, contrast 1.2 alone: (x − 0.4) · 1.2 + 0.4.
+        let got = AgxLook::MediumHighContrast.grade_log([0.1, 0.4, 1.0]);
+        assert!((got[0] - 0.04).abs() < 1e-6 && (got[1] - 0.4).abs() < 1e-6 && (got[2] - 1.12).abs() < 1e-6);
+    }
+
+    #[test]
+    fn looks_pivot_on_middle_grey() {
+        let grey = [0.18; 3];
+        let base = ToneMapping::AgX.apply(grey);
+        for look in [AgxLook::LowContrast, AgxLook::HighContrast, AgxLook::VeryHighContrast] {
+            let g = ToneMapping::AgX.apply_with_look(grey, look);
+            assert!((g[0] - base[0]).abs() < 2e-3, "{look:?} moved grey: {g:?} against {base:?}");
+        }
+        // Contrast spreads what is either side of it.
+        let dark = [0.02; 3];
+        let lo = ToneMapping::AgX.apply_with_look(dark, AgxLook::LowContrast)[0];
+        let hi = ToneMapping::AgX.apply_with_look(dark, AgxLook::HighContrast)[0];
+        assert!(hi < ToneMapping::AgX.apply(dark)[0] && lo > ToneMapping::AgX.apply(dark)[0]);
+        assert_eq!(ToneMapping::AgX.apply_with_look(dark, AgxLook::None), ToneMapping::AgX.apply(dark));
+    }
+
+    #[test]
+    fn greyscale_is_grey() {
+        let g = ToneMapping::AgX.apply_with_look([0.8, 0.1, 0.05], AgxLook::Greyscale);
+        assert!((g[0] - g[1]).abs() < 1e-4 && (g[1] - g[2]).abs() < 1e-4, "{g:?}");
+    }
 }

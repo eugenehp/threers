@@ -2534,3 +2534,60 @@ fn metal_lights_the_atlas_cortex_as_wgpu_does() {
     eprintln!("the atlas cortex: wgpu {reference:.1}, Metal {got:.1} (mean of its pixels, 0..255)");
     assert!((got - reference).abs() < 4.0, "Metal lights the atlas's cortex {got:.1} where wgpu lights it {reference:.1}");
 }
+
+/// A scene a geometry-nodes modifier built — a mesh with two materials
+/// from Set Material, and GPU-instanced cubes — draws the same on Metal as
+/// on wgpu: the modifier only writes scene objects, and both draw those.
+#[test]
+fn metal_draws_a_geometry_nodes_modifier_as_wgpu_does() {
+    use threers::geometry_nodes::{GeometryNodesModifier, NodeTree};
+    use threers::metal::{MetalError, MetalHeadlessRenderer};
+    fn built() -> Scene {
+        let mut s = Scene::new();
+        s.background = Color::from_hex(0x000000);
+        let base = Object3D::mesh(Mesh::new(PlaneGeometry::new(1.0, 1.0), BasicMaterial::new(Color::from_hex(0x2040ff)).into()));
+        let id = s.add(base);
+        let tree = NodeTree::from_json(
+            r#"{"materials": ["paint", "red"], "nodes": [
+                {"id": "grid", "type": "MeshGrid", "inputs": {"Size X": 60, "Size Y": 60, "Vertices X": 8, "Vertices Y": 8}},
+                {"id": "turn", "type": "Transform", "inputs": {"Geometry": {"node": "grid"}, "Rotation": [1.5707964, 0, 0]}},
+                {"id": "p", "type": "Position"},
+                {"id": "x", "type": "SeparateXYZ", "inputs": {"Vector": {"node": "p"}}},
+                {"id": "right", "type": "Compare", "inputs": {"Operation": "Greater Than", "A": {"node": "x", "socket": "X"}, "B": 0}},
+                {"id": "mat", "type": "SetMaterial", "inputs": {"Geometry": {"node": "turn"}, "Selection": {"node": "right"}, "Material": "red"}},
+                {"id": "pts", "type": "MeshLine", "inputs": {"Count": 4, "Start Location": [-21, 18, 1], "Offset": [14, 0, 0]}},
+                {"id": "cube", "type": "MeshCube", "inputs": {"Size": [6, 6, 6]}},
+                {"id": "inst", "type": "InstanceOnPoints", "inputs": {"Points": {"node": "pts"}, "Instance": {"node": "cube"}}},
+                {"id": "all", "type": "JoinGeometry", "inputs": {"Geometry": [{"node": "mat"}, {"node": "inst"}]}}
+            ], "output": {"node": "all"}}"#,
+        )
+        .expect("the tree");
+        let mut m = GeometryNodesModifier::new(tree);
+        m.materials.insert("paint".into(), std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xffffff)).into()));
+        m.materials.insert("red".into(), std::sync::Arc::new(BasicMaterial::new(Color::from_hex(0xff2010)).into()));
+        m.apply(&mut s, id).expect("the modifier");
+        s
+    }
+    let Ok(mut r) = threers::HeadlessRenderer::builder().size(N, N).build() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    let reference = r.render_to_rgba(&mut built(), &camera());
+    let mut m = match MetalHeadlessRenderer::builder().size(N, N).build() {
+        Ok(m) => m,
+        Err(MetalError::NoDevice) => {
+            eprintln!("skipping: no Metal device on this machine");
+            return;
+        }
+        Err(e) => panic!("metal renderer: {e:?}"),
+    };
+    let got = m.render_to_rgba(&mut built(), &camera()).expect("metal render");
+    // Something was drawn, in more than one colour: the two materials and
+    // the instances' own.
+    assert!(saturation(&reference) > 0.05, "the wgpu render is grey: {}", saturation(&reference));
+    assert!(saturation(&got) > 0.05, "the Metal render is grey: {}", saturation(&got));
+    eprintln!("saturation: wgpu {:.3}, metal {:.3}", saturation(&reference), saturation(&got));
+    let d = rms(&tiles(&reference), &tiles(&got));
+    eprintln!("modifier scene, metal vs wgpu: {d:.4} rms");
+    assert!(d < 0.05, "Metal and wgpu disagree by {d:.4} rms on a modifier-built scene");
+}

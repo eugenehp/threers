@@ -69,6 +69,11 @@ impl Pdf {
         Ok(Pdf { doc: document::Document::open(bytes, password.as_bytes())? })
     }
 
+    /// The file's bytes, as they were opened (encrypted, where it is).
+    pub fn bytes(&self) -> &[u8] {
+        self.doc.bytes()
+    }
+
     pub fn page_count(&self) -> usize {
         self.doc.pages.len()
     }
@@ -80,13 +85,29 @@ impl Pdf {
         Some(if p.rotate % 180 == 90 { (h, w) } else { (w, h) })
     }
 
-    /// Page `i` at `scale` pixels a point (1: 72 dpi).
+    /// Page `i` at `scale` pixels a point (1: 72 dpi), whole: smaller where
+    /// it'd be more than 200 million pixels ([`render_area`](Self::render_area)
+    /// draws a part of one larger).
     pub fn render(&self, i: usize, scale: f64) -> Option<Page> {
         let scale = scale.clamp(0.01, 64.0);
         let (w, h) = self.page_size(i)?;
-        // (no larger than 16k pixels a side, nor 200 million in all)
-        let k = (16384.0 / (w.max(h) * scale)).min((2e8 / (w * h * scale * scale)).sqrt()).min(1.0);
+        let k = (2e8 / (w * h * scale * scale)).sqrt().min(1.0);
         let p = render::render(&self.doc, i, scale * k)?;
+        Ok::<_, ()>(Page { width: p.width, height: p.height, rgba: p.data }).ok()
+    }
+
+    /// Pixels `x..x + width`, `y..y + height` of page `i` at `scale` pixels a
+    /// point, as [`render`](Self::render) would draw them were it drawn
+    /// whole: so a page as large as you like, zoomed as far, is drawn a
+    /// tile at a time, those shown. Images are read once, at the size
+    /// they're shown, for every page and tile (and thread).
+    pub fn render_area(&self, i: usize, scale: f64, x: u32, y: u32, width: u32, height: u32) -> Option<Page> {
+        let scale = scale.clamp(0.0001, 1024.0);
+        if width as u64 * height as u64 > 2e8 as u64 {
+            return None;
+        }
+        let area = raster::Bounds { x0: x as i32, y0: y as i32, x1: (x as u64 + width as u64).min(i32::MAX as u64) as i32, y1: (y as u64 + height as u64).min(i32::MAX as u64) as i32 };
+        let p = render::render_area(&self.doc, i, scale, area)?;
         Ok::<_, ()>(Page { width: p.width, height: p.height, rgba: p.data }).ok()
     }
 

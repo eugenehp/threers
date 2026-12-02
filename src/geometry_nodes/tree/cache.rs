@@ -114,14 +114,61 @@ fn hash_value(v: &Value, h: &mut DefaultHasher) {
         Value::Bool(b) => (2u8, b).hash(h),
         Value::Vector(p) => (3u8, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()).hash(h),
         Value::Color(c) => (4u8, c.map(f32::to_bits)).hash(h),
+        Value::Rotation(q) => (5u8, [q.x, q.y, q.z, q.w].map(f32::to_bits)).hash(h),
     }
 }
 
 /// Node types that call a group: their signature includes the groups'.
 const CALLS_GROUP: [&str; 5] = ["Group", "Repeat", "Simulation", "ForEachElement", "Partition"];
+/// Node types that read the scene or the material names: their signature
+/// includes those.
+const READS_SCENE: [&str; 4] = ["ObjectInfo", "CollectionInfo", "SetMaterial", "MaterialSelection"];
 
-fn signature(tree: &NodeTree, node: &Node, sigs: &HashMap<String, u64>, groups: u64) -> u64 {
-    fn input(tree: &NodeTree, i: &Input, sigs: &HashMap<String, u64>, h: &mut DefaultHasher) {
+/// What a group input given as a socket hashes as: geometry by its arrays,
+/// a value by itself, anything else as nothing seen before.
+fn hash_socket(s: &Socket, h: &mut DefaultHasher) {
+    match s {
+        Socket::Geometry(g) => (6u8, g.fingerprint().unwrap_or_else(unique)).hash(h),
+        Socket::Field(crate::geometry_nodes::Field::Constant(v)) => {
+            7u8.hash(h);
+            hash_value(v, h);
+        }
+        _ => unique().hash(h),
+    }
+}
+
+/// The scene a tree reads — its objects, collections and material names —
+/// as one hash.
+fn scene_signature(tree: &NodeTree) -> u64 {
+    let mut h = DefaultHasher::new();
+    let object = |o: &super::SceneObject, h: &mut DefaultHasher| {
+        (&o.name, o.geometry.fingerprint().unwrap_or_else(unique), o.world.elements.map(f32::to_bits), o.relative.elements.map(f32::to_bits)).hash(h);
+    };
+    for (name, o) in &tree.objects {
+        name.hash(&mut h);
+        object(o, &mut h);
+    }
+    for (name, list) in &tree.collections {
+        (name, list.len()).hash(&mut h);
+        for o in list {
+            object(o, &mut h);
+        }
+    }
+    tree.materials.hash(&mut h);
+    h.finish()
+}
+
+/// What a node's signature is made of besides the node itself.
+struct Context<'a> {
+    sigs: &'a HashMap<String, u64>,
+    given: &'a std::collections::BTreeMap<String, Socket>,
+    groups: u64,
+    scene: u64,
+}
+
+fn signature(tree: &NodeTree, node: &Node, cx: &Context) -> u64 {
+    fn input(tree: &NodeTree, i: &Input, cx: &Context, h: &mut DefaultHasher) {
+        let sigs = cx.sigs;
         match i {
             Input::Value(v) => {
                 0u8.hash(h);
@@ -136,14 +183,15 @@ fn signature(tree: &NodeTree, node: &Node, sigs: &HashMap<String, u64>, groups: 
             Input::Links(list) => {
                 (3u8, list.len()).hash(h);
                 for x in list {
-                    input(tree, x, sigs, h);
+                    input(tree, x, cx, h);
                 }
             }
             Input::Group(g) => {
                 (4u8, g).hash(h);
-                match tree.group_inputs.get(g) {
-                    Some(v) => hash_value(v, h),
-                    None => 0u8.hash(h),
+                match (cx.given.get(g), tree.group_inputs.get(g)) {
+                    (Some(s), _) => hash_socket(s, h),
+                    (None, Some(v)) => hash_value(v, h),
+                    (None, None) => 0u8.hash(h),
                 }
             }
             Input::List(rows) => {
@@ -158,10 +206,13 @@ fn signature(tree: &NodeTree, node: &Node, sigs: &HashMap<String, u64>, groups: 
     node.kind.hash(&mut h);
     for (name, i) in &node.inputs {
         name.hash(&mut h);
-        input(tree, i, sigs, &mut h);
+        input(tree, i, cx, &mut h);
     }
     if CALLS_GROUP.contains(&node.kind.as_str()) {
-        groups.hash(&mut h);
+        cx.groups.hash(&mut h);
+    }
+    if READS_SCENE.contains(&node.kind.as_str()) {
+        cx.scene.hash(&mut h);
     }
     if node.kind == "StringToCurves" {
         for (name, font) in &tree.fonts {
@@ -181,6 +232,14 @@ impl NodeTree {
     /// [`evaluate_with`](Self::evaluate_with), reusing what `cache` kept
     /// (see [`evaluate_cached`](Self::evaluate_cached)).
     pub fn evaluate_with_cached(&self, geometry: &[(String, Geometry)], cache: &mut EvalCache) -> Result<Geometry, String> {
+        self.evaluate_given_cached(&std::collections::BTreeMap::new(), geometry, cache)
+    }
+
+    /// The tree evaluated as a modifier evaluates it: its group inputs
+    /// `given` as sockets — the object's own geometry as `"Geometry"`, as
+    /// Blender's Group Input gives it, and values for the rest — reusing
+    /// what `cache` kept (see [`evaluate_cached`](Self::evaluate_cached)).
+    pub fn evaluate_given_cached(&self, given: &std::collections::BTreeMap<String, Socket>, geometry: &[(String, Geometry)], cache: &mut EvalCache) -> Result<Geometry, String> {
         let (node, socket) = self.output.clone().ok_or("the tree has no output")?;
         let mut run: HashMap<String, Outputs> = HashMap::new();
         let mut sigs: HashMap<String, u64> = HashMap::new();
@@ -202,14 +261,14 @@ impl NodeTree {
             h.finish()
         };
         let report = RefCell::new(Report::default());
-        let given = std::collections::BTreeMap::new();
-        let eval = Eval { tree: self, groups: &self.groups, given: &given, depth: 0, sim: None, fonts: &self.fonts, path: String::new(), report: Some(&report) };
+        let eval = Eval { tree: self, groups: &self.groups, given, depth: 0, sim: None, root: self, path: String::new(), report: Some(&report) };
         let order = eval.order(&node, &run)?;
         // Signed in order, each after the nodes it links from; those whose
         // signature is unchanged give what they gave last time.
+        let scene = scene_signature(self);
         let mut reused = Vec::new();
         for n in &order {
-            let sig = signature(self, n, &sigs, groups);
+            let sig = signature(self, n, &Context { sigs: &sigs, given, groups, scene });
             sigs.insert(n.id.clone(), sig);
             if let Some((old, outputs)) = cache.entries.get(&n.id)
                 && *old == sig {
@@ -229,6 +288,12 @@ impl NodeTree {
             }
         }
         cache.held = geometry.iter().map(|(_, g)| g.clone()).collect();
+        cache.held.extend(given.values().filter_map(|s| match s {
+            Socket::Geometry(g) => Some((**g).clone()),
+            _ => None,
+        }));
+        cache.held.extend(self.objects.values().map(|o| o.geometry.clone()));
+        cache.held.extend(self.collections.values().flatten().map(|o| o.geometry.clone()));
         let place: HashMap<&str, usize> = order.iter().enumerate().map(|(k, n)| (n.id.as_str(), k)).collect();
         let mut all = reused;
         all.extend(stats);

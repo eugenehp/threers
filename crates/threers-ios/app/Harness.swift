@@ -40,6 +40,8 @@ func threers_ios_take_url(_ out: UnsafeMutablePointer<UInt8>, _ cap: Int) -> Int
 func threers_ios_rec_peek(_ w: UnsafeMutablePointer<UInt32>, _ h: UnsafeMutablePointer<UInt32>, _ index: UnsafeMutablePointer<UInt32>, _ fps: UnsafeMutablePointer<UInt32>, _ last: UnsafeMutablePointer<Bool>) -> Bool
 @_silgen_name("threers_ios_rec_take")
 func threers_ios_rec_take(_ out: UnsafeMutableRawPointer, _ cap: Int) -> Bool
+@_silgen_name("threers_ios_rec_cancel")
+func threers_ios_rec_cancel()
 
 @_silgen_name("threers_ios_take_pick")
 func threers_ios_take_pick() -> Bool
@@ -275,13 +277,27 @@ func threers_ios_audio_time(_ t: Double, _ playing: Bool)
         }
     }
     CVPixelBufferUnlockBaseAddress(pb, [])
-    rec.adaptor.append(pb, withPresentationTime: CMTime(value: Int64(index), timescale: Int32(fps)))
+    if !rec.adaptor.append(pb, withPresentationTime: CMTime(value: Int64(index), timescale: Int32(fps))) {
+        // the writer failed: said, and the recording ended
+        print("threers: recording: \(rec.writer.error.map { "\($0)" } ?? "the writer refused a frame") (\(w)×\(h))")
+        TurnRecorder.current = nil
+        rec.writer.cancelWriting()
+        threers_ios_rec_cancel()
+        return
+    }
     if last {
         TurnRecorder.current = nil
         rec.input.markAsFinished()
         let url = rec.url
         rec.writer.finishWriting {
-            DispatchQueue.main.async { presentShare(url.path) }
+            DispatchQueue.main.async {
+                if rec.writer.status == .completed {
+                    print("threers: recording: written \(url.lastPathComponent)")
+                    presentShare(url.path)
+                } else {
+                    print("threers: recording: not written: \(rec.writer.error.map { "\($0)" } ?? "status \(rec.writer.status.rawValue)")")
+                }
+            }
         }
     }
 }

@@ -8,6 +8,8 @@ mod lambert;
 mod layers;
 mod line;
 mod matcap;
+/// Measured BRDFs (MERL's tables) for the path tracer.
+pub mod measured;
 mod normal_mat;
 mod phong;
 mod physical;
@@ -1469,3 +1471,4 @@ impl From<ShaderMaterial> for Material {
         Material::Shader(m)
     }
 }
+pub use measured::MeasuredBrdf;

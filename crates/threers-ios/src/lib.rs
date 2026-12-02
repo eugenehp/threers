@@ -847,6 +847,18 @@ pub unsafe extern "C" fn threers_ios_rec_take(out: *mut u8, cap: usize) -> bool 
     true
 }
 
+/// The shell's writer failed: the turn being recorded ends, its waiting
+/// frame let go ([`recording`] is false again).
+#[unsafe(no_mangle)]
+pub extern "C" fn threers_ios_rec_cancel() {
+    if let Ok(mut r) = RECORDING.lock() {
+        *r = None;
+    }
+    if let Ok(mut f) = FRAME.lock() {
+        *f = None;
+    }
+}
+
 /// A picture of the window's view asked for ([`snapshot`]).
 static SNAPSHOT: AtomicBool = AtomicBool::new(false);
 

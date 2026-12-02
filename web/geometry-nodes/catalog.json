@@ -1208,6 +1208,299 @@
   ]
  },
  {
+  "type": "Reroute",
+  "group": "Layout",
+  "inputs": [
+   {
+    "name": "Input",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Output"
+  ]
+ },
+ {
+  "type": "ObjectInfo",
+  "group": "Scene",
+  "inputs": [
+   {
+    "name": "Object",
+    "kind": "value"
+   },
+   {
+    "name": "Transform Space",
+    "kind": "value",
+    "choices": [
+     "Original",
+     "Relative"
+    ]
+   },
+   {
+    "name": "As Instance",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Location",
+   "Rotation",
+   "Scale",
+   "Geometry"
+  ]
+ },
+ {
+  "type": "CollectionInfo",
+  "group": "Scene",
+  "inputs": [
+   {
+    "name": "Collection",
+    "kind": "value"
+   },
+   {
+    "name": "Transform Space",
+    "kind": "value",
+    "choices": [
+     "Original",
+     "Relative"
+    ]
+   },
+   {
+    "name": "Reset Children",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Instances"
+  ]
+ },
+ {
+  "type": "SetMaterial",
+  "group": "Scene",
+  "inputs": [
+   {
+    "name": "Geometry",
+    "kind": "geometry"
+   },
+   {
+    "name": "Selection",
+    "kind": "value"
+   },
+   {
+    "name": "Material",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Geometry"
+  ]
+ },
+ {
+  "type": "MaterialSelection",
+  "group": "Scene",
+  "inputs": [
+   {
+    "name": "Material",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Selection"
+  ]
+ },
+ {
+  "type": "AxisAngleToRotation",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Axis",
+    "kind": "value"
+   },
+   {
+    "name": "Angle",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "EulerToRotation",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Euler",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "QuaternionToRotation",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "W",
+    "kind": "value"
+   },
+   {
+    "name": "X",
+    "kind": "value"
+   },
+   {
+    "name": "Y",
+    "kind": "value"
+   },
+   {
+    "name": "Z",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "RotationToEuler",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Euler"
+  ]
+ },
+ {
+  "type": "RotationToAxisAngle",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Axis",
+   "Angle"
+  ]
+ },
+ {
+  "type": "RotationToQuaternion",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "W",
+   "X",
+   "Y",
+   "Z"
+  ]
+ },
+ {
+  "type": "InvertRotation",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "RotateRotation",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Rotate By",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation Space",
+    "kind": "value",
+    "choices": [
+     "Global",
+     "Local"
+    ]
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
+  "type": "RotateVector",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Rotation",
+    "kind": "value"
+   }
+  ],
+  "outputs": [
+   "Vector"
+  ]
+ },
+ {
+  "type": "AlignRotationToVector",
+  "group": "Rotations",
+  "inputs": [
+   {
+    "name": "Rotation",
+    "kind": "value"
+   },
+   {
+    "name": "Factor",
+    "kind": "value"
+   },
+   {
+    "name": "Vector",
+    "kind": "value"
+   },
+   {
+    "name": "Axis",
+    "kind": "value",
+    "choices": [
+     "X",
+     "Y",
+     "Z"
+    ]
+   },
+   {
+    "name": "Pivot Axis",
+    "kind": "value",
+    "choices": [
+     "Auto",
+     "X",
+     "Y",
+     "Z"
+    ]
+   }
+  ],
+  "outputs": [
+   "Rotation"
+  ]
+ },
+ {
   "type": "SampleIndex",
   "group": "Sampling",
   "inputs": [

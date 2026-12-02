@@ -1,0 +1,19 @@
+[package]
+name = "threers-geometry-nodes-ios"
+version.workspace = true
+edition = "2024"
+authors = ["Eugene Hauptmann"]
+description = "The geometry node editor as an iPhone, iPad and Apple Vision Pro app: threers' NodeEditor on threers-ios, the tree's result in 3D beside it"
+license = "MIT"
+repository = "https://github.com/eugenehp/threers"
+# An app, not a library. See docs/releasing.md.
+publish = false
+
+[lib]
+# `staticlib` is what the app bundle links (`threers-ios/app/build.sh`).
+crate-type = ["staticlib", "rlib"]
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# threers comes through threers-ios (`threers_ios::threers`), with Metal,
+# threers-ui and XR on.
+threers-ios = { path = "../threers-ios" }

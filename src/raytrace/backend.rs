@@ -90,7 +90,7 @@ impl RenderRect {
         for y in self.y..y_end {
             let row = y as usize * fw as usize;
             for x in self.x..x_end {
-                if !film.pixels()[row + x as usize].is_converged(threshold, min_samples) {
+                if !film.pixels()[row + x as usize].is_converged_with_floor(threshold, min_samples, film.zero_variance_floor()) {
                     return true;
                 }
             }
@@ -211,7 +211,7 @@ fn render_pixels_standard(
             break;
         }
         for _s in 0..samples {
-            if pixel.is_converged(settings.adaptive_threshold, settings.adaptive_min_samples) {
+            if pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor()) {
                 break;
             }
             trace_one(
@@ -275,7 +275,7 @@ fn render_pixels_redistributed(
         }
         let (x, y) = coords[pi];
         let pixel = &mut pixels[pi];
-        if pixel.is_converged(settings.adaptive_threshold, settings.adaptive_min_samples) {
+        if pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor()) {
             budget -= per_pixel[pi];
             per_pixel[pi] = 0;
             active.swap_remove(slot);
@@ -296,7 +296,7 @@ fn render_pixels_redistributed(
         budget -= 1;
         per_pixel[pi] -= 1;
         if per_pixel[pi] == 0
-            || pixel.is_converged(settings.adaptive_threshold, settings.adaptive_min_samples)
+            || pixel.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor())
         {
             active.swap_remove(slot);
         }
@@ -679,7 +679,21 @@ pub fn intersect_box(
 /// distance along the view axis to whatever is there, or `None` if nothing is.
 pub fn probe_focus_distance(scene: &RaytraceScene, camera: &RtCamera) -> Option<f32> {
     let (origin, dir) = camera.ray(Vector2::new(0.0, 0.0), (0.5, 0.5));
-    let hit = scene.intersect(origin, dir, 1e-4, f32::INFINITY)?;
+    // Past what the camera does not see: an area light's face, a card hidden
+    // from it.
+    let mut t_min = 1e-4;
+    let mut hit = None;
+    for _ in 0..16 {
+        let h = scene.intersect(origin, dir, t_min, f32::INFINITY)?;
+        let m = &scene.materials[scene.shading[h.triangle as usize].material as usize];
+        if m.area_light || m.visibility & super::scene::VIS_CAMERA == 0 {
+            t_min = h.t * (1.0 + 1e-5) + 1e-5;
+            continue;
+        }
+        hit = Some(h);
+        break;
+    }
+    let hit = hit?;
     // Project onto the view axis: the focal *plane* is flat, so a hit off to
     // one side is not at its own ray distance.
     let p = origin + dir * hit.t;
@@ -1130,7 +1144,7 @@ mod tests {
                 .pixels()
                 .iter()
                 .filter(|p| {
-                    p.is_converged(settings.adaptive_threshold, settings.adaptive_min_samples)
+                    p.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor())
                 })
                 .count();
             let counts = film.resolve_sample_counts();

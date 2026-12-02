@@ -47,6 +47,8 @@ mod sphere;
 mod spherical;
 pub mod srgb;
 pub mod std_sort;
+/// ACES 1.0's SDR output transform, held to OpenColorIO's.
+pub mod aces;
 pub mod tone_mapping;
 mod triangle;
 mod triangulate;
@@ -80,7 +82,7 @@ pub use scale::{
 pub use sphere::Sphere;
 pub use treemap::squarify;
 pub use spherical::Spherical;
-pub use tone_mapping::ToneMapping;
+pub use tone_mapping::{AgxLook, ToneMapping};
 pub use triangle::Triangle;
 #[doc(hidden)]
 pub use triangulate::open_ring;

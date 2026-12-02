@@ -95,6 +95,12 @@ pub struct Object3D {
     /// changes made mid-flicker are lost when the flicker gives the old
     /// ones back. `None` (the default) does not flicker.
     pub flicker: Option<crate::math::flicker::Flicker>,
+    /// What the path tracer does with this object and everything under it
+    /// that sets none of its own: ray visibility, shadow catcher, holdout,
+    /// light linking. `None` (the default) inherits the parent's, and at
+    /// the root is an ordinary object. Boxed, so the objects that never set
+    /// it pay one pointer. The raster renderers ignore it.
+    pub path_trace: Option<Box<super::PathTraceOptions>>,
     /// What [`flicker`](Self::flicker) took over, to give back: its
     /// visibility and intensity, and its materials (empty until a level
     /// between 0 and 1 has scaled them).
@@ -179,6 +185,7 @@ impl Object3D {
             render_order: 0,
             clip_plane: None,
             flicker: None,
+            path_trace: None,
             flicker_saved: None,
             flicker_materials: Vec::new(),
             refract_capture: true,
@@ -345,6 +352,12 @@ impl Object3D {
     pub fn look_at(&mut self, target: Vector3) -> &mut Self {
         self.quaternion = self.look_rotation(self.position, target);
         self
+    }
+
+    /// [`path_trace`](Self::path_trace), set to the defaults first if it
+    /// was `None`.
+    pub fn path_trace_mut(&mut self) -> &mut super::PathTraceOptions {
+        self.path_trace.get_or_insert_with(Default::default)
     }
 
     pub fn world_position(&self) -> Vector3 {

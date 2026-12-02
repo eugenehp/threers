@@ -42,6 +42,13 @@ pub struct Surface {
     pub ior: f32,
     pub clearcoat: f32,
     pub clearcoat_roughness: f32,
+    /// The coat's colour (white: clear): everything under the coat is
+    /// absorbed by `tint^(1/cos)` on the way in and again on the way out.
+    pub clearcoat_tint: Vector3,
+    /// The share of the diffuse lobe that goes through to the far side,
+    /// scattering out of it — translucency — and its colour.
+    pub diffuse_transmission: f32,
+    pub diffuse_transmission_color: Vector3,
     /// Dielectric F0 tint, normally white.
     pub specular_tint: Vector3,
     /// -1..1; stretches the specular lobe along the tangent.
@@ -62,6 +69,15 @@ pub struct Surface {
     pub subsurface: f32,
     /// Mean free path per channel, world units.
     pub subsurface_radius: Vector3,
+    /// The clearcoat's own normal, when it differs from the shading normal
+    /// the lobes under it use — car paint's flakes tilt the base layer while
+    /// the coat over them stays smooth. `None`: the coat uses the shading
+    /// normal.
+    pub coat_normal: Option<Vector3>,
+    /// The wavelength, nm, the path has collapsed to at an earlier
+    /// dispersive refraction, or 0 for none yet: a dispersive surface then
+    /// refracts at this wavelength's index rather than choosing one.
+    pub wavelength: f32,
 }
 
 impl Default for Surface {
@@ -74,6 +90,9 @@ impl Default for Surface {
             ior: 1.5,
             clearcoat: 0.0,
             clearcoat_roughness: 0.03,
+            clearcoat_tint: Vector3::ONE,
+            diffuse_transmission: 0.0,
+            diffuse_transmission_color: Vector3::ONE,
             specular_tint: Vector3::new(1.0, 1.0, 1.0),
             anisotropy: 0.0,
             anisotropy_rotation: 0.0,
@@ -87,8 +106,120 @@ impl Default for Surface {
             thin_walled: false,
             subsurface: 0.0,
             subsurface_radius: Vector3::new(1.0, 0.2, 0.1),
+            coat_normal: None,
+            wavelength: 0.0,
         }
     }
+}
+
+/// Wavelengths a path may collapse to, nm.
+pub const WAVELENGTH_RANGE: (f32, f32) = (380.0, 730.0);
+
+/// The linear sRGB weight of light of wavelength `nm` drawn uniformly from
+/// [`WAVELENGTH_RANGE`]: the CIE 1931 matching functions (Wyman, Sloan and
+/// Shirley's analytic fit) to linear sRGB, clipped at zero and scaled so the
+/// weights average to white — so a path that collapses to a random
+/// wavelength still carries white light on average, and dispersion spreads
+/// it into a spectrum instead of three bands.
+pub fn wavelength_rgb(nm: f32) -> Vector3 {
+    let g = |x: f32, mu: f32, s1: f32, s2: f32| {
+        let s = if x < mu { s1 } else { s2 };
+        (-0.5 * ((x - mu) / s).powi(2)).exp()
+    };
+    let x = 1.056 * g(nm, 599.8, 37.9, 31.0) + 0.362 * g(nm, 442.0, 16.0, 26.7) - 0.065 * g(nm, 501.1, 20.4, 26.2);
+    let y = 0.821 * g(nm, 568.8, 46.9, 40.5) + 0.286 * g(nm, 530.9, 16.3, 31.1);
+    let z = 1.217 * g(nm, 437.0, 11.8, 36.0) + 0.681 * g(nm, 459.0, 26.0, 13.8);
+    let r = (3.240_969_9 * x - 1.537_383_2 * y - 0.498_610_8 * z).max(0.0);
+    let gg = (-0.969_243_6 * x + 1.875_967_5 * y + 0.041_555_1 * z).max(0.0);
+    let b = (0.055_630_1 * x - 0.203_977 * y + 1.056_971_5 * z).max(0.0);
+    // Each channel's mean over the range, so the weights average to 1.
+    Vector3::new(r / 0.503_443_7, gg / 0.329_653_15, b / 0.312_263_5)
+}
+
+/// Smits's basis spectra (1999), ten bins from 380 to 720 nm: white, cyan,
+/// magenta, yellow, red, green, blue — sums of which give a smooth spectrum
+/// for any RGB, the simplest RGB-to-spectrum upsampling and the one pbrt
+/// shipped for a decade.
+const SMITS: [[f32; 10]; 7] = [
+    [1.0, 1.0, 0.9999, 0.9993, 0.9992, 0.9998, 1.0, 1.0, 1.0, 1.0],
+    [0.971, 0.9426, 1.0007, 1.0007, 1.0007, 1.0007, 0.1564, 0.0, 0.0, 0.0],
+    [1.0, 1.0, 0.9685, 0.2229, 0.0, 0.0458, 0.8369, 1.0, 1.0, 0.9959],
+    [0.0001, 0.0, 0.1088, 0.6651, 1.0, 1.0, 0.9996, 0.9586, 0.9685, 0.984],
+    [0.1012, 0.0515, 0.0, 0.0, 0.0, 0.0, 0.8325, 1.0149, 1.0149, 1.0149],
+    [0.0, 0.0, 0.0273, 0.7937, 1.0, 0.9418, 0.1719, 0.0, 0.0, 0.0025],
+    [1.0, 1.0, 0.8916, 0.3323, 0.0, 0.0, 0.0003, 0.0369, 0.0483, 0.0496],
+];
+
+/// Basis spectrum `k` at `nm`, interpolated between its bins' centres.
+fn smits_basis(k: usize, nm: f32) -> f32 {
+    let x = ((nm - 380.0) / 34.0 - 0.5).clamp(0.0, 9.0);
+    let i = (x.floor() as usize).min(8);
+    let t = x - i as f32;
+    SMITS[k][i] * (1.0 - t) + SMITS[k][i + 1] * t
+}
+
+/// The value at `nm` of the smooth spectrum Smits's method makes of linear
+/// RGB `c`.
+pub fn smits_spectrum(c: Vector3, nm: f32) -> f32 {
+    let (r, g, b) = (c.x, c.y, c.z);
+    let (w, c1, k1, c2, k2) = if r <= g && r <= b {
+        if g <= b { (r, g - r, 1, b - g, 6) } else { (r, b - r, 1, g - b, 5) }
+    } else if g <= r && g <= b {
+        if r <= b { (g, r - g, 2, b - r, 6) } else { (g, b - g, 2, r - b, 4) }
+    } else if r <= g {
+        (b, r - b, 3, g - r, 5)
+    } else {
+        (b, g - b, 3, r - g, 4)
+    };
+    w * smits_basis(0, nm) + c1 * smits_basis(k1, nm) + c2 * smits_basis(k2, nm)
+}
+
+/// A path's three wavelengths, nm: the hero at `u` across
+/// [`WAVELENGTH_RANGE`], the other two a third of the range on, wrapping —
+/// so each lane is uniform over the range and together they cover it evenly.
+pub fn spectral_lanes(u: f32) -> [f32; 3] {
+    let (lo, hi) = WAVELENGTH_RANGE;
+    let span = hi - lo;
+    [0.0f32, 1.0, 2.0].map(|k| lo + ((u + k / 3.0) % 1.0) * span)
+}
+
+/// RGB `c` as spectral values at the path's three wavelengths.
+pub fn upsample(c: Vector3, lanes: [f32; 3]) -> Vector3 {
+    Vector3::new(smits_spectrum(c, lanes[0]), smits_spectrum(c, lanes[1]), smits_spectrum(c, lanes[2]))
+}
+
+/// The 3×3 that makes the round trip RGB → Smits spectrum → matching
+/// functions → RGB come back to where it started: Smits's basis spectra were
+/// tuned to his own conversion, and through the clipped CIE-to-sRGB weights
+/// here a saturated red returned at three quarters strength. Fitted by least
+/// squares so all seven basis colours return within 0.006. Applied to the
+/// film's means ([`spectral_correct`]), never to a single path, whose
+/// one-wavelength colours it would push negative.
+pub const SPECTRAL_CORRECTION: [[f32; 3]; 3] = [
+    [1.452_922, -0.398_609, -0.053_93],
+    [-0.096_247, 1.201_74, -0.104_685],
+    [-0.029_313, -0.120_472, 1.149_792],
+];
+
+/// [`SPECTRAL_CORRECTION`] applied to a mean colour.
+pub fn spectral_correct(c: [f32; 3]) -> [f32; 3] {
+    let m = SPECTRAL_CORRECTION;
+    [0, 1, 2].map(|r| (m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2]).max(0.0))
+}
+
+/// A path's spectral radiance back to linear sRGB: each lane's value times
+/// its wavelength's colour, averaged over the three.
+pub fn lanes_to_rgb(l: Vector3, lanes: [f32; 3]) -> Vector3 {
+    (wavelength_rgb(lanes[0]) * l.x + wavelength_rgb(lanes[1]) * l.y + wavelength_rgb(lanes[2]) * l.z) * (1.0 / 3.0)
+}
+
+/// A dispersive material's index at `nm`: three.js's spread — `ior` at
+/// 550 nm, `ior ± (ior − 1)·0.025·dispersion` for blue and red — along
+/// Cauchy's 1/λ² law through 450 nm.
+pub fn dispersive_ior(ior: f32, dispersion: f32, nm: f32) -> f32 {
+    let half = (ior - 1.0) * 0.025 * dispersion;
+    let s = (1.0 / (nm * nm) - 1.0 / (550.0 * 550.0)) / (1.0 / (450.0 * 450.0) - 1.0 / (550.0 * 550.0));
+    ior + half * s
 }
 
 /// What [`Bsdf::sample`] produced.
@@ -109,12 +240,26 @@ pub struct BsdfSample {
     /// Drawn from a diffuse lobe (diffuse or sheen) rather than a glossy or
     /// transmissive one: what per-kind bounce limits count it as.
     pub diffuse: bool,
+    /// A dispersive refraction collapsed the path to this wavelength (nm);
+    /// 0 when it did not. Its colour weight is in `value` already.
+    pub wavelength: f32,
 }
 
 /// A [`Surface`] bound to a shading frame, ready to evaluate.
 #[derive(Debug, Clone, Copy)]
-pub struct Bsdf {
+pub struct Bsdf<'a> {
+    /// A measured table ([`crate::materials::MeasuredBrdf`]) in place of every lobe.
+    measured: Option<&'a crate::materials::measured::MeasuredBrdf>,
+    /// Light from below the triangle but above the shading normal — the band
+    /// at a smooth-shaded low-poly mesh's terminator — is let through, for
+    /// the shadow ray (lifted by the terminator offset) to decide. Its
+    /// density is 0: BSDF sampling never goes there, so next-event
+    /// estimation takes it all.
+    terminator: bool,
     onb: Onb,
+    /// The clearcoat's frame: `onb` unless the surface gives the coat a
+    /// normal of its own.
+    coat: Onb,
     /// The *geometric* normal, used only to reject directions that the shading
     /// normal says are above the surface and the geometry says are below.
     /// Interpolated normals near a silhouette routinely disagree with the
@@ -140,11 +285,33 @@ pub struct Bsdf {
     p_transmission: f32,
     p_coat: f32,
     p_sheen: f32,
+    /// The translucent lobe: cosine-weighted on the far side.
+    p_translucent: f32,
     /// Charlie α for the sheen lobe.
     sheen_alpha: f32,
 }
 
-impl Bsdf {
+impl<'a> Bsdf<'a> {
+    /// This BSDF, its reflection replaced by a measured table: cosine
+    /// sampled, evaluated by table lookup.
+    pub fn with_measured(mut self, table: &'a crate::materials::measured::MeasuredBrdf) -> Self {
+        self.measured = Some(table);
+        self
+    }
+
+    /// This BSDF, lighting the terminator band from below the triangle (see
+    /// [`RaytraceSettings::shadow_terminator`](super::RaytraceSettings::shadow_terminator)).
+    pub fn with_terminator(mut self, on: bool) -> Self {
+        self.terminator = on;
+        self
+    }
+
+    /// Whether `wi` is in the terminator band this BSDF lets through: above
+    /// the shading normal on `wo`'s side, below the triangle.
+    fn in_terminator_band(&self, wo_world: Vector3, wi_world: Vector3) -> bool {
+        self.terminator && wo_world.dot(self.onb.n) * wi_world.dot(self.onb.n) > 0.0
+    }
+
     /// Bind `surface` to a shading frame.
     ///
     /// `normal` is the shading normal and `geom_normal` the triangle's own,
@@ -196,17 +363,17 @@ impl Bsdf {
         let transmission = surface.transmission.clamp(0.0, 1.0);
         // What subsurface scattering takes of the diffuse lobe goes under the
         // surface instead (the integrator's random walk).
-        let w_diffuse = luminance(surface.base_color)
-            * (1.0 - metallic)
-            * (1.0 - transmission)
-            * (1.0 - surface.subsurface.clamp(0.0, 1.0));
+        let diffuse_share = (1.0 - metallic) * (1.0 - transmission) * (1.0 - surface.subsurface.clamp(0.0, 1.0));
+        let translucent = surface.diffuse_transmission.clamp(0.0, 1.0);
+        let w_diffuse = luminance(surface.base_color) * diffuse_share * (1.0 - translucent);
+        let w_translucent = luminance(surface.diffuse_transmission_color) * diffuse_share * translucent;
         let w_transmission = (1.0 - metallic) * transmission;
         let spec_weight = 1.0 - w_transmission;
         let w_specular = luminance(f0).max(0.04) * spec_weight;
         let w_coat = surface.clearcoat.clamp(0.0, 1.0) * 0.25;
         let sheen = surface.sheen.clamp(0.0, 1.0);
         let w_sheen = luminance(surface.sheen_color) * sheen * (1.0 - metallic);
-        let total = (w_diffuse + w_specular + w_transmission + w_coat + w_sheen).max(1e-6);
+        let total = (w_diffuse + w_specular + w_transmission + w_coat + w_sheen + w_translucent).max(1e-6);
 
         let mut onb = Onb::new(normal);
         if surface.anisotropy_rotation != 0.0 && aniso.abs() > 1e-4 {
@@ -219,8 +386,15 @@ impl Bsdf {
 
         let coat_rough = surface.clearcoat_roughness.clamp(0.0, 1.0);
         let sheen_rough = surface.sheen_roughness.clamp(0.07, 1.0);
+        let coat = match surface.coat_normal {
+            Some(n) if n.length_sq() > 0.0 => Onb::new(n.normalize()),
+            _ => onb,
+        };
         Self {
+            measured: None,
+            terminator: false,
             onb,
+            coat,
             geom_normal,
             surface,
             ax: ax.max(0.0),
@@ -233,6 +407,7 @@ impl Bsdf {
             p_transmission: w_transmission / total,
             p_coat: w_coat / total,
             p_sheen: w_sheen / total,
+            p_translucent: w_translucent / total,
             sheen_alpha: (sheen_rough * sheen_rough).max(0.0016),
         }
     }
@@ -246,9 +421,12 @@ impl Bsdf {
     /// estimation at all — a light sample's direction has zero density under it
     /// — so the integrator skips the shadow ray entirely.
     pub fn is_delta(&self) -> bool {
+        if self.measured.is_some() {
+            return false;
+        }
         let spec_smooth = self.ax.max(self.ay) < SMOOTH_ALPHA;
         let coat_smooth = self.coat_alpha < SMOOTH_ALPHA;
-        let no_diffuse = self.p_diffuse <= 0.0;
+        let no_diffuse = self.p_diffuse <= 0.0 && self.p_translucent <= 0.0;
         let no_rough_coat = self.p_coat <= 0.0 || coat_smooth;
         no_diffuse && spec_smooth && no_rough_coat
     }
@@ -261,17 +439,8 @@ impl Bsdf {
     pub fn eval(&self, wo_world: Vector3, wi_world: Vector3) -> (Vector3, f32) {
         // Shading and geometric normals must agree that the direction is on the
         // side it claims to be, or light leaks through silhouettes.
-        let shading_side = wi_world.dot(self.onb.n);
-        let geom_side = wi_world.dot(self.geom_normal);
-        if shading_side * geom_side < 0.0 {
-            return (Vector3::ZERO, 0.0);
-        }
-        let wo = self.onb.to_local(wo_world);
-        let wi = self.onb.to_local(wi_world);
-        if wo.z.abs() < 1e-6 {
-            return (Vector3::ZERO, 0.0);
-        }
-        self.eval_local(wo, wi)
+        let ([d, g, t], pdf) = self.eval_lobes(wo_world, wi_world);
+        (d + g + t, pdf)
     }
 
     /// [`eval`](Self::eval) by lobe — diffuse (with sheen), glossy (specular
@@ -280,7 +449,8 @@ impl Bsdf {
     pub fn eval_lobes(&self, wo_world: Vector3, wi_world: Vector3) -> ([Vector3; 3], f32) {
         let shading_side = wi_world.dot(self.onb.n);
         let geom_side = wi_world.dot(self.geom_normal);
-        if shading_side * geom_side < 0.0 {
+        let band = shading_side * geom_side < 0.0;
+        if band && !self.in_terminator_band(wo_world, wi_world) {
             return ([Vector3::ZERO; 3], 0.0);
         }
         let wo = self.onb.to_local(wo_world);
@@ -288,7 +458,8 @@ impl Bsdf {
         if wo.z.abs() < 1e-6 {
             return ([Vector3::ZERO; 3], 0.0);
         }
-        self.eval_lobes_local(wo, wi)
+        let (f, pdf) = self.eval_frames(wo, wi, self.coat.to_local(wo_world), self.coat.to_local(wi_world));
+        (f, if band { 0.0 } else { pdf })
     }
 
     /// Density alone, for the BSDF side of an MIS weight.
@@ -296,14 +467,19 @@ impl Bsdf {
         self.eval(wo_world, wi_world).1
     }
 
-    fn eval_local(&self, wo: Vector3, wi: Vector3) -> (Vector3, f32) {
-        let ([d, g, t], pdf) = self.eval_lobes_local(wo, wi);
-        (d + g + t, pdf)
-    }
-
     /// The BSDF's value by lobe — `[diffuse + sheen, specular + clearcoat,
-    /// transmission]` — and its whole density.
-    fn eval_lobes_local(&self, wo: Vector3, wi: Vector3) -> ([Vector3; 3], f32) {
+    /// transmission]` — and its whole density: `wo`, `wi` in the shading
+    /// frame, `co`, `ci` the same two in the coat's.
+    fn eval_frames(&self, wo: Vector3, wi: Vector3, co: Vector3, ci: Vector3) -> ([Vector3; 3], f32) {
+        if let Some(table) = self.measured {
+            // Opaque and reflective: both sides of the surface alike.
+            if wo.z * wi.z <= 0.0 {
+                return ([Vector3::ZERO; 3], 0.0);
+            }
+            let flip = |v: Vector3| if v.z < 0.0 { Vector3::new(v.x, v.y, -v.z) } else { v };
+            let f = table.eval(flip(wo), flip(wi));
+            return ([f, Vector3::ZERO, Vector3::ZERO], wi.z.abs() / PI);
+        }
         let mut glossy = Vector3::ZERO;
         let mut diffuse = Vector3::ZERO;
         let mut transmission = Vector3::ZERO;
@@ -312,27 +488,31 @@ impl Bsdf {
         let spec_smooth = self.ax.max(self.ay) < SMOOTH_ALPHA;
         let coat_smooth = self.coat_alpha < SMOOTH_ALPHA;
 
-        // --- clearcoat: a thin smooth dielectric layer over everything else.
+        // --- clearcoat: a thin smooth dielectric layer over everything else,
+        // in its own frame.
+        let coat_reflecting = co.z * ci.z > 0.0;
         let mut coat_fresnel = 0.0f32;
-        if self.surface.clearcoat > 0.0 && reflecting && !coat_smooth {
-            let h = (wo + wi).normalize();
+        if self.surface.clearcoat > 0.0 && coat_reflecting && !coat_smooth {
+            let h = (co + ci).normalize();
             let hz = if h.z < 0.0 { -h } else { h };
             // Clearcoat is polyurethane: IOR 1.5, F0 = 0.04, always.
-            let fr = schlick_scalar(0.04, wo.dot(hz).abs());
+            let fr = schlick_scalar(0.04, co.dot(hz).abs());
             coat_fresnel = fr * self.surface.clearcoat;
             let d = ggx_d(hz, self.coat_alpha, self.coat_alpha);
-            let g = smith_g2(wo, wi, self.coat_alpha, self.coat_alpha);
-            let v = self.surface.clearcoat * d * g * fr / (4.0 * wo.z.abs() * wi.z.abs()).max(1e-9);
+            let g = smith_g2(co, ci, self.coat_alpha, self.coat_alpha);
+            let v = self.surface.clearcoat * d * g * fr / (4.0 * co.z.abs() * ci.z.abs()).max(1e-9);
             glossy = glossy + Vector3::new(v, v, v);
             if self.p_coat > 0.0 {
-                pdf += self.p_coat * vndf_reflect_pdf(wo, hz, self.coat_alpha, self.coat_alpha);
+                pdf += self.p_coat * vndf_reflect_pdf(co, hz, self.coat_alpha, self.coat_alpha);
             }
-        } else if self.surface.clearcoat > 0.0 && reflecting {
+        } else if self.surface.clearcoat > 0.0 && coat_reflecting {
             // A smooth coat still darkens what is under it even though its own
             // lobe is a delta and contributes nothing here.
-            coat_fresnel = schlick_scalar(0.04, wo.z.abs()) * self.surface.clearcoat;
+            coat_fresnel = schlick_scalar(0.04, co.z.abs()) * self.surface.clearcoat;
         }
         let under_coat = 1.0 - coat_fresnel;
+        // A tinted coat absorbs on the way in and out (along `wo` and `wi`).
+        let tint = self.coat_absorption(co.z.abs(), ci.z.abs());
 
         // --- diffuse
         if self.p_diffuse > 0.0 && reflecting {
@@ -343,11 +523,29 @@ impl Bsdf {
                 * ((1.0 - self.surface.metallic)
                     * (1.0 - self.surface.transmission)
                     * (1.0 - ss)
+                    * (1.0 - self.surface.diffuse_transmission.clamp(0.0, 1.0))
                     * kd
                     * under_coat
                     / PI);
-            diffuse = diffuse + v;
+            diffuse = diffuse + v.mul_componentwise(tint);
             pdf += self.p_diffuse * (wi.z.abs() / PI);
+        }
+
+        // --- translucency: diffuse light through to the far side, into the
+        // transmission lobe (it is light that went through).
+        if self.p_translucent > 0.0 && !reflecting {
+            let kd = 1.0 - schlick_scalar(luminance(self.f0), wo.z.abs());
+            let ss = self.surface.subsurface.clamp(0.0, 1.0);
+            let v = self.surface.diffuse_transmission_color
+                * ((1.0 - self.surface.metallic)
+                    * (1.0 - self.surface.transmission)
+                    * (1.0 - ss)
+                    * self.surface.diffuse_transmission.clamp(0.0, 1.0)
+                    * kd
+                    * under_coat
+                    / PI);
+            transmission = transmission + v.mul_componentwise(tint);
+            pdf += self.p_translucent * (wi.z.abs() / PI);
         }
 
         // --- sheen (Charlie lobe, grazing fabric highlight)
@@ -357,10 +555,9 @@ impl Bsdf {
             let n_dot_l = wi.z.abs();
             let n_dot_v = wo.z.abs();
             let n_dot_h = hz.z.abs();
-            let tint = self.surface.sheen_color * self.surface.sheen;
             let d = charlie_d(n_dot_h, self.sheen_alpha);
-            let v = tint * (d * neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat);
-            diffuse = diffuse + v;
+            let v = (self.surface.sheen_color * self.surface.sheen) * (d * neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat);
+            diffuse = diffuse + v.mul_componentwise(tint);
             pdf += self.p_sheen * (n_dot_l / PI);
         }
 
@@ -374,7 +571,7 @@ impl Bsdf {
             let denom = (4.0 * wo.z.abs() * wi.z.abs()).max(1e-9);
             let ms = self.multiscatter_gain(wo.z.abs());
             let spec = fr * (d * g / denom * under_coat * self.spec_weight);
-            glossy = glossy + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z);
+            glossy = glossy + Vector3::new(spec.x * ms.x, spec.y * ms.y, spec.z * ms.z).mul_componentwise(tint);
             pdf += self.p_specular * vndf_reflect_pdf(wo, hz, self.ax, self.ay);
         }
 
@@ -382,11 +579,24 @@ impl Bsdf {
         // Thin-walled transmission is a delta lobe, sampled and never evaluated.
         if self.p_transmission > 0.0 && !spec_smooth && !self.surface.thin_walled {
             let (ft, pt) = self.eval_transmission_local(wo, wi);
-            transmission = transmission + ft * under_coat;
+            transmission = transmission + (ft * under_coat).mul_componentwise(tint);
             pdf += self.p_transmission * pt;
         }
 
         ([diffuse, glossy, transmission], pdf.max(0.0))
+    }
+
+    /// What a tinted coat lets through to the layers under it and back,
+    /// `tint^(½(1/cos_o + 1/cos_i))`: white when clear or uncoated.
+    fn coat_absorption(&self, cos_o: f32, cos_i: f32) -> Vector3 {
+        let t = self.surface.clearcoat_tint;
+        let c = self.surface.clearcoat.clamp(0.0, 1.0);
+        if c <= 0.0 || (t.x >= 1.0 && t.y >= 1.0 && t.z >= 1.0) {
+            return Vector3::ONE;
+        }
+        let k = 0.5 * (1.0 / cos_o.max(0.05) + 1.0 / cos_i.max(0.05));
+        let f = |x: f32| 1.0 + (x.clamp(0.0, 1.0).powf(k) - 1.0) * c;
+        Vector3::new(f(t.x), f(t.y), f(t.z))
     }
 
     fn eval_transmission_local(&self, wo: Vector3, wi: Vector3) -> (Vector3, f32) {
@@ -494,12 +704,38 @@ impl Bsdf {
         let u = rng.next_f32();
         let (u1, u2) = rng.next_2d();
 
+        if self.measured.is_some() {
+            // Cosine-weighted, on the side the ray came from.
+            let mut d = cosine_hemisphere(u1, u2);
+            if wo.z < 0.0 {
+                d.z = -d.z;
+            }
+            let wi_world = self.onb.to_world(d);
+            let (f, pdf) = self.eval(wo_world, wi_world);
+            if pdf <= 0.0 || (f.x <= 0.0 && f.y <= 0.0 && f.z <= 0.0) {
+                return None;
+            }
+            return Some(BsdfSample {
+                direction: wi_world,
+                value: f,
+                pdf,
+                specular: false,
+                transmitted: false,
+                diffuse: true,
+                wavelength: 0.0,
+            });
+        }
+
         let spec_smooth = self.ax.max(self.ay) < SMOOTH_ALPHA;
         let coat_smooth = self.coat_alpha < SMOOTH_ALPHA;
 
         // A diffuse draw: the diffuse lobe, or sheen past every other.
         let diffuse_lobe = u < self.p_diffuse
             || u >= self.p_diffuse + self.p_specular + self.p_transmission + self.p_coat;
+        let translucent_lobe = u >= self.p_diffuse + self.p_specular + self.p_transmission + self.p_coat + self.p_sheen;
+        let mut coat_lobe = false;
+        // The wavelength a dispersive refraction picks, if it does.
+        let chosen = std::cell::Cell::new(0.0f32);
         let mut acc = self.p_diffuse;
         let sample = if u < acc {
             self.sample_diffuse(wo, u1, u2)
@@ -516,24 +752,33 @@ impl Bsdf {
                         u2,
                         spec_smooth || self.surface.thin_walled,
                         rng,
+                        &chosen,
                     )
                 } else {
                     acc += self.p_coat;
                     if u < acc {
-                        self.sample_coat(wo, u1, u2, coat_smooth)
+                        coat_lobe = true;
+                        self.sample_coat(self.coat.to_local(wo_world), u1, u2, coat_smooth)
                     } else {
                         acc += self.p_sheen;
                         if u < acc {
                             self.sample_sheen(wo, u1, u2)
                         } else {
-                            None
+                            // Translucency: cosine-weighted on the far side.
+                            let mut d = cosine_hemisphere(u1, u2);
+                            if wo.z > 0.0 {
+                                d.z = -d.z;
+                            }
+                            Some((d, false, Vector3::ZERO, true))
                         }
                     }
                 }
             }
         }?;
 
-        let wi_world = self.onb.to_world(sample.0);
+        // A coat sample was drawn in the coat's frame.
+        let frame = if coat_lobe { &self.coat } else { &self.onb };
+        let wi_world = frame.to_world(sample.0);
         // Same shading-vs-geometric normal guard as `eval`.
         if !sample.1 && wi_world.dot(self.geom_normal) * sample.0.z < 0.0 {
             return None;
@@ -542,14 +787,17 @@ impl Bsdf {
         if sample.1 {
             // Delta lobe: the value already carries everything, and the density
             // is nominal.
-            let (dir_local, _, value, transmitted) = sample;
+            let (d, _, value, transmitted) = sample;
+            // Under a tinted coat, the coat's own reflection aside.
+            let value = if coat_lobe { value } else { value.mul_componentwise(self.coat_absorption(wo.z.abs(), d.z.abs())) };
             return Some(BsdfSample {
-                direction: self.onb.to_world(dir_local),
+                direction: wi_world,
                 value,
                 pdf: 1.0,
                 specular: true,
                 transmitted,
                 diffuse: false,
+                wavelength: chosen.get(),
             });
         }
 
@@ -557,17 +805,26 @@ impl Bsdf {
         // so the value and density account for every lobe rather than only the
         // one that produced it. That is what makes the mixture consistent, and
         // what lets `pdf()` be used unchanged on the MIS side.
-        let (f, pdf) = self.eval_local(wo, sample.0);
+        let (f, pdf) = if coat_lobe {
+            self.eval(wo_world, wi_world)
+        } else {
+            let ([d, g, t], pdf) = self.eval_frames(wo, sample.0, self.coat.to_local(wo_world), self.coat.to_local(wi_world));
+            (d + g + t, pdf)
+        };
         if pdf <= 0.0 || (f.x <= 0.0 && f.y <= 0.0 && f.z <= 0.0) {
             return None;
         }
+        let transmitted = wi_world.dot(self.onb.n) * wo.z < 0.0;
         Some(BsdfSample {
             direction: wi_world,
             value: f,
             pdf,
             specular: false,
-            transmitted: sample.0.z * wo.z < 0.0,
-            diffuse: diffuse_lobe && sample.0.z * wo.z >= 0.0,
+            transmitted,
+            // A translucent bounce is diffuse *and* transmitted: the
+            // integrator then leaves through the far side into no medium.
+            diffuse: (diffuse_lobe && !transmitted) || (translucent_lobe && transmitted),
+            wavelength: 0.0,
         })
     }
 
@@ -646,6 +903,7 @@ impl Bsdf {
         u2: f32,
         smooth: bool,
         rng: &mut Rng,
+        chosen: &std::cell::Cell<f32>,
     ) -> Option<(Vector3, bool, Vector3, bool)> {
         let eta_base = self.surface.ior.max(1.0001);
         let dispersion = self.surface.dispersion.max(0.0);
@@ -675,13 +933,25 @@ impl Bsdf {
         // it back out — so a nearly-grazing ray reflects nearly always, and the
         // estimator stays unbiased either way.
         let reflect_it = rng.next_f32() < fr_avg;
+        // A smooth dispersive refraction is spectral: the path collapses to a
+        // wavelength (or keeps the one it has) and bends by its index.
+        let spectral = smooth && !thin && !reflect_it && dispersion > 0.0;
+        let nm = if !spectral {
+            0.0
+        } else if self.surface.wavelength > 0.0 {
+            self.surface.wavelength
+        } else {
+            let nm = WAVELENGTH_RANGE.0 + (WAVELENGTH_RANGE.1 - WAVELENGTH_RANGE.0) * rng.next_f32();
+            chosen.set(nm);
+            nm
+        };
         let wi = if reflect_it {
             reflect(wo * -1.0, h)
         } else if thin {
             // Through the wall and out of its far face: undeflected.
             wo * -1.0
         } else {
-            let eta = eta_base;
+            let eta = if spectral { dispersive_ior(eta_base, dispersion, nm) } else { eta_base };
             let (n, ratio) = if cos_oh > 0.0 {
                 (h, 1.0 / eta)
             } else {
@@ -693,6 +963,15 @@ impl Bsdf {
             return None;
         }
 
+        if spectral {
+            // One wavelength: its Fresnel, its colour if newly chosen.
+            let eta = dispersive_ior(eta_base, dispersion, nm);
+            let fr = fresnel_dielectric(cos_oh, eta);
+            let etap = if wo.z > 0.0 { eta } else { 1.0 / eta };
+            let t = (1.0 - fr) * weight / (etap * etap * wi.z.abs().max(1e-6)) / (1.0 - fr_avg).max(1e-6);
+            let tint = if chosen.get() > 0.0 { wavelength_rgb(nm) } else { Vector3::ONE };
+            return Some((wi, true, self.surface.base_color.mul_componentwise(tint) * t, true));
+        }
         if smooth {
             let mut value = Vector3::ZERO;
             for (ch, offset) in [(0usize, -1.0f32), (1, 0.0), (2, 1.0)] {
@@ -1154,6 +1433,39 @@ pub fn ggx_albedo_table() -> &'static [f32] {
 }
 
 #[cfg(test)]
+mod spectral_tests {
+    use super::*;
+
+    /// Upsampling then integrating against the matching functions gives the
+    /// colour back: what makes spectral transport agree with RGB where
+    /// nothing is wavelength-dependent.
+    #[test]
+    fn rgb_survives_the_round_trip_through_a_spectrum() {
+        for c in [
+            Vector3::new(1.0, 1.0, 1.0),
+            Vector3::new(0.18, 0.18, 0.18),
+            Vector3::new(0.8, 0.1, 0.05),
+            Vector3::new(0.1, 0.6, 0.2),
+            Vector3::new(0.05, 0.15, 0.7),
+            Vector3::new(0.9, 0.8, 0.2),
+        ] {
+            let n = 4000;
+            let mut sum = Vector3::ZERO;
+            for i in 0..n {
+                let lanes = spectral_lanes((i as f32 + 0.5) / n as f32);
+                sum = sum + lanes_to_rgb(upsample(c, lanes), lanes);
+            }
+            let mean = sum * (1.0 / n as f32);
+            let [x, y, z] = spectral_correct([mean.x, mean.y, mean.z]);
+            let back = Vector3::new(x, y, z);
+            for (got, want) in [(back.x, c.x), (back.y, c.y), (back.z, c.z)] {
+                assert!((got - want).abs() < 0.02 * c.x.max(c.y).max(c.z) + 0.005, "{c:?} came back {back:?}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::raytrace::sampler::uniform_sphere;
@@ -1213,6 +1525,36 @@ mod tests {
         let wo = Vector3::new(0.0, 0.0, 1.0);
         let a = hemispherical_albedo(&bsdf, wo, 200_000);
         assert!((a.x - 0.5).abs() < 0.02, "albedo {a:?}");
+    }
+
+    #[test]
+    fn translucency_splits_the_diffuse_light_without_adding_any() {
+        // Reflected plus transmitted albedo of a white translucent surface is
+        // what the opaque one reflects; the split follows the weight.
+        let (n, g) = frame();
+        let wo = Vector3::new(0.3, 0.1, 0.95).normalize();
+        let opaque = Bsdf::new(diffuse(1.0), n, g);
+        let half = Bsdf::new(Surface { diffuse_transmission: 0.5, ..diffuse(1.0) }, n, g);
+        let mut rng = Rng::new(5, 6);
+        let (mut up, mut down, mut all) = (0.0, 0.0, 0.0);
+        let m = 40_000;
+        for _ in 0..m {
+            if let Some(smp) = half.sample(wo, &mut rng) {
+                let w = luminance(smp.value) * smp.direction.dot(n).abs() / smp.pdf;
+                if smp.direction.dot(n) > 0.0 {
+                    up += w;
+                } else {
+                    assert!(smp.transmitted && smp.diffuse, "a translucent bounce is transmitted and diffuse");
+                    down += w;
+                }
+            }
+            if let Some(smp) = opaque.sample(wo, &mut rng) {
+                all += luminance(smp.value) * smp.direction.dot(n).abs() / smp.pdf;
+            }
+        }
+        let (up, down, all) = (up / m as f32, down / m as f32, all / m as f32);
+        assert!(((up + down) / all - 1.0).abs() < 0.03, "{up} + {down} against {all}");
+        assert!((down / (up + down) - 0.5).abs() < 0.05, "transmitted share {}", down / (up + down));
     }
 
     #[test]
@@ -1305,6 +1647,19 @@ mod tests {
                 roughness: 0.25,
                 clearcoat: 1.0,
                 clearcoat_roughness: 0.15,
+                ..Default::default()
+            },
+            Surface {
+                roughness: 0.6,
+                diffuse_transmission: 0.6,
+                diffuse_transmission_color: Vector3::new(0.9, 0.7, 0.3),
+                ..Default::default()
+            },
+            Surface {
+                roughness: 0.4,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.2,
+                clearcoat_tint: Vector3::new(0.9, 0.3, 0.1),
                 ..Default::default()
             },
         ];

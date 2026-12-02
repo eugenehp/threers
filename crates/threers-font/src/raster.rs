@@ -153,8 +153,17 @@ fn line(acc: &mut [f32], stride: usize, h: usize, x0: f32, y0: f32, x1: f32, y1:
         let base = row * stride;
         let dy = ((row + 1) as f32).min(y1c) - (row as f32).max(y0c);
         let xnext = x + dxdy * dy;
-        let d = dy * dir;
+        let mut d = dy * dir;
         let (xa, xb) = if x < xnext { (x, xnext) } else { (xnext, x) };
+        // the part left of the area (a shape cut by its left side): all in
+        // the first column, the rest spread over what's in it
+        if xa < 0.0 && xb > 0.0 {
+            let left = d * -xa / (xb - xa);
+            if base < acc.len() {
+                acc[base] += left;
+            }
+            d -= left;
+        }
         let xa = xa.max(0.0);
         let xb = xb.max(0.0);
         let xa_floor = xa.floor();
@@ -162,7 +171,7 @@ fn line(acc: &mut [f32], stride: usize, h: usize, x0: f32, y0: f32, x1: f32, y1:
         let xb_ceil = xb.ceil();
         let xbi = xb_ceil as usize;
         if xbi <= xai + 1 {
-            let xmf = 0.5 * (x + xnext) - xa_floor;
+            let xmf = 0.5 * (xa + xb) - xa_floor;
             // past the row's end: nothing (not the next row's start, which
             // undid that row's left edge: a shape running off the right
             // filled nothing)
@@ -238,6 +247,32 @@ mod past_the_edge {
                 sum += acc[row * (w + 2) + col];
                 let want = if col >= 2 { 1.0 } else { 0.0 };
                 assert!((sum.abs() - want).abs() < 1e-3, "row {row} col {col}: {sum}");
+            }
+        }
+    }
+
+    /// A shape cut by the left of the area is covered there as it is
+    /// uncut (a shallow edge crossing it in a row was spread over the part
+    /// inside as though all of it were).
+    #[test]
+    fn a_shape_off_the_left_is_covered_as_uncut() {
+        let (w, h, cut) = (40usize, 12usize, 9usize);
+        let diamond = vec![(1.3, 6.0), (20.0, 0.4), (38.7, 6.0), (20.0, 11.6)];
+        let cover = |ox: f32, w: usize| {
+            let mut acc = Vec::new();
+            accumulate(&[diamond.clone()], ox, 0.0, w, h, &mut acc);
+            (0..h)
+                .map(|row| {
+                    let mut sum = 0.0f32;
+                    (0..w).map(|col| { sum += acc[row * (w + 2) + col]; sum.abs().min(1.0) }).collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let (whole, part) = (cover(0.0, w), cover(cut as f32, w - cut));
+        for row in 0..h {
+            for col in 0..w - cut {
+                let (a, b) = (whole[row][col + cut], part[row][col]);
+                assert!((a - b).abs() < 1e-3, "row {row} col {col}: {a} uncut, {b} cut");
             }
         }
     }

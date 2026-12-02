@@ -36,8 +36,9 @@ const PI: f32 = 3.14159265358979;
 const INF: f32 = 0x1.fffffep+127;
 const SMOOTH_ALPHA: f32 = 1e-3;
 const MIN_ALPHA: f32 = 1e-4;
-const MAT_STRIDE: u32 = 88u;
+const MAT_STRIDE: u32 = 123u;
 const LIGHT_STRIDE: u32 = 32u;
+const DECAL_STRIDE: u32 = 36u;
 // 9 position + 9 normal + 6 uv + 9 colour. MUST match `TRI_STRIDE` in gpu.rs.
 const TRI_STRIDE: u32 = 33u;
 const EMIT_STRIDE: u32 = 3u;
@@ -75,12 +76,15 @@ struct Uniforms {
     idx_offsets: vec4<u32>,
     // clamp_direct, clamp_indirect, environment distribution integral, unused
     params: vec4<f32>,
-    // adaptive threshold, minimum samples before it is trusted, unused, unused
+    // adaptive threshold, minimum samples before it is trusted, caustic
+    // regularisation roughness (0 off), zero-variance floor
     adaptive: vec4<f32>,
     // max_bounces, min_bounces, transparent_max_bounces, background_mode
     limits: vec4<u32>,
     // seed low, seed high, hemisphere count,
-    // flags: bit0 environment, bit1 opaque shadows, bit2 caustic glass shadows
+    // flags: bit0 environment, bit1 opaque shadows, bit2 caustic glass shadows,
+    // bit3 light-path AOVs, bit4 shadow rays ask each surface (`shadows_filtered`),
+    // bit5 shadow catchers keep their reflections
     flags: vec4<u32>,
     // into `data`: environment function, conditional CDFs, marginal CDF, unused
     env_offsets: vec4<u32>,
@@ -105,7 +109,7 @@ struct Uniforms {
     render_params: vec4<f32>,
     // fog rgb + mode (0 off, 1 linear, 2 exp2)
     fog_color: vec4<f32>,
-    // fog near, far, density, unused
+    // fog near, far, density; shadow-terminator offset (0 off)
     fog_params: vec4<f32>,
     // GGX directional albedo, 32x32, cos varying fastest
     albedo_lut: array<vec4<f32>, 256>,
@@ -771,6 +775,153 @@ fn tri_matte(tri: u32) -> u32 {
     return idx[uni.idx_offsets.y + tri] >> 24u;
 }
 
+// A material's packed options (`pack_scene`'s slot 86): ray visibility in
+// bits 0-4 (camera, diffuse, glossy, transmission, shadow), shadow catcher 5,
+// holdout 6, area light 7, receiver set 8-15, blocker set 16-23.
+const VIS_CAMERA: u32 = 1u;
+const VIS_DIFFUSE: u32 = 2u;
+const VIS_GLOSSY: u32 = 4u;
+const VIS_TRANSMISSION: u32 = 8u;
+const VIS_SHADOW: u32 = 16u;
+const NO_LINK: u32 = 255u;
+
+fn mat_options(mat: u32) -> u32 {
+    return u32(data[uni.data_offsets.z + mat * MAT_STRIDE + 86u]);
+}
+// The light-linking sets the material's surfaces belong to.
+fn mat_membership(mat: u32) -> u32 {
+    return bitcast<u32>(data[uni.data_offsets.z + mat * MAT_STRIDE + 87u]);
+}
+fn mat_spread(mat: u32) -> f32 {
+    return data[uni.data_offsets.z + mat * MAT_STRIDE + 88u];
+}
+// Whether a light linked to `receivers` lights a surface in `membership`.
+fn links(receivers: u32, membership: u32) -> bool {
+    return receivers == NO_LINK || ((membership >> receivers) & 1u) != 0u;
+}
+// The CPU's `spread_falloff`.
+fn spread_falloff(cos_t: f32, spread: f32) -> f32 {
+    if (cos_t <= 0.0) {
+        return 0.0;
+    }
+    if (spread >= PI - 1e-4) {
+        return 1.0;
+    }
+    let tan_half = tan(max(spread, 1e-3) * 0.5);
+    let tan_t = sqrt(max(1.0 - cos_t * cos_t, 0.0)) / cos_t;
+    return clamp((tan_half - tan_t) / tan_half, 0.0, 1.0);
+}
+
+// The dielectric volumes the path is inside, as materials, for nested
+// dielectrics (the CPU's `Media`): the one there is the highest priority,
+// latest on a tie. Four deep.
+var<private> media_ids: array<u32, 4>;
+var<private> media_len: u32;
+
+fn mat_priority(mat: u32) -> f32 {
+    return data[uni.data_offsets.z + mat * MAT_STRIDE + 91u];
+}
+
+fn media_push(m: u32) {
+    if (media_len < 4u) {
+        media_ids[media_len] = m;
+        media_len = media_len + 1u;
+    }
+}
+
+fn media_contains(m: u32) -> bool {
+    for (var i = 0u; i < media_len; i = i + 1u) {
+        if (media_ids[i] == m) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn media_remove(m: u32) {
+    var found = false;
+    var i = media_len;
+    loop {
+        if (i == 0u) {
+            break;
+        }
+        i = i - 1u;
+        if (media_ids[i] == m) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return;
+    }
+    for (var j = i; j + 1u < media_len; j = j + 1u) {
+        media_ids[j] = media_ids[j + 1u];
+    }
+    media_len = media_len - 1u;
+}
+
+// The volume that is there, leaving out one entry of `except` (0xffffffff
+// for none); 0xffffffff when there is none.
+fn media_top(except: u32) -> u32 {
+    var skipped = false;
+    var best = 0xffffffffu;
+    var i = media_len;
+    loop {
+        if (i == 0u) {
+            break;
+        }
+        i = i - 1u;
+        let m = media_ids[i];
+        if (m == except && !skipped) {
+            skipped = true;
+            continue;
+        }
+        if (best == 0xffffffffu || mat_priority(m) > mat_priority(best)) {
+            best = m;
+        }
+    }
+    return best;
+}
+
+// The Beer-Lambert extinction of the volume there; zero for none.
+fn media_sigma() -> vec3<f32> {
+    let t = media_top(0xffffffffu);
+    if (t == 0xffffffffu) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let b = uni.data_offsets.z + t * MAT_STRIDE;
+    let dist = data[b + 15u];
+    if (dist <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let c = clamp(up(vec3<f32>(data[b + 12u], data[b + 13u], data[b + 14u])), vec3<f32>(1e-4), vec3<f32>(1.0));
+    return -log(c) / dist;
+}
+
+// Which surfaces the shadow ray being traced stops at (the CPU's
+// `ShadowQuery`): the blocker set in bits 0-7 (255 all), bit 8 catchers only,
+// bit 9 set when the surfaces have to be asked at all.
+var<private> shadow_query: u32;
+
+fn shadow_blocks(tri: u32) -> bool {
+    if ((shadow_query & 0x200u) == 0u) {
+        return true;
+    }
+    let mat = tri_material(tri);
+    let o = mat_options(mat);
+    if ((o & VIS_SHADOW) == 0u) {
+        return false;
+    }
+    let blockers = shadow_query & 0xffu;
+    if (blockers != NO_LINK && ((mat_membership(mat) >> blockers) & 1u) == 0u) {
+        return false;
+    }
+    if ((shadow_query & 0x100u) != 0u && (o & 32u) == 0u) {
+        return false;
+    }
+    return true;
+}
+
 struct Hit {
     t: f32,
     tri: u32,
@@ -959,7 +1110,7 @@ fn bvh_any(root: u32, o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> boo
             let first = node_first(node);
             for (var k = 0u; k < count; k = k + 1u) {
                 let tri = idx[uni.idx_offsets.x + first + k];
-                if (tri_intersect(tri, o, d, t_min, t_max).x >= 0.0) {
+                if (tri_intersect(tri, o, d, t_min, t_max).x >= 0.0 && shadow_blocks(tri)) {
                     return true;
                 }
             }
@@ -1123,6 +1274,11 @@ struct Surface {
     ior: f32,
     clearcoat: f32,
     clearcoat_roughness: f32,
+    // The coat's colour (the CPU's `clearcoat_tint`).
+    clearcoat_tint: vec3<f32>,
+    // Translucency and its colour (the CPU's `diffuse_transmission`).
+    diffuse_transmission: f32,
+    diffuse_transmission_color: vec3<f32>,
     specular_tint: vec3<f32>,
     anisotropy: f32,
     anisotropy_rotation: f32,
@@ -1140,6 +1296,14 @@ struct Surface {
     unlit: bool,
     // Thin-walled glass: transmission goes straight through.
     thin_walled: bool,
+    // The clearcoat's own normal, zero for the shading normal (flakes tilt
+    // the layer under the coat, not the coat).
+    coat_normal: vec3<f32>,
+    // The wavelength (nm) the path collapsed to at a dispersive refraction,
+    // 0 for none yet.
+    wavelength: f32,
+    // A measured BRDF table's place in `data`, 0xffffffff for none.
+    measured: u32,
 };
 
 fn load_surface(mat: u32, uv: vec2<f32>) -> Surface {
@@ -1171,6 +1335,12 @@ fn load_surface(mat: u32, uv: vec2<f32>) -> Surface {
     s.subsurface = data[b + 33u];
     s.subsurface_radius = vec3<f32>(data[b + 34u], data[b + 35u], data[b + 84u]);
     s.thin_walled = data[b + 85u] > 0.5;
+    s.coat_normal = vec3<f32>(0.0, 0.0, 0.0);
+    s.wavelength = 0.0;
+    s.measured = bitcast<u32>(data[b + 115u]);
+    s.clearcoat_tint = vec3<f32>(data[b + 116u], data[b + 117u], data[b + 118u]);
+    s.diffuse_transmission = data[b + 119u];
+    s.diffuse_transmission_color = vec3<f32>(data[b + 120u], data[b + 121u], data[b + 122u]);
 
     if (map_present(b, 0u)) {
         let c = map_sample(b, 0u, uv, map_wrap(b, 0u));
@@ -1189,6 +1359,212 @@ fn load_surface(mat: u32, uv: vec2<f32>) -> Surface {
         s.emission = s.emission * map_sample(b, 3u, uv, map_wrap(b, 3u)).rgb;
     }
     return s;
+}
+
+// The shading normal at `hp` rounded over `radius` (the CPU's
+// `bevel_normal`): probe rays through a disc about the point along the normal
+// and each tangent, kept where they land on the same material and instance
+// within the radius, their normals weighted by nearness; the point's own
+// counts once.
+fn bevel_normal(tri: u32, inst: u32, hp: vec3<f32>, ns: vec3<f32>, ng: vec3<f32>, radius: f32, rng: ptr<function, Sampler>) -> vec3<f32> {
+    let mat = tri_material(tri);
+    let o = onb_make(ns);
+    var axes = array<vec3<f32>, 3>(o.n, o.t, o.b);
+    // The probes alone decide (the CPU's).
+    var sum = vec3<f32>(0.0, 0.0, 0.0);
+    for (var s = 0u; s < 6u; s = s + 1u) {
+        let k = s % 3u;
+        let axis = axes[k];
+        let u = axes[(k + 1u) % 3u];
+        let v = axes[(k + 2u) % 3u];
+        let r = radius * sqrt(rand(rng));
+        let phi = 6.28318530718 * rand(rng);
+        let origin = hp + (u * cos(phi) + v * sin(phi)) * r + axis * radius;
+        let h = trace_closest(origin, -axis, 0.0, 2.0 * radius);
+        if (!h.hit || tri_material(h.tri) != mat || h.inst != inst) {
+            continue;
+        }
+        let w0 = 1.0 - h.u - h.v;
+        let p = tri_vertex_in(h.tri, 0u, h.inst) * w0 + tri_vertex_in(h.tri, 1u, h.inst) * h.u + tri_vertex_in(h.tri, 2u, h.inst) * h.v;
+        var n = tri_normal_in(h.tri, 0u, h.inst) * w0 + tri_normal_in(h.tri, 1u, h.inst) * h.u + tri_normal_in(h.tri, 2u, h.inst) * h.v;
+        let face = cross(tri_vertex_in(h.tri, 1u, h.inst) - tri_vertex_in(h.tri, 0u, h.inst), tri_vertex_in(h.tri, 2u, h.inst) - tri_vertex_in(h.tri, 0u, h.inst));
+        if (dot(n, n) > 1e-12) {
+            n = normalize(n);
+        } else {
+            n = normalize(face);
+        }
+        if (dot(n, face) < 0.0) {
+            n = -n;
+        }
+        let d2 = dot(p - hp, p - hp) / (radius * radius);
+        if (d2 < 1.0) {
+            sum = sum + n * (1.0 - d2);
+        }
+    }
+    if (dot(sum, sum) <= 0.0) {
+        return ns;
+    }
+    let n = normalize(sum);
+    if (dot(n, ng) > 0.05) {
+        return n;
+    }
+    return ns;
+}
+
+// The CPU's `flake_at`: whether a flake is in the cell round `p`, and its
+// tilt along the tangents — xy in -1..1, z 1 when there is one.
+fn flake_at(p: vec3<f32>, size: f32, coverage: f32) -> vec3<f32> {
+    let s = max(size, 1e-7);
+    let c = vec3<i32>(floor(p / s));
+    var h = (bitcast<u32>(c.x) * 0x8da6b343u) ^ (bitcast<u32>(c.y) * 0xd8163841u) ^ (bitcast<u32>(c.z) * 0xcb1ab31fu);
+    var u = vec3<f32>(0.0, 0.0, 0.0);
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        h = h ^ (h >> 16u);
+        h = h * 0x7feb352du;
+        h = h ^ (h >> 15u);
+        h = h * 0x846ca68bu;
+        h = h ^ (h >> 16u);
+        u[k] = f32(h >> 8u) / 16777216.0;
+    }
+    if (u.x >= coverage) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    return vec3<f32>(u.y * 2.0 - 1.0, u.z * 2.0 - 1.0, 1.0);
+}
+
+// The CPU's `wear_noise`: smooth value noise of feature `scale`, 0..1.
+fn wear_corner(c: vec3<i32>) -> f32 {
+    var h = (bitcast<u32>(c.x) * 0x8da6b343u) ^ (bitcast<u32>(c.y) * 0xd8163841u) ^ (bitcast<u32>(c.z) * 0xcb1ab31fu);
+    h = h ^ (h >> 16u);
+    h = h * 0x7feb352du;
+    h = h ^ (h >> 15u);
+    h = h * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    return f32(h >> 8u) / 16777216.0;
+}
+
+fn wear_noise(p: vec3<f32>, scale: f32) -> f32 {
+    let q = p / max(scale, 1e-7);
+    let cf = floor(q);
+    let c = vec3<i32>(cf);
+    let f = q - cf;
+    let s = f * f * (3.0 - 2.0 * f);
+    let x00 = mix(wear_corner(c), wear_corner(c + vec3<i32>(1, 0, 0)), s.x);
+    let x10 = mix(wear_corner(c + vec3<i32>(0, 1, 0)), wear_corner(c + vec3<i32>(1, 1, 0)), s.x);
+    let x01 = mix(wear_corner(c + vec3<i32>(0, 0, 1)), wear_corner(c + vec3<i32>(1, 0, 1)), s.x);
+    let x11 = mix(wear_corner(c + vec3<i32>(0, 1, 1)), wear_corner(c + vec3<i32>(1, 1, 1)), s.x);
+    return mix(mix(x00, x10, s.y), mix(x01, x11, s.y), s.z);
+}
+
+// Wear by shape (the CPU's `apply_wear`): dirt in what short occlusion rays
+// find enclosed, then bare material where the rounded normal turns off the
+// surface's, each broken up by noise.
+fn apply_wear(mat: u32, tri: u32, inst: u32, hp: vec3<f32>, ns: vec3<f32>, ng: vec3<f32>, ng_facing: vec3<f32>, front: bool, s: ptr<function, Surface>, rng: ptr<function, Sampler>, eps: f32) {
+    let w = uni.data_offsets.z + mat * MAT_STRIDE + 100u;
+    let noise = wear_noise(hp, data[w + 13u]);
+    if (data[w + 8u] > 0.0 && data[w + 7u] > 0.0) {
+        let n = select(-ns, ns, front);
+        let o = onb_make(n);
+        var hits = 0u;
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let d = onb_to_world(o, cosine_hemisphere(rand2(rng)));
+            shadow_query = 0x2ffu;
+            if (trace_any(hp + ng_facing * eps, d, eps, data[w + 7u])) {
+                hits = hits + 1u;
+            }
+        }
+        let occlusion = f32(hits) / 4.0;
+        let k = clamp(occlusion * 2.0 * data[w + 8u] * (0.4 + noise * 1.2), 0.0, 1.0);
+        let dirt = vec3<f32>(data[w + 9u], data[w + 10u], data[w + 11u]);
+        (*s).base_color = mix((*s).base_color, dirt, k);
+        (*s).roughness = mix((*s).roughness, data[w + 12u], k);
+        (*s).metallic = (*s).metallic * (1.0 - k);
+        (*s).clearcoat = (*s).clearcoat * (1.0 - k);
+    }
+    if (data[w + 1u] > 0.0 && data[w] > 0.0) {
+        let rounded = bevel_normal(tri, inst, hp, ns, ng, data[w], rng);
+        let turn = 1.0 - clamp(dot(rounded, ns), -1.0, 1.0);
+        let k = clamp((turn / 0.06) * data[w + 1u] * (0.3 + noise * 1.4) - 0.2, 0.0, 1.0);
+        let bare = vec3<f32>(data[w + 2u], data[w + 3u], data[w + 4u]);
+        (*s).base_color = mix((*s).base_color, bare, k);
+        (*s).metallic = mix((*s).metallic, data[w + 5u], k);
+        (*s).roughness = mix((*s).roughness, data[w + 6u], k);
+        (*s).clearcoat = (*s).clearcoat * (1.0 - k);
+    }
+}
+
+// The decals, packed straight after the lights (`pack_scene`).
+fn decal_base() -> u32 {
+    return uni.data_offsets.w + uni.counts.z * LIGHT_STRIDE;
+}
+
+// Lay material `mat`'s decals over `s` at world point `p`, outward normal `n`
+// (the CPU's `apply_decals` and `RtDecal::at`).
+fn apply_decals(mat: u32, p: vec3<f32>, n: vec3<f32>, s: ptr<function, Surface>) {
+    let mb = uni.data_offsets.z + mat * MAT_STRIDE;
+    let first = u32(data[mb + 89u]);
+    let count = u32(data[mb + 90u]);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let b = decal_base() + (first + i) * DECAL_STRIDE;
+        let rect = vec4<f32>(data[b + 24u], data[b + 25u], data[b + 26u], data[b + 27u]);
+        if (rect.z <= 0.0) {
+            continue;
+        }
+        let ph = vec4<f32>(p, 1.0);
+        let l = vec3<f32>(
+            dot(vec4<f32>(data[b], data[b + 1u], data[b + 2u], data[b + 3u]), ph),
+            dot(vec4<f32>(data[b + 4u], data[b + 5u], data[b + 6u], data[b + 7u]), ph),
+            dot(vec4<f32>(data[b + 8u], data[b + 9u], data[b + 10u], data[b + 11u]), ph),
+        );
+        if (abs(l.y) > 0.5) {
+            continue;
+        }
+        let axis = vec3<f32>(data[b + 12u], data[b + 13u], data[b + 14u]);
+        var uv: vec2<f32>;
+        var facing: vec3<f32>;
+        if (data[b + 15u] > 0.5) {
+            let arc = max(data[b + 19u], 1e-6);
+            if (l.x * l.x + l.z * l.z > 0.25) {
+                continue;
+            }
+            let theta = atan2(l.x, l.z);
+            if (abs(theta) > arc * 0.5) {
+                continue;
+            }
+            let right = vec3<f32>(data[b + 16u], data[b + 17u], data[b + 18u]);
+            facing = axis * cos(theta) + right * sin(theta);
+            uv = vec2<f32>(theta / arc + 0.5, l.y + 0.5);
+        } else {
+            if (abs(l.x) > 0.5 || abs(l.z) > 0.5) {
+                continue;
+            }
+            facing = axis;
+            uv = vec2<f32>(l.x + 0.5, l.y + 0.5);
+        }
+        if (dot(n, facing) < data[b + 23u]) {
+            continue;
+        }
+        let rot = data[b + 32u];
+        if (rot != 0.0) {
+            let c = cos(rot);
+            let sn = sin(rot);
+            let du = uv.x - 0.5;
+            let dv = uv.y - 0.5;
+            uv = vec2<f32>(du * c - dv * sn + 0.5, du * sn + dv * c + 0.5);
+        }
+        uv = uv * vec2<f32>(data[b + 30u], data[b + 31u]) + vec2<f32>(data[b + 28u], data[b + 29u]);
+        let c = atlas_sample(rect, uv, u32(data[b + 33u]));
+        let a = clamp(c.a * data[b + 20u], 0.0, 1.0);
+        if (a <= 0.0) {
+            continue;
+        }
+        (*s).base_color = mix((*s).base_color, c.rgb, a);
+        (*s).roughness = mix((*s).roughness, data[b + 21u], a);
+        (*s).metallic = mix((*s).metallic, data[b + 22u], a);
+        (*s).transmission = (*s).transmission * (1.0 - a);
+        (*s).subsurface = (*s).subsurface * (1.0 - a);
+        (*s).diffuse_transmission = (*s).diffuse_transmission * (1.0 - a);
+    }
 }
 
 fn material_emission_const(mat: u32) -> vec3<f32> {
@@ -1272,6 +1648,11 @@ fn average3(v: vec3<f32>) -> f32 {
 
 struct Bsdf {
     frame: Onb,
+    // The clearcoat's frame: `frame` unless the surface gives the coat a
+    // normal of its own.
+    coat_frame: Onb,
+    // A measured table in place of every lobe (the CPU's `with_measured`).
+    measured: u32,
     geom: vec3<f32>,
     s: Surface,
     ax: f32,
@@ -1287,6 +1668,8 @@ struct Bsdf {
     p_transmission: f32,
     p_coat: f32,
     p_sheen: f32,
+    // The translucent lobe: cosine-weighted on the far side.
+    p_translucent: f32,
     sheen_alpha: f32,
 };
 
@@ -1581,20 +1964,23 @@ fn bsdf_make(s: Surface, n: vec3<f32>, geom: vec3<f32>) -> Bsdf {
 
     // What subsurface scattering takes of the diffuse lobe goes under the
     // surface instead (`subsurface_walk`).
-    let w_diffuse = luminance(s.base_color) * (1.0 - metallic) * (1.0 - transmission)
-        * (1.0 - clamp(s.subsurface, 0.0, 1.0));
+    let diffuse_share = (1.0 - metallic) * (1.0 - transmission) * (1.0 - clamp(s.subsurface, 0.0, 1.0));
+    let translucent = clamp(s.diffuse_transmission, 0.0, 1.0);
+    let w_diffuse = luminance(s.base_color) * diffuse_share * (1.0 - translucent);
+    let w_translucent = luminance(s.diffuse_transmission_color) * diffuse_share * translucent;
     let w_transmission = (1.0 - metallic) * transmission;
     b.spec_weight = 1.0 - w_transmission;
     let w_specular = max(luminance(b.f0), 0.04) * b.spec_weight;
     let w_coat = clamp(s.clearcoat, 0.0, 1.0) * 0.25;
     let sheen = clamp(s.sheen, 0.0, 1.0);
     let w_sheen = luminance(s.sheen_color) * sheen * (1.0 - metallic);
-    let total = max(w_diffuse + w_specular + w_transmission + w_coat + w_sheen, 1e-6);
+    let total = max(w_diffuse + w_specular + w_transmission + w_coat + w_sheen + w_translucent, 1e-6);
     b.p_diffuse = w_diffuse / total;
     b.p_specular = w_specular / total;
     b.p_transmission = w_transmission / total;
     b.p_coat = w_coat / total;
     b.p_sheen = w_sheen / total;
+    b.p_translucent = w_translucent / total;
 
     var frame = onb_make(n);
     if (s.anisotropy_rotation != 0.0 && abs(aniso) > 1e-4) {
@@ -1606,6 +1992,11 @@ fn bsdf_make(s: Surface, n: vec3<f32>, geom: vec3<f32>) -> Bsdf {
         frame.b = bb;
     }
     b.frame = frame;
+    b.measured = s.measured;
+    b.coat_frame = frame;
+    if (dot(s.coat_normal, s.coat_normal) > 0.5) {
+        b.coat_frame = onb_make(normalize(s.coat_normal));
+    }
     b.geom = geom;
     b.s = s;
     let coat_rough = clamp(s.clearcoat_roughness, 0.0, 1.0);
@@ -1615,10 +2006,52 @@ fn bsdf_make(s: Surface, n: vec3<f32>, geom: vec3<f32>) -> Bsdf {
     return b;
 }
 
+// MERL's table index for a pair of local directions (the CPU's
+// `merl_index`, after `BRDFRead.cpp`).
+fn merl_rotate(v: vec3<f32>, axis: vec3<f32>, angle: f32) -> vec3<f32> {
+    let s = sin(angle);
+    let c = cos(angle);
+    return v * c + axis * (dot(axis, v) * (1.0 - c)) + cross(axis, v) * s;
+}
+
+fn merl_index(wi: vec3<f32>, wo: vec3<f32>) -> u32 {
+    let half = normalize(wi + wo);
+    let theta_h = acos(clamp(half.z, -1.0, 1.0));
+    let phi_h = atan2(half.y, half.x);
+    let tmp = merl_rotate(wi, vec3<f32>(0.0, 0.0, 1.0), -phi_h);
+    let diff = merl_rotate(tmp, vec3<f32>(0.0, 1.0, 0.0), -theta_h);
+    let theta_d = acos(clamp(diff.z, -1.0, 1.0));
+    var phi_d = atan2(diff.y, diff.x);
+    let half_pi = 1.5707963267948966;
+    var ih = 0u;
+    if (theta_h > 0.0) {
+        ih = min(u32(sqrt(theta_h / half_pi * 90.0 * 90.0)), 89u);
+    }
+    let id = min(u32(theta_d / half_pi * 90.0), 89u);
+    if (phi_d < 0.0) {
+        phi_d = phi_d + PI;
+    }
+    let ip = min(u32(phi_d / PI * 180.0), 179u);
+    return ip + id * 180u + ih * 180u * 90u;
+}
+
+// The measured value for local directions on the same side (z up).
+fn merl_eval(at: u32, wo: vec3<f32>, wi: vec3<f32>) -> vec3<f32> {
+    if (wo.z <= 0.0 || wi.z <= 0.0) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let i = at + merl_index(wo, wi);
+    let n = 90u * 90u * 180u;
+    return vec3<f32>(data[i], data[i + n], data[i + 2u * n]);
+}
+
 fn bsdf_is_delta(b: Bsdf) -> bool {
+    if (b.measured != 0xffffffffu) {
+        return false;
+    }
     let spec_smooth = max(b.ax, b.ay) < SMOOTH_ALPHA;
     let coat_smooth = b.coat_alpha < SMOOTH_ALPHA;
-    return b.p_diffuse <= 0.0 && spec_smooth && (b.p_coat <= 0.0 || coat_smooth);
+    return b.p_diffuse <= 0.0 && b.p_translucent <= 0.0 && spec_smooth && (b.p_coat <= 0.0 || coat_smooth);
 }
 
 struct Eval {
@@ -1657,39 +2090,77 @@ fn eval_transmission(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
     return out;
 }
 
-fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
+// `wo`, `wi` in the shading frame; `co`, `ci` the same in the coat's.
+// What a tinted coat lets through to the layers under it and back (the
+// CPU's `coat_absorption`).
+fn coat_absorption(b: Bsdf, cos_o: f32, cos_i: f32) -> vec3<f32> {
+    let t = b.s.clearcoat_tint;
+    let c = clamp(b.s.clearcoat, 0.0, 1.0);
+    if (c <= 0.0 || all(t >= vec3<f32>(1.0))) {
+        return vec3<f32>(1.0);
+    }
+    let k = 0.5 * (1.0 / max(cos_o, 0.05) + 1.0 / max(cos_i, 0.05));
+    return vec3<f32>(1.0) + (pow(clamp(t, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(k)) - vec3<f32>(1.0)) * c;
+}
+
+fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>, co: vec3<f32>, ci: vec3<f32>) -> Eval {
     var out: Eval;
     out.f = vec3<f32>(0.0, 0.0, 0.0);
     out.pdf = 0.0;
+    out.fd = vec3<f32>(0.0, 0.0, 0.0);
+    out.fg = vec3<f32>(0.0, 0.0, 0.0);
+    out.ft = vec3<f32>(0.0, 0.0, 0.0);
+    if (b.measured != 0xffffffffu) {
+        // Opaque and reflective, both sides alike (the CPU's).
+        if (wo.z * wi.z <= 0.0) {
+            return out;
+        }
+        let f = merl_eval(b.measured, vec3<f32>(wo.xy, abs(wo.z)), vec3<f32>(wi.xy, abs(wi.z)));
+        out.fd = f;
+        out.f = f;
+        out.pdf = abs(wi.z) / PI;
+        return out;
+    }
     let reflecting = wo.z * wi.z > 0.0;
     let spec_smooth = max(b.ax, b.ay) < SMOOTH_ALPHA;
     let coat_smooth = b.coat_alpha < SMOOTH_ALPHA;
 
+    let coat_reflecting = co.z * ci.z > 0.0;
     var coat_fresnel = 0.0;
-    if (b.s.clearcoat > 0.0 && reflecting && !coat_smooth) {
-        var h = normalize(wo + wi);
+    if (b.s.clearcoat > 0.0 && coat_reflecting && !coat_smooth) {
+        var h = normalize(co + ci);
         if (h.z < 0.0) { h = -h; }
         // Clearcoat is polyurethane: IOR 1.5, F0 0.04, always.
-        let fr = schlick1(0.04, abs(dot(wo, h)));
+        let fr = schlick1(0.04, abs(dot(co, h)));
         coat_fresnel = fr * b.s.clearcoat;
         let d = ggx_d(h, b.coat_alpha, b.coat_alpha);
-        let g = smith_g2(wo, wi, b.coat_alpha, b.coat_alpha);
-        let v = b.s.clearcoat * d * g * fr / max(4.0 * abs(wo.z) * abs(wi.z), 1e-9);
+        let g = smith_g2(co, ci, b.coat_alpha, b.coat_alpha);
+        let v = b.s.clearcoat * d * g * fr / max(4.0 * abs(co.z) * abs(ci.z), 1e-9);
         out.fg = out.fg + vec3<f32>(v, v, v);
         if (b.p_coat > 0.0) {
-            out.pdf = out.pdf + b.p_coat * vndf_reflect_pdf(wo, h, b.coat_alpha, b.coat_alpha);
+            out.pdf = out.pdf + b.p_coat * vndf_reflect_pdf(co, h, b.coat_alpha, b.coat_alpha);
         }
-    } else if (b.s.clearcoat > 0.0 && reflecting) {
-        coat_fresnel = schlick1(0.04, abs(wo.z)) * b.s.clearcoat;
+    } else if (b.s.clearcoat > 0.0 && coat_reflecting) {
+        coat_fresnel = schlick1(0.04, abs(co.z)) * b.s.clearcoat;
     }
     let under_coat = 1.0 - coat_fresnel;
+    let tint = coat_absorption(b, abs(co.z), abs(ci.z));
+    let dt = clamp(b.s.diffuse_transmission, 0.0, 1.0);
 
     if (b.p_diffuse > 0.0 && reflecting) {
         let kd = 1.0 - schlick1(luminance(b.f0), abs(wo.z));
         // The share subsurface scattering takes is `subsurface_walk`'s.
         let ss = clamp(b.s.subsurface, 0.0, 1.0);
-        out.fd = out.fd + b.s.base_color * ((1.0 - b.s.metallic) * (1.0 - b.s.transmission) * (1.0 - ss) * kd * under_coat / PI);
+        out.fd = out.fd + b.s.base_color * ((1.0 - b.s.metallic) * (1.0 - b.s.transmission) * (1.0 - ss) * (1.0 - dt) * kd * under_coat / PI) * tint;
         out.pdf = out.pdf + b.p_diffuse * (abs(wi.z) / PI);
+    }
+
+    // Translucency: diffuse light through to the far side (the CPU's).
+    if (b.p_translucent > 0.0 && !reflecting) {
+        let kd = 1.0 - schlick1(luminance(b.f0), abs(wo.z));
+        let ss = clamp(b.s.subsurface, 0.0, 1.0);
+        out.ft = out.ft + b.s.diffuse_transmission_color * ((1.0 - b.s.metallic) * (1.0 - b.s.transmission) * (1.0 - ss) * dt * kd * under_coat / PI) * tint;
+        out.pdf = out.pdf + b.p_translucent * (abs(wi.z) / PI);
     }
 
     if (b.p_sheen > 0.0 && reflecting && b.s.sheen > 0.0) {
@@ -1698,10 +2169,9 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
         let n_dot_l = abs(wi.z);
         let n_dot_v = abs(wo.z);
         let n_dot_h = abs(h.z);
-        let tint = b.s.sheen_color * b.s.sheen;
         let d = d_charlie(n_dot_h, b.sheen_alpha);
-        let v = tint * d * v_neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat;
-        out.fd = out.fd + v;
+        let v = b.s.sheen_color * b.s.sheen * d * v_neubelt(n_dot_v, n_dot_l) * n_dot_l / PI * under_coat;
+        out.fd = out.fd + v * tint;
         out.pdf = out.pdf + b.p_sheen * (n_dot_l / PI);
     }
 
@@ -1713,14 +2183,14 @@ fn eval_local(b: Bsdf, wo: vec3<f32>, wi: vec3<f32>) -> Eval {
         let fr = specular_fresnel(b, wo, h);
         let denom = max(4.0 * abs(wo.z) * abs(wi.z), 1e-9);
         let ms = multiscatter_gain(b, abs(wo.z));
-        out.fg = out.fg + fr * (d * g / denom * under_coat * b.spec_weight) * ms;
+        out.fg = out.fg + fr * (d * g / denom * under_coat * b.spec_weight) * ms * tint;
         out.pdf = out.pdf + b.p_specular * vndf_reflect_pdf(wo, h, b.ax, b.ay);
     }
 
     // Thin-walled transmission is a delta lobe, sampled and never evaluated.
     if (b.p_transmission > 0.0 && !spec_smooth && !b.s.thin_walled) {
         let t = eval_transmission(b, wo, wi);
-        out.ft = out.ft + t.f * under_coat;
+        out.ft = out.ft + t.f * under_coat * tint;
         out.pdf = out.pdf + b.p_transmission * t.pdf;
     }
     out.f = out.fd + out.fg + out.ft;
@@ -1734,7 +2204,12 @@ fn bsdf_eval(b: Bsdf, wo_world: vec3<f32>, wi_world: vec3<f32>) -> Eval {
     out.pdf = 0.0;
     // A shading normal tilted off its triangle must not admit light from the
     // far side of the geometry — that is the classic smooth-shading leak.
-    if (dot(wi_world, b.frame.n) * dot(wi_world, b.geom) < 0.0) {
+    // With the terminator offset on, the band above the shading normal and
+    // below the triangle is let through for the lifted shadow ray to decide,
+    // its density 0 (the CPU's `in_terminator_band`).
+    let band = dot(wi_world, b.frame.n) * dot(wi_world, b.geom) < 0.0;
+    let in_band = uni.fog_params.w > 0.0 && dot(wo_world, b.frame.n) * dot(wi_world, b.frame.n) > 0.0;
+    if (band && !in_band) {
         return out;
     }
     let wo = onb_to_local(b.frame, wo_world);
@@ -1742,7 +2217,11 @@ fn bsdf_eval(b: Bsdf, wo_world: vec3<f32>, wi_world: vec3<f32>) -> Eval {
     if (abs(wo.z) < 1e-6) {
         return out;
     }
-    return eval_local(b, wo, wi);
+    var e = eval_local(b, wo, wi, onb_to_local(b.coat_frame, wo_world), onb_to_local(b.coat_frame, wi_world));
+    if (band) {
+        e.pdf = 0.0;
+    }
+    return e;
 }
 
 struct Sample {
@@ -1754,7 +2233,103 @@ struct Sample {
     // From the diffuse or sheen lobe, for the per-kind bounce limits.
     diffuse: bool,
     valid: bool,
+    // A dispersive refraction collapsed the path to this wavelength, nm; 0
+    // when it did not.
+    wavelength: f32,
 };
+
+// The CPU's `wavelength_rgb`: linear sRGB weight of a wavelength drawn
+// uniformly from 380-730 nm, averaging to white.
+fn cie_lobe(x: f32, mu: f32, s1: f32, s2: f32) -> f32 {
+    let s = select(s2, s1, x < mu);
+    return exp(-0.5 * ((x - mu) / s) * ((x - mu) / s));
+}
+
+fn wavelength_rgb(nm: f32) -> vec3<f32> {
+    let x = 1.056 * cie_lobe(nm, 599.8, 37.9, 31.0) + 0.362 * cie_lobe(nm, 442.0, 16.0, 26.7) - 0.065 * cie_lobe(nm, 501.1, 20.4, 26.2);
+    let y = 0.821 * cie_lobe(nm, 568.8, 46.9, 40.5) + 0.286 * cie_lobe(nm, 530.9, 16.3, 31.1);
+    let z = 1.217 * cie_lobe(nm, 437.0, 11.8, 36.0) + 0.681 * cie_lobe(nm, 459.0, 26.0, 13.8);
+    let r = max(3.2409699 * x - 1.5373832 * y - 0.4986108 * z, 0.0);
+    let g = max(-0.9692436 * x + 1.8759675 * y + 0.0415551 * z, 0.0);
+    let b = max(0.0556301 * x - 0.203977 * y + 1.0569715 * z, 0.0);
+    return vec3<f32>(r / 0.5034437, g / 0.32965315, b / 0.3122635);
+}
+
+// Spectral transport (the CPU's `RaytraceSettings::spectral`): the path's
+// three wavelengths, and whether it is on. Smits's basis spectra turn RGB
+// into spectral values at them (the CPU's `smits_spectrum`, `upsample`,
+// `lanes_to_rgb`).
+var<private> lanes: vec3<f32>;
+var<private> spectral_on: bool;
+
+fn smits_bin(k: u32, i: u32) -> f32 {
+    var t = array<f32, 70>(
+        1.0, 1.0, 0.9999, 0.9993, 0.9992, 0.9998, 1.0, 1.0, 1.0, 1.0,
+        0.971, 0.9426, 1.0007, 1.0007, 1.0007, 1.0007, 0.1564, 0.0, 0.0, 0.0,
+        1.0, 1.0, 0.9685, 0.2229, 0.0, 0.0458, 0.8369, 1.0, 1.0, 0.9959,
+        0.0001, 0.0, 0.1088, 0.6651, 1.0, 1.0, 0.9996, 0.9586, 0.9685, 0.984,
+        0.1012, 0.0515, 0.0, 0.0, 0.0, 0.0, 0.8325, 1.0149, 1.0149, 1.0149,
+        0.0, 0.0, 0.0273, 0.7937, 1.0, 0.9418, 0.1719, 0.0, 0.0, 0.0025,
+        1.0, 1.0, 0.8916, 0.3323, 0.0, 0.0, 0.0003, 0.0369, 0.0483, 0.0496,
+    );
+    return t[k * 10u + i];
+}
+
+fn smits_basis(k: u32, nm: f32) -> f32 {
+    let x = clamp((nm - 380.0) / 34.0 - 0.5, 0.0, 9.0);
+    let i = min(u32(floor(x)), 8u);
+    let t = x - f32(i);
+    return smits_bin(k, i) * (1.0 - t) + smits_bin(k, i + 1u) * t;
+}
+
+fn smits_spectrum(c: vec3<f32>, nm: f32) -> f32 {
+    let r = c.x;
+    let g = c.y;
+    let b = c.z;
+    var w = 0.0;
+    var c1 = 0.0;
+    var k1 = 0u;
+    var c2 = 0.0;
+    var k2 = 0u;
+    if (r <= g && r <= b) {
+        w = r;
+        c1 = select(b - r, g - r, g <= b);
+        k1 = 1u;
+        c2 = select(g - b, b - g, g <= b);
+        k2 = select(5u, 6u, g <= b);
+    } else if (g <= r && g <= b) {
+        w = g;
+        c1 = select(b - g, r - g, r <= b);
+        k1 = 2u;
+        c2 = select(r - b, b - r, r <= b);
+        k2 = select(4u, 6u, r <= b);
+    } else {
+        w = b;
+        c1 = select(g - b, r - b, r <= g);
+        k1 = 3u;
+        c2 = select(r - g, g - r, r <= g);
+        k2 = select(4u, 5u, r <= g);
+    }
+    return w * smits_basis(0u, nm) + c1 * smits_basis(k1, nm) + c2 * smits_basis(k2, nm);
+}
+
+fn up(c: vec3<f32>) -> vec3<f32> {
+    if (!spectral_on) {
+        return c;
+    }
+    return vec3<f32>(smits_spectrum(c, lanes.x), smits_spectrum(c, lanes.y), smits_spectrum(c, lanes.z));
+}
+
+fn lanes_to_rgb(l: vec3<f32>) -> vec3<f32> {
+    return (wavelength_rgb(lanes.x) * l.x + wavelength_rgb(lanes.y) * l.y + wavelength_rgb(lanes.z) * l.z) / 3.0;
+}
+
+// The CPU's `dispersive_ior`.
+fn dispersive_ior(ior: f32, dispersion: f32, nm: f32) -> f32 {
+    let half = (ior - 1.0) * 0.025 * dispersion;
+    let s = (1.0 / (nm * nm) - 1.0 / (550.0 * 550.0)) / (1.0 / (450.0 * 450.0) - 1.0 / (550.0 * 550.0));
+    return ior + half * s;
+}
 
 fn reflect_about(v: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return v - n * (2.0 * dot(v, n));
@@ -1784,6 +2359,7 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
     out.specular = false;
     out.transmitted = false;
     out.diffuse = false;
+    out.wavelength = 0.0;
 
     let wo = onb_to_local(b.frame, wo_world);
     if (abs(wo.z) < 1e-6) {
@@ -1791,10 +2367,29 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
     }
     let pick = rand(rng);
     let u = rand2(rng);
+    if (b.measured != 0xffffffffu) {
+        // Cosine-weighted on the side the ray came from (the CPU's).
+        var d = cosine_hemisphere(u);
+        if (wo.z < 0.0) {
+            d.z = -d.z;
+        }
+        let wi_world = onb_to_world(b.frame, d);
+        let e = bsdf_eval(b, wo_world, wi_world);
+        if (e.pdf <= 0.0 || (e.f.r <= 0.0 && e.f.g <= 0.0 && e.f.b <= 0.0)) {
+            return out;
+        }
+        out.dir = wi_world;
+        out.f = e.f;
+        out.pdf = e.pdf;
+        out.diffuse = true;
+        out.valid = true;
+        return out;
+    }
     let spec_smooth = max(b.ax, b.ay) < SMOOTH_ALPHA;
     let coat_smooth = b.coat_alpha < SMOOTH_ALPHA;
 
     var wi = vec3<f32>(0.0, 0.0, 0.0);
+    var coat_lobe = false;
     var is_delta = false;
     var delta_value = vec3<f32>(0.0, 0.0, 0.0);
     var transmitted = false;
@@ -1845,13 +2440,29 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
                 }
                 fr_avg = fr_avg / 3.0;
                 let do_reflect = rand(rng) < fr_avg;
+                // A smooth dispersive refraction is spectral (the CPU's).
+                let spectral = t_smooth && !thin && !do_reflect && dispersion > 0.0;
+                var nm = 0.0;
+                var fresh = false;
+                if (spectral) {
+                    if (b.s.wavelength > 0.0) {
+                        nm = b.s.wavelength;
+                    } else {
+                        nm = 380.0 + 350.0 * rand(rng);
+                        fresh = true;
+                        out.wavelength = nm;
+                    }
+                }
                 if (do_reflect) {
                     wi = reflect_about(-wo, h);
                 } else if (thin) {
                     // Through the wall and out of its far face: undeflected.
                     wi = -wo;
                 } else {
-                    let eta = eta_base;
+                    var eta = eta_base;
+                    if (spectral) {
+                        eta = dispersive_ior(eta_base, dispersion, nm);
+                    }
                     var n = h;
                     var ratio = 1.0 / eta;
                     if (cos_oh <= 0.0) {
@@ -1867,7 +2478,19 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
                 if (wi.z == 0.0) {
                     return out;
                 }
-                if (t_smooth) {
+                if (spectral) {
+                    is_delta = true;
+                    transmitted = true;
+                    let eta = dispersive_ior(eta_base, dispersion, nm);
+                    let fr = fresnel_dielectric(cos_oh, eta);
+                    let etap = select(1.0 / eta, eta, wo.z > 0.0);
+                    let t = (1.0 - fr) * weight / (etap * etap * max(abs(wi.z), 1e-6)) / max(1.0 - fr_avg, 1e-6);
+                    var tint = vec3<f32>(1.0, 1.0, 1.0);
+                    if (fresh) {
+                        tint = wavelength_rgb(nm);
+                    }
+                    delta_value = b.s.base_color * tint * t;
+                } else if (t_smooth) {
                     is_delta = true;
                     transmitted = !do_reflect;
                     var value = vec3<f32>(0.0);
@@ -1895,17 +2518,20 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
             } else {
                 acc = acc + b.p_coat;
                 if (pick < acc) {
+                    // In the coat's own frame.
+                    coat_lobe = true;
+                    let co = onb_to_local(b.coat_frame, wo_world);
                     if (coat_smooth) {
-                        wi = vec3<f32>(-wo.x, -wo.y, wo.z);
+                        wi = vec3<f32>(-co.x, -co.y, co.z);
                         is_delta = true;
-                        let fr = schlick1(0.04, abs(wo.z)) * b.s.clearcoat;
+                        let fr = schlick1(0.04, abs(co.z)) * b.s.clearcoat;
                         let v = fr / max(abs(wi.z), 1e-6);
                         delta_value = vec3<f32>(v, v, v);
                     } else {
-                        let wo_up = select(wo, -wo, wo.z < 0.0);
-                        let h = sample_ggx_vndf(wo_up, b.coat_alpha, b.coat_alpha, u);
-                        wi = reflect_about(-wo, h);
-                        if (wi.z * wo.z <= 0.0) {
+                        let co_up = select(co, -co, co.z < 0.0);
+                        let h = sample_ggx_vndf(co_up, b.coat_alpha, b.coat_alpha, u);
+                        wi = reflect_about(-co, h);
+                        if (wi.z * co.z <= 0.0) {
                             return out;
                         }
                     }
@@ -1916,21 +2542,28 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
                         if (wo.z < 0.0) { d.z = -d.z; }
                         wi = d;
                     } else {
-                        return out;
+                        // Translucency: cosine-weighted on the far side.
+                        var d = cosine_hemisphere(u);
+                        if (wo.z > 0.0) { d.z = -d.z; }
+                        wi = d;
                     }
                 }
             }
         }
     }
 
-    let wi_world = onb_to_world(b.frame, wi);
+    var wi_world = onb_to_world(b.frame, wi);
+    if (coat_lobe) {
+        wi_world = onb_to_world(b.coat_frame, wi);
+    }
     if (!is_delta && dot(wi_world, b.geom) * wi.z < 0.0) {
         return out;
     }
 
     if (is_delta) {
         out.dir = wi_world;
-        out.f = delta_value;
+        // Under a tinted coat, the coat's own reflection aside.
+        out.f = select(delta_value * coat_absorption(b, abs(wo.z), abs(wi.z)), delta_value, coat_lobe);
         out.pdf = 1.0;
         out.specular = true;
         out.transmitted = transmitted;
@@ -1941,7 +2574,8 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
     // Re-evaluate the whole BSDF for the direction that came out, so the value
     // and density account for every lobe rather than only the one that produced
     // it. That is what keeps the mixture consistent with `bsdf_eval`.
-    let e = eval_local(b, wo, wi);
+    let wi_main = onb_to_local(b.frame, wi_world);
+    let e = eval_local(b, wo, wi_main, onb_to_local(b.coat_frame, wo_world), onb_to_local(b.coat_frame, wi_world));
     if (e.pdf <= 0.0 || (e.f.r <= 0.0 && e.f.g <= 0.0 && e.f.b <= 0.0)) {
         return out;
     }
@@ -1949,8 +2583,10 @@ fn bsdf_sample(b: Bsdf, wo_world: vec3<f32>, rng: ptr<function, Sampler>) -> Sam
     out.f = e.f;
     out.pdf = e.pdf;
     out.specular = false;
-    out.transmitted = wi.z * wo.z < 0.0;
-    out.diffuse = diffuse_lobe && !out.transmitted;
+    out.transmitted = wi_main.z * wo.z < 0.0;
+    // A translucent bounce is diffuse and transmitted (the CPU's).
+    let translucent_lobe = pick >= b.p_diffuse + b.p_specular + b.p_transmission + b.p_coat + b.p_sheen;
+    out.diffuse = (diffuse_lobe && !out.transmitted) || (translucent_lobe && out.transmitted);
     out.valid = true;
     return out;
 }
@@ -2289,6 +2925,15 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     let mat = tri_material(tri);
     let base = uni.data_offsets.z + mat * MAT_STRIDE;
     var radiance = material_emission_const(mat);
+    // An area light's face emits from its front only, falling off by its
+    // spread.
+    if ((mat_options(mat) & 128u) != 0u) {
+        let falloff = spread_falloff(dot(-dir, normalize(face)), mat_spread(mat));
+        if (falloff <= 0.0) {
+            return out;
+        }
+        radiance = radiance * falloff;
+    }
     if (map_present(base, 3u)) {
         let uv = tri_uv_at(tri, 0u) * b0 + tri_uv_at(tri, 1u) * b1 + tri_uv_at(tri, 2u) * b2;
         radiance = radiance * map_sample(base, 3u, uv, map_wrap(base, 3u)).rgb;
@@ -2408,7 +3053,11 @@ fn hg_sample(d: vec3<f32>, u1: f32, u2: f32) -> vec3<f32> {
 }
 
 // Shadow rays through the surfaces and, when there is one, the medium.
-fn visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32) -> vec3<f32> {
+fn visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32, query: u32) -> vec3<f32> {
+    shadow_query = query;
+    if ((uni.flags.w & 16u) != 0u || (query & 0x100u) != 0u) {
+        shadow_query = query | 0x200u;
+    }
     let v = surface_visibility(o, d, t_max_in, eps);
     if (uni.medium.x > 0.0 && dot(v, v) > 0.0) {
         return v * medium_transmittance(o, d, t_max_in);
@@ -2440,6 +3089,14 @@ fn surface_visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32) -> ve
         }
         let mat = tri_material(h.tri);
         let base = uni.data_offsets.z + mat * MAT_STRIDE;
+        if (!shadow_blocks(h.tri)) {
+            origin = origin + d * (h.t + eps);
+            remaining = remaining - h.t - eps;
+            if (remaining <= eps) {
+                break;
+            }
+            continue;
+        }
         // Refractive glass: by default block (caustics arrive via BSDF paths).
         // With bit2 set, attenuate and continue — same bias as the CPU path.
         if (data[base + 10u] > 0.0 && data[base + 3u] >= 1.0) {
@@ -2603,6 +3260,77 @@ fn uniform_sphere(u1: f32, u2: f32) -> vec3<f32> {
     return vec3<f32>(r * cos(phi), r * sin(phi), z);
 }
 
+// The lobes a light with visibility bits `vis` feeds: the rest of `e`
+// zeroed (the CPU's `lobe_mask`).
+fn mask_eval(e_in: Eval, vis: u32) -> Eval {
+    var e = e_in;
+    if ((vis & 14u) != 14u) {
+        e.fd = e.fd * select(0.0, 1.0, (vis & VIS_DIFFUSE) != 0u);
+        e.fg = e.fg * select(0.0, 1.0, (vis & VIS_GLOSSY) != 0u);
+        e.ft = e.ft * select(0.0, 1.0, (vis & VIS_TRANSMISSION) != 0u);
+        e.f = e.fd + e.fg + e.ft;
+    }
+    return e;
+}
+
+// Analytic light `li`'s receivers, blockers and visibility (`light_links`).
+fn light_link(li: u32) -> u32 {
+    return u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 31u]);
+}
+
+// Next-event estimation for a surface in the light-linking sets `membership`.
+// A light sample through the surface leaves from the far side, or the
+// surface shadows its own light (the CPU's `from`).
+// The hit the next shadow rays leave from, for the terminator offset: its
+// triangle, instance, barycentrics and facing normals. Set before each
+// `direct_light_add`.
+var<private> nee_tri: u32;
+var<private> nee_inst: u32;
+var<private> nee_bary: vec2<f32>;
+var<private> nee_ng: vec3<f32>;
+var<private> nee_ns: vec3<f32>;
+
+fn nee_origin(shadow_origin: vec3<f32>, hp: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+    // Which side is the shading normal's call (the CPU's `from`).
+    if (dot(shadow_origin - hp, d) < 0.0 && (dot(d, nee_ns) < 0.0 || uni.fog_params.w <= 0.0)) {
+        return hp * 2.0 - shadow_origin;
+    }
+    return terminator_origin(shadow_origin, hp, d);
+}
+
+// The CPU's `terminator_origin`: lifted towards the smooth surface the
+// vertex normals describe when the ray leaves near grazing (Hanika 2021).
+fn terminator_origin(origin: vec3<f32>, hp: vec3<f32>, wi: vec3<f32>) -> vec3<f32> {
+    let cutoff = uni.fog_params.w;
+    if (cutoff <= 0.0) {
+        return origin;
+    }
+    let nl = dot(nee_ns, wi);
+    let ngl = dot(nee_ng, wi);
+    if (nl <= 0.0) {
+        return origin;
+    }
+    let amount = clamp(2.0 - (nl + ngl) / cutoff, 0.0, 1.0);
+    if (amount <= 0.0) {
+        return origin;
+    }
+    let b = array<f32, 3>(1.0 - nee_bary.x - nee_bary.y, nee_bary.x, nee_bary.y);
+    var lift = vec3<f32>(0.0);
+    for (var k = 0u; k < 3u; k = k + 1u) {
+        var n = tri_normal_in(nee_tri, k, nee_inst);
+        if (dot(n, n) < 1e-12) {
+            return origin;
+        }
+        n = normalize(n);
+        if (dot(n, nee_ng) < 0.0) {
+            n = -n;
+        }
+        let dd = min(dot(hp - tri_vertex_in(nee_tri, k, nee_inst), n), 0.0);
+        lift = lift - n * (dd * b[k]);
+    }
+    return origin + lift * amount;
+}
+
 fn direct_light_add(
     shadow_origin: vec3<f32>,
     hp: vec3<f32>,
@@ -2612,6 +3340,7 @@ fn direct_light_add(
     throughput: vec3<f32>,
     bounce: u32,
     b: Bsdf,
+    membership: u32,
     rng: ptr<function, Sampler>,
     eps: f32,
 ) -> vec3<f32> {
@@ -2620,14 +3349,15 @@ fn direct_light_add(
     if (n_lights > 0u) {
         let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
         let ls = sample_analytic(li, hp, rng);
-        if (ls.valid) {
-            let e = bsdf_eval(b, wo, ls.dir);
+        let link = light_link(li);
+        if (ls.valid && links(link & 0xffu, membership)) {
+            let e = mask_eval(bsdf_eval(b, wo, ls.dir), link >> 16u);
             let cos = abs(dot(ls.dir, ns));
             if (cos > 0.0 && dot(e.f, e.f) > 0.0) {
-                let vis = visibility(shadow_origin, ls.dir, ls.dist, eps);
+                let vis = visibility(nee_origin(shadow_origin, hp, ls.dir), ls.dir, ls.dist, eps, (link >> 8u) & 0xffu);
                 if (dot(vis, vis) > 0.0) {
                     light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
-                    out = out + gather_eval(e, throughput * ls.weight * vis * (cos * f32(n_lights)), bounce);
+                    out = out + gather_eval(e, throughput * up(ls.weight) * vis * (cos * f32(n_lights)), bounce);
                 }
             }
         }
@@ -2635,14 +3365,15 @@ fn direct_light_add(
 
     let es = sample_emissive(hp, rng);
     if (es.valid) {
-        let e = bsdf_eval(b, wo, es.dir);
+        let eo = mat_options(tri_material(es.tri));
+        let e = mask_eval(bsdf_eval(b, wo, es.dir), eo);
         let cos = abs(dot(es.dir, ns));
-        if (cos > 0.0 && dot(e.f, e.f) > 0.0) {
-            let vis = visibility(shadow_origin, es.dir, es.dist * (1.0 - 1e-3), eps);
+        if (cos > 0.0 && dot(e.f, e.f) > 0.0 && links((eo >> 8u) & 0xffu, membership)) {
+            let vis = visibility(nee_origin(shadow_origin, hp, es.dir), es.dir, es.dist * (1.0 - 1e-3), eps, (eo >> 16u) & 0xffu);
             if (dot(vis, vis) > 0.0) {
                 let mis = power_heuristic(es.pdf, e.pdf);
                 light_group = tri_group(es.tri);
-                out = out + gather_eval(e, throughput * es.radiance * vis * (cos * mis / es.pdf), bounce);
+                out = out + gather_eval(e, throughput * up(es.radiance) * vis * (cos * mis / es.pdf), bounce);
             }
         }
     }
@@ -2663,17 +3394,95 @@ fn direct_light_add(
                 let e = bsdf_eval(b, wo, wdir);
                 let cos = abs(dot(wdir, ns));
                 if (cos > 0.0 && dot(e.f, e.f) > 0.0) {
-                    let vis = visibility(shadow_origin, wdir, INF, eps);
+                    let vis = visibility(nee_origin(shadow_origin, hp, wdir), wdir, INF, eps, NO_LINK);
                     if (dot(vis, vis) > 0.0) {
                         let mis = power_heuristic(wpdf, e.pdf);
                         light_group = 255u;
-                        out = out + gather_eval(e, throughput * light * vis * (cos * mis / wpdf), bounce);
+                        out = out + gather_eval(e, throughput * up(light) * vis * (cos * mis / wpdf), bounce);
                     }
                 }
             }
         }
     }
     return out;
+}
+
+// What a shadow catcher lets through of the light behind it (the CPU's
+// `catcher_ratio`): its direct light with the scene in place, over its direct
+// light with only catchers to shadow it, the same samples both ways.
+fn catcher_ratio(
+    shadow_origin: vec3<f32>,
+    hp: vec3<f32>,
+    ns: vec3<f32>,
+    ns_facing: vec3<f32>,
+    wo: vec3<f32>,
+    b: Bsdf,
+    membership: u32,
+    rng: ptr<function, Sampler>,
+    eps: f32,
+) -> f32 {
+    var shadowed = 0.0;
+    var unshadowed = 0.0;
+    let n_lights = uni.counts.z;
+    if (n_lights > 0u) {
+        let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
+        let ls = sample_analytic(li, hp, rng);
+        let link = light_link(li);
+        if (ls.valid && links(link & 0xffu, membership)) {
+            let c = luminance(bsdf_eval(b, wo, ls.dir).f * ls.weight) * abs(dot(ls.dir, ns));
+            let blockers = (link >> 8u) & 0xffu;
+            if (c > 0.0) {
+                let o = luminance(visibility(shadow_origin, ls.dir, ls.dist, eps, blockers | 0x100u));
+                if (o > 0.0) {
+                    unshadowed = unshadowed + c * o;
+                    shadowed = shadowed + c * luminance(visibility(shadow_origin, ls.dir, ls.dist, eps, blockers));
+                }
+            }
+        }
+    }
+    let es = sample_emissive(hp, rng);
+    if (es.valid && es.pdf > 0.0) {
+        let eo = mat_options(tri_material(es.tri));
+        if (links((eo >> 8u) & 0xffu, membership)) {
+            let e = bsdf_eval(b, wo, es.dir);
+            let c = luminance(e.f * es.radiance) * abs(dot(es.dir, ns)) * power_heuristic(es.pdf, e.pdf) / es.pdf;
+            let blockers = (eo >> 16u) & 0xffu;
+            let t = es.dist * (1.0 - 1e-3);
+            if (c > 0.0) {
+                let o = luminance(visibility(shadow_origin, es.dir, t, eps, blockers | 0x100u));
+                if (o > 0.0) {
+                    unshadowed = unshadowed + c * o;
+                    shadowed = shadowed + c * luminance(visibility(shadow_origin, es.dir, t, eps, blockers));
+                }
+            }
+        }
+    }
+    if (!world_is_black()) {
+        let pick = rand(rng);
+        let uu = rand2(rng);
+        var wdir: vec3<f32>;
+        if (env_has_distribution() && pick < ENV_STRATEGY) {
+            wdir = env_sample_dir(uu.x, uu.y);
+        } else {
+            wdir = onb_to_world(onb_make(ns_facing), cosine_hemisphere(uu));
+        }
+        let wpdf = world_pdf(ns_facing, wdir);
+        if (wpdf > 1e-9) {
+            let e = bsdf_eval(b, wo, wdir);
+            let c = luminance(e.f * world_lighting(wdir)) * abs(dot(wdir, ns)) * power_heuristic(wpdf, e.pdf) / wpdf;
+            if (c > 0.0) {
+                let o = luminance(visibility(shadow_origin, wdir, INF, eps, NO_LINK | 0x100u));
+                if (o > 0.0) {
+                    unshadowed = unshadowed + c * o;
+                    shadowed = shadowed + c * luminance(visibility(shadow_origin, wdir, INF, eps, NO_LINK));
+                }
+            }
+        }
+    }
+    if (unshadowed > 0.0) {
+        return clamp(shadowed / unshadowed, 0.0, 1.0);
+    }
+    return 1.0;
 }
 
 // Next-event estimation from a point in the medium (the CPU's
@@ -2685,22 +3494,24 @@ fn direct_light_medium(p: vec3<f32>, d: vec3<f32>, throughput: vec3<f32>, bounce
     if (n_lights > 0u) {
         let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
         let ls = sample_analytic(li, p, rng);
-        if (ls.valid) {
+        let link = light_link(li);
+        if (ls.valid && ((link >> 16u) & VIS_DIFFUSE) != 0u) {
             let phase = hg_phase(dot(d, ls.dir));
-            let vis = visibility(p, ls.dir, ls.dist, eps);
+            let vis = visibility(p, ls.dir, ls.dist, eps, (link >> 8u) & 0xffu);
             if (phase > 0.0 && dot(vis, vis) > 0.0) {
                 light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
-                out = out + gather(throughput * ls.weight * vis * (phase * f32(n_lights)), z, z, bounce);
+                out = out + gather(throughput * up(ls.weight) * vis * (phase * f32(n_lights)), z, z, bounce);
             }
         }
     }
     let es = sample_emissive(p, rng);
     if (es.valid && es.pdf > 0.0) {
         let phase = hg_phase(dot(d, es.dir));
-        let vis = visibility(p, es.dir, es.dist * (1.0 - 1e-3), eps);
-        if (phase > 0.0 && dot(vis, vis) > 0.0) {
+        let eo = mat_options(tri_material(es.tri));
+        let vis = visibility(p, es.dir, es.dist * (1.0 - 1e-3), eps, (eo >> 16u) & 0xffu);
+        if (phase > 0.0 && dot(vis, vis) > 0.0 && (eo & VIS_DIFFUSE) != 0u) {
             light_group = tri_group(es.tri);
-            out = out + gather(throughput * es.radiance * vis * (phase * power_heuristic(es.pdf, phase) / es.pdf), z, z, bounce);
+            out = out + gather(throughput * up(es.radiance) * vis * (phase * power_heuristic(es.pdf, phase) / es.pdf), z, z, bounce);
         }
     }
     if (!world_is_black()) {
@@ -2717,10 +3528,10 @@ fn direct_light_medium(p: vec3<f32>, d: vec3<f32>, throughput: vec3<f32>, bounce
             let light = world_lighting(wdir);
             let phase = hg_phase(dot(d, wdir));
             if (dot(light, light) > 0.0 && phase > 0.0) {
-                let vis = visibility(p, wdir, INF, eps);
+                let vis = visibility(p, wdir, INF, eps, NO_LINK);
                 if (dot(vis, vis) > 0.0) {
                     light_group = 255u;
-                    out = out + gather(throughput * light * vis * (phase * power_heuristic(wpdf, phase) / wpdf), z, z, bounce);
+                    out = out + gather(throughput * up(light) * vis * (phase * power_heuristic(wpdf, phase) / wpdf), z, z, bounce);
                 }
             }
         }
@@ -2767,7 +3578,9 @@ fn subsurface_walk(
     var dir = onb_to_world(onb_make(inward), cosine_hemisphere(rand2(rng)));
     var pos = hp + inward * eps;
     var tp = vec3<f32>(1.0, 1.0, 1.0);
-    for (var step = 0u; step < 256u; step = step + 1u) {
+    // 4096 to match the CPU walk: n mean free paths at albedo near one take
+    // about n² steps.
+    for (var step = 0u; step < 4096u; step = step + 1u) {
         // The channel to step by, by throughput times albedo (Chiang et al.).
         let hw = tp * albedo;
         let total = hw.x + hw.y + hw.z;
@@ -2921,6 +3734,17 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
     var bounce = 0u;
     var transparent_bounces = 0u;
     var camera_ray_flag = true;
+    // The kind of ray this is, as a visibility bit (the CPU's `ray_bit`).
+    var ray_bit = VIS_CAMERA;
+    // The light-linking sets of the surface the ray left; all for the camera.
+    var prev_membership = 0xffffffffu;
+    // What of the light behind them the shadow catchers passed let through.
+    var catcher_scale = 1.0;
+    var caught = false;
+    // Left a catcher by its reflection: the first hit must be a real object,
+    // and the alpha is fixed (the CPU's `off_catcher`, `fixed_alpha`).
+    var off_catcher = false;
+    var fixed_alpha = -1.0;
     var prev_specular = true;
     var prev_pdf = 0.0;
     var prev_normal = dir;
@@ -2932,6 +3756,18 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
     var depth_recorded = false;
     var in_medium = false;
     var medium_sigma = vec3<f32>(0.0, 0.0, 0.0);
+    media_len = 0u;
+    // Scattered diffusely: glossy surfaces regularised from here on.
+    var after_diffuse = false;
+    // The wavelength a dispersive refraction collapsed the path to (0 none).
+    var path_wavelength = 0.0;
+    // Spectral: the path's three wavelengths (the CPU's `spectral_lanes`).
+    spectral_on = (uni.flags.w & 64u) != 0u;
+    var collapsed = false;
+    if (spectral_on) {
+        let u0 = rand(rng);
+        lanes = vec3<f32>(380.0 + fract(u0) * 350.0, 380.0 + fract(u0 + 1.0 / 3.0) * 350.0, 380.0 + fract(u0 + 2.0 / 3.0) * 350.0);
+    }
 
     // Bounded outer loop: transparent pass-throughs do not count as bounces, so
     // the worst case is max_bounces + transparent_max_bounces, plus slack. The
@@ -2964,7 +3800,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                 if (t < sp.y) {
                     let mp = origin + dir * t;
                     travelled = travelled + t;
-                    throughput = throughput * uni.medium_albedo.rgb;
+                    throughput = throughput * up(uni.medium_albedo.rgb);
                     if (bounce >= uni.limits.x || dot(throughput, throughput) <= 0.0) {
                         break;
                     }
@@ -2982,6 +3818,9 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                     origin = mp;
                     dir = out_dir;
                     camera_ray_flag = false;
+                    ray_bit = VIS_DIFFUSE;
+                    prev_membership = 0xffffffffu;
+                    after_diffuse = true;
                     bounce = bounce + 1u;
                     if (bounce > uni.limits.y) {
                         let rr = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.0, 0.95);
@@ -3001,14 +3840,21 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             throughput = throughput * exp(-medium_sigma * h.t);
         }
 
+        if (off_catcher) {
+            if (!h.hit || (mat_options(tri_material(h.tri)) & 32u) != 0u) {
+                break;
+            }
+            off_catcher = false;
+        }
+
         if (!h.hit) {
             var l: vec3<f32>;
             if (camera_ray_flag) {
                 let bg = world_camera(dir);
-                l = bg.rgb;
+                l = up(bg.rgb);
                 res.alpha = bg.a;
             } else {
-                l = world_lighting(dir);
+                l = up(world_lighting(dir));
             }
             var w = 1.0;
             if (!prev_specular) {
@@ -3064,6 +3910,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         let mat = tri_material(h.tri);
         let mat_base = uni.data_offsets.z + mat * MAT_STRIDE;
         var s = load_surface(mat, uv);
+        s.wavelength = path_wavelength;
         // Vertex colour multiplies the material, as it does on the CPU path and
         // in the rasteriser. Interpolated with the same barycentrics as the uv
         // above.
@@ -3081,11 +3928,133 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         if (s.unlit) {
             s.emission = s.emission * vcol;
         }
+        // The normal before any bevel, map or flake: what wear measures by.
+        let pre_ns = ns;
+        let bevel = data[mat_base + 92u];
+        if (bevel > 0.0) {
+            ns = bevel_normal(h.tri, h.inst, hp, ns, ng, bevel, rng);
+        }
         if (map_present(mat_base, 4u)) {
             ns = perturb_normal(h.tri, h.inst, mat_base, ns, uv);
         }
+        // Car paint's flakes (the CPU's): a tilted mirror under a coat that
+        // keeps the smooth normal.
+        var flake = false;
+        var smooth_ns = ns;
+        let coverage = data[mat_base + 97u];
+        if (coverage > 0.0) {
+            let f = flake_at(hp, data[mat_base + 96u], coverage);
+            if (f.z > 0.5) {
+                let fo = onb_make(ns);
+                let n = normalize(ns + (fo.t * f.x + fo.b * f.y) * tan(data[mat_base + 98u]));
+                if (dot(n, ng) > 0.05) {
+                    smooth_ns = ns;
+                    ns = n;
+                    flake = true;
+                }
+            }
+        }
+        apply_decals(mat, hp, ns, &s);
+        if (flake) {
+            s.base_color = vec3<f32>(data[mat_base + 93u], data[mat_base + 94u], data[mat_base + 95u]);
+            s.metallic = 1.0;
+            s.roughness = data[mat_base + 99u];
+            s.coat_normal = smooth_ns;
+        }
+        if (data[mat_base + 101u] > 0.0 || data[mat_base + 108u] > 0.0) {
+            apply_wear(mat, h.tri, h.inst, hp, pre_ns, ng, select(-ng, ng, front), front, &s, rng, eps);
+        }
+        if (spectral_on) {
+            s.base_color = up(s.base_color);
+            s.specular_tint = up(s.specular_tint);
+            s.sheen_color = up(s.sheen_color);
+            // Dispersion follows the hero wavelength.
+            s.wavelength = lanes.x;
+        }
         let ng_facing = select(-ng, ng, front);
         let ns_facing = select(-ns, ns, front);
+        let opts = mat_options(mat);
+        let membership = mat_membership(mat);
+
+        // Not there for this kind of ray, or an area light's face, which every
+        // ray passes (lighting it on the way, from the front).
+        if ((opts & ray_bit) == 0u || (opts & 128u) != 0u) {
+            if ((opts & 128u) != 0u && (opts & ray_bit) != 0u && front) {
+                let em = up(s.emission) * spread_falloff(-dot(dir, face), mat_spread(mat));
+                if (dot(em, em) > 0.0 && links((opts >> 8u) & 0xffu, prev_membership)) {
+                    var w = 1.0;
+                    if (!prev_specular) {
+                        let cos_light = abs(dot(dir, face));
+                        w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light));
+                    }
+                    light_route = arrival(bounce, first_lobe);
+                    light_group = tri_group(h.tri);
+                    res.radiance = res.radiance + gather(throughput * em * w, zero3, zero3, bounce);
+                    if (features_open) {
+                        res.albedo = res.albedo + reinhard(em) * feature_throughput;
+                        res.normal = res.normal + ng_facing * average3(feature_throughput);
+                        features_open = false;
+                    }
+                }
+            }
+            transparent_bounces = transparent_bounces + 1u;
+            if (transparent_bounces > uni.limits.z) {
+                if (camera_ray_flag) {
+                    res.alpha = 0.0;
+                }
+                break;
+            }
+            origin = hp - ng_facing * eps;
+            continue;
+        }
+
+        // Nested dielectrics (the CPU's): a volume's surface inside a volume
+        // of higher priority is not there; otherwise the interface bends by
+        // the ratio of the two indices.
+        // By the material's constants, as the CPU decides it, not the
+        // textured and decal-covered surface.
+        let dielectric = data[mat_base + 10u] > 0.0 && data[mat_base + 85u] <= 0.5 && data[mat_base + 3u] >= 1.0;
+        var outer_ior = 1.0;
+        if (dielectric) {
+            let enclosing = media_top(mat);
+            let outranked = enclosing != 0xffffffffu && mat_priority(enclosing) > mat_priority(mat);
+            if (outranked && (front || media_contains(mat))) {
+                if (front) {
+                    media_push(mat);
+                } else {
+                    media_remove(mat);
+                }
+                medium_sigma = media_sigma();
+                in_medium = dot(medium_sigma, medium_sigma) > 0.0;
+                transparent_bounces = transparent_bounces + 1u;
+                if (transparent_bounces > uni.limits.z) {
+                    if (camera_ray_flag) {
+                        res.alpha = 0.0;
+                    }
+                    break;
+                }
+                origin = hp - ng_facing * eps;
+                continue;
+            }
+            if (enclosing != 0xffffffffu) {
+                outer_ior = data[uni.data_offsets.z + enclosing * MAT_STRIDE + 11u];
+            }
+            s.ior = s.ior / max(outer_ior, 1e-3);
+        }
+        if (after_diffuse && uni.adaptive.z > 0.0) {
+            s.roughness = max(s.roughness, uni.adaptive.z);
+            s.clearcoat_roughness = max(s.clearcoat_roughness, uni.adaptive.z);
+        }
+
+        // A holdout cuts the frame out where the camera sees it.
+        if (camera_ray_flag && (opts & 64u) != 0u) {
+            res.alpha = 0.0;
+            if (!depth_recorded) {
+                res.depth = travelled;
+                depth_recorded = true;
+            }
+            break;
+        }
 
         var surface_alpha = s.opacity;
         if (s.alpha_test > 0.0 && surface_alpha < s.alpha_test) {
@@ -3103,7 +4072,47 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             continue;
         }
 
-        if (dot(s.emission, s.emission) > 0.0) {
+        // A shadow catcher seen by the camera: what is behind it, darkened by
+        // the share of its light the scene's shadows take.
+        if (camera_ray_flag && (opts & 32u) != 0u) {
+            let cb = bsdf_make(s, ns, ng);
+            let ratio = catcher_ratio(hp + ng_facing * eps, hp, ns, ns_facing, -dir, cb, membership, rng, eps);
+            if ((uni.flags.w & 32u) != 0u) {
+                if (rand(rng) < 0.5) {
+                    fixed_alpha = 1.0 - catcher_scale * ratio * (1.0 - world_camera(dir).a);
+                    let smp0 = bsdf_sample(cb, -dir, rng);
+                    if (!smp0.valid || smp0.pdf <= 0.0 || smp0.transmitted) {
+                        break;
+                    }
+                    throughput = throughput * smp0.f * (2.0 * abs(dot(smp0.dir, ns)) / smp0.pdf);
+                    origin = hp + ng_facing * eps;
+                    dir = smp0.dir;
+                    prev_specular = smp0.specular;
+                    prev_pdf = smp0.pdf;
+                    prev_normal = ns_facing;
+                    camera_ray_flag = false;
+                    ray_bit = select(VIS_GLOSSY, VIS_DIFFUSE, smp0.diffuse);
+                    prev_membership = membership;
+                    after_diffuse = after_diffuse || smp0.diffuse;
+                    off_catcher = true;
+                    bounce = bounce + 1u;
+                    continue;
+                }
+                throughput = throughput * 2.0;
+            }
+            catcher_scale = catcher_scale * ratio;
+            throughput = throughput * ratio;
+            caught = true;
+            transparent_bounces = transparent_bounces + 1u;
+            if (transparent_bounces > uni.limits.z) {
+                res.alpha = 0.0;
+                break;
+            }
+            origin = hp - ng_facing * eps;
+            continue;
+        }
+
+        if (dot(s.emission, s.emission) > 0.0 && links((opts >> 8u) & 0xffu, prev_membership)) {
             var w = 1.0;
             if (!prev_specular) {
                 let cos_light = abs(dot(dir, face));
@@ -3111,7 +4120,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             }
             light_route = arrival(bounce, first_lobe);
             light_group = tri_group(h.tri);
-            res.radiance = res.radiance + gather(throughput * s.emission * w, zero3, zero3, bounce);
+            res.radiance = res.radiance + gather(throughput * up(s.emission) * w, zero3, zero3, bounce);
         }
 
         if (features_open) {
@@ -3153,6 +4162,11 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         let b = bsdf_make(s, ns, ng);
         let wo = -dir;
         let shadow_origin = hp + ng_facing * eps;
+        nee_tri = h.tri;
+        nee_inst = h.inst;
+        nee_bary = vec2<f32>(h.u, h.v);
+        nee_ng = ng_facing;
+        nee_ns = ns_facing;
 
         if (!bsdf_is_delta(b)) {
             light_route = select(lobe_aov(first_lobe, false), 7u, bounce == 0u);
@@ -3165,6 +4179,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                 throughput,
                 bounce,
                 b,
+                membership,
                 rng,
                 eps,
             );
@@ -3202,6 +4217,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                     throughput * exit.weight * sss_weight,
                     bounce,
                     lambert,
+                    membership,
                     rng,
                     eps,
                 );
@@ -3234,6 +4250,9 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             prev_pdf = cos_out / PI;
             prev_normal = exit.n;
             camera_ray_flag = false;
+            ray_bit = VIS_DIFFUSE;
+            prev_membership = membership;
+            after_diffuse = true;
             bounce = bounce + 1u;
             if (bounce > uni.limits.y) {
                 let rr = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.0, 0.95);
@@ -3277,9 +4296,21 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             if (glossy_bounces > uni.bounce_limits.y) { break; }
         }
 
-        if (smp.transmitted) {
+        if (smp.transmitted && dielectric) {
+            if (front) {
+                media_push(mat);
+            } else {
+                media_remove(mat);
+            }
+            medium_sigma = media_sigma();
+            in_medium = dot(medium_sigma, medium_sigma) > 0.0;
+            origin = hp - ng_facing * eps;
+        } else if (smp.transmitted && smp.diffuse) {
+            // Translucency: through a thin sheet, into no medium.
+            origin = hp - ng_facing * eps;
+        } else if (smp.transmitted) {
             if (front && s.attenuation_distance > 0.0) {
-                let c = clamp(s.attenuation_color, vec3<f32>(1e-4), vec3<f32>(1.0));
+                let c = clamp(up(s.attenuation_color), vec3<f32>(1e-4), vec3<f32>(1.0));
                 medium_sigma = -log(c) / s.attenuation_distance;
                 in_medium = true;
             } else {
@@ -3294,6 +4325,18 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         prev_pdf = smp.pdf;
         prev_normal = ns_facing;
         camera_ray_flag = false;
+        ray_bit = select(select(VIS_GLOSSY, VIS_DIFFUSE, smp.diffuse), VIS_TRANSMISSION, smp.transmitted);
+        prev_membership = membership;
+        after_diffuse = after_diffuse || smp.diffuse;
+        if (smp.wavelength > 0.0) {
+            path_wavelength = smp.wavelength;
+        }
+        // Spectral: a dispersive refraction bent only the hero's way (the
+        // CPU's `collapsed`).
+        if (spectral_on && !collapsed && smp.specular && smp.transmitted && s.dispersion > 0.0 && !s.thin_walled) {
+            throughput = vec3<f32>(throughput.x * 3.0, 0.0, 0.0);
+            collapsed = true;
+        }
         bounce = bounce + 1u;
 
         // Russian roulette: kill dim paths at random rather than truncating
@@ -3305,6 +4348,14 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             }
             throughput = throughput / q;
         }
+    }
+
+    if (caught) {
+        // The catchers' shadow over what is behind them.
+        res.alpha = 1.0 - catcher_scale * (1.0 - res.alpha);
+    }
+    if (fixed_alpha >= 0.0) {
+        res.alpha = fixed_alpha;
     }
 
     // A NaN in a film is permanent, so it is stopped at the one place it can
@@ -3322,7 +4373,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         } else if (fog_mode == 2u) {
             vis = exp(-uni.fog_params.z * uni.fog_params.z * d);
         }
-        let fog = uni.fog_color.xyz * (1.0 - vis);
+        let fog = up(uni.fog_color.xyz) * (1.0 - vis);
         res.radiance = res.radiance * vis + fog;
         for (var k = 0u; k < 7u; k = k + 1u) {
             path_light[k] = path_light[k] * vis;
@@ -3331,6 +4382,16 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             path_groups[k] = path_groups[k] * vis;
         }
         path_light[0] = path_light[0] + fog;
+    }
+    if (spectral_on) {
+        // Back to RGB through the matching functions.
+        res.radiance = lanes_to_rgb(res.radiance);
+        for (var k = 0u; k < 7u; k = k + 1u) {
+            path_light[k] = lanes_to_rgb(path_light[k]);
+        }
+        for (var k = 0u; k < 8u; k = k + 1u) {
+            path_groups[k] = lanes_to_rgb(path_groups[k]);
+        }
     }
     return res;
 }
@@ -3341,7 +4402,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
 // dispatch for the same reason: the decision then depends only on what the pixel
 // has accumulated, so an adaptive render comes out the same however it was
 // batched.
-fn adaptive_converged(color: vec3<f32>, m2: f32, n: f32) -> bool {
+fn adaptive_converged(color: vec3<f32>, m2: f32, n: f32, hits: f32) -> bool {
     let threshold = uni.adaptive.x;
     if (threshold <= 0.0 || n < max(uni.adaptive.y, 2.0)) {
         return false;
@@ -3350,7 +4411,10 @@ fn adaptive_converged(color: vec3<f32>, m2: f32, n: f32) -> bool {
     // `m2` is Welford Σ(x−μ)²; variance of the mean is M₂/n².
     let variance = max(m2, 0.0) / (n * n);
     if (variance <= 0.0) {
-        return true;
+        // As on the CPU: a pixel that hit geometry and has seen no variance
+        // yet waits for the zero-variance floor (`adaptive.w`, at least four
+        // times the minimum) before trusting it.
+        return hits <= 0.0 || n >= max(uni.adaptive.w, 4.0 * max(uni.adaptive.y, 2.0));
     }
     // Standard error of the mean, relative to the mean — with a floor, so a
     // near-black pixel is not held to a relative target it can never meet.
@@ -3415,12 +4479,15 @@ fn trace_one_sample(
             sqrt(max((*state).m2, 0.0) / max((*state).taken - 1.0, 1.0)),
             (*state).m2 > 0.0,
         );
-        let cap = select(
-            max(abs(mean_old), 1e-3) * 8.0 + 1e-3,
-            max(std_sample * 4.0, abs(mean_old) * 0.25 + 1e-4),
-            std_sample > 1e-6,
-        );
-        if (abs(delta) > cap) {
+        // As on the CPU: no cap on a pixel's first light after only darkness.
+        let k = 4.0;
+        var cap = -1.0;
+        if (std_sample > 1e-6) {
+            cap = max(std_sample * k, abs(mean_old) * 0.25 + 1e-4);
+        } else if (abs(mean_old) > 0.0) {
+            cap = max(abs(mean_old), 1e-3) * 8.0 + 1e-3;
+        }
+        if (cap > 0.0 && abs(delta) > cap) {
             delta = clamp(delta, -cap, cap);
         }
     }
@@ -3571,7 +4638,7 @@ fn redistribute_workgroup(
         if (lid == pick) {
             let remaining = wg_per_remaining[lid];
             if (remaining > 0u) {
-                if (adaptive_converged((*state).color, (*state).m2, (*state).taken)) {
+                if (adaptive_converged((*state).color, (*state).m2, (*state).taken, (*state).depth_n)) {
                     wg_per_remaining[lid] = 0u;
                     atomicAdd(&wg_budget, remaining);
                 } else {
@@ -3579,7 +4646,7 @@ fn redistribute_workgroup(
                     trace_one_sample(px, py, sample, scramble, stream, state);
                     wg_per_remaining[lid] = remaining - 1u;
                     atomicSub(&wg_budget, 1u);
-                    if (adaptive_converged((*state).color, (*state).m2, (*state).taken)) {
+                    if (adaptive_converged((*state).color, (*state).m2, (*state).taken, (*state).depth_n)) {
                         let unused = wg_per_remaining[lid];
                         wg_per_remaining[lid] = 0u;
                         atomicAdd(&wg_budget, unused);
@@ -3677,7 +4744,7 @@ fn trace(
         );
     } else if (participates) {
         for (var s = 0u; s < count; s = s + 1u) {
-            if (adaptive_converged(state.color, state.m2, state.taken)) {
+            if (adaptive_converged(state.color, state.m2, state.taken, state.depth_n)) {
                 break;
             }
             trace_one_sample(px, py, sample0 + s, scramble, stream, &state);

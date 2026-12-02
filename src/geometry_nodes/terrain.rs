@@ -83,7 +83,7 @@ fn as_grid(m: &super::geometry::Mesh) -> Option<Grid> {
     let mut xs: Vec<f32> = m.positions.iter().map(|p| p.x).collect();
     let mut zs: Vec<f32> = m.positions.iter().map(|p| p.z).collect();
     let uniq = |v: &mut Vec<f32>| {
-        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.sort_by(|a, b| a.total_cmp(b));
         v.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
     };
     uniq(&mut xs);
@@ -259,7 +259,7 @@ pub fn hydraulic_erosion(geometry: &Geometry, droplets: u32, erosion: f32, depos
             let next = nb[at]
                 .iter()
                 .map(|&j| (j, (here.y - m.positions[j].y) / horizontal(here, m.positions[j])))
-                .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+                .max_by(|a, b| a.1.total_cmp(&b.1));
             let Some((j, slope)) = next else {
                 break;
             };

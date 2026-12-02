@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::core::{BufferAttribute, BufferGeometry};
-use crate::math::{Matrix4, Vector3};
+use crate::math::{Matrix4, Quaternion, Vector3};
 
 /// An array shared between geometries until one of them changes it, as
 /// Blender shares attribute arrays: cloning a geometry copies no elements,
@@ -187,6 +187,11 @@ pub enum Value {
     Bool(bool),
     Vector(Vector3),
     Color([f32; 4]),
+    /// A rotation, as Blender's Rotation socket: a unit quaternion. Read as
+    /// a vector it is its Euler angles (XYZ, radians), and a vector read as
+    /// a rotation is taken as Euler angles, so nodes made for Eulers take
+    /// rotations and the other way round.
+    Rotation(Quaternion),
 }
 
 impl Value {
@@ -197,6 +202,8 @@ impl Value {
             Value::Bool(b) => b as i32 as f32,
             Value::Vector(v) => (v.x + v.y + v.z) / 3.0,
             Value::Color(c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
+            // Its angle.
+            Value::Rotation(q) => 2.0 * q.w.abs().min(1.0).acos(),
         }
     }
 
@@ -218,6 +225,10 @@ impl Value {
         match *self {
             Value::Vector(v) => v,
             Value::Color(c) => Vector3::new(c[0], c[1], c[2]),
+            Value::Rotation(q) => {
+                let e = crate::math::Euler::from_quaternion(q, crate::math::EulerOrder::XYZ);
+                Vector3::new(e.x, e.y, e.z)
+            }
             other => {
                 let f = other.as_float();
                 Vector3::new(f, f, f)
@@ -235,6 +246,16 @@ impl Value {
             }
         }
     }
+
+    /// As a rotation: a rotation itself, a vector as Euler angles (XYZ,
+    /// radians), anything else none.
+    pub fn as_rotation(&self) -> Quaternion {
+        match *self {
+            Value::Rotation(q) => q,
+            Value::Vector(v) => Quaternion::from_euler(crate::math::Euler::new(v.x, v.y, v.z)),
+            _ => Quaternion::IDENTITY,
+        }
+    }
 }
 
 /// An attribute's values, one per element of its domain.
@@ -245,6 +266,7 @@ pub enum Column {
     Bool(Shared<bool>),
     Vector(Shared<Vector3>),
     Color(Shared<[f32; 4]>),
+    Rotation(Shared<Quaternion>),
 }
 
 impl Column {
@@ -255,6 +277,7 @@ impl Column {
             Column::Bool(v) => v.len(),
             Column::Vector(v) => v.len(),
             Column::Color(v) => v.len(),
+            Column::Rotation(v) => v.len(),
         }
     }
 
@@ -269,6 +292,7 @@ impl Column {
             Column::Bool(v) => Value::Bool(v[i]),
             Column::Vector(v) => Value::Vector(v[i]),
             Column::Color(v) => Value::Color(v[i]),
+            Column::Rotation(v) => Value::Rotation(v[i]),
         }
     }
 
@@ -280,6 +304,7 @@ impl Column {
             Some(Value::Bool(_)) => Column::Bool(values.iter().map(Value::as_bool).collect()),
             Some(Value::Vector(_)) => Column::Vector(values.iter().map(Value::as_vector).collect()),
             Some(Value::Color(_)) => Column::Color(values.iter().map(Value::as_color).collect()),
+            Some(Value::Rotation(_)) => Column::Rotation(values.iter().map(Value::as_rotation).collect()),
         }
     }
 
@@ -295,6 +320,7 @@ impl Column {
             Column::Bool(v) => Column::Bool(indices.iter().map(|&i| v[i]).collect()),
             Column::Vector(v) => Column::Vector(indices.iter().map(|&i| v[i]).collect()),
             Column::Color(v) => Column::Color(indices.iter().map(|&i| v[i]).collect()),
+            Column::Rotation(v) => Column::Rotation(indices.iter().map(|&i| v[i]).collect()),
         }
     }
 
@@ -326,6 +352,7 @@ impl Column {
                     }
                     Value::Color(s.map(|x| x / idx.len() as f32))
                 }
+                Value::Rotation(_) => Value::Rotation(mean_rotation(idx.iter().map(|&i| (f(i).as_rotation(), 1.0)))),
             }
         };
         let zero = self.zero();
@@ -346,6 +373,7 @@ impl Column {
             Column::Bool(_) => Value::Bool(false),
             Column::Vector(_) => Value::Vector(Vector3::ZERO),
             Column::Color(_) => Value::Color([0.0; 4]),
+            Column::Rotation(_) => Value::Rotation(Quaternion::IDENTITY),
         }
     }
 
@@ -366,6 +394,7 @@ impl Column {
                     .map(|r| r.iter().fold([0.0; 4], |a, &(i, w)| [0, 1, 2, 3].map(|k| a[k] + v[i][k] * w)))
                     .collect(),
             ),
+            Column::Rotation(v) => Column::Rotation(rows.iter().map(|r| mean_rotation(r.iter().map(|&(i, w)| (v[i], w)))).collect()),
             other => other.gather(&rows.iter().map(heaviest).collect::<Vec<_>>()),
         }
     }
@@ -389,6 +418,7 @@ impl Column {
             (Column::Bool(a), Column::Bool(b)) => a.extend(b),
             (Column::Vector(a), Column::Vector(b)) => a.extend(b),
             (Column::Color(a), Column::Color(b)) => a.extend(b),
+            (Column::Rotation(a), Column::Rotation(b)) => a.extend(b),
             (a, b) => {
                 let mut v = a.values();
                 let like = v.first().copied().unwrap_or(Value::Float(0.0));
@@ -406,7 +436,26 @@ fn convert(v: Value, like: &Value) -> Value {
         Value::Bool(_) => Value::Bool(v.as_bool()),
         Value::Vector(_) => Value::Vector(v.as_vector()),
         Value::Color(_) => Value::Color(v.as_color()),
+        Value::Rotation(_) => Value::Rotation(v.as_rotation()),
     }
+}
+
+/// The weighted mean of rotations: their quaternions summed, each turned
+/// to the first's side (`q` and `−q` are one rotation), and normalised —
+/// exact for nearby rotations, as attribute mixing needs.
+pub fn mean_rotation(qs: impl Iterator<Item = (Quaternion, f32)>) -> Quaternion {
+    let mut sum = [0.0f32; 4];
+    let mut first: Option<Quaternion> = None;
+    for (q, w) in qs {
+        let f = *first.get_or_insert(q);
+        let s = if f.dot(q) < 0.0 { -w } else { w };
+        sum = [sum[0] + q.x * s, sum[1] + q.y * s, sum[2] + q.z * s, sum[3] + q.w * s];
+    }
+    let len = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if len < 1e-12 {
+        return first.unwrap_or(Quaternion::IDENTITY);
+    }
+    Quaternion { x: sum[0] / len, y: sum[1] / len, z: sum[2] / len, w: sum[3] / len }
 }
 
 /// Named attributes of one domain.
@@ -977,6 +1026,7 @@ impl Column {
             Column::Bool(v) => v.addr(),
             Column::Vector(v) => v.addr(),
             Column::Color(v) => v.addr(),
+            Column::Rotation(v) => v.addr(),
         }
     }
 }

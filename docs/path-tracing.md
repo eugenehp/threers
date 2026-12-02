@@ -216,16 +216,146 @@ arrives — five, and the pixel stays dark. `tests/glass_bounces.rs` holds both
 backends to that, and checks a ray cast reports all six surfaces in order.
 
 **What is simulated:** multi-bounce diffuse and glossy GI; the principled BSDF
-(Lambert + anisotropic GGX + rough dielectric transmission + clearcoat) with
-Kulla–Conty energy compensation; emissive geometry as area lights;
-`Directional` / `Point` / `Spot` / `RectArea` lights, optionally with an angular
-or spherical size for soft shadows; `Ambient` and `Hemisphere` lights and
-`scene.environment` as importance-sampled image-based lighting; alpha cutouts
-whose shadows are cutout-shaped; Beer–Lambert absorption inside transmissive
-solids; depth of field.
+(Lambert + anisotropic GGX + rough dielectric transmission + clearcoat + sheen
++ iridescence) with Kulla–Conty energy compensation; random-walk subsurface
+scattering; emissive geometry as area lights; `Directional` / `Point` / `Spot`
+lights, optionally with an angular or spherical size for soft shadows, and
+`RectArea` lights as surfaces (below); `Ambient` and `Hemisphere` lights and
+`scene.environment` as importance-sampled image-based lighting; a homogeneous
+participating medium (`Scene::medium`); alpha cutouts whose shadows are
+cutout-shaped; Beer–Lambert absorption inside transmissive solids; RGB
+dispersion; depth of field; motion blur.
 
-**What is not:** participating media, subsurface scattering, spectral dispersion,
-and caustics through next-event estimation. Materials with no physical reading —
+**What is not:** full spectral transport — light is RGB, except that a smooth
+dispersive refraction collapses its path to one sampled wavelength, so crystal
+throws a continuous spectrum — and unbiased caustics through next-event
+estimation (`with_caustics` regularises them, biased).
+
+## Studio controls
+
+What a product photographer does with a studio, the path tracer does with
+the same scene — `cargo run --release --example product_shot --features
+raytrace,parallel` puts it all together.
+
+**Area lights are surfaces.** A `RectAreaLight` is traced as Cycles traces an
+area light: a face a ray can hit. A mirror, chrome or glass shows it — the
+strip of light running down a bottle is the reflection of a strip light, and
+an analytic light that rays cannot hit leaves a perfect mirror black. It is
+seen from its emitting side only, casts no shadow, and is not there from
+behind. `shape: AreaShape::Ellipse` makes it a disc; `spread` narrows it as a
+softbox's honeycomb grid does (full brightness down the axis, nothing past
+half the angle); `map` shades its face — `textures::procedural::softbox_gradient`
+gives a softbox's falloff, so a highlight fades instead of ending in a hard
+edge. Each light is importance-sampled with the emitting meshes.
+
+**Per-object options**, `Object3D::path_trace` (`PathTraceOptions`), apply to an
+object and everything under it that sets none of its own:
+
+- `visibility: RayVisibility` — which rays see it: `camera`, `diffuse`,
+  `glossy`, `transmission`, `shadow`. A softbox or bounce card hidden from the
+  camera still lights and reflects; a flag seen only by glossy rays cuts a
+  reflection without shadowing; a prop with `shadow` off casts none. On a
+  light the three lobe flags say what it feeds: `glossy` off is fill without a
+  highlight, `diffuse` off a highlight alone.
+- `shadow_catcher` — the camera sees through it to what is behind, darkened by
+  the share of its direct light the rest of the scene takes. Over
+  `BackgroundMode::Transparent` that is a black shadow with alpha, to lay over
+  any plate; over a colour or an HDRI it is that, shadowed. Every other ray
+  sees an ordinary surface, so the product still reflects the floor and gets
+  its bounce. The shadow is the ratio of two direct-light estimates from the
+  same samples — the scene in place, then only catchers in place — so the
+  two are correlated and the ratio steadies quickly. Reflections of the
+  product *in* the catcher are not kept.
+- `holdout` — cut out where the camera sees it: alpha 0, no light.
+- `light_linking: LightLinking` — on a light or an emitting mesh, the objects it
+  lights (`receivers`) and the only ones that shadow it (`blockers`), by name
+  or an ancestor's name, as light groups name them. Up to 32 distinct lists
+  per scene.
+
+A material drawn by objects with different options becomes one material slot
+each, so the options cost nothing where they are not used, and the GPU kernel
+needs no binding of its own for them.
+
+**Looks and glare.** `RaytraceSettings::look` grades AgX with Blender's looks
+(`AgxLook::MediumHighContrast` and the rest) — contrast about middle grey in
+AgX's log encoding, then saturation, with Blender 5.1's numbers, checked
+against its OpenColorIO. `glare: Some(Glare { .. })` adds a fog glow round
+whatever is brighter than `threshold`, before the tone curve.
+`PerspectiveCamera::focus_on(point)` sets the focus distance to a point's
+depth along the view axis; with `f_stop` that is a real lens.
+
+**Decals.** `PathTraceOptions::decals` lays pictures over an object's
+surfaces as a layer of the surface, not geometry in front of it: where the
+texture's alpha covers, its colour, `roughness` and `metalness` replace the
+material's and the surface stops transmitting — a paper label on glass is
+opaque. `Decal::label(texture, radius, y, height, arc)` wraps one round a
+bottle (`DecalProjection::Cylindrical`), unstretched however far round it
+goes; `DecalProjection::Planar` projects along a box. A decal never
+flickers against its surface, because it is that surface.
+
+**Nested dielectrics.** `PathTraceOptions::priority`: where two volumes
+overlap, the higher priority one is what is there. Model a drink a little
+larger than the inside of its glass and give the glass the higher priority:
+the light crosses glass to liquid at 1.33 / 1.5, with no film of air
+between. Every interface between two volumes refracts by their relative
+index, priorities or not.
+
+**Caustics.** `with_caustics(0.1)`: once a path has scattered diffusely,
+glossy and refracting surfaces are treated as at least that rough
+(Kaplanyan and Dachsbacher's path-space regularisation), so light sampling
+can connect through them — the bright pattern under a glass converges, and
+appears at all from a point light. Biased (softer than the true caustic),
+off by default.
+
+**Lens character.** `with_lens(LensEffects::subtle())`: barrel or pincushion
+distortion, cos⁴ vignetting, lateral chromatic aberration and grain on the
+film before the curve.
+
+**Water.** `geometries::drop_physics::simulate_condensation` grows
+condensation instead of scattering it — nucleation, diffusion-limited growth,
+merging, and drops heavy enough for the slope running down and clearing a
+track — and `drops_to_mesh` makes it irregular refracting caps.
+`geometries::crown_splash` builds a frozen crown splash.
+
+**Rounded edges, flakes, wear.** `PathTraceOptions::bevel` rounds the light
+on a CAD model's razor edges, as Cycles's Bevel node does: a few probe rays
+about each hit find the faces past an edge and blend their normals in.
+`flakes: Some(Flakes { .. })` suspends metallic flakes under the clearcoat;
+the coat is evaluated in its own frame, so it stays a sharp reflection while
+each flake beneath it catches the light at its own angle. `wear: Some(Wear
+{ .. })` wears edges through to bare metal and fills crevices with dirt,
+from masks measured at each hit — how far the rounded normal turns, how much
+short occlusion rays find — broken up by world-space noise.
+
+**Animation and output.** `TemporalFilter` blends each frame of a sequence
+with the last, reprojected through the film's positions and clamped to the
+frame's own neighbourhood, so a turntable's noise settles instead of boiling.
+`render_tiled` renders a print-size frame as independent patches through
+the camera's view offset; `encode_frame` finishes the stitched frame so glare
+and vignetting span it whole. `compositing::clipping_path` traces an alpha or
+ID matte into a vector clipping path for retouchers.
+
+**Measured materials and colour.** `PathTraceOptions::measured` takes a
+MERL-format measured BRDF (`MeasuredBrdf::parse_merl`) in place of the
+material — a captured paint or fabric as the instrument saw it. `view:
+ViewTransform::Aces1SdrVideo` replaces the tone curve with ACES 1.0's SDR
+output transform, matching OpenColorIO's to 1e-4. For print, `threers::icc`
+reads a press profile and soft-proofs the frame through it, or paints what
+the press cannot reach.
+
+**The studio itself**, `extras::studio`: `cyclorama` (a floor that curves into
+a wall, no horizon), `softbox` and `strip_light`, `Rig::three_point` and
+`Rig::bottle` (named lights, aimed at the subject, exposed so a white card
+facing the key reads about `key`), and `flag` / `bounce_card` (hidden from the
+camera). `place_highlight` / `aim_highlight` light the way HDR Light Studio
+does: pick where on the product the highlight should be and the light goes
+where its reflection lands there. `turntable`, `Shot::every_aspect` (1:1,
+4:5, 16:9, 9:16 without cropping the subject) and `render_batch` with
+`Variant`s render every colourway through every framing; `reference_set`
+puts a grey ball, a chrome ball and a ColorChecker in the frame for look
+development. Surface wear — `textures::procedural::Imperfections` — bakes smudges,
+fingerprints, scratches and dust into a tiling roughness map; a perfectly clean
+surface is most of what makes a render look rendered. Materials with no physical reading —
 `MeshNormalMaterial`, `MeshToonMaterial`, `ShaderMaterial` — are mapped to the
 nearest surface that has one, and every such choice is listed in
 `renderer.report().approximated` rather than made silently.

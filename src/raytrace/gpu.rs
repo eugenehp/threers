@@ -62,9 +62,11 @@ use super::settings::{BackgroundMode, RaytraceSettings};
 use crate::textures::CpuTexture;
 
 /// Floats per material record in the `data` buffer.
-const MAT_STRIDE: usize = 88;
+const MAT_STRIDE: usize = 123;
 /// Floats per analytic light.
 const LIGHT_STRIDE: usize = 32;
+/// Floats a decal (`RaytraceScene::decals`), as `DECAL_STRIDE` in the kernel.
+const DECAL_STRIDE: usize = 36;
 /// Floats per triangle: 3 positions, 3 normals, 3 UVs.
 /// Floats per triangle in the packed scene buffer.
 ///
@@ -280,7 +282,8 @@ struct Uniforms {
     render_params: [f32; 4],
     /// rgb + mode (`0` off, `1` linear, `2` exp2).
     fog_color: [f32; 4],
-    /// near, far, density, unused.
+    /// Fog near, far, density; the shadow-terminator offset
+    /// (`RaytraceSettings::shadow_terminator`).
     fog_params: [f32; 4],
     albedo_lut: [[f32; 4]; 256],
     /// Diffuse, glossy, transmission bounce limits (`RaytraceSettings`).
@@ -1542,6 +1545,19 @@ fn build_uniforms(
     if scene.shadows_all_opaque {
         flags |= 2;
     }
+    // Some surface casts no shadow, or some light has blockers: shadow rays
+    // ask each surface they meet.
+    if scene.shadows_filtered {
+        flags |= 16;
+    }
+    // Shadow catchers keep their reflections (`catcher_reflections`).
+    if settings.catcher_reflections {
+        flags |= 32;
+    }
+    // Spectral transport (`spectral`).
+    if settings.spectral {
+        flags |= 64;
+    }
     // Biased glass-shadow caustic hops (matches CPU visibility).
     if settings.caustic_glass_shadows {
         flags |= 4;
@@ -1618,8 +1634,8 @@ fn build_uniforms(
         adaptive: [
             settings.adaptive_threshold,
             settings.adaptive_min_samples as f32,
-            0.0,
-            0.0,
+            settings.caustic_roughness,
+            settings.zero_variance_floor() as f32,
         ],
         limits: [
             settings.max_bounces,
@@ -1674,7 +1690,7 @@ fn build_uniforms(
             scene.world.fog_near,
             scene.world.fog_far,
             scene.world.fog_density,
-            0.0,
+            settings.shadow_terminator,
         ],
         albedo_lut: lut,
         bounce_limits: [
@@ -2019,6 +2035,37 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         s[85] = if m.thin_walled { 1.0 } else { 0.0 };
         s[81] = m.normal_scale.x;
         s[82] = m.normal_scale.y;
+        // Ray visibility (bits 0–4), shadow catcher, holdout, area light, then
+        // the emitter's receiver and blocker sets — 24 bits, exact in an f32;
+        // the sets the surface belongs to as raw bits; an area light's spread.
+        s[86] = (m.visibility as u32
+            | (m.shadow_catcher as u32) << 5
+            | (m.holdout as u32) << 6
+            | (m.area_light as u32) << 7
+            | (m.link_receivers as u32) << 8
+            | (m.link_blockers as u32) << 16) as f32;
+        s[87] = f32::from_bits(m.link_membership);
+        s[88] = m.spread;
+        // Its decals: first and count among those packed after the lights.
+        s[89] = m.decals.0 as f32;
+        s[90] = m.decals.1 as f32;
+        s[91] = m.priority as f32;
+        s[92] = m.bevel;
+        // Flakes: colour, size, coverage (0 none), spread, roughness.
+        write3(s, 93, m.flake_color);
+        s[96] = m.flake_size;
+        s[97] = m.flake_coverage;
+        s[98] = m.flake_spread;
+        s[99] = m.flake_roughness;
+        // Wear by shape, its 15 numbers as `RtMaterial::wear` keeps them.
+        s[100..115].copy_from_slice(&m.wear);
+        // A measured table: where it lands in `data`, filled in below once
+        // the tables are placed; none until then.
+        s[115] = f32::from_bits(u32::MAX);
+        // The coat's tint, then translucency and its colour.
+        write3(s, 116, m.clearcoat_tint);
+        s[119] = m.diffuse_transmission;
+        write3(s, 120, m.diffuse_transmission_color);
 
         let mut wrap_bits = 0u32;
         for (slot, tex) in material_maps(m).iter().enumerate() {
@@ -2054,6 +2101,9 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         let s = &mut data[start..start + LIGHT_STRIDE];
         // Its light group (`RaytraceScene::light_groups`), 255 for none.
         s[30] = scene.light_groups.get(li).copied().unwrap_or(255) as f32;
+        // Its receiver and blocker sets and visibility (`light_links`).
+        let link = scene.light_links.get(li).copied().unwrap_or_default();
+        s[31] = (link.receivers as u32 | (link.blockers as u32) << 8 | (link.visibility as u32) << 16) as f32;
         match *l {
             RtLight::Directional {
                 direction,
@@ -2139,6 +2189,60 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
                 write3(s, 8, right);
                 write3(s, 12, up);
             }
+        }
+    }
+
+    // --- the decals, straight after the lights, where the kernel finds them
+    // (`decal_base`): the world-to-box matrix's three rows, the box's +z and
+    // whether it wraps, its +x and the arc, opacity, roughness, metalness and
+    // the facing cosine, then the texture as a cookie's slot is laid out.
+    for d in &scene.decals {
+        let start = data.len();
+        data.resize(start + DECAL_STRIDE, 0.0);
+        let s = &mut data[start..start + DECAL_STRIDE];
+        let e = &d.inv.elements;
+        for r in 0..3 {
+            for c in 0..4 {
+                s[r * 4 + c] = e[c * 4 + r];
+            }
+        }
+        write3(s, 12, d.axis);
+        s[15] = if d.arc.is_some() { 1.0 } else { 0.0 };
+        write3(s, 16, d.right);
+        s[19] = d.arc.unwrap_or(0.0);
+        s[20] = d.opacity;
+        s[21] = d.roughness;
+        s[22] = d.metallic;
+        s[23] = d.cos_max;
+        match atlas.insert_shared(&d.texture) {
+            Some(rect) => {
+                s[24..28].copy_from_slice(&rect);
+                let (offset, repeat, rotation) = d.texture.uv_transform();
+                s[28] = offset.x;
+                s[29] = offset.y;
+                s[30] = repeat.x;
+                s[31] = repeat.y;
+                s[32] = rotation;
+                let (wrap_s, wrap_t) = d.texture.wrap_modes();
+                s[33] = (wrap_code(wrap_s) | (wrap_code(wrap_t) << 2)) as f32;
+            }
+            None => notes.push(format!(
+                "decal {}x{} does not fit the atlas; it is left out",
+                d.texture.width(),
+                d.texture.height()
+            )),
+        }
+    }
+
+    // --- measured BRDF tables, each once, and the materials pointed at them.
+    let mut table_at: Vec<u32> = Vec::with_capacity(scene.measured.len());
+    for t in &scene.measured {
+        table_at.push(data.len() as u32);
+        data.extend_from_slice(&t.table);
+    }
+    for (mi, m) in scene.materials.iter().enumerate() {
+        if let Some(&at) = table_at.get((m.measured as usize).wrapping_sub(1)) {
+            data[material_base as usize + mi * MAT_STRIDE + 115] = f32::from_bits(at);
         }
     }
 
@@ -2934,7 +3038,7 @@ mod tests {
                 .pixels()
                 .iter()
                 .filter(|p| {
-                    p.is_converged(settings.adaptive_threshold, settings.adaptive_min_samples)
+                    p.is_converged_with_floor(settings.adaptive_threshold, settings.adaptive_min_samples, settings.zero_variance_floor())
                 })
                 .count();
             converged as f32 / film.pixels().len() as f32

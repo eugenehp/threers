@@ -2,7 +2,6 @@
 //! clipped, text in its fonts, images, forms, shadings and patterns, and
 //! the annotations' appearances; into a [`Pixmap`].
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::color::{Space, space};
@@ -60,7 +59,6 @@ pub struct Renderer<'a> {
     base: Matrix,
     depth: u32,
     ops: usize,
-    images: HashMap<Ref, Option<Arc<Image>>>,
     /// Marked content: how deep, and from which depth it's hidden.
     marked: u32,
     hidden: Option<u32>,
@@ -109,6 +107,11 @@ fn obj_matrix(v: &[f64]) -> Option<Matrix> {
     (v.len() >= 6).then(|| [v[0], v[1], v[2], v[3], v[4], v[5]])
 }
 
+/// `ctm` for a pixmap that is the page's pixels from `b`'s corner.
+fn shifted(ctm: &Matrix, b: Bounds) -> Matrix {
+    raster::mul(ctm, &[1.0, 0.0, 0.0, 1.0, -b.x0 as f64, -b.y0 as f64])
+}
+
 impl<'a> Renderer<'a> {
     fn new(doc: &'a Document, pix: &'a mut Pixmap, ctm: Matrix) -> Renderer<'a> {
         let clip = Clip { bounds: pix.bounds(), mask: None };
@@ -147,7 +150,6 @@ impl<'a> Renderer<'a> {
             base: ctm,
             depth: 0,
             ops: 0,
-            images: HashMap::new(),
             marked: 0,
             hidden: None,
             off,
@@ -362,7 +364,8 @@ impl<'a> Renderer<'a> {
                 "SMask" if self.text.is_some() => {}
                 "SMask" => match &v {
                     Obj::Dict(m) => {
-                        if let Some(mask) = self.soft_mask(m) {
+                        let bounds = self.st.before_mask.as_ref().unwrap_or(&self.st.clip).bounds;
+                        if let Some(mask) = self.soft_mask(m, bounds) {
                             let before = self.st.before_mask.take().unwrap_or_else(|| self.st.clip.clone());
                             self.st.clip = raster::clip_by_mask(&before, &mask);
                             self.st.before_mask = Some(before);
@@ -389,33 +392,59 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// A soft mask's group drawn (§11.6.5.2), as coverage over the page:
+    /// Where a form's box falls on the page, within `within` (all of that
+    /// where it has none). A group drawn by itself needs no more pixels.
+    fn form_bounds(&self, d: &Dict, within: Bounds) -> Bounds {
+        let within = within.intersect(&self.pix.bounds());
+        let bbox = self.doc.numbers(&self.doc.get(d, "BBox"));
+        if bbox.len() < 4 {
+            return within;
+        }
+        let m = obj_matrix(&self.doc.numbers(&self.doc.get(d, "Matrix"))).unwrap_or(raster::IDENTITY);
+        let ctm = raster::mul(&m, &self.st.ctm);
+        let corners = [(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3])];
+        Bounds::of(corners.into_iter().map(|(x, y)| raster::apply(&ctm, x, y))).intersect(&within)
+    }
+
+    /// A soft mask's group drawn (§11.6.5.2), as coverage over `within`:
     /// its luminosity over the backdrop colour, or its alpha.
-    fn soft_mask(&mut self, m: &Dict) -> Option<Mask> {
+    fn soft_mask(&mut self, m: &Dict, within: Bounds) -> Option<Mask> {
         if self.depth > 8 {
             return None;
         }
         let Obj::Stream(g) = self.doc.get(m, "G") else { return None };
         let luminosity = self.doc.get(m, "S").as_name() != Some("Alpha");
-        let (w, h) = (self.pix.width, self.pix.height);
-        let mut off = if luminosity {
-            // the backdrop: the colour given (in the group's space), else black
+        // the backdrop: the colour given (in the group's space), else black
+        let backdrop = luminosity.then(|| {
             let group = self.doc.get_dict(&g.dict, "Group").unwrap_or_default();
             let sp = space(self.doc, &self.doc.get(&group, "CS"), &|_| None, 0);
             let bc = self.doc.numbers(&self.doc.get(m, "BC"));
-            let c = if bc.len() == sp.n() && !bc.is_empty() { sp.rgb(&bc) } else { [0; 3] };
-            let mut p = Pixmap::new(w, h);
-            for px in p.data.chunks_exact_mut(4) {
-                px[..3].copy_from_slice(&c);
+            if bc.len() == sp.n() && !bc.is_empty() { sp.rgb(&bc) } else { [0; 3] }
+        });
+        // drawn over the group's box only, where outside it masks all (a
+        // backdrop not black lets some through everywhere)
+        let b = match backdrop {
+            Some(c) if c != [0; 3] => within.intersect(&self.pix.bounds()),
+            _ => self.form_bounds(&g.dict, within),
+        };
+        if b.is_empty() {
+            return Some(Mask { bounds: b, alpha: Vec::new() });
+        }
+        let (w, h) = ((b.x1 - b.x0) as u32, (b.y1 - b.y0) as u32);
+        let mut off = match backdrop {
+            Some(c) => {
+                let mut p = Pixmap::new(w, h);
+                for px in p.data.chunks_exact_mut(4) {
+                    px[..3].copy_from_slice(&c);
+                }
+                p
             }
-            p
-        } else {
-            Pixmap::clear(w, h)
+            None => Pixmap::clear(w, h),
         };
         let content = self.doc.stream_bytes(&g);
         let res = self.doc.get_dict(&g.dict, "Resources").unwrap_or_default();
         {
-            let mut r = Renderer::new(self.doc, &mut off, self.st.ctm);
+            let mut r = Renderer::new(self.doc, &mut off, shifted(&self.st.ctm, b));
             r.depth = self.depth + 1;
             r.off = self.off.clone();
             r.form(&content, &g.dict, &res, None);
@@ -425,32 +454,30 @@ impl<'a> Renderer<'a> {
             .chunks_exact(4)
             .map(|p| if luminosity { ((p[0] as u32 * 77 + p[1] as u32 * 151 + p[2] as u32 * 28) >> 8) as u8 } else { p[3] })
             .collect();
-        Some(Mask { bounds: Bounds { x0: 0, y0: 0, x1: w as i32, y1: h as i32 }, alpha })
+        Some(Mask { bounds: b, alpha })
     }
 
-    /// A transparency group (§11.4.7): drawn by itself, then put down whole,
-    /// at the state's opacity and blend.
+    /// A transparency group (§11.4.7): drawn by itself (over its box, as
+    /// far as the clip leaves it), then put down whole, at the state's
+    /// opacity and blend.
     fn group(&mut self, content: &[u8], d: &Dict, res: &Dict) {
-        let (w, h) = (self.pix.width, self.pix.height);
-        let mut off = Pixmap::clear(w, h);
-        {
-            let mut r = Renderer::new(self.doc, &mut off, self.st.ctm);
-            r.depth = self.depth + 1;
-            r.off = self.off.clone();
-            r.images = std::mem::take(&mut self.images);
-            r.st.clip = Clip { bounds: self.st.clip.bounds, mask: None };
-            r.st.fill = self.st.fill.clone();
-            r.st.stroke = self.st.stroke.clone();
-            r.form(content, d, res, None);
-            self.images = std::mem::take(&mut r.images);
-        }
-        let b = self.st.clip.bounds.intersect(&self.pix.bounds());
+        let b = self.form_bounds(d, self.st.clip.bounds);
         if b.is_empty() {
             return;
         }
-        let mask = Mask { bounds: b, alpha: vec![255; ((b.x1 - b.x0) * (b.y1 - b.y0)) as usize] };
+        let (w, h) = ((b.x1 - b.x0) as u32, (b.y1 - b.y0) as u32);
+        let mut off = Pixmap::clear(w, h);
+        {
+            let mut r = Renderer::new(self.doc, &mut off, shifted(&self.st.ctm, b));
+            r.depth = self.depth + 1;
+            r.off = self.off.clone();
+            r.st.fill = self.st.fill.clone();
+            r.st.stroke = self.st.stroke.clone();
+            r.form(content, d, res, None);
+        }
+        let mask = Mask { bounds: b, alpha: vec![255; (w * h) as usize] };
         let each = |x: i32, y: i32| {
-            let p = &off.data[((y as u32 * w + x as u32) * 4) as usize..][..4];
+            let p = &off.data[(((y - b.y0) as u32 * w + (x - b.x0) as u32) * 4) as usize..][..4];
             if p[3] == 0 {
                 return None;
             }
@@ -587,16 +614,16 @@ impl<'a> Renderer<'a> {
                 if self.hidden.is_some() || self.text.is_some() {
                     return;
                 }
-                let img = match r.and_then(|r| self.images.get(&r).cloned()) {
-                    Some(i) => i,
-                    None => {
-                        let named = named(self.doc, res, "ColorSpace");
-                        let i = image::load(self.doc, &s.dict, &s.data, &named, 0).ok().map(Arc::new);
-                        if let Some(r) = r {
-                            self.images.insert(r, i.clone());
-                        }
-                        i
-                    }
+                // read at the size it's shown (averaged down, as it'd be drawn)
+                let (w, h) = image::size(self.doc, &s.dict);
+                let shrink = image::factor(w, h, image::shown(&self.st.ctm));
+                let read = || {
+                    let named = named(self.doc, res, "ColorSpace");
+                    image::load(self.doc, &s.dict, &s.data, &named, 0, shrink).ok()
+                };
+                let img = match r {
+                    Some(r) => image::cached(&self.doc.images, r, shrink, read),
+                    None => read().map(Arc::new),
                 };
                 match img {
                     Some(img) => self.draw_image(&img, res),
@@ -759,7 +786,7 @@ impl<'a> Renderer<'a> {
         if let Some(cs) = d.get("CS").cloned() {
             full.set("ColorSpace", cs);
         }
-        if let Ok(img) = image::load(self.doc, &full, data, &named, 0) {
+        if let Ok(img) = image::load(self.doc, &full, data, &named, 0, 1) {
             self.draw_image(&img, res);
         }
     }
@@ -1122,8 +1149,20 @@ pub fn text(doc: &Document, i: usize) -> Vec<TextChar> {
 /// Page `i` drawn at `scale` pixels a point.
 pub fn render(doc: &Document, i: usize, scale: f64) -> Option<Pixmap> {
     let page = doc.pages.get(i)?;
-    let (ctm, w, h) = page_matrix(page, scale);
-    let mut pix = Pixmap::new(w, h);
+    let (_, w, h) = page_matrix(page, scale);
+    render_area(doc, i, scale, Bounds { x0: 0, y0: 0, x1: w as i32, y1: h as i32 })
+}
+
+/// The pixels `area` of page `i` drawn at `scale` (as [`render`] would draw
+/// them, all of it).
+pub fn render_area(doc: &Document, i: usize, scale: f64, area: Bounds) -> Option<Pixmap> {
+    let page = doc.pages.get(i)?;
+    let (ctm, _, _) = page_matrix(page, scale);
+    if area.is_empty() {
+        return None;
+    }
+    let ctm = shifted(&ctm, area);
+    let mut pix = Pixmap::new((area.x1 - area.x0) as u32, (area.y1 - area.y0) as u32);
     {
         let mut r = Renderer::new(doc, &mut pix, ctm);
         run_page(&mut r, doc, page, ctm);

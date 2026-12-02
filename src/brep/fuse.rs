@@ -395,6 +395,208 @@ impl Patch {
     }
 }
 
+/// A ring of a spline patch as its parameters run, where reading them off
+/// the surface point by point does not: a point on the seam of a patch
+/// closed on itself is read at either end of the domain, and is put at the
+/// end its neighbours are nearer; a pole is a single point but the whole
+/// side of the domain it is in, and is laid along it from the `u` (or `v`)
+/// the ring comes in at to the one it leaves at, where read as one point it
+/// would cut the corner.
+fn across_poles(
+    surface: &Surface,
+    pts: Vec<V3>,
+    uv: Vec<(f64, f64)>,
+) -> (Vec<V3>, Vec<(f64, f64)>) {
+    let Surface::Nurbs(n) = surface else {
+        return (pts, uv);
+    };
+    if pts.len() < 3 {
+        return (pts, uv);
+    }
+    let (du, dv) = (n.domain_u(), n.domain_v());
+    // The sides that are a point, and the point: `(k, at, pole)`, `k` the
+    // parameter the side runs along.
+    let mut poles: Vec<(usize, f64, V3)> = Vec::new();
+    for (k, along, ends) in [(0, du, dv), (1, dv, du)] {
+        for at in [ends.0, ends.1] {
+            let point = |t: f64| {
+                if k == 0 {
+                    n.point(t, at)
+                } else {
+                    n.point(at, t)
+                }
+            };
+            let p0 = point(along.0);
+            let size = 1e-9 * (1.0 + v3::norm(p0));
+            if (1..=8).all(|i| {
+                v3::dist(point(along.0 + (along.1 - along.0) * i as f64 / 8.0), p0) <= size
+            }) {
+                poles.push((k, at, p0));
+            }
+        }
+    }
+    // Nothing to mend on a surface without one.
+    if poles.is_empty() {
+        return (pts, uv);
+    }
+    let pole_of = |p: V3| {
+        poles
+            .iter()
+            .position(|(_, _, q)| v3::dist(p, *q) <= 1e-7 * (1.0 + v3::norm(*q)))
+    };
+    // A pole once, however many points its edge was sampled into.
+    let (mut pts2, mut uv2): (Vec<V3>, Vec<(f64, f64)>) = (Vec::new(), Vec::new());
+    let mut which: Vec<Option<usize>> = Vec::new();
+    for (p, q) in pts.iter().zip(&uv) {
+        let w = pole_of(*p);
+        if w.is_some() && which.last() == Some(&w) {
+            continue;
+        }
+        pts2.push(*p);
+        uv2.push(*q);
+        which.push(w);
+    }
+    while pts2.len() > 1 && which[0].is_some() && which.first() == which.last() {
+        pts2.pop();
+        uv2.pop();
+        which.pop();
+    }
+    let m = pts2.len();
+    if m < 3 {
+        return (pts, uv);
+    }
+    // Next to a pole the parameter round it is hardly there: a point read
+    // off the surface there may come back at the pole's side of the domain,
+    // anywhere along it. Again from its neighbour's, either way round.
+    let at_pole_side = |q: (f64, f64)| {
+        poles.iter().any(|&(k, at, _)| {
+            let x = if k == 0 { q.1 } else { q.0 };
+            (x - at).abs() <= 1e-9 * (1.0 + at.abs())
+        })
+    };
+    let mut bad: Vec<bool> = (0..m)
+        .map(|i| which[i].is_none() && at_pole_side(uv2[i]))
+        .collect();
+    for backwards in [false, true] {
+        for step in 0..m {
+            let i = if backwards { m - 1 - step } else { step };
+            let j = if backwards {
+                (i + 1) % m
+            } else {
+                (i + m - 1) % m
+            };
+            if !bad[i] || bad[j] || which[j].is_some() {
+                continue;
+            }
+            if let Some(q) = polish(n, pts2[i], uv2[j])
+                && !at_pole_side(q)
+            {
+                uv2[i] = q;
+                bad[i] = false;
+            }
+        }
+    }
+    // The seam, each way the patch closes.
+    let [cu, cv] = closes(surface);
+    for (k, close) in [(0, cu), (1, cv)] {
+        let Some((lo, hi)) = close else { continue };
+        let get = |q: (f64, f64)| if k == 0 { q.0 } else { q.1 };
+        let span = hi - lo;
+        let on_seam = |x: f64| (x - lo).abs() <= 1e-9 * span || (hi - x).abs() <= 1e-9 * span;
+        // The face as far as it goes off the seam; the seam at the end
+        // that makes the least of it.
+        let (a, b) = (0..m)
+            .filter(|&i| which[i].is_none() && !on_seam(get(uv2[i])))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), i| {
+                (a.min(get(uv2[i])), b.max(get(uv2[i])))
+            });
+        if a > b {
+            continue;
+        }
+        let end = if b - lo <= hi - a { lo } else { hi };
+        for i in 0..m {
+            if which[i].is_none() && on_seam(get(uv2[i])) {
+                if k == 0 {
+                    uv2[i].0 = end;
+                } else {
+                    uv2[i].1 = end;
+                }
+            }
+        }
+    }
+    if poles.is_empty() {
+        return (pts2, uv2);
+    }
+    let (mut out_p, mut out_q) = (Vec::with_capacity(m + 4), Vec::with_capacity(m + 4));
+    for i in 0..m {
+        let Some(w) = which[i] else {
+            out_p.push(pts2[i]);
+            out_q.push(uv2[i]);
+            continue;
+        };
+        let (k, at, _) = poles[w];
+        let (prev, next) = (uv2[(i + m - 1) % m], uv2[(i + 1) % m]);
+        let along = |q: (f64, f64)| if k == 0 { q.0 } else { q.1 };
+        let put = |t: f64| if k == 0 { (t, at) } else { (at, t) };
+        out_p.push(pts2[i]);
+        out_q.push(put(along(prev)));
+        if (along(prev) - along(next)).abs() > 1e-12 {
+            out_p.push(pts2[i]);
+            out_q.push(put(along(next)));
+        }
+    }
+    (out_p, out_q)
+}
+
+/// The parameters of `p` on the patch, sought from `start` by damped
+/// Gauss-Newton steps and kept within its domain; `None` unless it lands
+/// on the point.
+fn polish(n: &crate::nurbs::NurbsSurface, p: V3, start: (f64, f64)) -> Option<(f64, f64)> {
+    let (du, dv) = (n.domain_u(), n.domain_v());
+    let (mut u, mut v) = start;
+    let mut lambda = 1e-6;
+    let err = |u: f64, v: f64| v3::dist(n.point(u, v), p);
+    let mut e = err(u, v);
+    for _ in 0..60 {
+        let h = 1e-7;
+        let s = n.point(u, v);
+        let su = v3::scale(
+            v3::sub(n.point((u + h).min(du.1), v), n.point((u - h).max(du.0), v)),
+            0.5 / h,
+        );
+        let sv = v3::scale(
+            v3::sub(n.point(u, (v + h).min(dv.1)), n.point(u, (v - h).max(dv.0))),
+            0.5 / h,
+        );
+        let r = v3::sub(p, s);
+        let (a, b, c) = (v3::dot(su, su), v3::dot(su, sv), v3::dot(sv, sv));
+        let (g0, g1) = (v3::dot(su, r), v3::dot(sv, r));
+        let mut moved = false;
+        for _ in 0..10 {
+            let (a2, c2) = (a * (1.0 + lambda) + 1e-300, c * (1.0 + lambda) + 1e-300);
+            let det = a2 * c2 - b * b;
+            if det.abs() < 1e-300 {
+                break;
+            }
+            let x = (c2 * g0 - b * g1) / det;
+            let y = (a2 * g1 - b * g0) / det;
+            let (nu, nv) = ((u + x).clamp(du.0, du.1), (v + y).clamp(dv.0, dv.1));
+            let ne = err(nu, nv);
+            if ne < e {
+                (u, v, e) = (nu, nv, ne);
+                lambda = (lambda * 0.3).max(1e-12);
+                moved = true;
+                break;
+            }
+            lambda *= 10.0;
+        }
+        if !moved || e <= 1e-12 * (1.0 + v3::norm(p)) {
+            break;
+        }
+    }
+    (e <= 1e-7 * (1.0 + v3::norm(p))).then_some((u, v))
+}
+
 /// How fast the surface moves with each parameter, at `(u, v)`.
 fn speed(s: &Surface, u: f64, v: f64) -> P2 {
     let h = 1e-6;
@@ -462,7 +664,11 @@ fn side_along_u(
     let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
     // Where the rim is at `x`: a vertex, or on the chord between two.
     let on_rim = |x: f64| -> V3 {
-        if let Some((_, p)) = pts.iter().find(|(y, _)| near(*y, x) || near(*y + t, x)) {
+        // A vertex a hair short of a period on is the one at the start.
+        if let Some((_, p)) = pts
+            .iter()
+            .find(|(y, _)| near(*y, x) || near(*y + t, x) || near(*y - t, x))
+        {
             return *p;
         }
         let n = pts.len();
@@ -524,7 +730,17 @@ fn patches(body: &Body, tolerance: f64) -> Option<Vec<Patch>> {
     let mut out = Vec::with_capacity(body.faces().len());
     for (fi, face) in body.faces().iter().enumerate() {
         let surface = body.surfaces()[face.surface].clone();
-        let (pu, pv) = surface.period();
+        let (mut pu, mut pv) = surface.period();
+        // A spline patch closed on itself goes round where the face says.
+        if let Surface::Nurbs(_) = surface {
+            let (cu, cv) = surface.closure();
+            if face.u_wraps {
+                pu = cu;
+            }
+            if face.v_wraps {
+                pv = cv;
+            }
+        }
         let loops = body.face_loops(fi);
         let real: Vec<&TrimLoop> = loops
             .iter()
@@ -602,7 +818,8 @@ fn patches(body: &Body, tolerance: f64) -> Option<Vec<Patch>> {
             sorted.sort_by_key(|l| !l.is_outer());
             for l in sorted {
                 let pts: Vec<V3> = l.vertices.iter().map(|&v| body.vertices()[v]).collect();
-                rings.push((pts, l.uv.iter().map(|q| (q[0], q[1])).collect()));
+                let uv: Vec<(f64, f64)> = l.uv.iter().map(|q| (q[0], q[1])).collect();
+                rings.push(across_poles(&surface, pts, uv));
             }
         } else {
             if real.iter().any(|l| l.is_outer()) || wraps[1] && !wraps[0] {
@@ -641,6 +858,12 @@ fn patches(body: &Body, tolerance: f64) -> Option<Vec<Patch>> {
                 let start = edge_start
                     .or_else(|| rims.first().map(|r| r[0].1 .0))
                     .unwrap_or(u.0);
+                // A spline patch is there only over its domain, which a
+                // closed one is a period across, its seam at the ends.
+                let start = match &surface {
+                    Surface::Nurbs(n) => n.domain_u().0,
+                    _ => start,
+                };
                 u = (start, start + t);
             }
             if let (true, Some(t)) = (wraps[1], pv) {

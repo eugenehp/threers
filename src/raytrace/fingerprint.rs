@@ -77,6 +77,41 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
         return;
     }
     obj.name.hash(h);
+    // Ray visibility, catcher, holdout and light linking are baked into the
+    // flattened materials.
+    if let Some(o) = &obj.path_trace {
+        o.visibility.hash(h);
+        o.shadow_catcher.hash(h);
+        o.holdout.hash(h);
+        o.light_linking.hash(h);
+        o.priority.hash(h);
+        o.bevel.to_bits().hash(h);
+        o.measured.as_ref().map(Arc::as_ptr).hash(h);
+        if let Some(w) = &o.wear {
+            for v in [
+                w.edge_radius, w.edge_amount, w.edge_color.r, w.edge_color.g, w.edge_color.b, w.edge_metalness, w.edge_roughness,
+                w.cavity_radius, w.cavity_amount, w.cavity_color.r, w.cavity_color.g, w.cavity_color.b, w.cavity_roughness, w.noise_scale,
+            ] {
+                v.to_bits().hash(h);
+            }
+        }
+        if let Some(f) = &o.flakes {
+            for v in [f.color.r, f.color.g, f.color.b, f.size, f.coverage, f.spread, f.roughness] {
+                v.to_bits().hash(h);
+            }
+        }
+        for d in &o.decals {
+            d.transform.elements.iter().for_each(|v| v.to_bits().hash(h));
+            Arc::as_ptr(&d.texture).hash(h);
+            for v in [d.opacity, d.roughness, d.metalness, d.max_angle] {
+                v.to_bits().hash(h);
+            }
+            match d.projection {
+                crate::core::DecalProjection::Planar => 0u32.hash(h),
+                crate::core::DecalProjection::Cylindrical { arc } => arc.to_bits().hash(h),
+            }
+        }
+    }
     obj.matrix_world
         .elements
         .iter()
@@ -151,6 +186,12 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
                     r.intensity.to_bits().hash(h);
                     r.width.to_bits().hash(h);
                     r.height.to_bits().hash(h);
+                    r.color.r.to_bits().hash(h);
+                    r.color.g.to_bits().hash(h);
+                    r.color.b.to_bits().hash(h);
+                    r.shape.hash(h);
+                    r.spread.to_bits().hash(h);
+                    r.map.as_ref().map(Arc::as_ptr).hash(h);
                 }
             }
             obj.layers.mask.hash(h);

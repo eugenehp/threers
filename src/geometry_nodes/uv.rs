@@ -132,7 +132,7 @@ fn lscm(pos: &[Vector3], tris: &[[usize; 3]]) -> Vec<[f64; 2]> {
     }
     // Pins: two points far apart (the farthest from the first, then the
     // farthest from that).
-    let far = |from: usize| (0..n).max_by(|&a, &b| pos[a].distance_to(pos[from]).partial_cmp(&pos[b].distance_to(pos[from])).unwrap()).unwrap();
+    let far = |from: usize| (0..n).max_by(|&a, &b| pos[a].distance_to(pos[from]).total_cmp(&pos[b].distance_to(pos[from]))).unwrap();
     let p0 = far(0);
     let p1 = far(p0);
     if p0 == p1 {
@@ -331,7 +331,7 @@ fn pack(islands: &mut [Island], margin: f64, rotate: bool) {
     let total: f64 = sizes.iter().map(|s| s[0] * s[1]).sum::<f64>().max(1e-12);
     let pad = margin * total.sqrt();
     let mut order: Vec<usize> = (0..islands.len()).collect();
-    order.sort_by(|&a, &b| sizes[b][1].partial_cmp(&sizes[a][1]).unwrap());
+    order.sort_by(|&a, &b| sizes[b][1].total_cmp(&sizes[a][1]));
     // Shelves of a width tried at several multiples of √area; the most
     // square layout wins.
     let mut best: Option<(f64, Vec<[f64; 2]>)> = None;

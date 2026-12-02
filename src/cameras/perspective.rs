@@ -202,6 +202,18 @@ impl PerspectiveCamera {
         self
     }
 
+    /// Focus on `point`: [`focus_distance`](Self::focus_distance) set to
+    /// its distance along the view axis, which is where a thin lens's plane
+    /// of focus has to be for it to be sharp — Blender's *Focus on Object*.
+    /// Aim the camera first; it reads `position` and `target`.
+    pub fn focus_on(&mut self, point: Vector3) -> &mut Self {
+        let axis = self.target - self.position;
+        if axis.length_sq() > 0.0 {
+            self.focus_distance = (point - self.position).dot(axis.normalize()).max(1e-4);
+        }
+        self
+    }
+
     /// Focal length in millimetres, from the field of view and the sensor —
     /// three.js's `getFocalLength()`.
     pub fn focal_length_mm(&self) -> f32 {

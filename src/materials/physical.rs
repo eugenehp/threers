@@ -64,6 +64,20 @@ pub struct PhysicalMaterial {
 
     pub clearcoat: f32,
     pub clearcoat_roughness: f32,
+    /// The clearcoat's colour, threers's own: a tinted lacquer absorbing
+    /// what passes through it, more at grazing angles where the path through
+    /// it is longer (`tint^(1/cos)` each way, as Cycles's coat tint and
+    /// OpenPBR's `coat_color`). White, the default, is clear. Path tracer
+    /// only; the raster renderers ignore it.
+    pub clearcoat_tint: Color,
+    /// Diffuse transmission — translucency — threers's own, as glTF's
+    /// `KHR_materials_diffuse_transmission`: the share of the diffuse light
+    /// that goes *through* a thin surface and scatters out of the far side —
+    /// paper, a lampshade, a leaf, a label lit from behind. 0 (the default)
+    /// is opaque. Path tracer only.
+    pub diffuse_transmission: f32,
+    /// The colour of the light diffuse transmission lets through.
+    pub diffuse_transmission_color: Color,
     pub ior: f32,
     pub transmission: f32,
     pub thickness: f32,
@@ -263,6 +277,9 @@ impl Default for PhysicalMaterial {
             wireframe: false,
             clearcoat: 0.0,
             clearcoat_roughness: 0.0,
+            clearcoat_tint: Color::WHITE,
+            diffuse_transmission: 0.0,
+            diffuse_transmission_color: Color::WHITE,
             ior: 1.5,
             transmission: 0.0,
             thickness: 0.01,
@@ -348,6 +365,20 @@ impl PhysicalMaterial {
     pub fn with_clearcoat(mut self, strength: f32, roughness: f32) -> Self {
         self.clearcoat = strength;
         self.clearcoat_roughness = roughness;
+        self
+    }
+
+    /// A tinted clearcoat: see [`Self::clearcoat_tint`].
+    pub fn with_clearcoat_tint(mut self, tint: Color) -> Self {
+        self.clearcoat_tint = tint;
+        self
+    }
+
+    /// Translucency: `weight` of the diffuse light passes through, tinted
+    /// `color`. See [`Self::diffuse_transmission`].
+    pub fn with_translucency(mut self, weight: f32, color: Color) -> Self {
+        self.diffuse_transmission = weight;
+        self.diffuse_transmission_color = color;
         self
     }
 

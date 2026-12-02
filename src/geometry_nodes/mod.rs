@@ -49,6 +49,8 @@ pub mod curve_types;
 pub mod data_tree;
 pub mod deform;
 pub mod elements;
+#[cfg(feature = "ui")]
+pub mod editor;
 pub mod eval;
 pub mod expr;
 pub mod field;
@@ -56,6 +58,7 @@ pub mod fields_more;
 pub mod functions;
 pub mod mograph;
 pub mod modeling;
+pub mod modifier;
 pub mod geometry;
 pub mod houdini;
 pub mod image;
@@ -87,7 +90,10 @@ pub use bake::BakedFrames;
 #[cfg(feature = "render")]
 pub use render::{volume_mesh, volume_objects, volume_shadow_casters, VolumeLook};
 pub use curve_types::{CurveType, HandleSide, HandleType};
-pub use tree::{EvalCache, Input, Node, NodeStats, NodeTree, Simulator, Socket};
+pub use tree::{EvalCache, Input, Node, NodeStats, NodeTree, SceneObject, Simulator, Socket};
+pub use modifier::{GeometryNodesModifier, ModifierInput};
+#[cfg(feature = "ui")]
+pub use editor::NodeEditor;
 
 #[cfg(test)]
 mod tests;

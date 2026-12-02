@@ -1041,6 +1041,25 @@ pub enum BooleanOperation {
 /// average `density` a unit area (times the `density_factor` field per
 /// face, if given), with `normal` and `id` attributes. Deterministic for a
 /// `seed`.
+/// About how many points [`distribute_points_on_faces`] would scatter: the
+/// faces' area times their density. What a tree checks before asking.
+pub fn distribute_estimate(geometry: &Geometry, density: f32, density_factor: Option<&Field>) -> f64 {
+    let Some(m) = geometry.realized_mesh() else { return 0.0 };
+    let ctx = MeshContext { mesh: &m, domain: Domain::Face };
+    let factor = density_factor.map(|f| floats(f, &ctx));
+    let area: f64 = (0..m.faces_len())
+        .map(|f| {
+            let face = m.face(f);
+            let p0 = m.positions[face[0] as usize];
+            let a: f32 = (1..face.len().saturating_sub(1)).map(|i| (m.positions[face[i] as usize] - p0).cross(m.positions[face[i + 1] as usize] - p0).length() * 0.5).sum();
+            let k = factor.as_ref().map_or(1.0, |v| v[f].max(0.0));
+            // NaN counts as none, as the scattering takes it.
+            if (a * k).is_nan() { 0.0 } else { (a * k) as f64 }
+        })
+        .sum();
+    area * density.max(0.0) as f64
+}
+
 pub fn distribute_points_on_faces(geometry: &Geometry, density: f32, density_factor: Option<&Field>, seed: u32) -> Geometry {
     let Some(m) = geometry.realized_mesh() else {
         return Geometry::default();
@@ -1112,11 +1131,13 @@ pub fn instance_on_points(points: &Geometry, selection: &Field, instance: &Geome
     };
     let ctx = PointContext(&cloud);
     let sel = bools(selection, &ctx);
-    let rot = vectors(rotation, &ctx);
+    // Rotations as rotations: an Euler is converted, a rotation (from Align
+    // Rotation to Vector, say) taken as it is, gimbal lock and all avoided.
+    let rot: Vec<Quaternion> = rotation.evaluate(&ctx).iter().map(Value::as_rotation).collect();
     let scl = vectors(scale, &ctx);
     let kept: Vec<usize> = (0..pos.len()).filter(|&i| sel[i]).collect();
     let reference = Arc::new(instance.clone());
-    let transforms = kept.iter().map(|&i| Matrix4::compose(pos[i], euler(rot[i]), scl[i])).collect();
+    let transforms = kept.iter().map(|&i| Matrix4::compose(pos[i], rot[i], scl[i])).collect();
     let mut out = Instances {
         references: vec![reference],
         reference_index: vec![0; kept.len()].into(),
@@ -1382,7 +1403,7 @@ pub fn curve_to_mesh(geometry: &Geometry, profile: Option<&Geometry>, fill_caps:
 }
 
 fn nearest(points: &[Vector3], p: Vector3) -> Vector3 {
-    points.iter().copied().min_by(|a, b| a.distance_to(p).partial_cmp(&b.distance_to(p)).unwrap()).unwrap_or(p)
+    points.iter().copied().min_by(|a, b| a.distance_to(p).total_cmp(&b.distance_to(p))).unwrap_or(p)
 }
 
 /// Fill Curve: the closed curves filled — each with one n-gon, or, where
@@ -1436,7 +1457,7 @@ pub fn fill_curve(geometry: &Geometry) -> Geometry {
         let holes: Vec<usize> = (0..rings.len())
             .filter(|&h| {
                 containers[h].len() == containers[outer].len() + 1
-                    && containers[h].iter().min_by(|&&a, &&b| area(&polys[a]).partial_cmp(&area(&polys[b])).unwrap()) == Some(&outer)
+                    && containers[h].iter().min_by(|&&a, &&b| area(&polys[a]).total_cmp(&area(&polys[b]))) == Some(&outer)
             })
             .collect();
         if holes.is_empty() {
@@ -1675,6 +1696,21 @@ pub fn points(count: u32, position: &Field, radius: &Field) -> Geometry {
 /// `amount` times (a field per element), a `duplicate_index` attribute
 /// numbering the copies of each. The result is only the copies, as
 /// Blender's is.
+/// How many elements [`duplicate_elements`] would make: the selected
+/// elements' amounts summed, each face counted with its corners.
+pub fn duplicate_estimate(geometry: &Geometry, domain: Domain, selection: &Field, amount: &Field) -> f64 {
+    let total = |ctx: &dyn FieldContext, size: &dyn Fn(usize) -> usize| -> f64 {
+        let sel = bools(selection, ctx);
+        let amount = amount.evaluate(ctx);
+        (0..ctx.size()).filter(|&i| sel[i]).map(|i| amount[i].as_int().max(0) as f64 * size(i).max(1) as f64).sum()
+    };
+    match domain {
+        Domain::Instance => geometry.instances.as_ref().map_or(0.0, |inst| total(&InstanceContext(inst), &|_| 1)),
+        Domain::Face => geometry.mesh.as_ref().map_or(0.0, |m| total(&MeshContext { mesh: m, domain: Domain::Face }, &|f| m.face(f).len())),
+        _ => source_points(geometry).map_or(0.0, |(_, cloud)| total(&PointContext(&cloud), &|_| 1)),
+    }
+}
+
 pub fn duplicate_elements(geometry: &Geometry, domain: Domain, selection: &Field, amount: &Field) -> Geometry {
     let repeat = |ctx: &dyn FieldContext| -> (Vec<usize>, Vec<i32>) {
         let sel = bools(selection, ctx);
@@ -2448,14 +2484,14 @@ pub fn instance_on_points_pick(points: &Geometry, selection: &Field, instance: &
     };
     let ctx = PointContext(&cloud);
     let sel = bools(selection, &ctx);
-    let rot = vectors(rotation, &ctx);
+    let rot: Vec<Quaternion> = rotation.evaluate(&ctx).iter().map(Value::as_rotation).collect();
     let scl = vectors(scale, &ctx);
     let pick: Vec<usize> = instance_index.evaluate(&ctx).iter().map(|v| v.as_int().rem_euclid(pool.len() as i32) as usize).collect();
     let kept: Vec<usize> = (0..pos.len()).filter(|&i| sel[i]).collect();
     let mut out = Instances {
         references: pool.references.clone(),
         reference_index: kept.iter().map(|&i| pool.reference_index[pick[i]]).collect(),
-        transforms: kept.iter().map(|&i| Matrix4::compose(pos[i], euler(rot[i]), scl[i]).multiply(&pool.transforms[pick[i]])).collect(),
+        transforms: kept.iter().map(|&i| Matrix4::compose(pos[i], rot[i], scl[i]).multiply(&pool.transforms[pick[i]])).collect(),
         attributes: cloud.attributes.iter().map(|(k, c)| (k.clone(), c.gather(&kept))).collect(),
     };
     if let Some(existing) = &points.instances {

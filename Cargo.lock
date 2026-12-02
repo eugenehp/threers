@@ -3185,6 +3185,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rlx-optim"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "26f155acda4be32b4b57c82a9e2ff5e0e61e56039eb0134f4f9be21bb823aff8"
+
+[[package]]
 name = "rlx-pkg"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3856,6 +3862,7 @@ dependencies = [
  "threers-audio",
  "threers-captions",
  "threers-codec",
+ "threers-foam",
  "threers-math",
  "threers-softbody",
  "threers-splat-sort",
@@ -3979,8 +3986,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "threers-foam"
+version = "0.1.2"
+dependencies = [
+ "rayon",
+ "rlx",
+ "rlx-optim",
+]
+
+[[package]]
 name = "threers-font"
 version = "0.1.2"
+
+[[package]]
+name = "threers-geometry-nodes-ios"
+version = "0.1.2"
+dependencies = [
+ "threers-ios",
+]
 
 [[package]]
 name = "threers-hop"

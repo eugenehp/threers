@@ -150,6 +150,7 @@ fn function_inputs(f: &Function, visit: &mut dyn FnMut(&Field)) {
         Function::FloatToInt { value, .. } => vec![value],
         Function::Bool { a, b, .. } => vec![a, b],
         Function::IndexSwitch { index, items } => std::iter::once(index).chain(items).collect(),
+        Function::Rotation { inputs, .. } => inputs.iter().collect(),
     };
     for x in all {
         visit(x);
@@ -588,6 +589,7 @@ mod tests {
                 Value::Bool(b) => [2, b as u32, 0, 0],
                 Value::Vector(p) => [3, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()],
                 Value::Color(c) => [4, c[0].to_bits() ^ c[3].to_bits(), c[1].to_bits(), c[2].to_bits()],
+                Value::Rotation(q) => [5, q.x.to_bits() ^ q.w.to_bits(), q.y.to_bits(), q.z.to_bits()],
             })
             .collect()
     }

@@ -144,12 +144,23 @@ impl Pixel {
             } else {
                 0.0
             };
+            // The cap is for paths absurd against what the pixel has seen. A
+            // pixel's first light after only darkness (a shadowed pixel's
+            // first subsurface walk, a caustic's first hit) has nothing yet to
+            // be judged against; capping it let the pixel declare itself
+            // converged on light it had barely begun to see.
+            let k = 4.0f32;
             let cap = if std_sample > 1e-6 {
-                (std_sample * 4.0).max(mean_old.abs() * 0.25 + 1e-4)
+                Some((std_sample * k).max(mean_old.abs() * 0.25 + 1e-4))
+            } else if mean_old.abs() > 0.0 {
+                Some(mean_old.abs().max(1e-3) * 8.0 + 1e-3)
             } else {
-                mean_old.abs().max(1e-3) * 8.0 + 1e-3
+                None
             };
-            if cap.is_finite() && delta.abs() > cap {
+            if let Some(cap) = cap
+                && cap.is_finite()
+                && delta.abs() > cap
+            {
                 delta = delta.clamp(-cap, cap);
             }
         }
@@ -222,9 +233,29 @@ impl Pixel {
 
     /// Whether this pixel has reached `threshold` relative error, having taken
     /// at least `min_samples`. A threshold of 0 means "never stop".
-    #[inline]
+    ///
+    /// A pixel that has hit geometry and still shows no variance at all has
+    /// no evidence about anything it has not yet seen — light that arrives in
+    /// one sample in fifty, a subsurface walk through a thick object, a small
+    /// light's caustic. Its zero variance counts only after four times
+    /// `min_samples`; [`Self::is_converged_with_floor`] sets that floor
+    /// explicitly. A pixel that only ever saw the background is not held.
     pub fn is_converged(&self, threshold: f32, min_samples: u32) -> bool {
-        threshold > 0.0 && self.samples >= min_samples.max(2) && self.relative_error() < threshold
+        self.is_converged_with_floor(threshold, min_samples, 0)
+    }
+
+    /// [`Self::is_converged`] with the zero-variance floor given: at least
+    /// `zero_floor` samples (and four times `min_samples`).
+    pub fn is_converged_with_floor(&self, threshold: f32, min_samples: u32, zero_floor: u32) -> bool {
+        let min = min_samples.max(2);
+        if threshold <= 0.0 || self.samples < min {
+            return false;
+        }
+        let err = self.relative_error();
+        if err <= 0.0 && self.depth_samples > 0 && self.samples < zero_floor.max(min.saturating_mul(4)) {
+            return false;
+        }
+        err < threshold
     }
 
     /// Fold in the first-hit auxiliaries. Only the primary hit contributes, so
@@ -256,6 +287,11 @@ pub struct ExtraLayout {
     /// Cryptomatte ranks, object then asset: [`CRYPTO_SLOTS`](super::cryptomatte::CRYPTO_SLOTS) (ID, weight)
     /// pairs each.
     pub cryptomatte: bool,
+    /// The film holds spectral transport's raw RGB
+    /// ([`RaytraceSettings::spectral`](super::RaytraceSettings::spectral)):
+    /// its colours are corrected ([`super::bsdf::spectral_correct`]) as they
+    /// are resolved.
+    pub spectral: bool,
 }
 
 /// Floats a pixel's Cryptomatte ranks take, both kinds.
@@ -296,6 +332,12 @@ pub struct Film {
     /// every pixel would double the film.
     extra: Vec<f32>,
     layout: ExtraLayout,
+    /// Samples a pixel that hit geometry must take before zero variance
+    /// counts as converged ([`Pixel::is_converged_with_floor`]); 0 for
+    /// four times the minimum. The renderer sets it from its settings
+    /// ([`super::RaytraceSettings::zero_variance_floor`]) so counting
+    /// convergence agrees with the sampler's stopping rule.
+    zero_variance_floor: u32,
 }
 
 impl Film {
@@ -308,7 +350,16 @@ impl Film {
             samples: 0,
             extra: Vec::new(),
             layout: ExtraLayout::default(),
+            zero_variance_floor: 0,
         }
+    }
+
+    pub fn set_zero_variance_floor(&mut self, samples: u32) {
+        self.zero_variance_floor = samples;
+    }
+
+    pub fn zero_variance_floor(&self) -> u32 {
+        self.zero_variance_floor
     }
 
     /// Keep these extra passes from here on — emptied if the layout changes.
@@ -354,7 +405,8 @@ impl Film {
         for (i, p) in self.pixels.iter().enumerate() {
             let inv = inv_samples(p);
             let e = &self.extra[i * stride + at..][..3];
-            out.extend([e[0] * inv, e[1] * inv, e[2] * inv]);
+            let c = [e[0] * inv, e[1] * inv, e[2] * inv];
+            out.extend(if self.layout.spectral { super::bsdf::spectral_correct(c) } else { c });
             out.push((p.alpha * inv).clamp(0.0, 1.0));
         }
         out
@@ -455,7 +507,7 @@ impl Film {
         let converged = self
             .pixels
             .iter()
-            .filter(|p| p.is_converged(threshold, min_samples))
+            .filter(|p| p.is_converged_with_floor(threshold, min_samples, self.zero_variance_floor))
             .count();
         converged as f32 / self.pixels.len() as f32
     }
@@ -499,9 +551,8 @@ impl Film {
         let mut out = Vec::with_capacity(self.pixels.len() * 4);
         for p in &self.pixels {
             let inv = inv_samples(p);
-            out.push(p.color[0] * inv);
-            out.push(p.color[1] * inv);
-            out.push(p.color[2] * inv);
+            let c = [p.color[0] * inv, p.color[1] * inv, p.color[2] * inv];
+            out.extend(if self.layout.spectral { super::bsdf::spectral_correct(c) } else { c });
             out.push((p.alpha * inv).clamp(0.0, 1.0));
         }
         out
@@ -655,21 +706,51 @@ impl Film {
     /// [`Self::resolve_rgba8`] and by the denoiser, which needs to tone-map its
     /// own output rather than the raw film.
     pub fn beauty_rgba8(&self, hdr: &[f32], settings: &RaytraceSettings) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.pixels.len() * 4);
-        for px in hdr.as_chunks::<4>().0 {
-            let c = tone_map(
-                Vector3::new(px[0], px[1], px[2]) * settings.exposure,
-                settings.tone_mapping,
-            );
-            out.extend_from_slice(&[
-                encode_srgb(c.x),
-                encode_srgb(c.y),
-                encode_srgb(c.z),
-                (px[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
-            ]);
-        }
-        out
+        encode_frame(hdr, self.width, self.height, settings)
     }
+}
+
+/// Finish a linear RGBA frame (`width × height`) as the film does: glare,
+/// then lens effects, then exposure, the tone curve and its look, then sRGB
+/// bytes. A frame stitched from tiles ([`super::render_tiled`]) goes through
+/// this whole, so its glare and vignette span the frame, not each tile.
+pub fn encode_frame(hdr: &[f32], width: u32, height: u32, settings: &RaytraceSettings) -> Vec<u8> {
+    let full = hdr.len() == (width * height * 4) as usize;
+    let glared;
+    let hdr = match &settings.glare {
+        Some(g) if full => {
+            let mut v = hdr.to_vec();
+            g.apply(&mut v, width, height);
+            glared = v;
+            &glared[..]
+        }
+        _ => hdr,
+    };
+    let lensed;
+    let hdr = if full && !settings.lens.is_identity() {
+        lensed = settings.lens.apply(hdr, width, height);
+        &lensed[..]
+    } else {
+        hdr
+    };
+    let mut out = Vec::with_capacity(hdr.len());
+    for px in hdr.as_chunks::<4>().0 {
+        let exposed = Vector3::new(px[0], px[1], px[2]) * settings.exposure;
+        let c = match settings.view {
+            super::settings::ViewTransform::Curve => tone_map_look(exposed, settings.tone_mapping, settings.look),
+            super::settings::ViewTransform::Aces1SdrVideo => {
+                let v = crate::math::aces::aces_1_sdr_video([exposed.x, exposed.y, exposed.z]);
+                Vector3::new(v[0], v[1], v[2])
+            }
+        };
+        out.extend_from_slice(&[
+            encode_srgb(c.x),
+            encode_srgb(c.y),
+            encode_srgb(c.z),
+            (px[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        ]);
+    }
+    out
 }
 
 /// Reciprocal of a pixel's own sample count, or 0 if it has none.
@@ -700,6 +781,15 @@ pub fn tone_map(c: Vector3, mode: ToneMapping) -> Vector3 {
             Vector3::new(v[0], v[1], v[2])
         }
     }
+}
+
+/// [`tone_map`] with an AgX look ([`RaytraceSettings::look`]).
+pub fn tone_map_look(c: Vector3, mode: ToneMapping, look: crate::math::AgxLook) -> Vector3 {
+    if mode != ToneMapping::AgX || look == crate::math::AgxLook::None {
+        return tone_map(c, mode);
+    }
+    let v = mode.apply_with_look([c.x, c.y, c.z], look);
+    Vector3::new(v[0], v[1], v[2])
 }
 
 /// Linear → sRGB, IEC 61966-2-1, then to a byte.

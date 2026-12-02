@@ -103,6 +103,7 @@ fn zero_like(v: &Value) -> Value {
         Value::Bool(_) => Value::Bool(false),
         Value::Vector(_) => Value::Vector(Vector3::ZERO),
         Value::Color(_) => Value::Color([0.0; 4]),
+        Value::Rotation(_) => Value::Rotation(crate::math::Quaternion::IDENTITY),
     }
 }
 
@@ -306,7 +307,7 @@ pub(super) fn proximity(geometry: &Geometry, target: ProximityTarget, position: 
                     let q = q.as_vector();
                     segs.iter()
                         .map(|(a, b)| closest_on_segment(q, *a, *b))
-                        .min_by(|x, y| x.distance_to(q).partial_cmp(&y.distance_to(q)).unwrap())
+                        .min_by(|x, y| x.distance_to(q).total_cmp(&y.distance_to(q)))
                 })
                 .collect()
         }
@@ -318,7 +319,7 @@ pub(super) fn proximity(geometry: &Geometry, target: ProximityTarget, position: 
                     let q = q.as_vector();
                     tris.iter()
                         .map(|t| closest_on_triangle(q, t[0], t[1], t[2]))
-                        .min_by(|x, y| x.distance_to(q).partial_cmp(&y.distance_to(q)).unwrap())
+                        .min_by(|x, y| x.distance_to(q).total_cmp(&y.distance_to(q)))
                 })
                 .collect()
         }
@@ -379,7 +380,7 @@ pub(super) fn raycast(
                 .iter()
                 .filter_map(|t| ray_triangle(o, d, t).map(|dist| (dist, t)))
                 .filter(|(dist, _)| *dist <= length)
-                .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+                .min_by(|a, b| a.0.total_cmp(&b.0));
             match (output, hit) {
                 (RaycastOutput::IsHit, h) => Value::Bool(h.is_some()),
                 (RaycastOutput::HitPosition, Some((dist, _))) => Value::Vector(o + d * dist),

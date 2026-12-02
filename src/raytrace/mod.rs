@@ -114,6 +114,8 @@ pub mod denoise_net;
 mod distribution;
 mod film;
 mod fingerprint;
+mod glare;
+mod lens;
 mod hybrid;
 mod integrator;
 #[cfg(all(feature = "learned-denoise", not(target_arch = "wasm32")))]
@@ -124,6 +126,7 @@ mod render;
 mod sampler;
 mod scene;
 mod settings;
+mod temporal;
 
 pub mod gpu;
 
@@ -139,7 +142,8 @@ pub use denoise_net::{DenoiseError, Denoiser as NetDenoiser, Widths as NetWidths
 pub use distribution::{
     direction_from_uv, uv_from_direction, EnvDistribution, ENV_HEIGHT, ENV_WIDTH,
 };
-pub use film::{tone_map, Film, Pixel};
+pub use film::{encode_frame, tone_map, Film, Pixel};
+pub use render::render_tiled;
 pub use fingerprint::SceneFingerprint;
 pub use hybrid::{HybridCompositor, HybridError, HybridParams};
 pub use integrator::{Integrator, PathResult, Scratch};
@@ -154,11 +158,15 @@ pub use sampler::{
     cosine_hemisphere, cosine_hemisphere_pdf, power_heuristic, uniform_cone, uniform_cone_pdf,
     uniform_sphere, Onb, Rng,
 };
+pub use glare::Glare;
+pub use lens::LensEffects;
+pub use temporal::{positions_of, TemporalFilter};
 pub use scene::{
-    BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter, RaytraceScene, RtCookie,
-    RtHemisphere, RtLight, RtMaterial, COPY_ENTRY,
+    spread_falloff, BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter, RaytraceScene,
+    RtCookie, RtHemisphere, RtLight, RtLightLink, RtMaterial, COPY_ENTRY, MAX_LINK_SETS, NO_LINK, VIS_ALL, VIS_CAMERA,
+    VIS_DIFFUSE, VIS_GLOSSY, VIS_SHADOW, VIS_TRANSMISSION,
     TriShading, World,
 };
-pub use settings::{Aov, BackgroundMode, LightAov, RaytraceSettings, MAX_LIGHT_GROUPS, MAX_MATTES};
+pub use settings::{Aov, BackgroundMode, LightAov, RaytraceSettings, ViewTransform, MAX_LIGHT_GROUPS, MAX_MATTES};
 pub use crate::scene::Medium;
 pub use crate::textures::{CpuTexture, TextureCache};

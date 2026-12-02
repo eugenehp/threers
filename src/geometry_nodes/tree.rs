@@ -28,10 +28,10 @@ use super::deform::{Axis, FalloffShape};
 use super::fields_more::CurveSampleOutput;
 use super::mograph::{Change, ClonerMode};
 use crate::loaders::typeface::Font;
-use super::geometry::{Domain, Geometry, Value};
+use super::geometry::{Domain, Geometry, Instances, Value};
 use super::nodes;
 use crate::loaders::json;
-use crate::math::Vector3;
+use crate::math::{Matrix4, Vector3};
 
 mod cache;
 mod parity;
@@ -107,12 +107,65 @@ pub struct NodeTree {
     /// as bytes or files with [`bake_bytes`](Self::bake_bytes) and
     /// [`save_bakes`](Self::save_bakes). Not part of the JSON.
     pub bakes: BTreeMap<String, Arc<Geometry>>,
+    /// Material names, by the index faces carry in `material_index`: what
+    /// Set Material and Material Selection name. In JSON, `"materials":
+    /// [name, ...]`.
+    pub materials: Vec<String>,
+    /// The scene's other objects, by name, for Object Info. Filled by
+    /// [`GeometryNodesModifier`](super::modifier::GeometryNodesModifier)
+    /// from the scene each time it applies the tree; not part of the JSON.
+    pub objects: BTreeMap<String, SceneObject>,
+    /// The scene's collections — a group object's children — by name, for
+    /// Collection Info; filled and kept as `objects` is.
+    pub collections: BTreeMap<String, Vec<SceneObject>>,
+}
+
+/// Another object of the scene as Object Info and Collection Info read it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneObject {
+    pub name: String,
+    /// Its geometry in its own space.
+    pub geometry: Geometry,
+    /// Its place in the world.
+    pub world: Matrix4,
+    /// Its place relative to the object the tree is applied to.
+    pub relative: Matrix4,
 }
 
 /// How deep groups may call groups.
 const MAX_GROUP_DEPTH: usize = 16;
-/// How many times a Repeat zone may run.
+/// How many times a Repeat zone may run, and how many passes a smoothing,
+/// erosion or relaxation may make.
 const MAX_ITERATIONS: i32 = 10_000;
+/// The most elements a node may make from its inputs: points, faces,
+/// clones, samples. Past it the inputs are refused, not allocated — a
+/// million-by-million grid would end a browser tab.
+pub const MAX_COUNT: u64 = 1 << 25;
+
+/// Refuses `n` elements of `what` past [`MAX_COUNT`].
+fn within(n: f64, what: &str) -> Result<(), String> {
+    if n > MAX_COUNT as f64 {
+        return Err(format!("{n} {what}: at most {MAX_COUNT}"));
+    }
+    Ok(())
+}
+
+/// The curve points in `g`, its instances' included.
+fn curve_points(g: &Geometry) -> f64 {
+    let own = g.curves.as_ref().map_or(0, |c| c.positions.len()) as f64;
+    own + g.instances.as_ref().map_or(0.0, |i| i.references.iter().map(|r| curve_points(r)).sum::<f64>())
+}
+
+/// The faces `levels` of subdivision would make of `g`'s meshes, its
+/// instances' included: each level quadruples them.
+fn subdivided(g: &Geometry, levels: u32) -> Result<(), String> {
+    fn faces(g: &Geometry) -> f64 {
+        let own = g.mesh.as_ref().map_or(0, |m| m.faces_len()) as f64;
+        let inst = g.instances.as_ref().map_or(0.0, |i| i.references.iter().map(|r| faces(r)).sum::<f64>());
+        own + inst
+    }
+    within(faces(g) * 4f64.powi(levels.min(64) as i32), "faces after subdivision")
+}
 
 /// One evaluation of a tree: the groups it can call and the sockets its
 /// group inputs were given.
@@ -123,8 +176,9 @@ struct Eval<'a> {
     depth: usize,
     /// Simulation zones' state, when the tree is run by a [`Simulator`].
     sim: Option<&'a SimStore>,
-    /// The fonts String to Curves can use: the outermost tree's.
-    fonts: &'a BTreeMap<String, Arc<Font>>,
+    /// The outermost tree: its fonts for String to Curves, its scene
+    /// objects for Object and Collection Info, its material names.
+    root: &'a NodeTree,
     /// The group nodes this evaluation is inside, `a/b/`, so a simulation
     /// zone in a group called twice keeps two states.
     path: String,
@@ -305,7 +359,7 @@ impl NodeTree {
             cache.insert(id.clone(), vec![("Geometry".to_string(), Socket::Geometry(Box::new(g.clone())))]);
         }
         let given = BTreeMap::new();
-        let eval = Eval { tree: self, groups: &self.groups, given: &given, depth: 0, sim, fonts: &self.fonts, path: String::new(), report: None };
+        let eval = Eval { tree: self, groups: &self.groups, given: &given, depth: 0, sim, root: self, path: String::new(), report: None };
         geometry_of(eval.socket(&node, socket.as_deref(), &mut cache)?, &node)
     }
 
@@ -313,14 +367,14 @@ impl NodeTree {
     /// (geometry or fields; defaults for the rest), its outputs by name.
     /// `groups` are the groups it can call — its own are added.
     pub fn evaluate_group(&self, inputs: &BTreeMap<String, Socket>) -> Result<Vec<(String, Socket)>, String> {
-        self.run_group(inputs, &self.groups, &self.fonts, 0, None, "")
+        self.run_group(inputs, &self.groups, self, 0, None, "")
     }
 
     fn run_group(
         &self,
         inputs: &BTreeMap<String, Socket>,
         groups: &BTreeMap<String, NodeTree>,
-        fonts: &BTreeMap<String, Arc<Font>>,
+        root: &NodeTree,
         depth: usize,
         sim: Option<&SimStore>,
         path: &str,
@@ -337,7 +391,7 @@ impl NodeTree {
             all.extend(self.groups.iter().map(|(k, v)| (k.clone(), v.clone())));
             &all
         };
-        let eval = Eval { tree: self, groups, given: inputs, depth, sim, fonts, path: path.to_string(), report: None };
+        let eval = Eval { tree: self, groups, given: inputs, depth, sim, root, path: path.to_string(), report: None };
         let mut cache = HashMap::new();
         let wanted: Vec<(String, (String, Option<String>))> = if self.outputs.is_empty() {
             let o = self.output.clone().ok_or("the group has no output")?;
@@ -478,6 +532,12 @@ impl Eval<'_> {
             "ForEachElement" => self.for_each(&inputs, &node.id),
             "Partition" => self.partition(&inputs, &node.id),
             "StringToCurves" => self.string_to_curves(&inputs),
+            "ObjectInfo" => self.object_info(&inputs),
+            "CollectionInfo" => self.collection_info(&inputs),
+            "SetMaterial" => self.set_material(&inputs),
+            "MaterialSelection" => self.material(&inputs.name("Material", "")).map(|k| {
+                field("Selection", Field::compare(Compare::Equal, Field::attribute("material_index"), Field::from(k as i32)))
+            }),
             // A wrangle stepped by a simulator reads its frame and time.
             "AttributeWrangle" | "Wrangle" | "PointWrangle" | "PrimitiveWrangle" | "VertexWrangle" | "DetailWrangle" => {
                 wrangle(&node.kind, &inputs, self.sim.and_then(|s| s.step)).map(|g| geo("Geometry", g))
@@ -540,16 +600,73 @@ impl Eval<'_> {
     /// A Group node: the named group run on the node's other inputs.
     fn call_group(&self, i: &Inputs, id: &str) -> Result<Outputs, String> {
         let group = self.group(i, "Group")?;
-        group.run_group(&Self::passed(i, &["Group"]), self.groups, self.fonts, self.depth + 1, self.sim, &self.inner(id))
+        group.run_group(&Self::passed(i, &["Group"]), self.groups, self.root, self.depth + 1, self.sim, &self.inner(id))
     }
 
     /// String to Curves: `String` in the font named `Font` (the tree's
     /// only font when unnamed), `Size` high.
+    /// Object Info: another object of the scene by name — its place, and
+    /// its geometry in its own space (Original) or this object's
+    /// (Relative), or as one instance of it.
+    fn object_info(&self, i: &Inputs) -> Result<Outputs, String> {
+        let name = i.name("Object", "");
+        let o = self.root.objects.get(&name).ok_or_else(|| format!("no object {name:?} in the scene"))?;
+        let relative = i.name("Transform Space", "Original") == "Relative";
+        let m = if relative { o.relative } else { o.world };
+        let (t, q, s) = m.decompose();
+        let geometry = if i.bool("As Instance", false) {
+            Geometry::from_instances(Instances {
+                references: vec![Arc::new(o.geometry.clone())],
+                reference_index: vec![0].into(),
+                transforms: vec![if relative { o.relative } else { Matrix4::identity() }].into(),
+                attributes: Default::default(),
+            })
+        } else if relative {
+            nodes::transform_matrix(&o.geometry, &o.relative)
+        } else {
+            o.geometry.clone()
+        };
+        Ok(vec![
+            ("Location".to_string(), Socket::Field(Field::from(t))),
+            ("Rotation".to_string(), Socket::Field(Field::Constant(Value::Rotation(q)))),
+            ("Scale".to_string(), Socket::Field(Field::from(s))),
+            ("Geometry".to_string(), Socket::Geometry(Box::new(geometry))),
+        ])
+    }
+
+    /// Collection Info: a collection's objects as instances, each where it
+    /// is (relative to this object with Relative), or all at the origin
+    /// with Reset Children.
+    fn collection_info(&self, i: &Inputs) -> Result<Outputs, String> {
+        let name = i.name("Collection", "");
+        let list = self.root.collections.get(&name).ok_or_else(|| format!("no collection {name:?} in the scene"))?;
+        let (relative, reset) = (i.name("Transform Space", "Original") == "Relative", i.bool("Reset Children", false));
+        let inst = Instances {
+            references: list.iter().map(|o| Arc::new(o.geometry.clone())).collect(),
+            reference_index: (0..list.len() as u32).collect(),
+            transforms: list.iter().map(|o| if reset { Matrix4::identity() } else if relative { o.relative } else { o.world }).collect(),
+            attributes: Default::default(),
+        };
+        Ok(geo("Instances", Geometry::from_instances(inst)))
+    }
+
+    /// A material's index among the tree's material names.
+    fn material(&self, name: &str) -> Result<usize, String> {
+        self.root.materials.iter().position(|m| m == name).ok_or_else(|| format!("no material {name:?}: the tree's materials are {:?}", self.root.materials))
+    }
+
+    /// Set Material: the selected faces given a material by name.
+    fn set_material(&self, i: &Inputs) -> Result<Outputs, String> {
+        let k = self.material(&i.name("Material", ""))?;
+        let g = nodes::set_material_index(&i.geometry("Geometry"), &i.field("Selection", Field::from(true)), &Field::from(k as i32));
+        Ok(geo("Geometry", g))
+    }
+
     fn string_to_curves(&self, i: &Inputs) -> Result<Outputs, String> {
         let name = i.name("Font", "");
-        let font = match self.fonts.get(&name) {
+        let font = match self.root.fonts.get(&name) {
             Some(f) => f,
-            None if name.is_empty() && self.fonts.len() == 1 => self.fonts.values().next().unwrap(),
+            None if name.is_empty() && self.root.fonts.len() == 1 => self.root.fonts.values().next().unwrap(),
             None => return Err(format!("no font {name:?}")),
         };
         let align = match i.name("Align X", "Left").as_str() {
@@ -564,7 +681,7 @@ impl Eval<'_> {
             line_spacing: i.float("Line Spacing", 1.0),
             align,
             pivot: nodes::PivotPoint::from_name(&i.name("Pivot Point", "Bottom Left")).ok_or("no such pivot point")?,
-            resolution: i.int("Resolution", 8).max(1) as u32,
+            resolution: i.count("Resolution", 8)?.max(1),
         };
         let g = nodes::string_to_curve_instances(font, &i.name("String", ""), &layout);
         Ok(vec![
@@ -605,7 +722,7 @@ impl Eval<'_> {
         let mut state = current.unwrap_or(start);
         state.insert("Delta Time".into(), Socket::Field(Field::from(dt)));
         state.insert("Frame".into(), Socket::Field(Field::from(frame)));
-        let out = body.run_group(&state, self.groups, self.fonts, self.depth + 1, self.sim, &key)?;
+        let out = body.run_group(&state, self.groups, self.root, self.depth + 1, self.sim, &key)?;
         for (k, v) in &out {
             state.insert(k.clone(), v.clone());
         }
@@ -656,7 +773,7 @@ impl Eval<'_> {
             inputs.insert("Cell Max".into(), Socket::Field(Field::vector((cx + 1) as f32 * size, 0.0, (cz + 1) as f32 * size)));
             inputs.insert("Cell".into(), Socket::Field(Field::vector(cx as f32, 0.0, cz as f32)));
             inputs.insert("Seed".into(), Socket::Field(Field::from((cell_seed * 16_777_216.0) as i32)));
-            for (name, s) in body.run_group(&inputs, self.groups, self.fonts, self.depth + 1, self.sim, &path)? {
+            for (name, s) in body.run_group(&inputs, self.groups, self.root, self.depth + 1, self.sim, &path)? {
                 if let Socket::Geometry(g) = s {
                     match joined.iter_mut().find(|(n, _)| *n == name) {
                         Some((_, list)) => list.push(*g),
@@ -717,7 +834,7 @@ impl Eval<'_> {
             let mut inputs = passed.clone();
             inputs.insert("Element".into(), Socket::Geometry(Box::new(element)));
             inputs.insert("Index".into(), Socket::Field(Field::from(k as i32)));
-            for (name, s) in body.run_group(&inputs, self.groups, self.fonts, self.depth + 1, self.sim, &path)? {
+            for (name, s) in body.run_group(&inputs, self.groups, self.root, self.depth + 1, self.sim, &path)? {
                 if let Socket::Geometry(g) = s {
                     match joined.iter_mut().find(|(n, _)| *n == name) {
                         Some((_, list)) => list.push(*g),
@@ -750,7 +867,7 @@ impl Eval<'_> {
         last.sort_by_key(|(k, _)| k != "Geometry");
         for it in 0..n.max(0) {
             state.insert("Iteration".into(), Socket::Field(Field::from(it)));
-            let out = body.run_group(&state, self.groups, self.fonts, self.depth + 1, self.sim, &self.inner(id))?;
+            let out = body.run_group(&state, self.groups, self.root, self.depth + 1, self.sim, &self.inner(id))?;
             for (k, v) in &out {
                 state.insert(k.clone(), v.clone());
             }
@@ -809,6 +926,9 @@ impl NodeTree {
                 tree.fonts.insert(name.clone(), Arc::new(font));
             }
         }
+        if let Some(list) = v.get("materials").and_then(|m| m.as_array()) {
+            tree.materials = list.iter().map(|m| m.as_str().map(str::to_string).ok_or("a material name that is not a string")).collect::<Result<_, _>>()?;
+        }
         if let Some(obj) = v.get("groups").and_then(|g| g.as_object()) {
             for (name, g) in obj {
                 let sub = NodeTree::from_json(&g.to_json()).map_err(|e| format!("group {name:?}: {e}"))?;
@@ -826,6 +946,12 @@ impl NodeTree {
             Value::Bool(b) => json::Value::Bool(b),
             Value::Vector(v) => json::Value::Array(vec![json::Value::number(v.x), json::Value::number(v.y), json::Value::number(v.z)]),
             Value::Color(c) => json::Value::Array(c.iter().map(|&x| json::Value::number(x)).collect()),
+            // As its Euler angles, which read back as a vector: the same
+            // rotation wherever a rotation is wanted.
+            Value::Rotation(_) => {
+                let e = v.as_vector();
+                json::Value::Array(vec![json::Value::number(e.x), json::Value::number(e.y), json::Value::number(e.z)])
+            }
         };
         let link = |n: &str, s: &Option<String>| {
             let mut m = HashMap::new();
@@ -906,6 +1032,9 @@ impl NodeTree {
                 .map(|(k, g)| (k.clone(), json::parse(&g.to_json()).expect("a group writes valid JSON")))
                 .collect();
             root.insert("groups".to_string(), json::Value::Object(groups));
+        }
+        if !self.materials.is_empty() {
+            root.insert("materials".to_string(), json::Value::Array(self.materials.iter().map(|m| json::Value::string(m.as_str())).collect()));
         }
         json::Value::Object(root).to_json()
     }
@@ -1025,6 +1154,32 @@ impl Inputs {
 
     fn int(&self, name: &str, default: i32) -> i32 {
         self.value(name).map(|v| v.as_int()).unwrap_or(default)
+    }
+
+    /// A number of elements to make: NaN, infinite and negative counts are
+    /// none (each node then applies its own least), and more than
+    /// [`MAX_COUNT`] is an error before anything is allocated — a cast
+    /// would make −1 four billion.
+    fn count(&self, name: &str, default: i32) -> Result<u32, String> {
+        let Some(v) = self.value(name) else { return Ok(default.max(0) as u32) };
+        let x = v.as_float();
+        if x.is_nan() || x <= 0.0 {
+            return Ok(0);
+        }
+        if x > MAX_COUNT as f32 {
+            return Err(format!("{name} {x}: at most {MAX_COUNT}"));
+        }
+        Ok(v.as_int().max(0) as u32)
+    }
+
+    /// A number of passes: as [`count`](Self::count), at most
+    /// [`MAX_ITERATIONS`].
+    fn iterations(&self, name: &str, default: i32) -> Result<u32, String> {
+        let n = self.count(name, default)?;
+        if n > MAX_ITERATIONS as u32 {
+            return Err(format!("{name} {n}: at most {MAX_ITERATIONS}"));
+        }
+        Ok(n)
     }
 
     fn bool(&self, name: &str, default: bool) -> bool {
@@ -1176,19 +1331,31 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         // Mesh primitives.
         "MeshGrid" | "Grid" => geo(
             "Mesh",
-            nodes::mesh_grid(i.float("Size X", 1.0), i.float("Size Y", 1.0), i.int("Vertices X", 3) as u32, i.int("Vertices Y", 3) as u32),
+            {
+                let (x, y) = (i.count("Vertices X", 3)?, i.count("Vertices Y", 3)?);
+                within(x as f64 * y as f64, "grid vertices")?;
+                nodes::mesh_grid(i.float("Size X", 1.0), i.float("Size Y", 1.0), x, y)
+            },
         ),
         "MeshCube" | "Cube" => geo("Mesh", nodes::mesh_cube(i.vector("Size", Vector3::ONE))),
-        "UvSphere" => geo("Mesh", nodes::uv_sphere(i.int("Segments", 32) as u32, i.int("Rings", 16) as u32, i.float("Radius", 1.0))),
-        "IcoSphere" => geo("Mesh", nodes::ico_sphere(i.float("Radius", 1.0), i.int("Subdivisions", 1) as u32)),
+        "UvSphere" => {
+            let (s, r) = (i.count("Segments", 32)?, i.count("Rings", 16)?);
+            within(s as f64 * r as f64, "sphere vertices")?;
+            geo("Mesh", nodes::uv_sphere(s, r, i.float("Radius", 1.0)))
+        }
+        "IcoSphere" => {
+            let n = i.count("Subdivisions", 1)?;
+            within(20.0 * 4f64.powi(n.min(64) as i32), "icosphere faces")?;
+            geo("Mesh", nodes::ico_sphere(i.float("Radius", 1.0), n))
+        }
         "Cylinder" => geo(
             "Mesh",
-            nodes::cylinder(i.int("Vertices", 32) as u32, i.float("Radius", 1.0), i.float("Depth", 2.0), i.bool("Fill", true)),
+            nodes::cylinder(i.count("Vertices", 32)?, i.float("Radius", 1.0), i.float("Depth", 2.0), i.bool("Fill", true)),
         ),
         "Cone" => geo(
             "Mesh",
             nodes::cone(
-                i.int("Vertices", 32) as u32,
+                i.count("Vertices", 32)?,
                 i.float("Radius Top", 0.0),
                 i.float("Radius Bottom", 1.0),
                 i.float("Depth", 2.0),
@@ -1197,16 +1364,20 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         ),
         "MeshLine" => geo(
             "Mesh",
-            nodes::mesh_line(i.int("Count", 10) as u32, i.vector("Start Location", Vector3::ZERO), i.vector("Offset", Vector3::new(0.0, 0.0, 1.0))),
+            nodes::mesh_line(i.count("Count", 10)?, i.vector("Start Location", Vector3::ZERO), i.vector("Offset", Vector3::new(0.0, 0.0, 1.0))),
         ),
-        "MeshCircle" => geo("Mesh", nodes::mesh_circle(i.int("Vertices", 32) as u32, i.float("Radius", 1.0), i.name("Fill Type", "None") != "None")),
+        "MeshCircle" => geo("Mesh", nodes::mesh_circle(i.count("Vertices", 32)?, i.float("Radius", 1.0), i.name("Fill Type", "None") != "None")),
         // Curve primitives.
         "CurveLine" => geo("Curve", nodes::curve_line(i.vector("Start", Vector3::ZERO), i.vector("End", Vector3::new(0.0, 1.0, 0.0)))),
-        "CurveCircle" => geo("Curve", nodes::curve_circle(i.int("Resolution", 32) as u32, i.float("Radius", 1.0))),
+        "CurveCircle" => geo("Curve", nodes::curve_circle(i.count("Resolution", 32)?, i.float("Radius", 1.0))),
         "CurveSpiral" | "Spiral" => geo(
             "Curve",
             nodes::curve_spiral(
-                i.int("Resolution", 32) as u32,
+                {
+                    let r = i.count("Resolution", 32)?;
+                    within(r as f64 * i.float("Rotations", 2.0).abs() as f64, "spiral points")?;
+                    r
+                },
                 i.float("Rotations", 2.0),
                 i.float("Start Radius", 1.0),
                 i.float("End Radius", 2.0),
@@ -1216,7 +1387,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "QuadraticBezier" => geo(
             "Curve",
             nodes::quadratic_bezier(
-                i.int("Resolution", 16) as u32,
+                i.count("Resolution", 16)?,
                 i.vector("Start", Vector3::new(-1.0, 0.0, 0.0)),
                 i.vector("Middle", Vector3::new(0.0, 2.0, 0.0)),
                 i.vector("End", Vector3::new(1.0, 0.0, 0.0)),
@@ -1244,12 +1415,14 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         }
         "MergeByDistance" => geo("Geometry", nodes::merge_by_distance(&i.geometry("Geometry"), i.float("Distance", 0.001))),
         "SubdivideMesh" => {
-            let level = i.int("Level", 1) as u32;
-            geo("Mesh", nodes::on_instances(&i.geometry("Mesh"), &|g| nodes::subdivide_mesh(g, level)))
+            let (level, g) = (i.count("Level", 1)?, i.geometry("Mesh"));
+            subdivided(&g, level)?;
+            geo("Mesh", nodes::on_instances(&g, &|g| nodes::subdivide_mesh(g, level)))
         }
         "SubdivisionSurface" => {
-            let level = i.int("Level", 1) as u32;
-            geo("Mesh", nodes::on_instances(&i.geometry("Mesh"), &|g| nodes::subdivision_surface(g, level)))
+            let (level, g) = (i.count("Level", 1)?, i.geometry("Mesh"));
+            subdivided(&g, level)?;
+            geo("Mesh", nodes::on_instances(&g, &|g| nodes::subdivision_surface(g, level)))
         }
         "Triangulate" => geo("Mesh", nodes::on_instances(&i.geometry("Mesh"), &nodes::triangulate)),
         "FlipFaces" => geo("Mesh", nodes::flip_faces(&i.geometry("Mesh"), &sel())),
@@ -1281,7 +1454,9 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         // Points and instances.
         "DistributePointsOnFaces" => {
             let factor = if i.has("Density Factor") { Some(i.field("Density Factor", Field::from(1.0))) } else { None };
-            let g = nodes::distribute_points_on_faces(&i.geometry("Mesh"), i.float("Density", 10.0), factor.as_ref(), i.int("Seed", 0) as u32);
+            let (mesh, density) = (i.geometry("Mesh"), i.float("Density", 10.0));
+            within(nodes::distribute_estimate(&mesh, density, factor.as_ref()), "points")?;
+            let g = nodes::distribute_points_on_faces(&mesh, density, factor.as_ref(), i.int("Seed", 0) as u32);
             vec![
                 ("Points".to_string(), Socket::Geometry(Box::new(g))),
                 ("Normal".to_string(), Socket::Field(Field::attribute("normal"))),
@@ -1303,7 +1478,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "PointsToVertices" => geo("Mesh", nodes::points_to_vertices(&i.geometry("Points"))),
         // Curves.
         "ResampleCurve" => {
-            let count = i.int("Count", 10) as u32;
+            let count = i.count("Count", 10)?;
             geo("Curve", nodes::on_instances(&i.geometry("Curve"), &|g| nodes::resample_curve(g, count)))
         }
         "CurveToMesh" => {
@@ -1423,6 +1598,53 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         }
         "NoiseTexture" => field("Fac", Field::noise(i.field("Vector", Field::Position), i.float("Scale", 5.0))),
         "AlignEulerToVector" => field("Rotation", Field::align_to_normal(i.field("Vector", Field::Normal))),
+        // A reroute passes on what it is given: a bend in a wire.
+        "Reroute" => vec![(
+            "Output".to_string(),
+            match i.0.get("Input") {
+                Some(Resolved::Socket(s)) => s.clone(),
+                Some(Resolved::Many(_)) => Socket::Geometry(Box::new(i.geometry("Input"))),
+                _ => Socket::Field(Field::from(0.0)),
+            },
+        )],
+        // Rotations (Blender 4's Rotation socket).
+        "AxisAngleToRotation" | "EulerToRotation" | "QuaternionToRotation" | "InvertRotation" | "RotateRotation" | "RotateVector" | "AlignRotationToVector" => {
+            use super::functions::{Function, RotationOp as R};
+            let none = || Field::Constant(Value::Rotation(crate::math::Quaternion::IDENTITY));
+            let axis = |name: &str, default: u8| match i.name(name, ["X", "Y", "Z"][default as usize]).as_str() {
+                "X" => 0,
+                "Y" => 1,
+                _ => 2,
+            };
+            let (op, inputs, out) = match kind {
+                "AxisAngleToRotation" => (R::AxisAngleToRotation, vec![i.field("Axis", Field::vector(0.0, 1.0, 0.0)), fv("Angle", 0.0)], "Rotation"),
+                "EulerToRotation" => (R::EulerToRotation, vec![i.field("Euler", Field::vector(0.0, 0.0, 0.0))], "Rotation"),
+                "QuaternionToRotation" => (R::QuaternionToRotation, vec![fv("W", 1.0), fv("X", 0.0), fv("Y", 0.0), fv("Z", 0.0)], "Rotation"),
+                "InvertRotation" => (R::Invert, vec![i.field("Rotation", none())], "Rotation"),
+                "RotateRotation" => (R::Rotate { local: i.name("Rotation Space", "Global") == "Local" }, vec![i.field("Rotation", none()), i.field("Rotate By", none())], "Rotation"),
+                "RotateVector" => (R::RotateVector, vec![i.field("Vector", Field::vector(0.0, 0.0, 0.0)), i.field("Rotation", none())], "Vector"),
+                _ => {
+                    let pivot = match i.name("Pivot Axis", "Auto").as_str() {
+                        "X" => Some(0),
+                        "Y" => Some(1),
+                        "Z" => Some(2),
+                        _ => None,
+                    };
+                    (R::Align { axis: axis("Axis", 1), pivot }, vec![i.field("Rotation", none()), fv("Factor", 1.0), i.field("Vector", Field::vector(0.0, 1.0, 0.0))], "Rotation")
+                }
+            };
+            field(out, Field::function(Function::Rotation { op, inputs: inputs.into_iter().map(Arc::new).collect() }))
+        }
+        "RotationToEuler" | "RotationToAxisAngle" | "RotationToQuaternion" => {
+            use super::functions::{Function, RotationOp as R};
+            let r = Arc::new(i.field("Rotation", Field::Constant(Value::Rotation(crate::math::Quaternion::IDENTITY))));
+            let of = |op| Socket::Field(Field::function(Function::Rotation { op, inputs: vec![r.clone()] }));
+            match kind {
+                "RotationToEuler" => vec![("Euler".to_string(), of(R::RotationToEuler))],
+                "RotationToAxisAngle" => vec![("Axis".to_string(), of(R::RotationToAxis)), ("Angle".to_string(), of(R::RotationToAngle))],
+                _ => ["W", "X", "Y", "Z"].iter().enumerate().map(|(k, c)| (c.to_string(), of(R::RotationToQuaternion(k as u8)))).collect(),
+            }
+        }
         // Sampling and queries.
         "SampleIndex" => field(
             "Value",
@@ -1511,7 +1733,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         // Curves, elements and instances.
         "SetCurveRadius" => geo("Curve", nodes::set_curve_radius(&i.geometry("Curve"), &sel(), &fv("Radius", 0.005))),
         "CurveToPoints" => {
-            let g = nodes::curve_to_points(&i.geometry("Curve"), i.int("Count", 0) as u32);
+            let g = nodes::curve_to_points(&i.geometry("Curve"), i.count("Count", 0)?);
             vec![
                 ("Points".to_string(), Socket::Geometry(Box::new(g))),
                 ("Tangent".to_string(), Socket::Field(Field::attribute("tangent"))),
@@ -1520,9 +1742,11 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             ]
         }
         "MeshToCurve" => geo("Curve", nodes::mesh_to_curve(&i.geometry("Mesh"), &sel())),
-        "Points" => geo("Geometry", nodes::points(i.int("Count", 1) as u32, &i.field("Position", Field::vector(0.0, 0.0, 0.0)), &fv("Radius", 0.1))),
+        "Points" => geo("Geometry", nodes::points(i.count("Count", 1)?, &i.field("Position", Field::vector(0.0, 0.0, 0.0)), &fv("Radius", 0.1))),
         "DuplicateElements" => {
-            let g = nodes::duplicate_elements(&i.geometry("Geometry"), i.domain(Domain::Point), &sel(), &i.field("Amount", Field::from(1)));
+            let (g, domain, amount) = (i.geometry("Geometry"), i.domain(Domain::Point), i.field("Amount", Field::from(1)));
+            within(nodes::duplicate_estimate(&g, domain, &sel(), &amount), "duplicates")?;
+            let g = nodes::duplicate_elements(&g, domain, &sel(), &amount);
             vec![
                 ("Geometry".to_string(), Socket::Geometry(Box::new(g))),
                 ("Duplicate Index".to_string(), Socket::Field(Field::attribute("duplicate_index"))),
@@ -1637,7 +1861,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "BezierSegment" => geo(
             "Curve",
             nodes::bezier_segment(
-                i.int("Resolution", 16) as u32,
+                i.count("Resolution", 16)?,
                 i.vector("Start", Vector3::new(-1.0, 0.0, 0.0)),
                 i.vector("Start Handle", Vector3::new(-0.5, 0.5, 0.0)),
                 i.vector("End Handle", Vector3::ZERO),
@@ -1646,25 +1870,27 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         ),
         "CurveArc" | "Arc" => geo(
             "Curve",
-            nodes::curve_arc(i.int("Resolution", 16) as u32, i.float("Radius", 1.0), i.float("Start Angle", 0.0), i.float("Sweep Angle", 1.75 * std::f32::consts::PI)),
+            nodes::curve_arc(i.count("Resolution", 16)?, i.float("Radius", 1.0), i.float("Start Angle", 0.0), i.float("Sweep Angle", 1.75 * std::f32::consts::PI)),
         ),
         "Star" | "CurveStar" => vec![
             (
                 "Curve".to_string(),
-                Socket::Geometry(Box::new(nodes::curve_star(i.int("Points", 8) as u32, i.float("Inner Radius", 1.0), i.float("Outer Radius", 2.0), i.float("Twist", 0.0)))),
+                Socket::Geometry(Box::new(nodes::curve_star(i.count("Points", 8)?, i.float("Inner Radius", 1.0), i.float("Outer Radius", 2.0), i.float("Twist", 0.0)))),
             ),
             ("Outer Points".to_string(), Socket::Field(Field::attribute("outer_points"))),
         ],
         "Quadrilateral" => geo("Curve", nodes::curve_quadrilateral(i.float("Width", 2.0), i.float("Height", 2.0))),
         "ReverseCurve" => geo("Curve", nodes::reverse_curve(&i.geometry("Curve"), &sel())),
         "SubdivideCurve" => {
-            let cuts = i.int("Cuts", 1).max(0) as u32;
-            geo("Curve", nodes::on_instances(&i.geometry("Curve"), &|g| nodes::subdivide_curve(g, cuts)))
+            let (cuts, g) = (i.count("Cuts", 1)?, i.geometry("Curve"));
+            within(curve_points(&g) * (cuts as f64 + 1.0), "curve points")?;
+            geo("Curve", nodes::on_instances(&g, &|g| nodes::subdivide_curve(g, cuts)))
         }
         "TrimCurve" => geo("Curve", nodes::trim_curve(&i.geometry("Curve"), i.float("Start", 0.0), i.float("End", 1.0))),
         "FilletCurve" => {
-            let (r, n) = (i.float("Radius", 0.25), i.int("Count", 1).max(1) as u32);
-            geo("Curve", nodes::on_instances(&i.geometry("Curve"), &|g| nodes::fillet_curve(g, r, n)))
+            let (r, n, g) = (i.float("Radius", 0.25), i.count("Count", 1)?.max(1), i.geometry("Curve"));
+            within(curve_points(&g) * (n as f64 + 1.0), "curve points")?;
+            geo("Curve", nodes::on_instances(&g, &|g| nodes::fillet_curve(g, r, n)))
         }
         "CurveLength" => field("Length", Field::from(nodes::curve_length(&i.geometry("Curve")))),
         "SetCurveTilt" => geo("Curve", nodes::set_curve_tilt(&i.geometry("Curve"), &sel(), &fv("Tilt", 0.0))),
@@ -1674,7 +1900,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         // Volumes.
         "VolumeCube" => geo(
             "Volume",
-            nodes::volume_cube(&fv("Density", 1.0), i.vector("Min", Vector3::new(-1.0, -1.0, -1.0)), i.vector("Max", Vector3::ONE), i.int("Resolution", 32).max(1) as u32)?,
+            nodes::volume_cube(&fv("Density", 1.0), i.vector("Min", Vector3::new(-1.0, -1.0, -1.0)), i.vector("Max", Vector3::ONE), i.count("Resolution", 32)?.max(1))?,
         ),
         "PointsToVolume" => geo("Volume", nodes::points_to_volume(&i.geometry("Points"), i.float("Voxel Size", 0.1), &fv("Radius", 0.5))?),
         "MeshToVolume" => geo("Volume", nodes::mesh_to_volume(&i.geometry("Mesh"), i.float("Voxel Size", 0.1))?),
@@ -1766,13 +1992,12 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         ),
         "Spherify" => geo("Geometry", nodes::spherify(&i.geometry("Geometry"), &fv("Factor", 1.0))),
         "Lattice" | "FFD" => {
-            let r = i.int("Resolution", 3).max(2) as u32;
-            geo(
-                "Geometry",
-                nodes::lattice(&i.geometry("Geometry"), [i.int("Resolution X", r as i32) as u32, i.int("Resolution Y", r as i32) as u32, i.int("Resolution Z", r as i32) as u32], &i.field("Offset", Field::vector(0.0, 0.0, 0.0)), &fv("Factor", 1.0)),
-            )
+            let r = i.count("Resolution", 3)?.max(2) as i32;
+            let res = [i.count("Resolution X", r)?, i.count("Resolution Y", r)?, i.count("Resolution Z", r)?];
+            within(res.iter().map(|&n| n as f64).product(), "lattice points")?;
+            geo("Geometry", nodes::lattice(&i.geometry("Geometry"), res, &i.field("Offset", Field::vector(0.0, 0.0, 0.0)), &fv("Factor", 1.0)))
         }
-        "Smooth" | "SmoothGeometry" => geo("Geometry", nodes::smooth(&i.geometry("Geometry"), i.int("Iterations", 5).max(0) as u32, i.float("Strength", 0.5), &fv("Factor", 1.0))),
+        "Smooth" | "SmoothGeometry" => geo("Geometry", nodes::smooth(&i.geometry("Geometry"), i.iterations("Iterations", 5)?, i.float("Strength", 0.5), &fv("Factor", 1.0))),
         "Displace" => {
             let dir = if i.has("Direction") { Some(i.vector("Direction", Vector3::UP)) } else { None };
             geo("Geometry", nodes::displace(&i.geometry("Geometry"), &fv("Height", 1.0), i.float("Strength", 0.1), dir))
@@ -1808,24 +2033,32 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
                 _ => {
                     let m = match mode.as_str() {
                         "Radial" => ClonerMode::Radial {
-                            count: i.int("Count", 8).max(0) as u32,
+                            count: i.count("Count", 8)?,
                             radius: i.float("Radius", 1.0),
                             start: i.float("Start Angle", 0.0),
                             end: i.float("End Angle", std::f32::consts::TAU),
                             align: i.bool("Align", true),
                         },
                         "Grid" => ClonerMode::Grid {
-                            count: [i.int("Count X", 3).max(0) as u32, i.int("Count Y", 3).max(0) as u32, i.int("Count Z", 3).max(0) as u32],
+                            count: {
+                                let c = [i.count("Count X", 3)?, i.count("Count Y", 3)?, i.count("Count Z", 3)?];
+                                within(c.iter().map(|&n| n as f64).product(), "clones")?;
+                                c
+                            },
                             spacing: i.vector("Spacing", Vector3::ONE),
                         },
                         "Curve" => ClonerMode::Curve {
                             curve: Arc::new(i.geometry("Curve")),
-                            count: i.int("Count", 10).max(0) as u32,
+                            count: i.count("Count", 10)?,
                             align: i.bool("Align", true),
                         },
-                        "Honeycomb" => ClonerMode::Honeycomb { count: [i.int("Count X", 5).max(0) as u32, i.int("Count Z", 5).max(0) as u32], spacing: i.float("Spacing", 1.0) },
+                        "Honeycomb" => {
+                            let c = [i.count("Count X", 5)?, i.count("Count Z", 5)?];
+                            within(c[0] as f64 * c[1] as f64, "clones")?;
+                            ClonerMode::Honeycomb { count: c, spacing: i.float("Spacing", 1.0) }
+                        }
                         _ => ClonerMode::Linear {
-                            count: i.int("Count", 5).max(0) as u32,
+                            count: i.count("Count", 5)?,
                             offset: i.vector("Offset", Vector3::new(1.0, 0.0, 0.0)),
                             rotation: i.vector("Rotation", Vector3::ZERO),
                             scale: i.vector("Scale", Vector3::ONE),
@@ -1859,7 +2092,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "TargetEffector" => geo("Instances", nodes::target_effector(&i.geometry("Instances"), i.vector("Target", Vector3::ZERO), &fv("Strength", 1.0))),
         "PushApartEffector" => geo(
             "Instances",
-            nodes::push_apart(&i.geometry("Instances"), i.float("Radius", 0.5), i.int("Iterations", 10).max(0) as u32, &fv("Strength", 1.0)),
+            nodes::push_apart(&i.geometry("Instances"), i.float("Radius", 0.5), i.iterations("Iterations", 10)?, &fv("Strength", 1.0)),
         ),
         // Modeling.
         "Clip" | "Bisect" => {
@@ -1872,7 +2105,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             let seeds = if i.has("Points") || matches!(i.0.get("Points"), Some(Resolved::Many(_))) {
                 super::sample::all_positions(&i.geometry("Points"))
             } else {
-                fracture_seeds(&g, i.int("Count", 12).max(1) as usize, i.int("Seed", 0) as u32)?
+                fracture_seeds(&g, i.count("Count", 12)?.max(1) as usize, i.int("Seed", 0) as u32)?
             };
             vec![
                 ("Instances".to_string(), Socket::Geometry(Box::new(nodes::voronoi_fracture(&g, &seeds)))),
@@ -1888,8 +2121,12 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             let axis = Axis::from_name(&i.name("Axis", "X")).ok_or("no such axis")?;
             geo("Geometry", nodes::mirror(&i.geometry("Geometry"), axis, i.float("Merge Distance", 0.001)))
         }
-        "Wireframe" => geo("Mesh", nodes::wireframe(&i.geometry("Mesh"), i.float("Thickness", 0.02), i.int("Resolution", 6).max(3) as u32, i.bool("Joints", true))),
-        "VoxelRemesh" | "Remesh" => geo("Mesh", nodes::voxel_remesh(&i.geometry("Mesh"), i.float("Voxel Size", 0.05), i.int("Smooth", 2).max(0) as u32)?),
+        "Wireframe" => {
+            let (g, res) = (i.geometry("Mesh"), i.count("Resolution", 6)?.max(3));
+            within(g.mesh.as_ref().map_or(0, |m| m.edges().len()) as f64 * res as f64 * 2.0, "wireframe vertices")?;
+            geo("Mesh", nodes::wireframe(&g, i.float("Thickness", 0.02), res, i.bool("Joints", true)))
+        }
+        "VoxelRemesh" | "Remesh" => geo("Mesh", nodes::voxel_remesh(&i.geometry("Mesh"), i.float("Voxel Size", 0.05), i.iterations("Smooth", 2)?)?),
         // More fields.
         "CheckerTexture" | "BrickTexture" => {
             let k = if kind == "CheckerTexture" { TextureKind::Checker } else { TextureKind::Brick };
@@ -1900,7 +2137,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             ]
         }
         "HashValue" => field("Hash", Field::hash(fv("Value", 0.0), i.int("Seed", 0) as u32)),
-        "BlurAttribute" => field("Value", Field::blur(fv("Value", 0.0), i.int("Iterations", 1).max(0) as u32, fv("Weight", 1.0))),
+        "BlurAttribute" => field("Value", Field::blur(fv("Value", 0.0), i.iterations("Iterations", 1)?, fv("Weight", 1.0))),
         "EvaluateAtIndex" => field("Value", Field::at_index(fv("Value", 0.0), i.field("Index", Field::from(0)))),
         "EvaluateOnDomain" => field("Value", Field::on_domain(fv("Value", 0.0), i.domain(Domain::Point))),
         "SampleCurve" => {
@@ -1938,10 +2175,10 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         "InstancesToPoints" => geo("Points", nodes::instances_to_points(&i.geometry("Instances"), &sel(), &fv("Radius", 0.05))),
         "PointsToCurves" => geo("Curves", nodes::points_to_curves(&i.geometry("Points"), &i.field("Curve Group ID", Field::from(0)), &i.field("Weight", Field::Index))),
         // Signed-distance modelling (nTop, Womp, C4D's Volume Builder).
-        "MeshToSDF" | "MeshToSDFGrid" => geo("Grid", super::sdf::mesh_to_sdf(&i.geometry("Mesh"), i.float("Voxel Size", 0.05), i.int("Band Width", 3).max(1) as u32)?),
+        "MeshToSDF" | "MeshToSDFGrid" => geo("Grid", super::sdf::mesh_to_sdf(&i.geometry("Mesh"), i.float("Voxel Size", 0.05), i.count("Band Width", 3)?.max(1))?),
         "PointsToSDF" | "PointsToSDFGrid" => geo(
             "Grid",
-            super::sdf::points_to_sdf(&i.geometry("Points"), &fv("Radius", 0.5), i.float("Voxel Size", 0.05), i.int("Band Width", 3).max(1) as u32)?,
+            super::sdf::points_to_sdf(&i.geometry("Points"), &fv("Radius", 0.5), i.float("Voxel Size", 0.05), i.count("Band Width", 3)?.max(1))?,
         ),
         "SDFBoolean" | "SDFGridBoolean" => {
             let op = super::sdf::SdfOp::from_name(&i.name("Operation", "Union")).ok_or("no such operation")?;
@@ -1958,7 +2195,7 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         }
         "SDFSmooth" | "SDFGridSmooth" => {
             let g = i.geometry("Grid");
-            geo("Grid", Geometry { volume: Some(super::sdf::smooth(super::sdf::grid(&g)?, i.int("Iterations", 2).max(0) as u32)), ..Default::default() })
+            geo("Grid", Geometry { volume: Some(super::sdf::smooth(super::sdf::grid(&g)?, i.iterations("Iterations", 2)?)), ..Default::default() })
         }
         "FieldToSDF" | "ImplicitToSDF" => geo(
             "Grid",
@@ -1966,14 +2203,14 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
                 &fv("Value", 1.0),
                 i.vector("Min", Vector3::ONE * -1.0),
                 i.vector("Max", Vector3::ONE),
-                i.int("Resolution", 64).max(1) as u32,
+                i.count("Resolution", 64)?.max(1),
                 i.float("Scale", 1.0),
-                i.int("Band Width", 3).max(1) as u32,
+                i.count("Band Width", 3)?.max(1),
             )?,
         ),
         "StrutsToSDF" | "LatticeStruts" => geo(
             "Grid",
-            super::sdf::struts_to_sdf(&i.geometry("Geometry"), i.float("Thickness", 0.05), i.float("Smooth", 0.02), i.float("Voxel Size", 0.02), i.int("Band Width", 3).max(1) as u32)?,
+            super::sdf::struts_to_sdf(&i.geometry("Geometry"), i.float("Thickness", 0.05), i.float("Smooth", 0.02), i.float("Voxel Size", 0.02), i.count("Band Width", 3)?.max(1))?,
         ),
         // Mesh operations (Modo, Houdini).
         "Decimate" | "PolyReduce" => geo("Mesh", super::modeling::decimate(&i.geometry("Mesh"), i.float("Ratio", 0.5))),
@@ -1999,12 +2236,12 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         }
         "ThermalErosion" => geo(
             "Mesh",
-            super::terrain::thermal_erosion(&i.geometry("Mesh"), i.int("Iterations", 50).max(0) as u32, i.float("Talus Angle", 35f32.to_radians()), i.float("Strength", 0.5), &fv("Mask", 1.0)),
+            super::terrain::thermal_erosion(&i.geometry("Mesh"), i.iterations("Iterations", 50)?, i.float("Talus Angle", 35f32.to_radians()), i.float("Strength", 0.5), &fv("Mask", 1.0)),
         ),
         "HydraulicErosion" => {
             let g = super::terrain::hydraulic_erosion(
                 &i.geometry("Mesh"),
-                i.int("Droplets", 20000).max(0) as u32,
+                i.count("Droplets", 20000)?,
                 i.float("Erosion", 0.3),
                 i.float("Deposition", 0.3),
                 i.float("Evaporation", 0.02),
@@ -2031,11 +2268,11 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
         // Texture graphs (Substance Designer): images made, filtered, used.
         "FieldToImage" | "ImageFromField" => img(super::image::from_field(&fv("Value", 0.0), res())),
         "ImageNoise" => img(super::image::noise(res(), i.float("Scale", 8.0), i.int("Seed", 0) as u32)),
-        "ImageCells" => img(super::image::cells(res(), i.int("Count", 8).max(1) as u32, i.int("Seed", 0) as u32, i.bool("Colors", false))),
+        "ImageCells" => img(super::image::cells(res(), i.count("Count", 8)?.max(1), i.int("Seed", 0) as u32, i.bool("Colors", false))),
         "TileGenerator" => img(super::image::tiles(
             res(),
-            i.int("X Amount", 8).max(1) as u32,
-            i.int("Y Amount", 8).max(1) as u32,
+            i.count("X Amount", 8)?.max(1),
+            i.count("Y Amount", 8)?.max(1),
             i.float("Gap", 0.05),
             i.float("Offset", 0.5),
             i.float("Bevel", 0.1),
@@ -2120,12 +2357,12 @@ fn evaluate_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             };
             geo("Particles", super::particles::interact(&i.geometry("Particles"), &how, i.float("Delta Time", 1.0 / 24.0), &fv("Factor", 1.0)))
         }
-        "ParticleTrails" => geo("Trails", super::particles::trails(&i.geometry("Particles"), &i.geometry("Trails"), i.int("Length", 12).max(2) as usize)),
+        "ParticleTrails" => geo("Trails", super::particles::trails(&i.geometry("Particles"), &i.geometry("Trails"), i.count("Length", 12)?.max(2) as usize)),
         // More mesh operations.
         "Bevel" => vec![
             (
                 "Mesh".to_string(),
-                Socket::Geometry(Box::new(super::modeling::bevel_edges(&i.geometry("Mesh"), &sel(), i.float("Width", 0.05), i.int("Segments", 1).max(1) as u32))),
+                Socket::Geometry(Box::new(super::modeling::bevel_edges(&i.geometry("Mesh"), &sel(), i.float("Width", 0.05), i.count("Segments", 1)?.max(1)))),
             ),
             ("Bevel".to_string(), Socket::Field(Field::attribute("bevel"))),
         ],
@@ -2180,7 +2417,7 @@ fn data_node(kind: &str, i: &Inputs) -> Result<Outputs, String> {
             let (a, b) = dt::cross_reference(&tree("A", None), &tree("B", None))?;
             vec![("A".into(), Socket::Data(Arc::new(a))), ("B".into(), Socket::Data(Arc::new(b)))]
         }
-        "PartitionList" => data("Chunks", dt::partition(&tree("List", None), i.int("Size", 1).max(1) as usize)),
+        "PartitionList" => data("Chunks", dt::partition(&tree("List", None), i.count("Size", 1)?.max(1) as usize)),
         "ShiftList" => data("List", dt::shift(&tree("List", None), i.int("Shift", 1) as i64, i.bool("Wrap", true))),
         "ReverseList" => data("List", dt::reverse(&tree("List", None))),
         "DataMath" => data("Result", dt::math(&i.name("Operation", "Add"), &tree("A", Some(Value::Float(0.0))), &tree("B", Some(Value::Float(0.0))))?),

@@ -1,0 +1,32 @@
+[package]
+name = "threers-foam"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+authors = ["Eugene Hauptmann"]
+description = "Radiant Foam for threers — 3D Delaunay/Voronoi foams, ray traversal and volume rendering, and editable subsurface scattering on the foam (JADE-style surface + medium reconstruction, trained through rlx)"
+license = "MIT"
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-foam"
+keywords = ["voronoi", "delaunay", "subsurface", "volume-rendering", "inverse-rendering"]
+categories = ["graphics", "rendering", "science"]
+
+[lib]
+bench = false
+
+[features]
+default = ["parallel"]
+# Rendering, solves and traversal across threads via rayon.
+parallel = ["dep:rayon"]
+# Training (geometry, appearance and residual stages) through rlx's autodiff
+# and optimizers.
+train = ["dep:rlx", "dep:rlx-optim"]
+# The training graphs on Apple GPUs through rlx's Metal backend (pick it with
+# the trainers' `device`; the CPU stays the default).
+metal = ["train", "rlx/metal"]
+
+[dependencies]
+rayon = { version = "1.10", optional = true }
+rlx = { version = "0.2.19", optional = true, default-features = false, features = ["cpu"] }
+rlx-optim = { version = "0.2.19", optional = true }
+

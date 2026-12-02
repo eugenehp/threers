@@ -50,6 +50,9 @@ pub use particles::WebParticleSystem;
 mod shapes;
 // Geometry node trees from JSON (`threers::geometry_nodes`).
 mod geometry_nodes;
+// The node editor itself, on a 2D canvas (`UI=1 web/build.sh`).
+#[cfg(feature = "ui")]
+mod node_editor;
 pub use geometry_nodes::WebGeometryNodesSimulator;
 // TimeSmear: the offline echo filter over a captured clip.
 mod time_smear;
@@ -2030,7 +2033,7 @@ impl WebScene {
             LightInner::Point(l) => self.inner.add_light(*l),
             LightInner::Spot(l) => self.inner.add_light(l.clone()),
             LightInner::Hemisphere(l) => self.inner.add_light(*l),
-            LightInner::RectArea(l) => self.inner.add_light(*l),
+            LightInner::RectArea(l) => self.inner.add_light(l.clone()),
         };
         WebObjectHandle { id }
     }
@@ -2053,7 +2056,7 @@ impl WebScene {
             LightInner::Point(l) => (*l).into(),
             LightInner::Spot(l) => l.clone().into(),
             LightInner::Hemisphere(l) => (*l).into(),
-            LightInner::RectArea(l) => (*l).into(),
+            LightInner::RectArea(l) => l.clone().into(),
         };
         if let crate::ObjectKind::Light(slot) = &mut obj.kind {
             *slot = replacement;

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use super::eval::map;
 use super::field::{hash01, Field, FieldContext};
 use super::geometry::Value;
-use crate::math::Vector3;
+use crate::math::{Quaternion, Vector3};
 
 /// Noise Texture's kinds (Blender 4.1's merged Musgrave types).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +210,40 @@ pub enum Function {
     Bool { op: BoolOp, a: Arc<Field>, b: Arc<Field> },
     /// Index Switch: `items[index]`, zero outside them.
     IndexSwitch { index: Arc<Field>, items: Vec<Arc<Field>> },
+    /// A rotation node (Blender 4's Rotation socket): `op` on `inputs`, in
+    /// the order [`RotationOp`] gives for each.
+    Rotation { op: RotationOp, inputs: Vec<Arc<Field>> },
+}
+
+/// What a [`Function::Rotation`] does, and the inputs it takes, in order.
+/// Axes are threers's: Y is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationOp {
+    /// Axis, Angle → the rotation by Angle about Axis.
+    AxisAngleToRotation,
+    /// Euler (XYZ, radians) → a rotation.
+    EulerToRotation,
+    /// W, X, Y, Z → that quaternion, normalised.
+    QuaternionToRotation,
+    /// Rotation → its Euler angles (XYZ, radians).
+    RotationToEuler,
+    /// Rotation → its axis.
+    RotationToAxis,
+    /// Rotation → its angle.
+    RotationToAngle,
+    /// Rotation → one quaternion component: 0 W, 1 X, 2 Y, 3 Z.
+    RotationToQuaternion(u8),
+    /// Rotation → its inverse.
+    Invert,
+    /// Rotation, Rotate By → Rotate By applied after Rotation (global), or
+    /// before it, about the rotated axes (`local`).
+    Rotate { local: bool },
+    /// Vector, Rotation → the vector rotated.
+    RotateVector,
+    /// Rotation, Factor, Vector → the rotation turned so its `axis` (0 X,
+    /// 1 Y, 2 Z) points along Vector, by Factor of the way: about the
+    /// shortest arc, or only about its `pivot` axis.
+    Align { axis: u8, pivot: Option<u8> },
 }
 
 impl Field {
@@ -346,10 +380,100 @@ pub(super) fn evaluate(f: &Function, ctx: &dyn FieldContext) -> Vec<Value> {
                 })
                 .collect()
         }
+        Function::Rotation { op, inputs } => {
+            let cols: Vec<Vec<Value>> = inputs.iter().map(|f| f.evaluate(ctx)).collect();
+            let arg = |k: usize, i: usize| cols.get(k).map_or(Value::Float(0.0), |c| c[i]);
+            map(n, false, |i| rotation(*op, &|k| arg(k, i)))
+        }
         Function::IndexSwitch { index, items } => {
             let pick: Vec<usize> = index.evaluate(ctx).iter().map(|v| usize::try_from(v.as_int()).unwrap_or(usize::MAX)).collect();
             let items: Vec<&Field> = items.iter().map(|f| &**f).collect();
             super::eval::select(ctx, &pick, &items, &|first| first.map(|v| super::geometry::Column::from_values(&[v]).zero()).unwrap_or(Value::Float(0.0)))
+        }
+    }
+}
+
+// ---- rotations -------------------------------------------------------------
+
+fn unit_axis(k: u8) -> Vector3 {
+    match k {
+        0 => Vector3::new(1.0, 0.0, 0.0),
+        1 => Vector3::new(0.0, 1.0, 0.0),
+        _ => Vector3::new(0.0, 0.0, 1.0),
+    }
+}
+
+/// The rotation by `angle` about `axis` (none about a zero axis).
+fn axis_angle(axis: Vector3, angle: f32) -> Quaternion {
+    if axis.length() < 1e-12 || !angle.is_finite() {
+        return Quaternion::IDENTITY;
+    }
+    Quaternion::from_axis_angle(axis.normalize(), angle)
+}
+
+fn rotation(op: RotationOp, arg: &dyn Fn(usize) -> Value) -> Value {
+    let rot = |k| arg(k).as_rotation();
+    match op {
+        RotationOp::AxisAngleToRotation => Value::Rotation(axis_angle(arg(0).as_vector(), arg(1).as_float())),
+        RotationOp::EulerToRotation => Value::Rotation(arg(0).as_rotation()),
+        RotationOp::QuaternionToRotation => {
+            let q = Quaternion { w: arg(0).as_float(), x: arg(1).as_float(), y: arg(2).as_float(), z: arg(3).as_float() };
+            let len = q.dot(q).sqrt();
+            Value::Rotation(if len > 1e-12 && len.is_finite() { Quaternion { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len } } else { Quaternion::IDENTITY })
+        }
+        RotationOp::RotationToEuler => Value::Vector(Value::Rotation(rot(0)).as_vector()),
+        RotationOp::RotationToAxis | RotationOp::RotationToAngle => {
+            let q = rot(0);
+            // The shorter way round: w ≥ 0.
+            let q = if q.w < 0.0 { Quaternion { x: -q.x, y: -q.y, z: -q.z, w: -q.w } } else { q };
+            let s = (1.0 - q.w * q.w).max(0.0).sqrt();
+            if op == RotationOp::RotationToAngle {
+                Value::Float(2.0 * q.w.min(1.0).acos())
+            } else if s < 1e-6 {
+                Value::Vector(Vector3::new(1.0, 0.0, 0.0))
+            } else {
+                Value::Vector(Vector3::new(q.x / s, q.y / s, q.z / s))
+            }
+        }
+        RotationOp::RotationToQuaternion(c) => {
+            let q = rot(0);
+            Value::Float([q.w, q.x, q.y, q.z][c.min(3) as usize])
+        }
+        RotationOp::Invert => Value::Rotation(rot(0).invert()),
+        RotationOp::Rotate { local } => {
+            let (r, by) = (rot(0), rot(1));
+            Value::Rotation(if local { r.multiply(by) } else { by.multiply(r) })
+        }
+        RotationOp::RotateVector => Value::Vector(arg(0).as_vector().apply_quaternion(rot(1))),
+        RotationOp::Align { axis, pivot } => {
+            let (r, factor, to) = (rot(0), arg(1).as_float(), arg(2).as_vector());
+            if to.length() < 1e-12 || factor == 0.0 || !factor.is_finite() {
+                return Value::Rotation(r);
+            }
+            let to = to.normalize();
+            let from = unit_axis(axis).apply_quaternion(r);
+            let turn = match pivot {
+                None => {
+                    let cross = from.cross(to);
+                    // atan2, not acos: a small angle's cosine rounds to 1.
+                    let angle = cross.length().atan2(from.dot(to));
+                    // Opposite: any axis across the old one.
+                    let about = if cross.length() > 1e-6 { cross } else { unit_axis((axis + 1) % 3).apply_quaternion(r) };
+                    axis_angle(about, angle * factor)
+                }
+                Some(p) => {
+                    let about = unit_axis(p).apply_quaternion(r).normalize();
+                    let flat = |v: Vector3| v - about * v.dot(about);
+                    let (a, b) = (flat(from), flat(to));
+                    if a.length() < 1e-6 || b.length() < 1e-6 {
+                        return Value::Rotation(r);
+                    }
+                    let (a, b) = (a.normalize(), b.normalize());
+                    let angle = a.cross(b).dot(about).atan2(a.dot(b));
+                    axis_angle(about, angle * factor)
+                }
+            };
+            Value::Rotation(turn.multiply(r))
         }
     }
 }

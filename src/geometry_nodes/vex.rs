@@ -252,6 +252,8 @@ impl Val {
             Value::Bool(b) => Val::Int(b as i32),
             Value::Vector(v) => Val::Vec(v),
             Value::Color(c) => Val::Vec4(c),
+            // Houdini keeps orientations as vector4s, xyzw.
+            Value::Rotation(q) => Val::Vec4([q.x, q.y, q.z, q.w]),
         }
     }
 }
@@ -303,7 +305,7 @@ fn column_ty(c: &Column) -> Ty {
         Column::Float(_) => Ty::FLOAT,
         Column::Int(_) | Column::Bool(_) => Ty::INT,
         Column::Vector(_) => Ty::VECTOR,
-        Column::Color(_) => Ty::VECTOR4,
+        Column::Color(_) | Column::Rotation(_) => Ty::VECTOR4,
     }
 }
 
@@ -344,6 +346,7 @@ fn set_cell(col: &mut Column, i: usize, v: &Val) -> Result<(), String> {
         Column::Bool(c) => c[i] = v.truthy(),
         Column::Vector(c) => c[i] = v.vector()?,
         Column::Color(c) => c[i] = v.vec4()?,
+        Column::Rotation(c) => c[i] = quaternion(v.vec4()?),
     }
     Ok(())
 }
@@ -356,7 +359,17 @@ fn push_cell(col: &mut Column, v: Option<Value>) {
         Column::Bool(c) => c.push(v.as_bool()),
         Column::Vector(c) => c.push(v.as_vector()),
         Column::Color(c) => c.push(v.as_color()),
+        Column::Rotation(c) => c.push(v.as_rotation()),
     }
+}
+
+/// A vector4 as a rotation: xyzw, normalised (none if it is zero).
+fn quaternion(v: [f32; 4]) -> crate::math::Quaternion {
+    let len = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if len < 1e-12 || !len.is_finite() {
+        return crate::math::Quaternion::IDENTITY;
+    }
+    crate::math::Quaternion { x: v[0] / len, y: v[1] / len, z: v[2] / len, w: v[3] / len }
 }
 
 // ---- lexing ---------------------------------------------------------------------

@@ -15,6 +15,7 @@ set -euo pipefail
 # fetched pinned through npx), brotli and gzip (used if present, to write
 # pre-compressed copies). WASM_OPT=0 skips the wasm-opt pass.
 #
+#   UI=1          — adds threers-ui and the node editor (`WebNodeEditor`)
 #   WEBGL=1       — adds the WebGL2 fallback to any of the above, for browsers
 #                   with no WebGPU. Off by default, and the reason is the size:
 #                   measured on mini, after wasm-bindgen, 1.64 MiB becomes
@@ -100,6 +101,14 @@ fi
 if [ "${WEBGL:-}" = "1" ]; then
     FEATURE_LIST+=("webgl")
     echo "    (webgl feature enabled — WebGL2 fallback for browsers without WebGPU)"
+fi
+
+# The node editor, composable with any variant: UI=1 ./web/build.sh — threers-ui
+# and `WebNodeEditor`, for web/geometry-nodes/rust-editor.html: the editor the
+# desktop example and the iOS app run, on the page's 2D canvas.
+if [ "${UI:-}" = "1" ]; then
+    FEATURE_LIST+=("ui")
+    echo "    (ui feature enabled — threers-ui and the geometry node editor)"
 fi
 
 # WebXR, composable with any variant: XR=1 ./web/build.sh — `renderer.xr`,

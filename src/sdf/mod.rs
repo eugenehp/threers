@@ -362,17 +362,57 @@ pub trait Sdf3 {
         let g = cell.max(1e-6);
         let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
         let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
-        let id = |i: usize, j: usize, k: usize| (k * ny + j) * nx + i;
         let at =
             |i: usize, j: usize, k: usize| min + Vector3::new(i as f32, j as f32, k as f32) * g;
         let mut field = vec![0.0f32; nx * ny * nz];
-        for k in 0..nz {
+        for (slab, k) in field.chunks_mut(nx * ny).zip(0..) {
             for j in 0..ny {
                 for i in 0..nx {
-                    field[id(i, j, k)] = self.distance(at(i, j, k));
+                    slab[j * nx + i] = self.distance(at(i, j, k));
                 }
             }
         }
+        self.surface_nets_of(field, cell, min, max)
+    }
+
+    /// [`Self::to_surface_nets`], the field sampled on every core (with the
+    /// `parallel` feature; on one without) — the sampling is nearly all of
+    /// the time for a fine grid, and every sample is independent.
+    fn to_surface_nets_par(&self, cell: f32, min: Vector3, max: Vector3) -> SurfaceNets
+    where
+        Self: Sync,
+    {
+        #[cfg(feature = "parallel")]
+        {
+            use rayon::prelude::*;
+            let g = cell.max(1e-6);
+            let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
+            let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
+            let mut field = vec![0.0f32; nx * ny * nz];
+            field.par_chunks_mut(nx * ny).enumerate().for_each(|(k, slab)| {
+                for j in 0..ny {
+                    for i in 0..nx {
+                        slab[j * nx + i] = self.distance(min + Vector3::new(i as f32, j as f32, k as f32) * g);
+                    }
+                }
+            });
+            self.surface_nets_of(field, cell, min, max)
+        }
+        #[cfg(not(feature = "parallel"))]
+        self.to_surface_nets(cell, min, max)
+    }
+
+    /// Surface nets over an already-sampled `field` (`x` fastest, then `y`,
+    /// then `z`, on the grid [`Self::to_surface_nets`] lays over `min..max`
+    /// at `cell`).
+    #[doc(hidden)]
+    fn surface_nets_of(&self, field: Vec<f32>, cell: f32, min: Vector3, max: Vector3) -> SurfaceNets {
+        let g = cell.max(1e-6);
+        let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
+        let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
+        let id = |i: usize, j: usize, k: usize| (k * ny + j) * nx + i;
+        let at =
+            |i: usize, j: usize, k: usize| min + Vector3::new(i as f32, j as f32, k as f32) * g;
         const CORNER: [[usize; 3]; 8] = [
             [0, 0, 0],
             [1, 0, 0],

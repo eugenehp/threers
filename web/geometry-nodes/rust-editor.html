@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>threers — geometry node editor (Rust)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1c1c1f; overflow: hidden; font: 13px system-ui, sans-serif; color: #e4e4e8; }
+  #app { display: flex; height: 100%; }
+  #editor { flex: 0 0 62%; height: 100%; touch-action: none; outline: none; }
+  #view { flex: 1; position: relative; }
+  #canvas { width: 100%; height: 100%; display: block; }
+  #status { position: absolute; left: 10px; bottom: 8px; color: #8d8d96; }
+</style>
+</head>
+<body>
+<!-- The node editor the desktop example and the iOS app run (threers'
+     NodeEditor), on a 2D canvas; the tree's result in 3D beside it. Build
+     with `UI=1 ./web/build.sh` and serve the repository root. -->
+<div id="app">
+  <canvas id="editor" tabindex="0"></canvas>
+  <div id="view"><canvas id="canvas"></canvas><div id="status"></div></div>
+</div>
+<script type="module" src="/web/geometry-nodes/rust-editor.js"></script>
+</body>
+</html>

@@ -33,6 +33,8 @@ pub struct Document {
     objstm: Mutex<HashMap<u32, Arc<Vec<(u32, Obj)>>>>,
     pub pages: Vec<PageInfo>,
     pub(crate) fonts: Mutex<HashMap<Ref, Arc<crate::font::Font>>>,
+    /// Images read, for every page and thread.
+    pub(crate) images: Mutex<crate::image::Cache>,
     /// Encrypted: how objects are decrypted, and the dictionary's own
     /// number (not decrypted).
     crypt: Option<(crate::crypt::Crypt, u32)>,
@@ -76,6 +78,11 @@ fn rect(o: &Obj) -> Option<[f64; 4]> {
 
 impl Document {
     /// The file in `data`, opened with `password` (empty: none).
+    /// The file, as it was opened.
+    pub fn bytes(&self) -> &[u8] {
+        &self.data
+    }
+
     pub fn open(data: Vec<u8>, password: &[u8]) -> Result<Document, Error> {
         let head = &data[..data.len().min(1024)];
         if find(head, b"%PDF").is_none() && find(&data[..data.len().min(1 << 20)], b"obj").is_none() {
@@ -89,6 +96,7 @@ impl Document {
             objstm: Mutex::new(HashMap::new()),
             pages: Vec::new(),
             fonts: Mutex::new(HashMap::new()),
+            images: Mutex::default(),
             crypt: None,
         };
         let read = doc.read_xref();

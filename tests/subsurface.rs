@@ -192,3 +192,52 @@ fn the_albedo_inversion_brackets_its_ends() {
         last = a;
     }
 }
+
+/// Light through a slab sixteen mean free paths thick, lit from behind by a
+/// point far below: rare walks carry it, a few in a hundred samples. Adaptive
+/// sampling at its default threshold stopped such pixels before any walk
+/// arrived — every sample so far black, no variance, "converged" — and the
+/// transmitted light came out at a third of its value. It must agree with the
+/// same render sampled to the full budget.
+fn adaptive_keeps_rare_light(r: &mut RaytraceRenderer, backend: &str) {
+    let mut s = Scene::new();
+    s.background = Color::BLACK;
+    let mut slab = Object3D::mesh(Mesh::new(
+        BoxGeometry::new(3.0, 0.4, 3.0),
+        material(Color::new(0.999, 0.999, 0.999), 1.0, Vector3::new(0.025, 0.025, 0.025)),
+    ));
+    slab.position = Vector3::ZERO;
+    s.add(slab);
+    let mut lamp = Object3D::light(Light::Point(PointLight::new(Color::WHITE, 1e4)));
+    lamp.position = Vector3::new(0.0, -100.0, 0.0);
+    s.add(lamp);
+    let mut camera = PerspectiveCamera::new(5.0, 1.0, 0.05, 100.0);
+    camera.position = Vector3::new(0.0, 3.0, 0.0);
+    camera.look_at(Vector3::new(0.0, 0.0, 0.0));
+    let base = RaytraceSettings { samples_per_pixel: 512, background: BackgroundMode::Transparent, ..settings() };
+    r.set_settings(base.clone());
+    r.render(&mut s, &camera).unwrap();
+    let full = mean(&r.resolve_hdr()).y;
+    r.set_settings(RaytraceSettings { adaptive_threshold: 0.01, adaptive_min_samples: 16, ..base });
+    r.render(&mut s, &camera).unwrap();
+    let adaptive = mean(&r.resolve_hdr()).y;
+    eprintln!("{backend}: back-lit thick slab: full budget {full:.4}, adaptive {adaptive:.4}");
+    assert!(full > 0.0);
+    assert!(
+        (adaptive / full - 1.0).abs() < 0.12,
+        "{backend}: adaptive sampling lost the rare light through a thick slab: {adaptive:.4} against {full:.4}"
+    );
+}
+
+#[test]
+fn adaptive_sampling_keeps_rare_subsurface_light() {
+    let mut cpu = RaytraceRenderer::new(16, 16);
+    adaptive_keeps_rare_light(&mut cpu, "cpu");
+    match threers::raytrace::gpu::GpuBackend::headless() {
+        Ok(backend) => {
+            let mut gpu = RaytraceRenderer::with_backend(16, 16, Box::new(backend));
+            adaptive_keeps_rare_light(&mut gpu, "gpu");
+        }
+        Err(e) => eprintln!("skipping the GPU backend: {e:?}"),
+    }
+}

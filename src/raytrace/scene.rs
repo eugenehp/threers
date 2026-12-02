@@ -68,6 +68,13 @@ pub struct RtMaterial {
     pub attenuation_distance: f32,
     pub clearcoat: f32,
     pub clearcoat_roughness: f32,
+    /// The coat's colour: what passes through it is absorbed by
+    /// `tint^(1/cos)` each way. White is clear.
+    pub clearcoat_tint: Vector3,
+    /// The share of the diffuse lobe transmitted through to the far side —
+    /// translucency — and its colour.
+    pub diffuse_transmission: f32,
+    pub diffuse_transmission_color: Vector3,
     /// Dielectric F0 tint. Physical dielectrics are colourless at normal
     /// incidence; this exists to carry `MeshPhongMaterial::specular`.
     pub specular_tint: Vector3,
@@ -104,6 +111,101 @@ pub struct RtMaterial {
     /// from every angle, which is what "unlit" means, and it lights the scene,
     /// which is what a surface of that colour would do.
     pub unlit: bool,
+    /// Which rays see the surface ([`crate::core::RayVisibility::bits`]:
+    /// camera, diffuse, glossy, transmission, shadow from bit 0). A ray
+    /// that does not see it passes through. All five by default.
+    pub visibility: u8,
+    /// A shadow catcher ([`crate::core::PathTraceOptions::shadow_catcher`]).
+    pub shadow_catcher: bool,
+    /// A holdout ([`crate::core::PathTraceOptions::holdout`]).
+    pub holdout: bool,
+    /// The light-linking sets the surface belongs to, a bit each: whether
+    /// an emitter whose `link_receivers` (or a light whose
+    /// [`RtLightLink::receivers`]) is set `k` lights it, and whether it
+    /// shadows one whose blockers are.
+    pub link_membership: u32,
+    /// As an emitter: the set it lights only, [`NO_LINK`] for everything.
+    pub link_receivers: u8,
+    /// As an emitter: the set that alone shadows it, [`NO_LINK`] for
+    /// everything.
+    pub link_blockers: u8,
+    /// An area light's face ([`crate::lights::RectAreaLight`]), as Cycles
+    /// has one: it emits from its front (by winding) only, falling off by
+    /// `spread`, and is otherwise not there — every ray passes through it
+    /// and it casts no shadow.
+    pub area_light: bool,
+    /// An area light's spread, radians ([`crate::lights::RectAreaLight::spread`]).
+    pub spread: f32,
+    /// The decals laid over the surface: `decals.0..decals.0 + decals.1` of
+    /// [`RaytraceScene::decals`].
+    pub decals: (u32, u32),
+    /// Nested-dielectric priority ([`crate::core::PathTraceOptions::priority`]).
+    pub priority: u8,
+    /// Shading-bevel radius ([`crate::core::PathTraceOptions::bevel`]), 0 off.
+    pub bevel: f32,
+    /// Flakes under the coat ([`crate::core::Flakes`]): colour, size,
+    /// coverage (0 off), spread and roughness.
+    pub flake_color: Vector3,
+    pub flake_size: f32,
+    pub flake_coverage: f32,
+    pub flake_spread: f32,
+    pub flake_roughness: f32,
+    /// A measured table: its place in [`RaytraceScene::measured`] plus one,
+    /// 0 for none.
+    pub measured: u32,
+    /// The object's pass index ([`crate::core::PathTraceOptions::pass_index`]).
+    pub pass_index: u32,
+    /// Wear by shape ([`crate::core::Wear`]), as its 15 numbers in order:
+    /// edge radius, amount, colour, metalness, roughness; cavity radius,
+    /// amount, colour, roughness; noise scale. Amounts 0: none.
+    pub wear: [f32; 15],
+}
+
+/// The noise breaking wear up: smooth value noise in world space, of
+/// feature `scale`, 0..1 — the same lattice hash on the GPU (`wear_noise`).
+pub fn wear_noise(p: Vector3, scale: f32) -> f32 {
+    let q = p * (1.0 / scale.max(1e-7));
+    let c = [q.x.floor(), q.y.floor(), q.z.floor()];
+    let f = [q.x - c[0], q.y - c[1], q.z - c[2]];
+    let s = f.map(|t| t * t * (3.0 - 2.0 * t));
+    let corner = |dx: i32, dy: i32, dz: i32| {
+        let (x, y, z) = (c[0] as i32 + dx, c[1] as i32 + dy, c[2] as i32 + dz);
+        let mut h = (x as u32).wrapping_mul(0x8da6_b343) ^ (y as u32).wrapping_mul(0xd816_3841) ^ (z as u32).wrapping_mul(0xcb1a_b31f);
+        h ^= h >> 16;
+        h = h.wrapping_mul(0x7feb_352d);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x846c_a68b);
+        h ^= h >> 16;
+        (h >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), s[0]);
+    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), s[0]);
+    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), s[0]);
+    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), s[0]);
+    lerp(lerp(x00, x10, s[1]), lerp(x01, x11, s[1]), s[2])
+}
+
+/// Whether a flake is in the cell `size` wide round world point `p`, and how
+/// it tilts: `(present, a, b)` with `a`, `b` in −1..1 along the surface's
+/// tangents. An integer hash of the cell, the same on the GPU
+/// (`flake_at`), so both backends put the same flakes in the same places.
+pub fn flake_at(p: Vector3, size: f32, coverage: f32) -> Option<(f32, f32)> {
+    let s = size.max(1e-7);
+    let c = [(p.x / s).floor() as i32, (p.y / s).floor() as i32, (p.z / s).floor() as i32];
+    let mut h = (c[0] as u32).wrapping_mul(0x8da6_b343) ^ (c[1] as u32).wrapping_mul(0xd816_3841) ^ (c[2] as u32).wrapping_mul(0xcb1a_b31f);
+    let mut next = || {
+        h ^= h >> 16;
+        h = h.wrapping_mul(0x7feb_352d);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x846c_a68b);
+        h ^= h >> 16;
+        (h >> 8) as f32 / (1u32 << 24) as f32
+    };
+    if next() >= coverage {
+        return None;
+    }
+    Some((next() * 2.0 - 1.0, next() * 2.0 - 1.0))
 }
 
 impl Default for RtMaterial {
@@ -127,6 +229,9 @@ impl Default for RtMaterial {
             attenuation_distance: 0.0,
             clearcoat: 0.0,
             clearcoat_roughness: 0.0,
+            clearcoat_tint: Vector3::ONE,
+            diffuse_transmission: 0.0,
+            diffuse_transmission_color: Vector3::ONE,
             specular_tint: Vector3::new(1.0, 1.0, 1.0),
             anisotropy: 0.0,
             anisotropy_rotation: 0.0,
@@ -145,8 +250,115 @@ impl Default for RtMaterial {
             displacement_scale: 1.0,
             displacement_bias: 0.0,
             unlit: false,
+            visibility: VIS_ALL,
+            shadow_catcher: false,
+            holdout: false,
+            link_membership: 0,
+            link_receivers: NO_LINK,
+            link_blockers: NO_LINK,
+            area_light: false,
+            spread: std::f32::consts::PI,
+            decals: (0, 0),
+            priority: 0,
+            bevel: 0.0,
+            flake_color: Vector3::ONE,
+            flake_size: 0.0,
+            flake_coverage: 0.0,
+            flake_spread: 0.0,
+            flake_roughness: 0.0,
+            wear: [0.0; 15],
+            measured: 0,
         }
     }
+}
+
+/// A decal ([`crate::core::Decal`]) placed in the world.
+#[derive(Debug, Clone)]
+pub struct RtDecal {
+    /// World to the projector's unit box.
+    pub inv: Matrix4,
+    /// The box's +z and +x in the world, unit length: what a planar decal's
+    /// surface must face, and the frame a cylindrical one's angle is
+    /// measured in.
+    pub axis: Vector3,
+    pub right: Vector3,
+    /// `Some(arc)` for a cylindrical projection.
+    pub arc: Option<f32>,
+    pub texture: Arc<CpuTexture>,
+    /// Scales the texture's alpha.
+    pub opacity: f32,
+    pub roughness: f32,
+    pub metallic: f32,
+    /// The cosine of `max_angle`.
+    pub cos_max: f32,
+}
+
+impl RtDecal {
+    /// What the decal lays at world point `p` on a surface of outward
+    /// normal `n`: its colour and coverage, or `None` where it does not
+    /// reach.
+    pub fn at(&self, p: Vector3, n: Vector3) -> Option<(Vector3, f32)> {
+        let l = p.apply_matrix4(&self.inv);
+        if l.y.abs() > 0.5 {
+            return None;
+        }
+        let (uv, facing) = match self.arc {
+            Some(arc) => {
+                if l.x * l.x + l.z * l.z > 0.25 {
+                    return None;
+                }
+                let theta = l.x.atan2(l.z);
+                if theta.abs() > arc * 0.5 {
+                    return None;
+                }
+                let dir = self.axis * theta.cos() + self.right * theta.sin();
+                (Vector2::new(theta / arc.max(1e-6) + 0.5, l.y + 0.5), dir)
+            }
+            None => {
+                if l.x.abs() > 0.5 || l.z.abs() > 0.5 {
+                    return None;
+                }
+                (Vector2::new(l.x + 0.5, l.y + 0.5), self.axis)
+            }
+        };
+        if n.dot(facing) < self.cos_max {
+            return None;
+        }
+        let c = self.texture.sample(uv);
+        let a = (c[3] * self.opacity).clamp(0.0, 1.0);
+        (a > 0.0).then_some((Vector3::new(c[0], c[1], c[2]), a))
+    }
+}
+
+/// [`RtMaterial::visibility`] bits, as [`crate::core::RayVisibility::bits`].
+pub const VIS_CAMERA: u8 = 1;
+pub const VIS_DIFFUSE: u8 = 2;
+pub const VIS_GLOSSY: u8 = 4;
+pub const VIS_TRANSMISSION: u8 = 8;
+pub const VIS_SHADOW: u8 = 16;
+pub const VIS_ALL: u8 = 31;
+
+/// No light-linking set: everything is lit, everything shadows.
+pub const NO_LINK: u8 = 0xff;
+
+/// The most distinct receiver and blocker lists a scene's light linking may
+/// use between them (a bit each in [`RtMaterial::link_membership`]).
+pub const MAX_LINK_SETS: usize = 32;
+
+/// How much of an area light's radiance leaves at `cos_theta` from its axis,
+/// for a `spread` (radians) — Cycles's soft-box grid: the share of the light
+/// the grid's slats do not hide, 1 on the axis and 0 from half the spread
+/// outwards. A spread of π is a bare panel: 1 over the whole hemisphere.
+pub fn spread_falloff(cos_theta: f32, spread: f32) -> f32 {
+    if cos_theta <= 0.0 {
+        return 0.0;
+    }
+    if spread >= std::f32::consts::PI - 1e-4 {
+        return 1.0;
+    }
+    let tan_half = (spread.max(1e-3) * 0.5).tan();
+    let tan_t = (1.0 - cos_theta * cos_theta).max(0.0).sqrt() / cos_theta;
+    ((tan_half - tan_t) / tan_half).clamp(0.0, 1.0)
 }
 
 impl RtMaterial {
@@ -227,6 +439,28 @@ pub enum RtLight {
         up: Vector3,
         radiance: Vector3,
     },
+}
+
+/// An analytic light's ray visibility and linking, parallel to
+/// [`RaytraceScene::lights`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtLightLink {
+    /// The set it lights only, [`NO_LINK`] for everything.
+    pub receivers: u8,
+    /// The set that alone shadows it, [`NO_LINK`] for everything.
+    pub blockers: u8,
+    /// Its [`RtMaterial::visibility`] bits: which lobes it feeds.
+    pub visibility: u8,
+}
+
+impl Default for RtLightLink {
+    fn default() -> Self {
+        Self {
+            receivers: NO_LINK,
+            blockers: NO_LINK,
+            visibility: VIS_ALL,
+        }
+    }
 }
 
 /// A spot light's cookie (three.js `SpotLight.map`): which of
@@ -716,6 +950,266 @@ fn object_tags(scene: &Scene, settings: &RaytraceSettings) -> (HashMap<crate::co
     (out, names)
 }
 
+/// An object's path-tracing options as they reach its material slot
+/// ([`crate::core::PathTraceOptions`], inherited, with its light linking
+/// resolved to set numbers). Part of the slot's key: one material drawn by
+/// objects with different options is a slot each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ObjFlags {
+    visibility: u8,
+    catcher: bool,
+    holdout: bool,
+    membership: u32,
+    receivers: u8,
+    blockers: u8,
+    /// Its decals' range in [`RaytraceScene::decals`].
+    decals: (u32, u32),
+    priority: u8,
+    /// The bevel radius's bits, so the key can hash it.
+    bevel: u32,
+    /// The flakes' colour, size, coverage, spread and roughness, as bits.
+    flakes: [u32; 7],
+    pass_index: u32,
+    /// The wear's numbers ([`RtMaterial::wear`]), as bits.
+    wear: [u32; 15],
+    /// A measured table's place plus one ([`RtMaterial::measured`]).
+    measured: u32,
+}
+
+const DEFAULT_FLAGS: ObjFlags = ObjFlags {
+    visibility: VIS_ALL,
+    catcher: false,
+    holdout: false,
+    membership: 0,
+    receivers: NO_LINK,
+    blockers: NO_LINK,
+    decals: (0, 0),
+    priority: 0,
+    bevel: 0,
+    flakes: [0; 7],
+    wear: [0; 15],
+    measured: 0,
+    pass_index: 0,
+};
+
+impl ObjFlags {
+    fn apply(self, m: &mut RtMaterial) {
+        m.visibility = self.visibility;
+        m.shadow_catcher = self.catcher;
+        m.holdout = self.holdout;
+        m.link_membership = self.membership;
+        m.link_receivers = self.receivers;
+        m.link_blockers = self.blockers;
+        m.decals = self.decals;
+        m.priority = self.priority;
+        m.bevel = f32::from_bits(self.bevel);
+        let f = self.flakes.map(f32::from_bits);
+        m.flake_color = Vector3::new(f[0], f[1], f[2]);
+        m.flake_size = f[3];
+        m.flake_coverage = f[4];
+        m.flake_spread = f[5];
+        m.flake_roughness = f[6];
+        m.wear = self.wear.map(f32::from_bits);
+        m.measured = self.measured;
+        m.pass_index = self.pass_index;
+    }
+
+    fn light_link(self) -> RtLightLink {
+        RtLightLink {
+            receivers: self.receivers,
+            blockers: self.blockers,
+            visibility: self.visibility,
+        }
+    }
+}
+
+/// Every object's [`ObjFlags`] — empty when no object sets any options, so
+/// an ordinary scene pays one walk of the graph. Light linking's lists are
+/// numbered in the order met, identical lists sharing a number; past
+/// [`MAX_LINK_SETS`] a list is ignored, and said so in `notes`.
+fn object_flags(
+    scene: &Scene,
+    notes: &mut Vec<String>,
+    decals: &mut Vec<RtDecal>,
+    cache: &mut TextureCache,
+    measured: &mut Vec<Arc<crate::materials::MeasuredBrdf>>,
+) -> HashMap<crate::core::ObjectId, ObjFlags> {
+    let mut out = HashMap::new();
+    let mut sets: Vec<Vec<String>> = Vec::new();
+    let mut any = false;
+    let mut stack = vec![scene.root];
+    while let Some(id) = stack.pop() {
+        let Some(obj) = scene.arena.get(id) else { continue };
+        if let Some(opts) = &obj.path_trace {
+            any = true;
+            if let Some(link) = &opts.light_linking {
+                for list in [&link.receivers, &link.blockers] {
+                    if !list.is_empty() && !sets.contains(list) {
+                        if sets.len() < MAX_LINK_SETS {
+                            sets.push(list.clone());
+                        } else {
+                            notes.push(format!(
+                                "'{}': more than {MAX_LINK_SETS} light-linking lists; this one links everything",
+                                obj.name
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        stack.extend(obj.children.iter().copied());
+    }
+    if !any {
+        return out;
+    }
+    let set_of = |list: &Vec<String>| -> u8 {
+        if list.is_empty() {
+            return NO_LINK;
+        }
+        sets.iter().position(|s| s == list).map_or(NO_LINK, |k| k as u8)
+    };
+    // (object, options in force, sets it belongs to through an ancestor,
+    // decals in force)
+    type Entry<'s> = (crate::core::ObjectId, Option<&'s crate::core::PathTraceOptions>, u32, (u32, u32));
+    let mut stack: Vec<Entry> = vec![(scene.root, None, 0, (0, 0))];
+    while let Some((id, inherited, member, inherited_decals)) = stack.pop() {
+        let Some(obj) = scene.arena.get(id) else { continue };
+        let opts = obj.path_trace.as_deref().or(inherited);
+        // An object's own options bring its own decals, placed by its world
+        // matrix; otherwise it has its ancestor's.
+        let decal_range = match obj.path_trace.as_deref() {
+            Some(o) => {
+                let first = decals.len() as u32;
+                for d in &o.decals {
+                    if let Some(rt) = world_decal(d, &obj.matrix_world, cache) {
+                        decals.push(rt);
+                    }
+                }
+                (first, decals.len() as u32 - first)
+            }
+            None => inherited_decals,
+        };
+        let mut membership = member;
+        if !obj.name.is_empty() {
+            for (k, list) in sets.iter().enumerate() {
+                if list.iter().any(|n| *n == obj.name) {
+                    membership |= 1 << k;
+                }
+            }
+        }
+        let flags = match opts {
+            None => ObjFlags { membership, ..DEFAULT_FLAGS },
+            Some(o) => ObjFlags {
+                visibility: o.visibility.bits(),
+                catcher: o.shadow_catcher,
+                holdout: o.holdout,
+                membership,
+                receivers: o.light_linking.as_ref().map_or(NO_LINK, |l| set_of(&l.receivers)),
+                blockers: o.light_linking.as_ref().map_or(NO_LINK, |l| set_of(&l.blockers)),
+                decals: decal_range,
+                priority: o.priority,
+                bevel: o.bevel.max(0.0).to_bits(),
+                flakes: o.flakes.map_or([0; 7], |f| {
+                    [f.color.r, f.color.g, f.color.b, f.size, f.coverage.clamp(0.0, 1.0), f.spread, f.roughness].map(f32::to_bits)
+                }),
+                wear: o.wear.map_or([0; 15], |w| {
+                    [
+                        w.edge_radius, w.edge_amount, w.edge_color.r, w.edge_color.g, w.edge_color.b, w.edge_metalness, w.edge_roughness,
+                        w.cavity_radius, w.cavity_amount, w.cavity_color.r, w.cavity_color.g, w.cavity_color.b, w.cavity_roughness,
+                        w.noise_scale, 0.0,
+                    ]
+                    .map(f32::to_bits)
+                }),
+                measured: o.measured.as_ref().map_or(0, |t| {
+                    let at = measured.iter().position(|m| Arc::ptr_eq(m, t)).unwrap_or_else(|| {
+                        measured.push(t.clone());
+                        measured.len() - 1
+                    });
+                    at as u32 + 1
+                }),
+                pass_index: o.pass_index,
+            },
+        };
+        out.insert(id, flags);
+        stack.extend(obj.children.iter().map(|&c| (c, opts, membership, decal_range)));
+    }
+    out
+}
+
+/// A decal carried by an object at `world`, placed in the world; `None`
+/// when its texture cannot be decoded.
+fn world_decal(d: &crate::core::Decal, world: &Matrix4, cache: &mut TextureCache) -> Option<RtDecal> {
+    let texture = cache.get(&d.texture)?;
+    let m = world.multiply(&d.transform);
+    let axis = transform_direction(&m, Vector3::new(0.0, 0.0, 1.0));
+    let right = transform_direction(&m, Vector3::new(1.0, 0.0, 0.0));
+    if axis.length_sq() <= 0.0 || right.length_sq() <= 0.0 {
+        return None;
+    }
+    Some(RtDecal {
+        inv: m.invert(),
+        axis: axis.normalize(),
+        right: right.normalize(),
+        arc: match d.projection {
+            crate::core::DecalProjection::Planar => None,
+            crate::core::DecalProjection::Cylindrical { arc } => Some(arc.max(1e-4)),
+        },
+        texture,
+        opacity: d.opacity,
+        roughness: d.roughness,
+        metallic: d.metalness,
+        cos_max: d.max_angle.clamp(0.0, std::f32::consts::PI).cos(),
+    })
+}
+
+/// The triangles of an area light's face in its local space, wound so the
+/// front faces local −Z (the way it emits), with UV (0, 0) at (−x, −y):
+/// two for a rectangle, a fan for an ellipse.
+fn area_light_triangles(light: &crate::lights::RectAreaLight) -> Vec<[(Vector3, Vector2); 3]> {
+    let (hw, hh) = (light.width * 0.5, light.height * 0.5);
+    let at = |x: f32, y: f32| {
+        (
+            Vector3::new(x, y, 0.0),
+            Vector2::new(0.5 + x / light.width.max(1e-12), 0.5 + y / light.height.max(1e-12)),
+        )
+    };
+    match light.shape {
+        crate::lights::AreaShape::Rectangle => {
+            let (a, b, c, d) = (at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh));
+            vec![[a, d, c], [a, c, b]]
+        }
+        crate::lights::AreaShape::Ellipse => {
+            const SEGMENTS: usize = 64;
+            let centre = at(0.0, 0.0);
+            let rim = |i: usize| {
+                let t = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+                at(hw * t.cos(), hh * t.sin())
+            };
+            (0..SEGMENTS).map(|i| [centre, rim(i + 1), rim(i)]).collect()
+        }
+    }
+}
+
+/// The slot of `material` as drawn by an object with `flags`, converting it
+/// the first time.
+fn material_slot(
+    out: &mut RaytraceScene,
+    slots: &mut HashMap<(usize, ObjFlags), u32>,
+    cache: &mut TextureCache,
+    material: &Arc<Material>,
+    flags: ObjFlags,
+) -> u32 {
+    *slots.entry((Arc::as_ptr(material) as usize, flags)).or_insert_with(|| {
+        let (mut m, note) = convert_material(material, cache);
+        if let Some(note) = note {
+            out.report.approximated.push(note);
+        }
+        flags.apply(&mut m);
+        out.materials.push(m);
+        (out.materials.len() - 1) as u32
+    })
+}
+
 /// An instanced mesh's draw, waiting to be traced as instances or copied out.
 struct InstancedDraw {
     geometry: Arc<crate::core::BufferGeometry>,
@@ -726,6 +1220,7 @@ struct InstancedDraw {
     /// `InstancedMesh::colors`: a tint a copy, white past its end.
     colors: Vec<Vector3>,
     tag: ObjTag,
+    flags: ObjFlags,
 }
 
 /// One instanced geometry, stored once in its own space: triangles
@@ -782,6 +1277,12 @@ pub struct RaytraceScene {
     /// Each light's light group (`RaytraceSettings::light_groups`), 255 for
     /// none; parallel to `lights`.
     pub light_groups: Vec<u8>,
+    /// Each light's ray visibility and linking; parallel to `lights`.
+    pub light_links: Vec<RtLightLink>,
+    /// The decals, in the world ([`RtMaterial::decals`] indexes this).
+    pub decals: Vec<RtDecal>,
+    /// The measured BRDFs the materials use ([`RtMaterial::measured`]).
+    pub measured: Vec<Arc<crate::materials::MeasuredBrdf>>,
     /// Each triangle's light group (low byte) and matte (high byte), 255 for
     /// none; parallel to `tris`.
     pub tri_tags: Vec<u16>,
@@ -811,6 +1312,13 @@ pub struct RaytraceScene {
     /// True when no material can let a shadow ray through, which lets the
     /// occlusion test stop at the first hit instead of walking every layer.
     pub(crate) shadows_all_opaque: bool,
+    /// True when a shadow ray has to ask each surface whether it blocks:
+    /// some surface casts no shadow (an area light's face, an object with
+    /// `RayVisibility::shadow` off), or some light is shadowed by a
+    /// blocker set alone.
+    pub(crate) shadows_filtered: bool,
+    /// True when some surface is a shadow catcher.
+    pub(crate) has_catchers: bool,
     /// True when some triangles were built for the camera the scene was
     /// flattened for — a sprite's billboard faces it — so a camera move has
     /// to rebuild rather than just re-aim.
@@ -895,10 +1403,17 @@ impl RaytraceScene {
         // Materials are deduplicated by `Arc` identity, the same rule the GPU
         // renderer caches pipelines by — a hundred meshes sharing one material
         // produce one table entry and decode its textures once.
-        let mut material_slots: HashMap<usize, u32> = HashMap::new();
+        // Keyed by the drawing object's path-tracing options too: a material
+        // drawn by a shadow catcher and by an ordinary object is two slots.
+        let mut material_slots: HashMap<(usize, ObjFlags), u32> = HashMap::new();
         let mut collected: Vec<CollectedMesh> = Vec::new();
         // Each collected mesh's light group and matte (`tag_of`).
         let mut collected_tags: Vec<ObjTag> = Vec::new();
+        // And its path-tracing options, likewise.
+        let mut collected_flags: Vec<ObjFlags> = Vec::new();
+        // Area lights, to be laid down as emitting faces: the light, its
+        // world matrix, its tags and options.
+        let mut area_lights: Vec<(crate::lights::RectAreaLight, Matrix4, ObjTag, ObjFlags)> = Vec::new();
         // Instanced meshes' draws, for a geometry a copy.
         let mut instanced: Vec<InstancedDraw> = Vec::new();
         // A tint per collected draw, for instances copied out; white for the
@@ -913,6 +1428,7 @@ impl RaytraceScene {
             .collect();
         out.crypto_names = crypto_names;
         out.medium = scene.medium.filter(|m| m.density > 0.0);
+        let flags_of = object_flags(scene, &mut out.report.skipped, &mut out.decals, &mut cache, &mut out.measured);
 
         let root = scene.root;
         scene.arena.traverse_visible(root, &mut |id, obj| {
@@ -920,6 +1436,7 @@ impl RaytraceScene {
                 return;
             }
             let tag = tags.get(&id).copied().unwrap_or(NO_OBJ_TAG);
+            let flags = flags_of.get(&id).copied().unwrap_or(DEFAULT_FLAGS);
             match &obj.kind {
                 ObjectKind::Mesh(mesh) => {
                     // Morph targets are a vertex-shader stage in the raster
@@ -934,6 +1451,7 @@ impl RaytraceScene {
                             Some((d.start, d.end)),
                         ));
                         collected_tags.push(tag);
+                        collected_flags.push(flags);
                     }
                 }
                 ObjectKind::SkinnedMesh(sm) => {
@@ -950,6 +1468,7 @@ impl RaytraceScene {
                             Some((d.start, d.end)),
                         ));
                         collected_tags.push(tag);
+                        collected_flags.push(flags);
                     }
                 }
                 ObjectKind::InstancedMesh(im) => {
@@ -965,6 +1484,7 @@ impl RaytraceScene {
                             transforms: im.transforms.clone(),
                             colors: im.colors.iter().map(|c| v3(*c)).collect(),
                             tag,
+                            flags,
                         });
                     }
                 }
@@ -1041,20 +1561,13 @@ impl RaytraceScene {
                                 cookie,
                             });
                         }
-                        Light::RectArea(l) => out.lights.push(RtLight::Rect {
-                            position: obj.world_position(),
-                            right: transform_direction(
-                                &obj.matrix_world,
-                                Vector3::new(l.width * 0.5, 0.0, 0.0),
-                            ),
-                            up: transform_direction(
-                                &obj.matrix_world,
-                                Vector3::new(0.0, l.height * 0.5, 0.0),
-                            ),
-                            radiance: v3(l.color) * l.intensity,
-                        }),
+                        // A face a ray can hit, as Cycles's area lights are:
+                        // reflected by chrome and glass, seen by the camera,
+                        // importance-sampled with the emitters.
+                        Light::RectArea(l) => area_lights.push((l.clone(), obj.matrix_world, tag, flags)),
                     }
                     out.light_groups.resize(out.lights.len(), (tag.tag & 0xff) as u8);
+                    out.light_links.resize(out.lights.len(), flags.light_link());
                 }
                 ObjectKind::LineSegments(ls) => {
                     let width = line_width_for(&ls.material);
@@ -1062,6 +1575,7 @@ impl RaytraceScene {
                     if let Some(geom) = line_segment_quads(&source, &obj.matrix_world, width) {
                         collected.push((geom, Matrix4::identity(), ls.material.clone(), None));
                         collected_tags.push(tag);
+                        collected_flags.push(flags);
                     } else {
                         out.report.skipped.push(format!(
                             "'{}': line segments could not be expanded",
@@ -1075,6 +1589,7 @@ impl RaytraceScene {
                     if let Some(geom) = point_spheres(&source, &obj.matrix_world, radius) {
                         collected.push((geom, Matrix4::identity(), p.material.clone(), None));
                         collected_tags.push(tag);
+                        collected_flags.push(flags);
                     } else {
                         out.report
                             .skipped
@@ -1098,6 +1613,7 @@ impl RaytraceScene {
                     }
                     collected.push((geom, Matrix4::identity(), s.material.clone(), None));
                     collected_tags.push(tag);
+                    collected_flags.push(flags);
                 }
                 ObjectKind::Group => {}
                 #[cfg(feature = "audio")]
@@ -1111,21 +1627,13 @@ impl RaytraceScene {
         // the same, tessellated once for the largest.
         let mut blas_jobs: Vec<(InstancedDraw, u32)> = Vec::new();
         for draw in instanced {
-            let slot = *material_slots
-                .entry(Arc::as_ptr(&draw.material) as usize)
-                .or_insert_with(|| {
-                    let (m, note) = convert_material(&draw.material, &mut cache);
-                    if let Some(note) = note {
-                        out.report.approximated.push(note);
-                    }
-                    out.materials.push(m);
-                    (out.materials.len() - 1) as u32
-                });
+            let slot = material_slot(&mut out, &mut material_slots, &mut cache, &draw.material, draw.flags);
             let flatten = draw.transforms.len() < 2;
             if flatten {
                 for (k, t) in draw.transforms.iter().enumerate() {
                     collected.push((draw.geometry.clone(), draw.world.multiply(t), draw.material.clone(), draw.span));
                     collected_tags.push(draw.tag);
+                    collected_flags.push(draw.flags);
                     collected_tints.resize(collected.len() - 1, Vector3::ONE);
                     collected_tints.push(draw.colors.get(k).copied().unwrap_or(Vector3::ONE));
                 }
@@ -1135,19 +1643,10 @@ impl RaytraceScene {
         }
 
         collected_tints.resize(collected.len(), Vector3::ONE);
-        for (((geometry, world, material, span), tag), tint) in
-            collected.into_iter().zip(collected_tags).zip(collected_tints)
+        for ((((geometry, world, material, span), tag), flags), tint) in
+            collected.into_iter().zip(collected_tags).zip(collected_flags).zip(collected_tints)
         {
-            let slot = *material_slots
-                .entry(Arc::as_ptr(&material) as usize)
-                .or_insert_with(|| {
-                    let (m, note) = convert_material(&material, &mut cache);
-                    if let Some(note) = note {
-                        out.report.approximated.push(note);
-                    }
-                    out.materials.push(m);
-                    (out.materials.len() - 1) as u32
-                });
+            let slot = material_slot(&mut out, &mut material_slots, &mut cache, &material, flags);
             let before = out.tris.len();
             let cache_key = (Arc::as_ptr(&geometry) as usize, slot, span);
             let mut mat = out.materials[slot as usize].clone();
@@ -1191,6 +1690,10 @@ impl RaytraceScene {
             if out.tris.len() > before {
                 out.report.meshes += 1;
             }
+        }
+
+        for (light, world, tag, flags) in area_lights {
+            out.append_area_light(&light, &world, tag, flags, &mut cache, settings);
         }
 
         out.world.env_faces = out
@@ -1282,12 +1785,18 @@ impl RaytraceScene {
             out.tri_crypto.resize(out.tris.len(), NO_CRYPTO);
         }
         out.shadows_all_opaque = !out.materials.iter().any(|m| m.is_shadow_transparent());
+        out.shadows_filtered = out
+            .materials
+            .iter()
+            .any(|m| m.visibility & VIS_SHADOW == 0 || m.link_blockers != NO_LINK)
+            || out.light_links.iter().any(|l| l.blockers != NO_LINK);
+        out.has_catchers = out.materials.iter().any(|m| m.shadow_catcher);
         out.build_emissive_set();
         out.bvh = RtBvh::build(&out.tris[..out.flat_count as usize]);
 
         out.report.triangles = out.tris.len();
         out.report.materials = out.materials.len();
-        out.report.lights = out.lights.len();
+        out.report.lights += out.lights.len();
         out.report.emissive_triangles = out.emissive.len();
         out.report.textures_decoded = cache.len();
         out
@@ -1342,8 +1851,21 @@ impl RaytraceScene {
 
     /// Whether anything blocks the ray in `[t_min, t_max)`.
     pub fn occluded(&self, origin: Vector3, dir: Vector3, t_min: f32, t_max: f32) -> bool {
+        self.occluded_where(origin, dir, t_min, t_max, |_| true)
+    }
+
+    /// As [`Self::occluded`], counting only the triangles (indices into
+    /// `tris`) for which `blocks` says so.
+    pub fn occluded_where(
+        &self,
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+        blocks: impl Fn(u32) -> bool,
+    ) -> bool {
         let flat = &self.tris[..self.flat_count as usize];
-        if self.bvh.occluded(flat, origin, dir, t_min, t_max) {
+        if self.bvh.occluded_where(flat, origin, dir, t_min, t_max, &blocks) {
             return true;
         }
         let mut hit = false;
@@ -1354,7 +1876,7 @@ impl RaytraceScene {
             let tris = &self.tris[blas.first as usize..(blas.first + blas.count) as usize];
             let o = origin.apply_matrix4(&inst.inv);
             let d = transform_direction(&inst.inv, dir);
-            hit = blas.bvh.occluded(tris, o, d, t_min, t_max);
+            hit = blas.bvh.occluded_where(tris, o, d, t_min, t_max, |t| blocks(t + blas.first));
             hit
         });
         hit
@@ -1429,6 +1951,71 @@ impl RaytraceScene {
     /// `start..end` of the index (vertices, unindexed): the triangles
     /// `j = start, start + 3, …` with `j + 3 <= end`, which is what the GPU
     /// rasterises for that draw. `None` is every triangle.
+    /// An area light's face: its triangles in the world, wound to face the
+    /// way it emits, with a material of its own (one per light — its colour,
+    /// map, spread and options are its own).
+    fn append_area_light(
+        &mut self,
+        light: &crate::lights::RectAreaLight,
+        world: &Matrix4,
+        tag: ObjTag,
+        flags: ObjFlags,
+        cache: &mut TextureCache,
+        settings: &RaytraceSettings,
+    ) {
+        let mut m = RtMaterial {
+            base_color: Vector3::ZERO,
+            roughness: 1.0,
+            emission: v3(light.color) * light.intensity,
+            emissive_map: light.map.as_ref().and_then(|t| cache.get(t)),
+            area_light: true,
+            spread: light.spread.clamp(0.0, std::f32::consts::PI),
+            ..Default::default()
+        };
+        flags.apply(&mut m);
+        // A light casts no shadow, and is neither a catcher nor a holdout.
+        m.visibility &= !VIS_SHADOW;
+        m.shadow_catcher = false;
+        m.holdout = false;
+        if !m.is_emissive() {
+            return;
+        }
+        // The way it emits, local −Z, in the world — what the winding must
+        // agree with whatever the matrix does to handedness.
+        let right = transform_direction(world, Vector3::new(1.0, 0.0, 0.0));
+        let up = transform_direction(world, Vector3::new(0.0, 1.0, 0.0));
+        let facing = -right.cross(up);
+        if facing.length_sq() <= 0.0 {
+            return;
+        }
+        let normal = facing.normalize();
+        self.materials.push(m);
+        let slot = (self.materials.len() - 1) as u32;
+        let before = self.tris.len();
+        for tri in area_light_triangles(light) {
+            let mut p = tri.map(|(p, _)| p.apply_matrix4(world));
+            let mut uv = tri.map(|(_, uv)| uv);
+            if (p[1] - p[0]).cross(p[2] - p[0]).dot(normal) < 0.0 {
+                p.swap(1, 2);
+                uv.swap(1, 2);
+            }
+            self.tris.push(p);
+            self.shading.push(TriShading {
+                normals: [normal; 3],
+                uvs: uv,
+                colors: [Vector3::ONE; 3],
+                material: slot,
+            });
+        }
+        self.tri_tags.resize(self.tris.len(), tag.tag);
+        if settings.cryptomatte {
+            self.tri_crypto.resize(self.tris.len(), tag.crypto);
+        }
+        if self.tris.len() > before {
+            self.report.lights += 1;
+        }
+    }
+
     fn append_geometry(
         &mut self,
         geometry: &crate::core::BufferGeometry,
@@ -1753,6 +2340,9 @@ fn convert_material(material: &Material, cache: &mut TextureCache) -> (RtMateria
                 attenuation_distance: m.attenuation_distance,
                 clearcoat: m.clearcoat,
                 clearcoat_roughness: m.clearcoat_roughness,
+                clearcoat_tint: v3(m.clearcoat_tint),
+                diffuse_transmission: m.diffuse_transmission,
+                diffuse_transmission_color: v3(m.diffuse_transmission_color),
                 anisotropy: m.anisotropy,
                 anisotropy_rotation: m.anisotropy_rotation,
                 sheen: m.sheen,

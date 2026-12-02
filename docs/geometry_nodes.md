@@ -152,6 +152,34 @@ of nodes runs in wasm's small stack; a cycle, a group calling itself
 (groups nest at most 16 deep) or more than 10,000 iterations is an error
 naming the node, never a hang or a panic.
 
+## On a scene object
+
+`GeometryNodesModifier` runs a tree on an object, as Blender's Geometry
+Nodes modifier does: the object's mesh is the group input `"Geometry"`,
+the result becomes its mesh, and the tree's other group inputs are the
+modifier's parameters.
+
+```rust
+use threers::geometry_nodes::{GeometryNodesModifier, NodeTree, Value};
+# fn run(scene: &mut threers::Scene, rock: threers::ObjectId, json: &str) {
+let mut m = GeometryNodesModifier::new(NodeTree::from_json(json).unwrap());
+m.set_input("Height", Value::Float(0.4));
+m.frame = 12.0; // for a tree that reads {"group": "Frame"}
+m.apply(scene, rock).unwrap(); // each frame, or when a parameter changes
+# }
+```
+
+Applying again after a parameter changes runs only the nodes after that
+parameter (`m.stats()` says which ran and what each cost), and an
+unchanged result leaves the scene as it is. Instances become
+GPU-instanced children, curves line segments, points points; each
+`material_index` is drawn with the material the tree's `"materials"` name
+there, from `m.materials`. Object Info and Collection Info read the
+scene's other objects by name — a collection is a group object's
+children. The modifier only edits the scene, so it draws alike on every
+renderer: wgpu natively and in the browser, Metal on macOS, iOS and
+visionOS.
+
 ## In JavaScript
 
 The shim's `GeometryNodesGeometry` is a `BufferGeometry` from a tree's
@@ -627,6 +655,21 @@ Socket names are Blender's. Inputs left out take Blender's defaults.
 | | `NoiseTexture` | Vector, Scale, Detail, Roughness, Lacunarity, Distortion, Offset, Gain, Noise Type | Fac, Color |
 | | `AlignEulerToVector` | Vector | Rotation |
 | | `AccumulateField` | Value, Group ID | Leading, Trailing, Total |
+| Layout | `Reroute` | Input | Output |
+| Scene | `ObjectInfo` | Object (a name), Transform Space (Original, Relative), As Instance | Location, Rotation, Scale, Geometry |
+| | `CollectionInfo` | Collection (a name), Transform Space (Original, Relative), Reset Children | Instances |
+| | `SetMaterial` | Geometry, Selection, Material (a name) | Geometry |
+| | `MaterialSelection` | Material (a name) | Selection |
+| Rotations | `AxisAngleToRotation` | Axis, Angle | Rotation |
+| | `EulerToRotation` | Euler | Rotation |
+| | `QuaternionToRotation` | W, X, Y, Z | Rotation |
+| | `RotationToEuler` | Rotation | Euler |
+| | `RotationToAxisAngle` | Rotation | Axis, Angle |
+| | `RotationToQuaternion` | Rotation | W, X, Y, Z |
+| | `InvertRotation` | Rotation | Rotation |
+| | `RotateRotation` | Rotation, Rotate By, Rotation Space (Global, Local) | Rotation |
+| | `RotateVector` | Vector, Rotation | Vector |
+| | `AlignRotationToVector` | Rotation, Factor, Vector, Axis (X, Y, Z), Pivot Axis (Auto, X, Y, Z) | Rotation |
 | Sampling | `SampleIndex` | Geometry, Value, Index, Domain, Clamp | Value |
 | | `SampleNearest` | Geometry, Value, Sample Position, Domain | Value |
 | | `GeometryProximity` | Geometry, Source Position, Target Element (Points, Edges, Faces) | Position, Distance |
@@ -845,7 +888,14 @@ Sampling fields are built from the geometry they read: in Rust,
 faces that share a point together, as Blender's does; split the edges
 first to scale each face alone.
 
-Rotations are Euler XYZ in radians, as Blender's are.
+Rotations are Blender 4's Rotation socket: a quaternion, made by the
+Rotations nodes, mixed by Mix the shortest way round, and taken by
+Instance on Points as it is. Read where a vector is wanted, a rotation is
+its Euler angles (XYZ, radians); a vector given where a rotation is wanted
+is taken as Euler angles — so the nodes that take Eulers take rotations,
+and the other way round. Axes are threers's, Y up: Align Rotation to
+Vector turns +Y by default, as Align Euler to Vector does. In VEX a
+rotation attribute is a `vector4`, xyzw, as Houdini's `orient` is.
 
 `NoiseTexture`'s Noise Type is fBM (the default), Multifractal, Hetero
 Terrain, Hybrid Multifractal or Ridged Multifractal; given none of the

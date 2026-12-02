@@ -7,7 +7,7 @@ same code path a CI job or a server would use, no window and no display.
 Images are 640 px JPEGs regenerated from the examples themselves; they live
 in [`docs/images/`](images/) and are excluded from the published crate.
 
-76 of them. The rest of the examples are interactive (winit), export
+77 of them. The rest of the examples are interactive (winit), export
 video rather than a frame, or print numbers — see [`examples/`](../examples/).
 
 | | |
@@ -47,6 +47,7 @@ video rather than a frame, or print numbers — see [`examples/`](../examples/).
 | <a href="images/hair.jpg"><img src="images/hair.jpg" width="320"></a> | **`hair`**<br>Strand hair: a head of long hair hanging under gravity, and a curly, clumped mane on a torus.<br><br>`cargo run --release --example hair` |
 | <a href="images/hdri_lighting.jpg"><img src="images/hdri_lighting.jpg" width="320"></a> | **`hdri_lighting`**<br>Image-based lighting: one HDRI, no lights at all.<br><br>`cargo run --release --features raytrace --example hdri_lighting` |
 | <a href="images/ik_servo_demo.jpg"><img src="images/ik_servo_demo.jpg" width="320"></a> | **`ik_servo_demo`**<br>Visual demo: three identical arms track the same IK path under different transmissions — direct drive, QDD (15:1), and a high-ratio servo (288:1).<br><br>`cargo run --release --example ik_servo_demo` <br><sub>6 images; the largest is shown</sub> |
+| <a href="images/jade_render.jpg"><img src="images/jade_render.jpg" width="320"></a> | **`jade_render`**<br>Editable subsurface scattering on a Radiant Foam (`threers::foam`, after JADE): a soap bar with a thin fin as a Voronoi foam whose inside cells are the medium and whose inside/outside faces are the surface, lit by surface reflection, single scattering through the cells and diffusion solved on them. Front-lit; back-lit with the extinction ×¼ and ×1; ×4; only the inside recoloured; a light inside the soap. Each edit changes a number and solves again. `jade_dataset`, `jade_train` (`--features foam-train`) and `jade_pathtrace` reconstruct such an object from path-traced one-light-at-a-time images and hand it back to the path tracer.<br><br>`cargo run --release --features foam --example jade_render` |
 | <a href="images/kirigami.jpg"><img src="images/kirigami.jpg" width="320"></a> | **`kirigami`**<br>Kirigami Expanded Miura — gallery of folded states, plus crease-pattern nets.<br><br>`cargo run --release --example kirigami` |
 | <a href="images/lattice.jpg"><img src="images/lattice.jpg" width="320"></a> | **`lattice`**<br>Every lattice generator, rendered headless to a PNG.<br><br>`cargo run --release --example lattice` |
 | <a href="images/lattice_engineering.jpg"><img src="images/lattice_engineering.jpg" width="320"></a> | **`lattice_engineering`**<br>Lattices as engineering, not decoration: foams, conformal cells, a field-driven grade, and the numbers that come out of all of it.<br><br>`cargo run --release --example lattice_engineering` |

@@ -340,6 +340,11 @@ fn segment_distance(p: Vector3, a: Vector3, b: Vector3) -> f32 {
 /// rods melted together at their joints by a fillet `smooth` wide, as a
 /// distance grid.
 pub fn struts_to_sdf(geometry: &Geometry, thickness: f32, smooth: f32, voxel_size: f32, band: u32) -> Result<Geometry, String> {
+    // A strut of no thickness is no shape, and a negative one would grow
+    // the band it is sampled in without end.
+    if !thickness.is_finite() || thickness <= 0.0 || !smooth.is_finite() || smooth < 0.0 {
+        return Err(format!("thickness {thickness} and smoothing {smooth}: a thickness above zero, smoothing at least zero"));
+    }
     let g = super::curve_types::poly(geometry);
     let mut segs: Vec<(Vector3, Vector3)> = Vec::new();
     if let Some(m) = g.realized_mesh() {

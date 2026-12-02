@@ -452,6 +452,21 @@ impl RtBvh {
         t_min: f32,
         t_max: f32,
     ) -> bool {
+        self.occluded_where(tris, origin, dir, t_min, t_max, |_| true)
+    }
+
+    /// As [`Self::occluded`], counting only the triangles (indices into
+    /// `tris`) for which `blocks` says so — still stopping at the first that
+    /// does.
+    pub fn occluded_where(
+        &self,
+        tris: &[[Vector3; 3]],
+        origin: Vector3,
+        dir: Vector3,
+        t_min: f32,
+        t_max: f32,
+        blocks: impl Fn(u32) -> bool,
+    ) -> bool {
         if self.order.is_empty() {
             return false;
         }
@@ -465,7 +480,9 @@ impl RtBvh {
             if n.count > 0 {
                 let first = n.left_or_first as usize;
                 for &tri in &self.order[first..first + n.count as usize] {
-                    if intersect_triangle(tris[tri as usize], origin, dir, t_min, t_max).is_some() {
+                    if intersect_triangle(tris[tri as usize], origin, dir, t_min, t_max).is_some()
+                        && blocks(tri)
+                    {
                         return true;
                     }
                 }

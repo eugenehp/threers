@@ -821,6 +821,93 @@ impl Body {
     /// so a rounded box came back from its own file as a valid solid that would
     /// not tessellate: 20 faces unfilled. `tests/step.rs` round-trips one.
     pub fn tessellate(&self, tolerance: f64) -> (BufferGeometry, BodyReport) {
+        let (g, report, _) = self.tessellate_faces(tolerance);
+        (g, report)
+    }
+
+    /// Tessellate for rendering: as [`Self::tessellate`], but where two faces
+    /// meet at more than `crease_angle` (radians) the edge's vertices are
+    /// split, each side taking its own face's analytic normal — so a
+    /// machined edge shades sharp and a fillet, tangent to its neighbours,
+    /// shades smooth across. Every vertex's normal comes from the surface it
+    /// lies on, not from averaging facets, so a cylinder or a fillet
+    /// tessellated coarsely still shades as the true curve. The result is
+    /// not watertight where it is split; keep [`Self::tessellate`] for
+    /// printing and booleans.
+    pub fn tessellate_shaded(&self, tolerance: f64, crease_angle: f64) -> (BufferGeometry, BodyReport) {
+        let (g, report, triangle_face) = self.tessellate_faces(tolerance);
+        let (Some(pos), Some(index)) = (g.get_attribute("position"), g.index.as_ref()) else {
+            return (g, report);
+        };
+        let p = |i: u32| [pos.array[i as usize * 3] as f64, pos.array[i as usize * 3 + 1] as f64, pos.array[i as usize * 3 + 2] as f64];
+        // Each triangle corner's normal from its own face's surface, falling
+        // back to the facet's where the surface cannot place the point.
+        let mut corner_normals: Vec<[f64; 3]> = Vec::with_capacity(index.len());
+        for (t, tri) in index.as_chunks::<3>().0.iter().enumerate() {
+            let [a, b, c] = [p(tri[0]), p(tri[1]), p(tri[2])];
+            let facet = v3::normalize(v3::cross(v3::sub(b, a), v3::sub(c, a))).unwrap_or([0.0, 0.0, 1.0]);
+            let face = triangle_face.get(t).map(|&f| &self.faces[f as usize]);
+            for corner in [a, b, c] {
+                let mut n = facet;
+                if let Some(face) = face {
+                    let s = &self.surfaces[face.surface];
+                    if let Some((u, v)) = s.invert(corner)
+                        && let Some(sn) = s.normal(u, v)
+                    {
+                        let sn = if face.flipped { v3::scale(sn, -1.0) } else { sn };
+                        // Trust the surface only where it agrees with the
+                        // winding (an inverted parameterisation would not).
+                        if v3::dot(sn, facet) > 0.0 {
+                            n = sn;
+                        }
+                    }
+                }
+                corner_normals.push(n);
+            }
+        }
+        // Corners of one vertex share an output vertex where their normals
+        // are within the crease angle of the first of a group.
+        let cos_crease = crease_angle.cos();
+        let mut groups: Vec<Vec<(usize, [f64; 3])>> = vec![Vec::new(); pos.array.len() / 3];
+        let mut out_index = vec![0u32; index.len()];
+        let mut out_pos: Vec<f32> = Vec::new();
+        let mut out_nrm: Vec<[f64; 3]> = Vec::new();
+        for (k, &vi) in index.iter().enumerate() {
+            let n = corner_normals[k];
+            let slot = groups[vi as usize]
+                .iter()
+                .find(|(_, g)| v3::dot(v3::normalize(*g).unwrap_or(n), n) >= cos_crease)
+                .map(|(o, _)| *o);
+            let o = match slot {
+                Some(o) => {
+                    out_nrm[o] = v3::add(out_nrm[o], n);
+                    if let Some(entry) = groups[vi as usize].iter_mut().find(|(oo, _)| *oo == o) {
+                        entry.1 = out_nrm[o];
+                    }
+                    o
+                }
+                None => {
+                    let o = out_nrm.len();
+                    out_pos.extend_from_slice(&pos.array[vi as usize * 3..vi as usize * 3 + 3]);
+                    out_nrm.push(n);
+                    groups[vi as usize].push((o, n));
+                    o
+                }
+            };
+            out_index[k] = o as u32;
+        }
+        let normals: Vec<f32> = out_nrm
+            .iter()
+            .flat_map(|n| v3::normalize(*n).unwrap_or([0.0, 0.0, 1.0]).map(|v| v as f32))
+            .collect();
+        let mut out = BufferGeometry::new();
+        out.set_attribute("position", BufferAttribute::new(out_pos, 3));
+        out.set_attribute("normal", BufferAttribute::new(normals, 3));
+        out.set_index(out_index);
+        (out, report)
+    }
+
+    fn tessellate_faces(&self, tolerance: f64) -> (BufferGeometry, BodyReport, Vec<u32>) {
         let mut positions: Vec<f32> = Vec::new();
         let mut normals: Vec<f32> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
@@ -995,6 +1082,7 @@ impl Body {
                 boundary_edges,
                 carried_through,
             },
+            triangle_face,
         )
     }
 
@@ -2334,6 +2422,32 @@ mod tests {
     /// An edge between a wall and a plane that touches it all along is refined
     /// along the wall's own border: a chord's middle is in the plane, and as
     /// good as on the wall, wherever it is.
+    #[test]
+    fn shaded_tessellation_splits_creases_and_keeps_curves_smooth() {
+        // A cube: every edge a 90° crease, so each corner vertex is three.
+        let cube = Body::cuboid([1.0, 1.0, 1.0]);
+        let (g, _) = cube.tessellate_shaded(0.01, 30f64.to_radians());
+        let n = &g.get_attribute("normal").unwrap().array;
+        // Every normal is one of the six face normals: nothing smeared.
+        for v in n.chunks(3) {
+            let axis = v.iter().filter(|c| c.abs() > 0.999).count();
+            assert_eq!(axis, 1, "smeared normal {v:?}");
+        }
+        assert_eq!(g.get_attribute("position").unwrap().array.len() / 3, 24);
+        // A cylinder's side: smooth round, its normals radial.
+        let cyl = Body::cylinder([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0, 2.0);
+        let (g, _) = cyl.tessellate_shaded(0.01, 30f64.to_radians());
+        let p = &g.get_attribute("position").unwrap().array;
+        let n = &g.get_attribute("normal").unwrap().array;
+        for (q, m) in p.chunks(3).zip(n.chunks(3)) {
+            let on_side = (q[0] * q[0] + q[1] * q[1] - 1.0).abs() < 1e-3 && q[2] > 1e-3 && q[2] < 2.0 - 1e-3;
+            if on_side {
+                let r = (q[0] * q[0] + q[1] * q[1]).sqrt();
+                assert!((m[0] - q[0] / r).abs() < 1e-3 && (m[1] - q[1] / r).abs() < 1e-3 && m[2].abs() < 1e-3, "{q:?} {m:?}");
+            }
+        }
+    }
+
     #[test]
     fn an_edge_two_surfaces_touch_along_follows_the_border() {
         // A quarter of a rod about a bent line in the plane y = 0, which it

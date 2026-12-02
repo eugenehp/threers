@@ -22,7 +22,10 @@ use super::lights::{
     cookie_tint, emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
 };
 use super::sampler::{cosine_hemisphere, power_heuristic, uniform_sphere, Onb, Rng};
-use super::scene::RaytraceScene;
+use super::scene::{
+    spread_falloff, RaytraceScene, RtLightLink, RtMaterial, NO_LINK, VIS_ALL, VIS_CAMERA, VIS_DIFFUSE,
+    VIS_GLOSSY, VIS_SHADOW, VIS_TRANSMISSION,
+};
 use super::settings::{LightAov, RaytraceSettings};
 
 /// One traced path, and the auxiliary channels its first hit produced.
@@ -53,6 +56,9 @@ pub struct PathResult {
 /// for light-path AOVs — the same split by [`LightAov`].
 #[derive(Debug, Clone, Copy)]
 struct Gathered {
+    /// The path's wavelengths in spectral mode
+    /// ([`RaytraceSettings::spectral`]); `None` for RGB.
+    lanes: Option<[f32; 3]>,
     total: Vector3,
     parts: [Vector3; 7],
     split: bool,
@@ -112,6 +118,117 @@ pub fn sss_single_scatter_albedo(a: f32) -> f32 {
     (1.0 - s * s).clamp(0.0, 0.999_9)
 }
 
+/// Which surfaces a shadow ray stops at.
+#[derive(Debug, Clone, Copy)]
+struct ShadowQuery {
+    /// Only the members of this light-linking set block ([`NO_LINK`]: all).
+    blockers: u8,
+    /// Only shadow catchers block: the light a catcher would get with the
+    /// rest of the scene gone.
+    catchers_only: bool,
+}
+
+impl ShadowQuery {
+    const ALL: Self = Self {
+        blockers: NO_LINK,
+        catchers_only: false,
+    };
+
+    fn blockers(blockers: u8) -> Self {
+        Self {
+            blockers,
+            catchers_only: false,
+        }
+    }
+
+    /// Whether a surface of `m` stops the ray.
+    fn blocks(self, m: &RtMaterial) -> bool {
+        m.visibility & VIS_SHADOW != 0
+            && (self.blockers == NO_LINK || m.link_membership & (1u32 << self.blockers) != 0)
+            && (!self.catchers_only || m.shadow_catcher)
+    }
+}
+
+/// Whether a light linked to `receivers` lights a surface in the sets
+/// `membership`.
+fn links(receivers: u8, membership: u32) -> bool {
+    receivers == NO_LINK || membership & (1u32 << receivers) != 0
+}
+
+/// The BSDF lobes (diffuse, glossy, transmission) a light with these
+/// visibility bits feeds, as 0/1 factors.
+fn lobe_mask(visibility: u8) -> [f32; 3] {
+    [
+        (visibility & VIS_DIFFUSE != 0) as u8 as f32,
+        (visibility & VIS_GLOSSY != 0) as u8 as f32,
+        (visibility & VIS_TRANSMISSION != 0) as u8 as f32,
+    ]
+}
+
+/// The [`RtMaterial::visibility`] bit of a ray a BSDF sample sent out.
+fn ray_kind(transmitted: bool, diffuse: bool) -> u8 {
+    if transmitted {
+        VIS_TRANSMISSION
+    } else if diffuse {
+        VIS_DIFFUSE
+    } else {
+        VIS_GLOSSY
+    }
+}
+
+/// The dielectric volumes a path is inside, as material slots, for nested
+/// dielectrics (Schmidt and Budge 2002): which one is there where they
+/// overlap is the one of highest priority, the latest entered on a tie.
+/// Four deep; a fifth is not recorded.
+#[derive(Debug, Clone, Copy, Default)]
+struct Media {
+    ids: [u32; 4],
+    len: usize,
+}
+
+impl Media {
+    fn push(&mut self, m: u32) {
+        if self.len < self.ids.len() {
+            self.ids[self.len] = m;
+            self.len += 1;
+        }
+    }
+
+    fn contains(&self, m: u32) -> bool {
+        self.ids[..self.len].contains(&m)
+    }
+
+    /// Take out the latest entry of `m`.
+    fn remove(&mut self, m: u32) {
+        if let Some(i) = self.ids[..self.len].iter().rposition(|&x| x == m) {
+            self.ids.copy_within(i + 1..self.len, i);
+            self.len -= 1;
+        }
+    }
+
+    /// The volume that is there: highest priority, latest on a tie —
+    /// leaving out one entry of `except`.
+    fn top(&self, materials: &[RtMaterial], except: Option<u32>) -> Option<u32> {
+        let mut skipped = false;
+        let mut best: Option<u32> = None;
+        for &m in self.ids[..self.len].iter().rev() {
+            if Some(m) == except && !skipped {
+                skipped = true;
+                continue;
+            }
+            if best.is_none_or(|b| materials[m as usize].priority > materials[b as usize].priority) {
+                best = Some(m);
+            }
+        }
+        best
+    }
+}
+
+/// Probe rays a shading bevel casts per hit.
+const BEVEL_SAMPLES: usize = 6;
+/// Occlusion rays wear casts per hit for its cavity mask.
+const WEAR_AO_RAYS: usize = 4;
+
 /// Per-thread reusable buffers, so tracing a path allocates nothing.
 #[derive(Debug, Default, Clone)]
 pub struct Scratch {
@@ -151,6 +268,8 @@ struct HitInfo {
     triangle: usize,
     /// The instance it was hit through (`RtHit::instance`).
     instance: u32,
+    /// The hit's barycentrics, (u, v) of vertices 1 and 2.
+    bary: (f32, f32),
 }
 
 /// Binds a scene and its settings for tracing.
@@ -186,7 +305,14 @@ impl<'a> Integrator<'a> {
         scratch: &mut Scratch,
     ) -> PathResult {
         let mut throughput = Vector3::ONE;
+        // Spectral mode: the path's three wavelengths, and RGB to spectral
+        // values at them wherever a colour enters.
+        let lanes = self.settings.spectral.then(|| super::bsdf::spectral_lanes(rng.next_f32()));
+        let up = |c: Vector3| lanes.map_or(c, |l| super::bsdf::upsample(c, l));
+        // A dispersive refraction has collapsed it to the hero wavelength.
+        let mut collapsed = false;
         let mut radiance = Gathered {
+            lanes,
             total: Vector3::ZERO,
             parts: [Vector3::ZERO; 7],
             split: self.settings.light_aovs,
@@ -222,12 +348,34 @@ impl<'a> Integrator<'a> {
         // environment. Keeping them apart is what lets a subject be lit by an
         // HDRI while sitting on a flat backdrop.
         let mut camera_ray = true;
+        // The kind of ray this is, as a `RtMaterial::visibility` bit: a
+        // surface whose visibility lacks it is not there for this ray.
+        let mut ray_bit = VIS_CAMERA;
+        // The light-linking sets of the surface the ray left (all, for the
+        // camera's): whether a linked emitter it hits lights that surface.
+        let mut prev_membership = u32::MAX;
+        // Shadow catchers the camera ray has passed: what of the light behind
+        // them their shadows let through.
+        let mut catcher_scale = 1.0f32;
+        let mut caught = false;
+        // A path that left a catcher by its reflection: its first hit has to
+        // be a real object, and its alpha is the shadow's, fixed then.
+        let mut off_catcher = false;
+        let mut fixed_alpha: Option<f32> = None;
         // MIS state carried from the previous scattering event.
         let mut prev_specular = true;
         let mut prev_bsdf_pdf = 0.0f32;
         let mut prev_normal = dir;
         // Extinction of the medium the ray is currently inside, if any.
         let mut medium: Option<Vector3> = None;
+        // The dielectric volumes it is inside.
+        let mut media = Media::default();
+        // The path has scattered diffusely: from here on glossy surfaces are
+        // regularised (`caustic_roughness`).
+        let mut after_diffuse = false;
+        // The wavelength a dispersive refraction collapsed the path to, nm
+        // (0 for none): later dispersive surfaces refract at it.
+        let mut wavelength = 0.0f32;
 
         loop {
             let hit = self.scene.intersect(origin, dir, self.epsilon, f32::INFINITY);
@@ -243,7 +391,7 @@ impl<'a> Integrator<'a> {
                 if t < leave {
                     let p = origin + dir * t;
                     travelled += t;
-                    throughput = throughput.mul_componentwise(m.albedo);
+                    throughput = throughput.mul_componentwise(up(m.albedo));
                     if bounce >= self.settings.max_bounces || throughput.length_sq() <= 0.0 {
                         break;
                     }
@@ -267,6 +415,9 @@ impl<'a> Integrator<'a> {
                     origin = p;
                     dir = out;
                     camera_ray = false;
+                    ray_bit = VIS_DIFFUSE;
+                    prev_membership = u32::MAX;
+                    after_diffuse = true;
                     bounce += 1;
                     if bounce > self.settings.min_bounces {
                         let rr = throughput.x.max(throughput.y).max(throughput.z).clamp(0.0, 0.95);
@@ -288,12 +439,24 @@ impl<'a> Integrator<'a> {
                 }
             }
 
+            if off_catcher {
+                // Off a catcher, only real objects count: not the sky, not
+                // another catcher.
+                let real = hit.is_some_and(|h| {
+                    !self.scene.materials[self.scene.shading[h.triangle as usize].material as usize].shadow_catcher
+                });
+                if !real {
+                    break;
+                }
+                off_catcher = false;
+            }
             let Some(hit) = hit else {
                 let (l, a) = if camera_ray {
                     self.scene.world.camera_radiance(dir)
                 } else {
                     (self.scene.world.lighting_radiance(dir), 1.0)
                 };
+                let l = up(l);
                 if camera_ray {
                     alpha = a;
                 }
@@ -337,6 +500,88 @@ impl<'a> Integrator<'a> {
             let mut info = self.hit_info(&hit, dir);
             let material = &self.scene.materials[info.material as usize];
 
+            // --- not there for this kind of ray, or an area light's face,
+            // which every ray passes (lighting it on the way, from the front).
+            if material.visibility & ray_bit == 0 || material.area_light {
+                if material.area_light && material.visibility & ray_bit != 0 && info.front {
+                    let mut emission = material.emission;
+                    if let Some(map) = &material.emissive_map {
+                        emission = emission.mul_componentwise(map.sample_rgb(info.uv));
+                    }
+                    emission = emission * spread_falloff(-dir.dot(info.face), material.spread);
+                    if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) {
+                        let weight = if prev_specular {
+                            1.0
+                        } else {
+                            let cos_light = dir.dot(info.face).abs();
+                            let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light);
+                            power_heuristic(1.0, prev_bsdf_pdf, 1.0, light_pdf)
+                        };
+                        self.emit(
+                            &mut radiance,
+                            throughput.mul_componentwise(up(emission)) * weight,
+                            bounce,
+                            arrival(bounce, first_lobe),
+                            self.tri_group(hit.triangle),
+                        );
+                        if features_open {
+                            albedo = albedo + reinhard(emission).mul_componentwise(feature_throughput);
+                            normal = normal + info.ng_facing * average(feature_throughput);
+                            features_open = false;
+                        }
+                    }
+                }
+                transparent_bounces += 1;
+                if transparent_bounces > self.settings.transparent_max_bounces {
+                    if camera_ray {
+                        alpha = 0.0;
+                    }
+                    break;
+                }
+                origin = info.p - info.ng_facing * self.epsilon;
+                continue;
+            }
+
+            // --- nested dielectrics: a surface of a volume that a volume of
+            // higher priority encloses is not there. Otherwise the interface
+            // is between this volume and the one on the other side, and it
+            // bends light by their ratio of indices.
+            let dielectric = material.transmission > 0.0 && !material.thin_walled && material.opacity >= 1.0;
+            let mut outer_ior = 1.0;
+            if dielectric {
+                let m = info.material;
+                let enclosing = media.top(&self.scene.materials, Some(m));
+                let outranked = enclosing.is_some_and(|o| self.scene.materials[o as usize].priority > material.priority);
+                if outranked && (info.front || media.contains(m)) {
+                    if info.front {
+                        media.push(m);
+                    } else {
+                        media.remove(m);
+                    }
+                    medium = media.top(&self.scene.materials, None).and_then(|t| medium_extinction(&self.scene.materials[t as usize], lanes));
+                    transparent_bounces += 1;
+                    if transparent_bounces > self.settings.transparent_max_bounces {
+                        if camera_ray {
+                            alpha = 0.0;
+                        }
+                        break;
+                    }
+                    origin = info.p - info.ng_facing * self.epsilon;
+                    continue;
+                }
+                outer_ior = enclosing.map_or(1.0, |o| self.scene.materials[o as usize].ior);
+            }
+
+            // --- a holdout cuts the frame out where the camera sees it.
+            if camera_ray && material.holdout {
+                alpha = 0.0;
+                if !depth_recorded {
+                    depth = travelled;
+                    depth_recorded = true;
+                }
+                break;
+            }
+
             // --- coverage: below 1, the surface is partly not there.
             let mut surface_alpha = material.opacity;
             // Vertex colour multiplies the material, matching the raster path.
@@ -359,10 +604,35 @@ impl<'a> Integrator<'a> {
             // Perturbing inside the BSDF constructor instead left every other
             // use of `ns` on the interpolated normal, which biases every
             // normal-mapped surface.
+            // The normal before any bevel, map or flake: what wear measures
+            // the shape by.
+            let smooth_ns = info.ns;
+            if material.bevel > 0.0 {
+                let ns = self.bevel_normal(&info, material.bevel, rng);
+                info.ns = ns;
+                info.ns_facing = if info.front { ns } else { -ns };
+            }
             if let Some(map) = &material.normal_map {
                 let ns = self.perturb_normal(&info, map, material.normal_scale);
                 info.ns = ns;
                 info.ns_facing = if info.front { ns } else { -ns };
+            }
+            // Car paint's flakes: where one is, the layer under the coat is a
+            // small tilted mirror; the coat keeps the smooth normal.
+            let mut coat_normal = None;
+            let mut flake = false;
+            if material.flake_coverage > 0.0
+                && let Some((a, b)) = super::scene::flake_at(info.p, material.flake_size, material.flake_coverage)
+            {
+                let onb = Onb::new(info.ns);
+                let tilt = material.flake_spread.tan();
+                let n = (info.ns + (onb.t * a + onb.b * b) * tilt).normalize();
+                if n.dot(info.ng) > 0.05 {
+                    coat_normal = Some(info.ns);
+                    info.ns = n;
+                    info.ns_facing = if info.front { n } else { -n };
+                    flake = true;
+                }
             }
             if surface_alpha < 1.0 && rng.next_f32() >= surface_alpha {
                 transparent_bounces += 1;
@@ -374,6 +644,53 @@ impl<'a> Integrator<'a> {
                 }
                 // Straight through, undeviated and unattenuated: the ray missed
                 // the material rather than passing through it.
+                origin = info.p - info.ng_facing * self.epsilon;
+                continue;
+            }
+
+            // --- a shadow catcher, seen by the camera: what is behind it,
+            // darkened by the share of its light the scene's shadows take.
+            if camera_ray && material.shadow_catcher {
+                let surface = self.surface_at(&info, base_color, material);
+                let bsdf = self.make_bsdf(&info, surface);
+                let shadow_origin = info.p + info.ng_facing * self.epsilon;
+                let ratio = self.catcher_ratio(&bsdf, &info, material, -dir, shadow_origin, rng, scratch);
+                if self.settings.catcher_reflections {
+                    if rng.next_f32() < 0.5 {
+                        // Its reflection: scatter off the catcher, twice the
+                        // weight for half the samples, the alpha the shadow's
+                        // over what the camera would see behind.
+                        let behind = self.scene.world.camera_radiance(dir).1;
+                        fixed_alpha = Some(1.0 - catcher_scale * ratio * (1.0 - behind));
+                        let Some(sample) = bsdf.sample(-dir, rng) else { break };
+                        if sample.pdf <= 0.0 || sample.transmitted {
+                            break;
+                        }
+                        let cos = sample.direction.dot(info.ns).abs();
+                        throughput = throughput.mul_componentwise(sample.value * (2.0 * cos / sample.pdf));
+                        origin = shadow_origin;
+                        dir = sample.direction;
+                        prev_specular = sample.specular;
+                        prev_bsdf_pdf = sample.pdf;
+                        prev_normal = info.ns_facing;
+                        camera_ray = false;
+                        ray_bit = ray_kind(false, sample.diffuse);
+                        prev_membership = material.link_membership;
+                        after_diffuse |= sample.diffuse;
+                        off_catcher = true;
+                        bounce += 1;
+                        continue;
+                    }
+                    throughput = throughput * 2.0;
+                }
+                catcher_scale *= ratio;
+                throughput = throughput * ratio;
+                caught = true;
+                transparent_bounces += 1;
+                if transparent_bounces > self.settings.transparent_max_bounces {
+                    alpha = 0.0;
+                    break;
+                }
                 origin = info.p - info.ng_facing * self.epsilon;
                 continue;
             }
@@ -390,7 +707,7 @@ impl<'a> Integrator<'a> {
             if let Some(map) = &material.emissive_map {
                 emission = emission.mul_componentwise(map.sample_rgb(info.uv));
             }
-            if emission.length_sq() > 0.0 {
+            if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) {
                 let weight = if prev_specular {
                     1.0
                 } else {
@@ -400,14 +717,42 @@ impl<'a> Integrator<'a> {
                 };
                 self.emit(
                     &mut radiance,
-                    throughput.mul_componentwise(emission) * weight,
+                    throughput.mul_componentwise(up(emission)) * weight,
                     bounce,
                     arrival(bounce, first_lobe),
                     self.tri_group(hit.triangle),
                 );
             }
 
-            let surface = self.surface_at(&info, base_color, material);
+            let mut surface = self.surface_at(&info, base_color, material);
+            surface.wavelength = wavelength;
+            if flake {
+                surface.base_color = material.flake_color;
+                surface.metallic = 1.0;
+                surface.roughness = material.flake_roughness;
+                surface.coat_normal = coat_normal;
+            }
+            if material.wear[1] > 0.0 || material.wear[8] > 0.0 {
+                self.apply_wear(material, &info, smooth_ns, &mut surface, rng);
+            }
+            if let Some(l) = lanes {
+                surface.base_color = up(surface.base_color);
+                surface.specular_tint = up(surface.specular_tint);
+                surface.sheen_color = up(surface.sheen_color);
+                // Dispersion follows the hero wavelength.
+                surface.wavelength = l[0];
+            }
+            if dielectric {
+                // Relative to the volume on the other side.
+                surface.ior = material.ior / outer_ior.max(1e-3);
+            }
+            if after_diffuse && self.settings.caustic_roughness > 0.0 {
+                surface.roughness = surface.roughness.max(self.settings.caustic_roughness);
+                surface.clearcoat_roughness = surface.clearcoat_roughness.max(self.settings.caustic_roughness);
+            }
+            // A decal may have changed the colour; the subsurface walk and
+            // the path's split read it from here.
+            let base_color = surface.base_color;
 
             if features_open {
                 if material.unlit {
@@ -477,6 +822,7 @@ impl<'a> Integrator<'a> {
                     &info,
                     wo,
                     shadow_origin,
+                    material.link_membership,
                     throughput,
                     bounce,
                     &mut radiance,
@@ -512,6 +858,7 @@ impl<'a> Integrator<'a> {
                         &exit.info,
                         exit.info.ns_facing,
                         exit.info.p + exit.info.ng_facing * self.epsilon,
+                        material.link_membership,
                         exit_tp,
                         bounce,
                         &mut radiance,
@@ -570,6 +917,9 @@ impl<'a> Integrator<'a> {
                 prev_bsdf_pdf = cos / std::f32::consts::PI;
                 prev_normal = n;
                 camera_ray = false;
+                ray_bit = VIS_DIFFUSE;
+                prev_membership = material.link_membership;
+                after_diffuse = true;
                 bounce += 1;
                 if bounce > self.settings.min_bounces {
                     let rr = throughput.x.max(throughput.y).max(throughput.z).clamp(0.0, 0.95);
@@ -622,9 +972,18 @@ impl<'a> Integrator<'a> {
                     1
                 };
             }
-            if sample.transmitted {
+            if sample.transmitted && dielectric {
+                if info.front {
+                    media.push(info.material);
+                } else {
+                    media.remove(info.material);
+                }
+                medium = media.top(&self.scene.materials, None).and_then(|t| medium_extinction(&self.scene.materials[t as usize], lanes));
+            } else if sample.transmitted && sample.diffuse {
+                // Translucency: through a thin sheet, into no medium.
+            } else if sample.transmitted {
                 medium = if info.front {
-                    medium_extinction(material)
+                    medium_extinction(material, lanes)
                 } else {
                     None
                 };
@@ -640,6 +999,25 @@ impl<'a> Integrator<'a> {
             prev_bsdf_pdf = sample.pdf;
             prev_normal = info.ns_facing;
             camera_ray = false;
+            ray_bit = ray_kind(sample.transmitted, sample.diffuse);
+            prev_membership = material.link_membership;
+            after_diffuse |= sample.diffuse;
+            if sample.wavelength > 0.0 {
+                wavelength = sample.wavelength;
+            }
+            // Spectral: a dispersive refraction bent only the hero
+            // wavelength's way, so the other lanes stop here (and the hero
+            // carries all three's weight).
+            if lanes.is_some()
+                && !collapsed
+                && sample.specular
+                && sample.transmitted
+                && material.dispersion > 0.0
+                && !material.thin_walled
+            {
+                throughput = Vector3::new(throughput.x * 3.0, 0.0, 0.0);
+                collapsed = true;
+            }
             bounce += 1;
 
             // Russian roulette: rather than truncate every path at the same
@@ -659,6 +1037,15 @@ impl<'a> Integrator<'a> {
             }
         }
 
+        if caught {
+            // The catcher's shadow over what is behind it: black at
+            // `1 - catcher_scale` coverage, laid over that.
+            alpha = 1.0 - catcher_scale * (1.0 - alpha);
+        }
+        if let Some(a) = fixed_alpha {
+            alpha = a;
+        }
+
         if self.scene.world.fog_mode > 0 {
             let d = if depth_recorded {
                 depth
@@ -666,6 +1053,7 @@ impl<'a> Integrator<'a> {
                 self.scene.scale() * 4.0
             };
             let (vis, fog) = self.scene.world.fog_at(d);
+            let fog = up(fog);
             radiance.total = radiance.total * vis + fog;
             for p in &mut radiance.parts {
                 *p = *p * vis;
@@ -675,6 +1063,14 @@ impl<'a> Integrator<'a> {
             for g in &mut radiance.groups {
                 *g = *g * vis;
             }
+        }
+
+        if let Some(l) = lanes {
+            // Back to RGB through the matching functions.
+            let rgb = |v: Vector3| super::bsdf::lanes_to_rgb(v, l);
+            radiance.total = rgb(radiance.total);
+            radiance.parts = radiance.parts.map(rgb);
+            radiance.groups = radiance.groups.map(rgb);
         }
 
         PathResult {
@@ -690,7 +1086,8 @@ impl<'a> Integrator<'a> {
         }
     }
 
-    /// Next-event estimation over all three kinds of emitter.
+    /// Next-event estimation over all three kinds of emitter, for a surface
+    /// in the light-linking sets `membership`.
     #[allow(clippy::too_many_arguments)]
     fn direct_light(
         &self,
@@ -698,6 +1095,7 @@ impl<'a> Integrator<'a> {
         info: &HitInfo,
         wo: Vector3,
         shadow_origin: Vector3,
+        membership: u32,
         throughput: Vector3,
         bounce: u32,
         radiance: &mut Gathered,
@@ -706,9 +1104,18 @@ impl<'a> Integrator<'a> {
         scratch: &mut Scratch,
     ) {
         // The BSDF by lobe when this light is to be split by it, else whole
-        // (in the first slot).
+        // (in the first slot) — less the lobes a light with this visibility
+        // does not feed.
         let split = radiance.split && matches!(route, Route::ByLobe);
-        let lobes = |dir: Vector3| -> ([Vector3; 3], f32) {
+        let lanes = radiance.lanes;
+        let up = |c: Vector3| lanes.map_or(c, |l| super::bsdf::upsample(c, l));
+        let lobes = |dir: Vector3, visibility: u8| -> ([Vector3; 3], f32) {
+            if visibility & (VIS_DIFFUSE | VIS_GLOSSY | VIS_TRANSMISSION) != VIS_DIFFUSE | VIS_GLOSSY | VIS_TRANSMISSION {
+                let (l, pdf) = bsdf.eval_lobes(wo, dir);
+                let k = lobe_mask(visibility);
+                let l = [l[0] * k[0], l[1] * k[1], l[2] * k[2]];
+                return if split { (l, pdf) } else { ([l[0] + l[1] + l[2], Vector3::ZERO, Vector3::ZERO], pdf) };
+            }
             if split {
                 bsdf.eval_lobes(wo, dir)
             } else {
@@ -718,6 +1125,16 @@ impl<'a> Integrator<'a> {
         };
         let sum = |l: &[Vector3; 3]| l[0] + l[1] + l[2];
         let times = |l: [Vector3; 3], k: Vector3| l.map(|f| throughput.mul_componentwise(f).mul_componentwise(k));
+        // A light sample through the surface (rough glass lit from the far
+        // side) leaves from that side, or the surface shadows its own light.
+        // Which side is the shading normal's call, as it is the BSDF's: the
+        // terminator band (below the triangle, above the shading normal) is
+        // a reflection, lifted off the facets by the terminator offset.
+        let from = |d: Vector3| {
+            let side = (shadow_origin - info.p).dot(d);
+            let through = side < 0.0 && (d.dot(info.ns_facing) < 0.0 || self.settings.shadow_terminator <= 0.0);
+            if through { info.p * 2.0 - shadow_origin } else { self.terminator_origin(info, d, shadow_origin) }
+        };
 
         // --- analytic lights. One is picked uniformly and its contribution
         // scaled by the count, rather than shadow-raying all of them: the cost
@@ -727,14 +1144,15 @@ impl<'a> Integrator<'a> {
         if n_lights > 0 {
             let idx = rng.next_index(n_lights);
             let light = &self.scene.lights[idx];
-            if let Some(mut ls) = sample_analytic(light, info.p, rng) {
-                ls.weight = ls
-                    .weight
-                    .mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p));
-                let (f, _) = lobes(ls.direction);
+            let link = self.light_link(idx);
+            if let Some(mut ls) = sample_analytic(light, info.p, rng)
+                && links(link.receivers, membership)
+            {
+                ls.weight = up(ls.weight.mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p)));
+                let (f, _) = lobes(ls.direction, link.visibility);
                 let cos = ls.direction.dot(info.ns).abs();
                 if cos > 0.0 && sum(&f).length_sq() > 0.0 {
-                    let vis = self.visibility(shadow_origin, ls.direction, ls.distance, scratch);
+                    let vis = self.visibility(from(ls.direction), ls.direction, ls.distance, ShadowQuery::blockers(link.blockers), scratch);
                     if vis.length_sq() > 0.0 {
                         let k = ls.weight.mul_componentwise(vis) * (cos * n_lights as f32);
                         let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
@@ -748,16 +1166,17 @@ impl<'a> Integrator<'a> {
         if !self.scene.emissive.is_empty()
             && let Some(es) = sample_emissive(self.scene, info.p, rng)
         {
-            let (f, bsdf_pdf) = lobes(es.direction);
+            let link = self.emitter_link(es.triangle);
+            let (f, bsdf_pdf) = lobes(es.direction, link.visibility);
             let cos = es.direction.dot(info.ns).abs();
-            if cos > 0.0 && es.pdf > 0.0 && sum(&f).length_sq() > 0.0 {
+            if cos > 0.0 && es.pdf > 0.0 && sum(&f).length_sq() > 0.0 && links(link.receivers, membership) {
                 // Stop just short of the emitter so the shadow ray does not
                 // hit the very triangle it is aimed at.
                 let t_max = es.distance * (1.0 - 1e-3);
-                let vis = self.visibility(shadow_origin, es.direction, t_max, scratch);
+                let vis = self.visibility(from(es.direction), es.direction, t_max, ShadowQuery::blockers(link.blockers), scratch);
                 if vis.length_sq() > 0.0 {
                     let mis = power_heuristic(1.0, es.pdf, 1.0, bsdf_pdf);
-                    let k = es.radiance.mul_componentwise(vis) * (cos * mis / es.pdf);
+                    let k = up(es.radiance).mul_componentwise(vis) * (cos * mis / es.pdf);
                     self.emit_parts(radiance, times(f, k), bounce, route, self.tri_group(es.triangle));
                 }
             }
@@ -765,16 +1184,104 @@ impl<'a> Integrator<'a> {
 
         // --- the world, likewise.
         if let Some(ws) = sample_world(self.scene, info.ns_facing, rng) {
-            let (f, bsdf_pdf) = lobes(ws.direction);
+            let (f, bsdf_pdf) = lobes(ws.direction, VIS_ALL);
             let cos = ws.direction.dot(info.ns).abs();
             if cos > 0.0 && sum(&f).length_sq() > 0.0 {
-                let vis = self.visibility(shadow_origin, ws.direction, f32::INFINITY, scratch);
+                let vis = self.visibility(from(ws.direction), ws.direction, f32::INFINITY, ShadowQuery::ALL, scratch);
                 if vis.length_sq() > 0.0 {
                     let mis = power_heuristic(1.0, ws.pdf, 1.0, bsdf_pdf);
-                    let k = ws.weight.mul_componentwise(vis) * (cos * mis);
+                    let k = up(ws.weight).mul_componentwise(vis) * (cos * mis);
                     self.emit_parts(radiance, times(f, k), bounce, route, NO_GROUP);
                 }
             }
+        }
+    }
+
+    /// What a shadow catcher at `info` lets through of the light behind it:
+    /// the direct light it receives with the scene in place, over what it
+    /// would receive with only catchers there to shadow it — the same light
+    /// samples both ways, so the two are correlated and the ratio steady.
+    /// 1 where nothing lights it.
+    #[allow(clippy::too_many_arguments)]
+    fn catcher_ratio(
+        &self,
+        bsdf: &Bsdf,
+        info: &HitInfo,
+        material: &RtMaterial,
+        wo: Vector3,
+        shadow_origin: Vector3,
+        rng: &mut Rng,
+        scratch: &mut Scratch,
+    ) -> f32 {
+        let membership = material.link_membership;
+        let (mut shadowed, mut open) = (0.0f32, 0.0f32);
+        let mut add = |this: &Self, contribution: f32, dir: Vector3, t_max: f32, blockers: u8, scratch: &mut Scratch| {
+            if contribution <= 0.0 || !contribution.is_finite() {
+                return;
+            }
+            let free = ShadowQuery {
+                blockers,
+                catchers_only: true,
+            };
+            let open_vis = luminance(this.visibility(shadow_origin, dir, t_max, free, scratch));
+            if open_vis <= 0.0 {
+                return;
+            }
+            let vis = luminance(this.visibility(shadow_origin, dir, t_max, ShadowQuery::blockers(blockers), scratch));
+            shadowed += contribution * vis;
+            open += contribution * open_vis;
+        };
+        let n_lights = self.scene.lights.len();
+        if n_lights > 0 {
+            let idx = rng.next_index(n_lights);
+            let light = &self.scene.lights[idx];
+            let link = self.light_link(idx);
+            if let Some(ls) = sample_analytic(light, info.p, rng)
+                && links(link.receivers, membership)
+            {
+                let (f, _) = bsdf.eval(wo, ls.direction);
+                let w = ls.weight.mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p));
+                let cos = ls.direction.dot(info.ns).abs();
+                add(self, luminance(f.mul_componentwise(w)) * cos, ls.direction, ls.distance, link.blockers, scratch);
+            }
+        }
+        if !self.scene.emissive.is_empty()
+            && let Some(es) = sample_emissive(self.scene, info.p, rng)
+        {
+            let link = self.emitter_link(es.triangle);
+            if es.pdf > 0.0 && links(link.receivers, membership) {
+                let (f, bsdf_pdf) = bsdf.eval(wo, es.direction);
+                let cos = es.direction.dot(info.ns).abs();
+                let mis = power_heuristic(1.0, es.pdf, 1.0, bsdf_pdf);
+                let c = luminance(f.mul_componentwise(es.radiance)) * cos * mis / es.pdf;
+                add(self, c, es.direction, es.distance * (1.0 - 1e-3), link.blockers, scratch);
+            }
+        }
+        if let Some(ws) = sample_world(self.scene, info.ns_facing, rng) {
+            let (f, bsdf_pdf) = bsdf.eval(wo, ws.direction);
+            let cos = ws.direction.dot(info.ns).abs();
+            let mis = power_heuristic(1.0, ws.pdf, 1.0, bsdf_pdf);
+            add(self, luminance(f.mul_componentwise(ws.weight)) * cos * mis, ws.direction, f32::INFINITY, NO_LINK, scratch);
+        }
+        if open > 0.0 {
+            (shadowed / open).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Analytic light `idx`'s linking and visibility.
+    fn light_link(&self, idx: usize) -> RtLightLink {
+        self.scene.light_links.get(idx).copied().unwrap_or_default()
+    }
+
+    /// An emitting triangle's linking and visibility, from its material.
+    fn emitter_link(&self, triangle: u32) -> RtLightLink {
+        let m = &self.scene.materials[self.scene.shading[triangle as usize].material as usize];
+        RtLightLink {
+            receivers: m.link_receivers,
+            blockers: m.link_blockers,
+            visibility: m.visibility,
         }
     }
 
@@ -794,14 +1301,19 @@ impl<'a> Integrator<'a> {
         rng: &mut Rng,
         scratch: &mut Scratch,
     ) {
-        let parts = |k: Vector3| [throughput.mul_componentwise(k), Vector3::ZERO, Vector3::ZERO];
+        let lanes = radiance.lanes;
+        let up = |c: Vector3| lanes.map_or(c, |l| super::bsdf::upsample(c, l));
+        let parts = |k: Vector3| [throughput.mul_componentwise(up(k)), Vector3::ZERO, Vector3::ZERO];
         let n_lights = self.scene.lights.len();
         if n_lights > 0 {
             let idx = rng.next_index(n_lights);
             let light = &self.scene.lights[idx];
-            if let Some(ls) = sample_analytic(light, p, rng) {
+            let link = self.light_link(idx);
+            if let Some(ls) = sample_analytic(light, p, rng)
+                && link.visibility & VIS_DIFFUSE != 0
+            {
                 let phase = m.phase(dir.dot(ls.direction));
-                let vis = self.visibility(p, ls.direction, ls.distance, scratch);
+                let vis = self.visibility(p, ls.direction, ls.distance, ShadowQuery::blockers(link.blockers), scratch);
                 if phase > 0.0 && vis.length_sq() > 0.0 {
                     let k = ls
                         .weight
@@ -817,8 +1329,9 @@ impl<'a> Integrator<'a> {
             && let Some(es) = sample_emissive(self.scene, p, rng)
             && es.pdf > 0.0
         {
-            let phase = m.phase(dir.dot(es.direction));
-            let vis = self.visibility(p, es.direction, es.distance * (1.0 - 1e-3), scratch);
+            let link = self.emitter_link(es.triangle);
+            let phase = if link.visibility & VIS_DIFFUSE != 0 { m.phase(dir.dot(es.direction)) } else { 0.0 };
+            let vis = self.visibility(p, es.direction, es.distance * (1.0 - 1e-3), ShadowQuery::blockers(link.blockers), scratch);
             if phase > 0.0 && vis.length_sq() > 0.0 {
                 let mis = power_heuristic(1.0, es.pdf, 1.0, phase);
                 let k = es.radiance.mul_componentwise(vis) * (phase * mis / es.pdf);
@@ -827,7 +1340,7 @@ impl<'a> Integrator<'a> {
         }
         if let Some(ws) = sample_world(self.scene, dir, rng) {
             let phase = m.phase(dir.dot(ws.direction));
-            let vis = self.visibility(p, ws.direction, f32::INFINITY, scratch);
+            let vis = self.visibility(p, ws.direction, f32::INFINITY, ShadowQuery::ALL, scratch);
             if phase > 0.0 && vis.length_sq() > 0.0 {
                 let mis = power_heuristic(1.0, ws.pdf, 1.0, phase);
                 let k = ws.weight.mul_componentwise(vis) * (phase * mis);
@@ -873,7 +1386,12 @@ impl<'a> Integrator<'a> {
         let mut pos = info.p + inward * self.epsilon;
         let mut tp = [1.0f32; 3];
 
-        for step in 0..256 {
+        // 4096 rather than a few hundred: with an albedo near one (a pale base
+        // colour) crossing n mean free paths takes about n² steps, so a cap of
+        // 256 lost most of the light through anything 20 paths thick and
+        // rendered thick translucent objects dark, back-lit worst. Roulette
+        // below ends the walks that no longer carry light.
+        for step in 0..4096 {
             // The channel to step by, in proportion to throughput times
             // albedo (Chiang et al.): a channel about to be absorbed is
             // worth fewer steps than one still carrying light.
@@ -955,9 +1473,10 @@ impl<'a> Integrator<'a> {
         origin: Vector3,
         dir: Vector3,
         t_max: f32,
+        query: ShadowQuery,
         scratch: &mut Scratch,
     ) -> Vector3 {
-        let surfaces = self.surface_visibility(origin, dir, t_max, scratch);
+        let surfaces = self.surface_visibility(origin, dir, t_max, query, scratch);
         match &self.scene.medium {
             // A participating medium dims every shadow ray by what it crosses.
             Some(m) if surfaces.length_sq() > 0.0 => surfaces * m.transmittance(origin, dir, t_max),
@@ -971,6 +1490,7 @@ impl<'a> Integrator<'a> {
         origin: Vector3,
         dir: Vector3,
         t_max: f32,
+        query: ShadowQuery,
         scratch: &mut Scratch,
     ) -> Vector3 {
         let t_max = if t_max.is_finite() {
@@ -982,11 +1502,14 @@ impl<'a> Integrator<'a> {
             return Vector3::ONE;
         }
         if self.scene.shadows_all_opaque {
-            return if self.scene.occluded(origin, dir, self.epsilon, t_max) {
-                Vector3::ZERO
+            let blocked = if self.scene.shadows_filtered || query.catchers_only {
+                self.scene.occluded_where(origin, dir, self.epsilon, t_max, |t| {
+                    query.blocks(&self.scene.materials[self.scene.shading[t as usize].material as usize])
+                })
             } else {
-                Vector3::ONE
+                self.scene.occluded(origin, dir, self.epsilon, t_max)
             };
+            return if blocked { Vector3::ZERO } else { Vector3::ONE };
         }
 
         self.scene
@@ -996,6 +1519,9 @@ impl<'a> Integrator<'a> {
         for h in &scratch.hits {
             let sh = &self.scene.shading[h.triangle as usize];
             let m = &self.scene.materials[sh.material as usize];
+            if !query.blocks(m) {
+                continue;
+            }
             // Refractive glass blocks the shadow ray. Letting light through it
             // unbent would be a lie about where the light went; the light that
             // really does get through arrives along BSDF-sampled paths, which
@@ -1091,7 +1617,49 @@ impl<'a> Integrator<'a> {
             front,
             triangle: hit.triangle as usize,
             instance: hit.instance,
+            bary: (hit.u, hit.v),
         }
+    }
+
+    /// Where a shadow ray along `wi` leaves from: `origin`, lifted towards
+    /// the smooth surface the vertex normals describe when the ray leaves
+    /// near grazing (Hanika 2021; Cycles's shadow-terminator geometry
+    /// offset). Each vertex's tangent plane lifts the point to its side; the
+    /// barycentric blend of those lifts is the offset.
+    fn terminator_origin(&self, info: &HitInfo, wi: Vector3, origin: Vector3) -> Vector3 {
+        let cutoff = self.settings.shadow_terminator;
+        if cutoff <= 0.0 {
+            return origin;
+        }
+        // Lit by the shading normal; the triangle may face away (the band
+        // the BSDF lets through for this).
+        let nl = info.ns_facing.dot(wi);
+        let ngl = info.ng_facing.dot(wi);
+        if nl <= 0.0 {
+            return origin;
+        }
+        let amount = (2.0 - (nl + ngl) / cutoff).clamp(0.0, 1.0);
+        if amount <= 0.0 {
+            return origin;
+        }
+        let tri = self.scene.world_triangle(info.triangle as u32, info.instance);
+        let sh = &self.scene.shading[info.triangle];
+        let (u, v) = info.bary;
+        let b = [1.0 - u - v, u, v];
+        let mut lift = Vector3::ZERO;
+        for k in 0..3 {
+            let mut n = self.scene.world_normal(sh.normals[k], info.instance);
+            if n.length_sq() < 1e-12 {
+                return origin;
+            }
+            n = n.normalize();
+            if n.dot(info.ng_facing) < 0.0 {
+                n = -n;
+            }
+            let d = (info.p - tri[k]).dot(n).min(0.0);
+            lift = lift - n * (d * b[k]);
+        }
+        origin + lift * amount
     }
 
     /// Sample the material's maps and bind the result to the shading frame.
@@ -1124,7 +1692,7 @@ impl<'a> Integrator<'a> {
             iridescence_thickness *= map.sample(info.uv)[1];
         }
 
-        Surface {
+        let mut surface = Surface {
             base_color,
             roughness: roughness.clamp(0.0, 1.0),
             metallic: metallic.clamp(0.0, 1.0),
@@ -1132,6 +1700,9 @@ impl<'a> Integrator<'a> {
             ior: material.ior,
             clearcoat: material.clearcoat,
             clearcoat_roughness: material.clearcoat_roughness,
+            clearcoat_tint: material.clearcoat_tint,
+            diffuse_transmission: material.diffuse_transmission,
+            diffuse_transmission_color: material.diffuse_transmission_color,
             specular_tint: material.specular_tint,
             anisotropy: material.anisotropy,
             anisotropy_rotation: material.anisotropy_rotation,
@@ -1145,13 +1716,123 @@ impl<'a> Integrator<'a> {
             thin_walled: material.thin_walled,
             subsurface: material.subsurface,
             subsurface_radius: material.subsurface_radius,
+            coat_normal: None,
+            wavelength: 0.0,
+        };
+        self.apply_decals(material, info, &mut surface);
+        surface
+    }
+
+    /// Lay `material`'s decals over `surface` at `info`, in order: each one's
+    /// colour, roughness and metalness over what is under it by its
+    /// coverage, and the surface opaque where it covers.
+    fn apply_decals(&self, material: &super::scene::RtMaterial, info: &HitInfo, surface: &mut Surface) {
+        let (first, count) = material.decals;
+        if count == 0 {
+            return;
+        }
+        for d in &self.scene.decals[first as usize..(first + count) as usize] {
+            if let Some((color, a)) = d.at(info.p, info.ns) {
+                let lerp = |x: f32, y: f32| x + (y - x) * a;
+                surface.base_color = surface.base_color + (color - surface.base_color) * a;
+                surface.roughness = lerp(surface.roughness, d.roughness);
+                surface.metallic = lerp(surface.metallic, d.metallic);
+                surface.transmission *= 1.0 - a;
+                surface.subsurface *= 1.0 - a;
+                surface.diffuse_transmission *= 1.0 - a;
+            }
+        }
+    }
+
+    /// The shading normal at `info` rounded over `radius`, as Cycles's Bevel
+    /// node rounds it: probe rays through a disc about the point, along the
+    /// normal and along each tangent — those find the faces past an edge —
+    /// each kept if it lands on the same surface (material and instance)
+    /// within the radius, its normal weighted by how near it lands. The
+    /// point's own normal counts once, so a lone face stays as it is.
+    fn bevel_normal(&self, info: &HitInfo, radius: f32, rng: &mut Rng) -> Vector3 {
+        let onb = Onb::new(info.ns);
+        let axes = [onb.n, onb.t, onb.b];
+        // The probes alone decide, as Cycles's do: near an edge about as many
+        // land on the face past it as on this one, and the normal turns half
+        // way; a radius out, none do.
+        let mut sum = Vector3::ZERO;
+        for s in 0..BEVEL_SAMPLES {
+            let k = s % 3;
+            let (axis, u, v) = (axes[k], axes[(k + 1) % 3], axes[(k + 2) % 3]);
+            let (u1, u2) = (rng.next_f32(), rng.next_f32());
+            let r = radius * u1.sqrt();
+            let phi = std::f32::consts::TAU * u2;
+            let origin = info.p + (u * phi.cos() + v * phi.sin()) * r + axis * radius;
+            let Some(hit) = self.scene.intersect(origin, -axis, 0.0, 2.0 * radius) else {
+                continue;
+            };
+            if self.scene.shading[hit.triangle as usize].material != info.material || hit.instance != info.instance {
+                continue;
+            }
+            let h = self.hit_info(&hit, -axis);
+            let d2 = (h.p - info.p).length_sq() / (radius * radius);
+            if d2 < 1.0 {
+                sum = sum + h.ns * (1.0 - d2);
+            }
+        }
+        if sum.length_sq() <= 0.0 {
+            return info.ns;
+        }
+        let n = sum.normalize();
+        if n.dot(info.ng) > 0.05 { n } else { info.ns }
+    }
+
+    /// Wear by shape ([`crate::core::Wear`]): an edge mask from how far the
+    /// rounded normal turns from the surface's, a cavity mask from short
+    /// occlusion rays, each broken up by noise, mixing the surface towards
+    /// the edge's and the dirt's materials. Cavity first, edge over it.
+    fn apply_wear(&self, material: &super::scene::RtMaterial, info: &HitInfo, ns: Vector3, surface: &mut Surface, rng: &mut Rng) {
+        let w = &material.wear;
+        let noise = super::scene::wear_noise(info.p, w[13]);
+        let at = HitInfo { ns, ns_facing: if info.front { ns } else { -ns }, ..*info };
+        if w[8] > 0.0 && w[7] > 0.0 {
+            let n = at.ns_facing;
+            let onb = Onb::new(n);
+            let mut hits = 0;
+            for _ in 0..WEAR_AO_RAYS {
+                let d = onb.to_world(cosine_hemisphere(rng.next_f32(), rng.next_f32()));
+                // Only what casts shadows encloses: not an area light's face.
+                let blocks = |t: u32| self.scene.materials[self.scene.shading[t as usize].material as usize].visibility & VIS_SHADOW != 0;
+                if self.scene.occluded_where(info.p + info.ng_facing * self.epsilon, d, self.epsilon, w[7], blocks) {
+                    hits += 1;
+                }
+            }
+            let occlusion = hits as f32 / WEAR_AO_RAYS as f32;
+            let k = (occlusion * 2.0 * w[8] * (0.4 + noise * 1.2)).clamp(0.0, 1.0);
+            let dirt = Vector3::new(w[9], w[10], w[11]);
+            surface.base_color = surface.base_color + (dirt - surface.base_color) * k;
+            surface.roughness += (w[12] - surface.roughness) * k;
+            surface.metallic *= 1.0 - k;
+            surface.clearcoat *= 1.0 - k;
+        }
+        if w[1] > 0.0 && w[0] > 0.0 {
+            let rounded = self.bevel_normal(&at, w[0], rng);
+            let turn = 1.0 - rounded.dot(ns).clamp(-1.0, 1.0);
+            // About 20° of turn is a fully worn edge.
+            let k = ((turn / 0.06) * w[1] * (0.3 + noise * 1.4) - 0.2).clamp(0.0, 1.0);
+            let bare = Vector3::new(w[2], w[3], w[4]);
+            surface.base_color = surface.base_color + (bare - surface.base_color) * k;
+            surface.metallic += (w[5] - surface.metallic) * k;
+            surface.roughness += (w[6] - surface.roughness) * k;
+            surface.clearcoat *= 1.0 - k;
         }
     }
 
     /// Bind a surface to its shading frame. `info.ns` is already normal-mapped
     /// by the time this runs.
-    fn make_bsdf(&self, info: &HitInfo, surface: Surface) -> Bsdf {
-        Bsdf::new(surface, info.ns, info.ng)
+    fn make_bsdf(&self, info: &HitInfo, surface: Surface) -> Bsdf<'a> {
+        let bsdf = Bsdf::new(surface, info.ns, info.ng).with_terminator(self.settings.shadow_terminator > 0.0);
+        let material = &self.scene.materials[info.material as usize];
+        match self.scene.measured.get((material.measured as usize).wrapping_sub(1)) {
+            Some(table) => bsdf.with_measured(table),
+            None => bsdf,
+        }
     }
 
     /// Apply a tangent-space normal map.
@@ -1322,11 +2003,11 @@ fn reinhard(v: Vector3) -> Vector3 {
 /// Extinction coefficient from a material's attenuation colour and distance:
 /// `σ = -ln(colour) / distance`, so that a ray travelling exactly `distance`
 /// through the medium is attenuated to exactly `colour`.
-fn medium_extinction(material: &super::scene::RtMaterial) -> Option<Vector3> {
+fn medium_extinction(material: &super::scene::RtMaterial, lanes: Option<[f32; 3]>) -> Option<Vector3> {
     if material.attenuation_distance <= 0.0 {
         return None;
     }
-    let c = material.attenuation_color;
+    let c = lanes.map_or(material.attenuation_color, |l| super::bsdf::upsample(material.attenuation_color, l));
     let f = |v: f32| -v.clamp(1e-4, 1.0).ln() / material.attenuation_distance;
     let sigma = Vector3::new(f(c.x), f(c.y), f(c.z));
     (sigma.length_sq() > 0.0).then_some(sigma)

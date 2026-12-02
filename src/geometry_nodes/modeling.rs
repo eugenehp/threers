@@ -215,7 +215,7 @@ pub fn voronoi_fracture(geometry: &Geometry, seeds: &[Vector3]) -> Geometry {
         let mut piece = m.clone();
         // Nearest neighbours first: their planes cut the most.
         let mut others: Vec<usize> = (0..seeds.len()).filter(|&j| j != i && seeds[j].distance_to(si) > 1e-9).collect();
-        others.sort_by(|&a, &b| seeds[a].distance_to(si).partial_cmp(&seeds[b].distance_to(si)).unwrap());
+        others.sort_by(|&a, &b| seeds[a].distance_to(si).total_cmp(&seeds[b].distance_to(si)));
         for j in others {
             let mid = (si + seeds[j]) * 0.5;
             let normal = (si - seeds[j]).normalize();

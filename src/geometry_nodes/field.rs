@@ -381,7 +381,11 @@ impl Field {
                 let (t, a, b) = (t.evaluate(ctx), a.evaluate(ctx), b.evaluate(ctx));
                 map(n, false, |i| {
                     let k = t[i].as_float();
-                    binary(Binary::Add, a[i], binary(Binary::Multiply, binary(Binary::Subtract, b[i], a[i]), Value::Float(k)))
+                    match (a[i], b[i]) {
+                        // Rotations the shortest way round.
+                        (Value::Rotation(x), Value::Rotation(y)) => Value::Rotation(x.slerp(y, k)),
+                        _ => binary(Binary::Add, a[i], binary(Binary::Multiply, binary(Binary::Subtract, b[i], a[i]), Value::Float(k))),
+                    }
                 })
             }
             Field::MapRange(v, a, b, c, d) => {

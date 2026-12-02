@@ -227,3 +227,65 @@ fn a_pages_text_is_read_with_where_it_is() {
     // y down: 100 - 70 = 30 is its baseline; its advances (20 pt) about 45 across
     assert!((r[0][0] - 10.0).abs() < 0.5 && r[0][1] < 30.0 && r[0][3] > 30.0 && (r[0][2] - 55.5).abs() < 1.0, "{r:?}");
 }
+
+#[test]
+fn an_adobe_ycck_jpeg_is_its_cmyk() {
+    // Photoshop's CMYK: YCCK, inverted; red, with its Decode turned or not
+    let jpeg = include_bytes!("testdata/ycck-red.jpg");
+    for decode in ["", "/Decode [1 0 1 0 1 0 1 0]"] {
+        let img = stream(&format!("/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceCMYK /BitsPerComponent 8 {decode} /Filter /DCTDecode"), jpeg);
+        let doc = Pdf::open(page_with(b"q 100 0 0 100 0 0 cm /Im Do Q", "<< /XObject << /Im 5 0 R >> >>", &[&img])).unwrap();
+        let c = px(&doc.render(0, 1.0).unwrap(), 50, 50);
+        assert!(c[0] > 200 && c[1] < 80 && c[2] < 80, "{decode}: {c:?}");
+    }
+}
+
+#[test]
+fn tiles_put_together_are_the_page() {
+    // a diagonal, a soft mask's diamond, a group at half, an image: each
+    // cut by tiles' edges
+    let mask = stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency /CS /DeviceGray >>", b"1 g 0.5 0 m 1 0.5 l 0.5 1 l 0 0.5 l f");
+    let group = stream("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency >>", b"0 0 1 rg 0 0 0.7 0.7 re f 0.3 0.3 0.7 0.7 re f");
+    let img = stream("/Type /XObject /Subtype /Image /Width 3 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8", &[255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 99, 199, 250, 150, 50, 0, 0, 0]);
+    let content = b"1 0 0 rg 3 3 m 97 40 l 60 97 l f q 41.3 0 0 37.7 7.1 52.9 cm /M gs 0 g 0 0 1 1 re f Q q 33.1 0 0 29.3 55.3 11.9 cm /H gs /G Do Q q 23.7 0 0 19.1 13.3 9.7 cm /I Do Q";
+    let doc = Pdf::open(page_with(
+        content,
+        "<< /ExtGState << /M 5 0 R /H 7 0 R >> /XObject << /G 8 0 R /I 9 0 R >> >>",
+        &[b"<< /SMask << /S /Luminosity /G 6 0 R >> >>", &mask, b"<< /ca 0.5 >>", &group, &img],
+    ))
+    .unwrap();
+    let scale = 2.37;
+    let whole = doc.render(0, scale).unwrap();
+    let (tw, th) = (37, 29);
+    for ty in (0..whole.height).step_by(th as usize) {
+        for tx in (0..whole.width).step_by(tw as usize) {
+            let (w, h) = (tw.min(whole.width - tx), th.min(whole.height - ty));
+            let t = doc.render_area(0, scale, tx, ty, w, h).unwrap();
+            assert_eq!((t.width, t.height), (w, h));
+            for y in 0..h {
+                for x in 0..w {
+                    let (a, b) = (px(&whole, tx + x, ty + y), px(&t, x, y));
+                    let d = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+                    assert!(d <= 2, "({}, {}): {a:?} whole, {b:?} tiled", tx + x, ty + y);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_image_past_what_is_kept_is_shown_smaller() {
+    // 100 × 100 (more than tests keep, 4096 pixels): read averaged down, and
+    // still its colours where they are, not a grey box
+    let mut data = Vec::new();
+    for _ in 0..100 {
+        for x in 0..100 {
+            data.extend(if x < 50 { [200, 20, 20] } else { [20, 20, 200] });
+        }
+    }
+    let img = stream("/Type /XObject /Subtype /Image /Width 100 /Height 100 /ColorSpace /DeviceRGB /BitsPerComponent 8", &data);
+    let doc = Pdf::open(page_with(b"q 100 0 0 100 0 0 cm /Im Do Q", "<< /XObject << /Im 5 0 R >> >>", &[&img])).unwrap();
+    let p = doc.render(0, 1.0).unwrap();
+    assert_eq!(px(&p, 20, 50), [200, 20, 20]);
+    assert_eq!(px(&p, 80, 50), [20, 20, 200]);
+}

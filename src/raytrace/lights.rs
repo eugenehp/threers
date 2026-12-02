@@ -319,6 +319,15 @@ pub fn sample_emissive(
 
     let material = &scene.materials[sh.material as usize];
     let mut radiance = material.emission;
+    // An area light's face emits from its front only, falling off by its
+    // spread.
+    if material.area_light {
+        let falloff = super::scene::spread_falloff((dir * -1.0).dot(face.normalize()), material.spread);
+        if falloff <= 0.0 {
+            return None;
+        }
+        radiance = radiance * falloff;
+    }
     if let Some(map) = &material.emissive_map {
         let uv = sh.uvs[0] * b0 + sh.uvs[1] * b1 + sh.uvs[2] * b2;
         radiance = radiance.mul_componentwise(map.sample_rgb(uv));

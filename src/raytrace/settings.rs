@@ -5,7 +5,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use crate::core::Layers;
-use crate::math::ToneMapping;
+use crate::math::{AgxLook, ToneMapping};
+
+/// How the film's linear light becomes a picture: by `tone_mapping` and
+/// `look` (the default), or by a standard output transform in their place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ViewTransform {
+    /// [`RaytraceSettings::tone_mapping`] with its [`AgxLook`].
+    #[default]
+    Curve,
+    /// ACES 1.0's output transform for SDR video — the RRT and the
+    /// Rec. 709 100-nit, dim-surround ODT — as a pipeline graded under
+    /// "ACES 1.x sRGB" expects; held to OpenColorIO's built-in transform to
+    /// 1e-4 ([`crate::math::aces::aces_1_sdr_video`]).
+    Aces1SdrVideo,
+}
 
 /// What a camera ray that hits nothing returns.
 ///
@@ -166,6 +180,19 @@ pub struct RaytraceSettings {
     pub tone_mapping: ToneMapping,
     /// Linear exposure multiplier applied before the tone curve.
     pub exposure: f32,
+    /// A look graded before the curve when `tone_mapping` is
+    /// [`ToneMapping::AgX`] — Blender's AgX looks. Ignored by the others.
+    pub look: AgxLook,
+    /// Glow round what is brighter than white, added to the film before the
+    /// tone curve ([`Glare`](super::Glare)). `None` (the default) for none.
+    pub glare: Option<super::Glare>,
+    /// The view transform from linear light to the picture
+    /// ([`ViewTransform`]); exposure applies before it either way.
+    pub view: ViewTransform,
+    /// Distortion, vignetting, chromatic aberration and grain, applied to
+    /// the film after glare and before the tone curve
+    /// ([`LensEffects`](super::LensEffects)). All zero (the default) is none.
+    pub lens: super::LensEffects,
     /// What a camera ray that escapes the scene returns.
     pub background: BackgroundMode,
     /// Multiplier on the environment map's contribution to lighting *and*
@@ -192,8 +219,15 @@ pub struct RaytraceSettings {
     /// still high is typically a third to a half off the wall clock for an
     /// image that is indistinguishable.
     ///
-    /// It does not bias the result: a pixel that stops early is still the mean
-    /// of its own samples, and the film divides by each pixel's own count.
+    /// The film divides by each pixel's own count, so a pixel that stops early
+    /// is still the mean of its own samples — but the decision to stop is made
+    /// from those samples, and light that arrives rarely and strongly (a
+    /// subsurface walk through a thick object, a small light's caustic) can be
+    /// missed by every sample a pixel took before it stopped: such light comes
+    /// out too dark. A pixel that hit geometry and shows no variance is held to
+    /// [`zero_variance_floor`](Self::zero_variance_floor) samples for this
+    /// reason; for reference images use [`final_quality`](Self::final_quality),
+    /// which does not sample adaptively.
     pub adaptive_threshold: f32,
     /// Samples a pixel must take before its error estimate is trusted. Below a
     /// dozen or so the sample variance is itself too noisy to threshold on, and
@@ -216,6 +250,44 @@ pub struct RaytraceSettings {
     /// Attempt one refractive/reflection hop on shadow rays through glass, so
     /// caustic-like paths can reach diffuse surfaces (approximate, biased).
     pub caustic_glass_shadows: bool,
+    /// Caustics by path-space regularisation (Kaplanyan and Dachsbacher
+    /// 2013): once a path has scattered off something diffuse, every glossy
+    /// and refracting surface it meets is treated as at least this rough. A
+    /// mirror or a pane of glass seen from the floor then has a lobe a light
+    /// sample can land in, so the light it focuses — the bright pattern
+    /// under a glass, the glint off a ring onto the table — converges
+    /// instead of staying as scattered fireflies, and does so from point
+    /// lights too, which no unbiased path from a diffuse surface can find.
+    /// Biased: the caustic is a little softer than the true one, more so the
+    /// larger this is. 0.05–0.2 is the useful range; 0 (the default) is off
+    /// and leaves the estimate unbiased.
+    pub caustic_roughness: f32,
+    /// Shadow-terminator geometry offset (Hanika, *Hacking the Shadow
+    /// Terminator*, Ray Tracing Gems II, 2021, as Cycles's per-object
+    /// "Geometry Offset"): a shadow ray from a smooth-shaded low-poly mesh
+    /// leaves from the curved surface its vertex normals describe, not the
+    /// flat triangle, so the light's terminator follows the smooth shading
+    /// instead of stepping facet by facet. Applied to rays leaving within
+    /// about this much (in `n·l`) of grazing; 0 is off. 0.1, the default, is
+    /// Cycles's.
+    pub shadow_terminator: f32,
+    /// Keep what a shadow catcher reflects: the product's reflection in a
+    /// glossy floor, and the light it bounces onto it, added over the plate
+    /// with the shadow. Each camera sample at a catcher then either passes
+    /// through (the shadow, as without this) or scatters off the catcher and
+    /// counts only if it lands on a real object — never the sky or another
+    /// catcher. Off by default: the catcher keeps only shadows.
+    pub catcher_reflections: bool,
+    /// Spectral light transport: each path carries three wavelengths (a
+    /// hero and two a third of the visible range on), every colour that
+    /// enters — surfaces, lights, the sky, absorption, fog — is turned into
+    /// a smooth spectrum (Smits's method) and evaluated at them, and the
+    /// result goes back to RGB through the CIE 1931 matching functions.
+    /// What it changes: dispersion follows the hero wavelength exactly, and
+    /// colours that only match under some light (metamers) stop matching
+    /// under others, as they would in a photograph. Off by default, when
+    /// transport is RGB; noisier by a little in saturated colours.
+    pub spectral: bool,
     /// Displacement finer than the mesh: where a material has a
     /// `displacement_map`, split its geometry until the map's detail shows —
     /// edges at most eight times this long, and shorter where the surface
@@ -268,6 +340,7 @@ impl RaytraceSettings {
             light_groups: self.light_groups.len().min(MAX_LIGHT_GROUPS),
             mattes: self.mattes.len().min(MAX_MATTES),
             cryptomatte: self.cryptomatte,
+            spectral: self.spectral,
         }
     }
 }
@@ -288,6 +361,10 @@ impl Default for RaytraceSettings {
             seed: 0x5eed_1234_abcd_0001,
             tone_mapping: ToneMapping::AcesFilmic,
             exposure: 1.0,
+            look: AgxLook::None,
+            glare: None,
+            view: ViewTransform::Curve,
+            lens: super::LensEffects::default(),
             background: BackgroundMode::Color,
             environment_intensity: 1.0,
             sun_angular_radius: 0.0,
@@ -306,6 +383,10 @@ impl Default for RaytraceSettings {
                 l
             },
             caustic_glass_shadows: false,
+            caustic_roughness: 0.0,
+            shadow_terminator: 0.1,
+            catcher_reflections: false,
+            spectral: false,
             light_aovs: false,
             utility_passes: false,
             cryptomatte: false,
@@ -342,6 +423,17 @@ impl RaytraceSettings {
         }
     }
 
+    /// Samples a pixel that hit geometry takes before zero variance counts as
+    /// converged: a quarter of the budget, and at least four times
+    /// [`adaptive_min_samples`](Self::adaptive_min_samples). Light that a
+    /// pixel's samples catch one time in `k` is missed entirely by `n` of them
+    /// with chance `e^{−n/k}`; a quarter of the budget keeps that small for
+    /// anything the full budget would resolve, at the cost of more samples on
+    /// pixels that are truly black.
+    pub fn zero_variance_floor(&self) -> u32 {
+        (self.samples_per_pixel / 4).max(self.adaptive_min_samples.max(2).saturating_mul(4))
+    }
+
     pub fn with_samples(mut self, n: u32) -> Self {
         self.samples_per_pixel = n.max(1);
         self
@@ -374,6 +466,26 @@ impl RaytraceSettings {
     }
 
     /// Linear exposure multiplier applied before the tone curve.
+    /// AgX with `look` — Blender's Filmic successor and its contrast looks,
+    /// the usual grade for a product shot.
+    pub fn with_agx_look(mut self, look: AgxLook) -> Self {
+        self.tone_mapping = ToneMapping::AgX;
+        self.look = look;
+        self
+    }
+
+    /// With [`lens`](Self::lens) set.
+    pub fn with_lens(mut self, lens: super::LensEffects) -> Self {
+        self.lens = lens;
+        self
+    }
+
+    /// With [`glare`](Self::glare) set.
+    pub fn with_glare(mut self, glare: super::Glare) -> Self {
+        self.glare = Some(glare);
+        self
+    }
+
     pub fn with_exposure(mut self, exposure: f32) -> Self {
         self.exposure = exposure.max(0.0);
         self
@@ -458,6 +570,12 @@ impl RaytraceSettings {
 
     pub fn with_light_layers(mut self, layers: Layers) -> Self {
         self.light_layers = layers;
+        self
+    }
+
+    /// With [`caustic_roughness`](Self::caustic_roughness) set.
+    pub fn with_caustics(mut self, roughness: f32) -> Self {
+        self.caustic_roughness = roughness.max(0.0);
         self
     }
 

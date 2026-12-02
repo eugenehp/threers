@@ -374,6 +374,21 @@ impl Surface {
         }
     }
 
+    /// How far round the surface comes back to itself each way: its period,
+    /// and for a spline patch closed on itself (a spline turned a whole
+    /// turn) its domain across. Such a patch is no periodic surface — read
+    /// off it, a point on its seam is at either end — and a face on it is
+    /// laid out round only where it says it wraps.
+    pub fn closure(&self) -> (Option<f64>, Option<f64>) {
+        match self {
+            Surface::Nurbs(_) => {
+                let [u, v] = super::fuse::closes(self);
+                (u.map(|(a, b)| b - a), v.map(|(a, b)| b - a))
+            }
+            _ => self.period(),
+        }
+    }
+
     /// Invert, and answer on the branch nearest `anchor`.
     ///
     /// [`Self::invert`] answers in the canonical period, which is the right

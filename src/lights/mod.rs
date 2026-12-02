@@ -15,7 +15,7 @@ pub use ambient::AmbientLight;
 pub use directional::DirectionalLight;
 pub use hemisphere::HemisphereLight;
 pub use point::PointLight;
-pub use rect_area::RectAreaLight;
+pub use rect_area::{AreaShape, RectAreaLight};
 pub use shadow::{ShadowSettings, ShadowType};
 pub use spot::SpotLight;
 

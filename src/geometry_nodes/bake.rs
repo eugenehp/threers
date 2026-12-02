@@ -79,6 +79,11 @@ impl Writer {
                 self.len(v.len());
                 v.iter().flatten().for_each(|&x| self.f32(x));
             }
+            Column::Rotation(v) => {
+                self.u8(5);
+                self.len(v.len());
+                v.iter().for_each(|q| [q.x, q.y, q.z, q.w].into_iter().for_each(|x| self.f32(x)));
+            }
         }
     }
     fn attributes(&mut self, a: &Attributes) {
@@ -209,6 +214,10 @@ impl Reader<'_> {
             4 => {
                 let n = self.len(16)?;
                 Column::Color((0..n).map(|_| Ok([self.f32()?, self.f32()?, self.f32()?, self.f32()?])).collect::<R<_>>()?)
+            }
+            5 => {
+                let n = self.len(16)?;
+                Column::Rotation((0..n).map(|_| Ok(crate::math::Quaternion { x: self.f32()?, y: self.f32()?, z: self.f32()?, w: self.f32()? })).collect::<R<_>>()?)
             }
             t => return Err(format!("unknown column type {t}")),
         })

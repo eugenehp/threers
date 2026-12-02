@@ -310,6 +310,7 @@ impl RaytraceRenderer {
         self.settings = settings;
         self.film.clear();
         self.film.set_extras(self.settings.extra_layout());
+        self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
         // Materials and lights are baked into the flattened scene using the
         // settings, so it has to go too.
         self.scene = None;
@@ -553,6 +554,7 @@ impl RaytraceRenderer {
         if (width, height) != self.size() {
             self.film = Film::new(width, height);
             self.film.set_extras(self.settings.extra_layout());
+            self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
             // Deliberately NOT `backend.invalidate()`. That means "the scene
             // changed" and makes the GPU backend drop its packed geometry and
             // BVH — the most expensive thing it builds — when all that moved is
@@ -1462,6 +1464,7 @@ impl RaytraceRenderer {
     pub fn restore_film(&mut self, cp: &FilmCheckpoint) -> Result<(), String> {
         if self.size() != (cp.width(), cp.height()) {
             self.film = Film::new(cp.width(), cp.height());
+            self.film.set_zero_variance_floor(self.settings.zero_variance_floor());
         }
         cp.apply_to(&mut self.film)?;
         // A checkpoint holds the beauty pass only: the extra passes start over.
@@ -2310,3 +2313,65 @@ mod tests {
     }
 }
 
+
+/// A frame too large for one render — print, 8K and up — rendered as
+/// `tile × tile` patches, each its own render through the camera's view
+/// offset (three.js's `setViewOffset`), and stitched: linear RGBA,
+/// `width × height`, top row first. Each patch is independent, so they can
+/// as well be farmed out to as many machines, given the same scene,
+/// settings and patch.
+///
+/// Autofocus would focus each patch on its own centre, so a lens with no
+/// focus distance is focused on the camera's target, once, first. Finish
+/// the stitched frame with [`super::encode_frame`] (glare and vignetting
+/// span the frame that way), or write it as EXR. Keep the denoiser off, or
+/// expect its edges at the seams.
+pub fn render_tiled(
+    scene: &mut Scene,
+    camera: &crate::cameras::PerspectiveCamera,
+    width: u32,
+    height: u32,
+    tile: u32,
+    settings: &RaytraceSettings,
+    mut progress: impl FnMut(u32, u32),
+) -> Vec<f32> {
+    let tile = tile.max(16);
+    let mut cam = camera.clone();
+    if cam.lens().aperture > 0.0 && cam.focus_distance <= 0.0 {
+        let axis = cam.target - cam.position;
+        cam.focus_distance = axis.length().max(1e-4);
+    }
+    let (tx, ty) = (width.div_ceil(tile), height.div_ceil(tile));
+    let mut out = vec![0.0f32; (width * height * 4) as usize];
+    let mut renderer = RaytraceRenderer::new(tile, tile);
+    for j in 0..ty {
+        for i in 0..tx {
+            let (x0, y0) = (i * tile, j * tile);
+            let (w, h) = (tile.min(width - x0), tile.min(height - y0));
+            let mut part = cam.clone();
+            part.view_offset = Some(crate::cameras::ViewOffset {
+                full_width: width as f32,
+                full_height: height as f32,
+                x: x0 as f32,
+                y: y0 as f32,
+                width: w as f32,
+                height: h as f32,
+            });
+            renderer.set_size(w, h);
+            // A seed a patch, so the patches' noise does not repeat.
+            renderer.set_settings(RaytraceSettings {
+                seed: settings.seed ^ ((j * tx + i) as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                ..settings.clone()
+            });
+            renderer.render_to_rgba(scene, &part);
+            let hdr = renderer.film().resolve_hdr();
+            for row in 0..h {
+                let src = (row * w * 4) as usize;
+                let dst = (((y0 + row) * width + x0) * 4) as usize;
+                out[dst..dst + (w * 4) as usize].copy_from_slice(&hdr[src..src + (w * 4) as usize]);
+            }
+            progress(j * tx + i + 1, tx * ty);
+        }
+    }
+    out
+}

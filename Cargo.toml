@@ -37,6 +37,8 @@ members = [
     "crates/threers-fluid2d",
     "crates/threers-candles",
     "crates/threers-ios",
+    "crates/threers-geometry-nodes-ios",
+    "crates/threers-foam",
 ]
 # vendor/: local copies of upstream crates, patched in below
 exclude = ["vendor"]
@@ -180,6 +182,13 @@ default = ["render", "audio", "captions", "sketch", "jpeg"]
 # Audio sources, listeners and positional audio as scene-graph nodes: the
 # `threers-audio` crate, re-exported as `threers::audio`.
 audio = ["dep:threers-audio"]
+# Radiant Foam and JADE-style editable subsurface scattering: the
+# `threers-foam` crate, re-exported as `threers::foam`. `foam-train` adds the
+# reconstruction (training through rlx).
+foam = ["dep:threers-foam"]
+foam-train = ["foam", "threers-foam/train"]
+# The same training on Apple GPUs (rlx's Metal backend); choose it at run time.
+foam-metal = ["foam-train", "threers-foam/metal"]
 # The wgpu renderer and everything that draws: `Renderer`, headless and
 # windowed rendering, post-processing, marks, volumes, GPU textures. Off, the
 # crate is math, the scene graph, geometry, materials, loaders and exporters,
@@ -366,6 +375,7 @@ wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "
 threers-math = { path = "crates/threers-math", version = "0.1.2" }
 # Audio sources, listeners and positional audio as scene nodes (`audio`).
 threers-audio = { path = "crates/threers-audio", version = "0.1.2", optional = true }
+threers-foam = { path = "crates/threers-foam", version = "0.1.2", optional = true }
 # The caption data model (`captions`): tracks, cues, SRT/WebVTT; no dependencies.
 threers-captions = { path = "crates/threers-captions", version = "0.1.2", optional = true }
 # The retained UI (`ui`), re-exported as `threers::ui`.
@@ -788,6 +798,10 @@ name = "path_trace"
 required-features = ["raytrace"]
 
 [[example]]
+name = "product_shot"
+required-features = ["raytrace"]
+
+[[example]]
 name = "light_aovs"
 required-features = ["raytrace"]
 
@@ -926,6 +940,10 @@ required-features = ["rlx-geo"]
 [[example]]
 name = "rlx_geo_erosion"
 required-features = ["rlx", "rlx-geo"]
+
+[[example]]
+name = "geometry_nodes_editor"
+required-features = ["ui", "sketch"]
 
 [[example]]
 name = "rlx_geo_materials"
@@ -1187,6 +1205,10 @@ name = "glass_bounces"
 required-features = ["raytrace"]
 
 [[test]]
+name = "path_trace_studio"
+required-features = ["raytrace"]
+
+[[test]]
 name = "ui_glyph_fallback"
 required-features = ["captions"]
 
@@ -1286,3 +1308,19 @@ required-features = ["sketch"]
 [[example]]
 name = "surface_viewport"
 required-features = ["sketch"]
+
+[[example]]
+name = "jade_render"
+required-features = ["foam"]
+
+[[example]]
+name = "jade_dataset"
+required-features = ["foam", "raytrace"]
+
+[[example]]
+name = "jade_pathtrace"
+required-features = ["foam", "raytrace"]
+
+[[example]]
+name = "jade_train"
+required-features = ["foam-train"]

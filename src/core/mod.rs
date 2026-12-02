@@ -11,6 +11,7 @@ mod layers;
 mod line_segments;
 mod mesh;
 mod object3d;
+mod path_trace;
 mod points;
 mod raycaster;
 mod skinning;
@@ -26,6 +27,7 @@ pub use layers::Layers;
 pub use line_segments::{LineSegments, LineStrip};
 pub use mesh::{mesh_draws, Mesh, MeshDraw};
 pub use object3d::{Object3D, ObjectArena, ObjectId, ObjectKind};
+pub use path_trace::{Decal, DecalProjection, Flakes, LightLinking, PathTraceOptions, RayVisibility, Wear};
 pub use points::Points;
 pub use raycaster::{
     Face, Intersection, RaycastCamera, Raycaster, RaycasterParams, ThresholdParams,

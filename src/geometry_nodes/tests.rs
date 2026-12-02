@@ -2345,12 +2345,18 @@ fn curve_to_mesh_sweeps_a_bezier_profile_as_its_shape() {
     assert_eq!(mesh(&g).positions.len(), 2 * evaluated);
 }
 
-/// The node editor's palette (`web/geometry-nodes/catalog.json`, made from
-/// this crate's docs by `scripts/geometry-nodes-catalog.py`) names only
-/// node types that exist, with outputs they have.
+/// The node editors' palette (`catalog.json` here and in
+/// `web/geometry-nodes/`, both made from this crate's docs by
+/// `scripts/geometry-nodes-catalog.py`) names only node types that exist,
+/// with outputs they have — and the two copies agree.
 #[test]
 fn the_editor_catalog_matches_the_nodes() {
-    let text = include_str!("../../web/geometry-nodes/catalog.json");
+    let text = include_str!("catalog.json");
+    // The browser editor's copy, where the repository has it (a published
+    // crate leaves web/ out).
+    if let Ok(web) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/geometry-nodes/catalog.json")) {
+        assert_eq!(web, text, "web/geometry-nodes/catalog.json is out of step: run scripts/geometry-nodes-catalog.py");
+    }
     let catalog = crate::loaders::json::parse(text).expect("catalog JSON");
     let entries = catalog.as_array().expect("an array");
     assert!(entries.len() > 150);
@@ -2389,4 +2395,101 @@ fn field_operators_match_methods() {
     assert_eq!(Field::Index - 1, Field::Index.sub(1));
     assert_eq!(n.clone() / 2.0, n.clone().div(2.0));
     assert_eq!(-n.clone(), Field::unary(Unary::Negate, n));
+}
+
+/// A NaN thickness makes no wireframe rather than a panic.
+#[test]
+fn wireframe_with_nan_thickness() {
+    let cube = nodes::mesh_cube(Vector3::ONE);
+    let _ = modeling::wireframe(&cube, f32::NAN, 6, true);
+    let _ = modeling::wireframe(&cube, f32::NAN, 6, false);
+}
+
+/// Evaluates a field on one point at the origin.
+fn at_origin(f: &Field) -> Value {
+    let cloud = PointCloud { positions: vec![Vector3::ZERO].into(), ..Default::default() };
+    f.evaluate(&field::PointContext(&cloud))[0]
+}
+
+/// A field node out of a tree: the tree's nodes, then `out` as a field.
+fn tree_field(nodes: &str, out: &str, socket: &str) -> Field {
+    let t = NodeTree::from_json(&format!(r#"{{"nodes": [{nodes}], "output": {{"node": "{out}", "socket": "{socket}"}}}}"#)).unwrap();
+    match t.evaluate_group(&std::collections::BTreeMap::new()).unwrap().into_iter().find(|(k, _)| k == "Geometry").map(|(_, s)| s) {
+        Some(tree::Socket::Field(f)) => f,
+        other => panic!("{out}.{socket} is not a field: {other:?}"),
+    }
+}
+
+fn close(a: Vector3, b: Vector3) -> bool {
+    (a - b).length() < 1e-4
+}
+
+#[test]
+fn rotation_nodes() {
+    use std::f32::consts::FRAC_PI_2;
+    let turn = format!(r#"{{"id": "r", "type": "AxisAngleToRotation", "inputs": {{"Axis": [0, 1, 0], "Angle": {FRAC_PI_2}}}}}"#);
+    // A quarter turn about +Y takes +X to −Z.
+    let v = tree_field(&format!(r#"{turn}, {{"id": "v", "type": "RotateVector", "inputs": {{"Vector": [1, 0, 0], "Rotation": {{"node": "r"}}}}}}"#), "v", "Vector");
+    assert!(close(at_origin(&v).as_vector(), Vector3::new(0.0, 0.0, -1.0)), "{:?}", at_origin(&v));
+    // Its angle and axis come back.
+    let a = tree_field(&format!(r#"{turn}, {{"id": "a", "type": "RotationToAxisAngle", "inputs": {{"Rotation": {{"node": "r"}}}}}}"#), "a", "Angle");
+    assert!((at_origin(&a).as_float() - FRAC_PI_2).abs() < 1e-5);
+    // Euler to rotation and back.
+    let e = tree_field(
+        r#"{"id": "q", "type": "EulerToRotation", "inputs": {"Euler": [0.3, -0.7, 1.1]}}, {"id": "e", "type": "RotationToEuler", "inputs": {"Rotation": {"node": "q"}}}"#,
+        "e",
+        "Euler",
+    );
+    assert!(close(at_origin(&e).as_vector(), Vector3::new(0.3, -0.7, 1.1)), "{:?}", at_origin(&e));
+    // +Y aligned to +X: all the way, then half.
+    for (factor, want) in [(1.0, Vector3::new(1.0, 0.0, 0.0)), (0.5, Vector3::new(1.0, 1.0, 0.0).normalize())] {
+        let up = tree_field(
+            &format!(r#"{{"id": "al", "type": "AlignRotationToVector", "inputs": {{"Vector": [1, 0, 0], "Factor": {factor}}}}}, {{"id": "v", "type": "RotateVector", "inputs": {{"Vector": [0, 1, 0], "Rotation": {{"node": "al"}}}}}}"#),
+            "v",
+            "Vector",
+        );
+        assert!(close(at_origin(&up).as_vector(), want), "factor {factor}: {:?}", at_origin(&up));
+    }
+    // About a pivot only: +Y toward (1, 1, 1) turning about Z lands in the
+    // XY plane, at 45°.
+    let p = tree_field(
+        r#"{"id": "al", "type": "AlignRotationToVector", "inputs": {"Vector": [1, 1, 1], "Pivot Axis": "Z"}}, {"id": "v", "type": "RotateVector", "inputs": {"Vector": [0, 1, 0], "Rotation": {"node": "al"}}}"#,
+        "v",
+        "Vector",
+    );
+    assert!(close(at_origin(&p).as_vector(), Vector3::new(1.0, 1.0, 0.0).normalize()), "{:?}", at_origin(&p));
+    // Mix: half of a quarter turn is an eighth.
+    let half = Field::Mix(
+        std::sync::Arc::new(Field::from(0.5)),
+        std::sync::Arc::new(Field::Constant(Value::Rotation(crate::math::Quaternion::IDENTITY))),
+        std::sync::Arc::new(Field::Constant(Value::Rotation(crate::math::Quaternion::from_axis_angle(Vector3::UP, FRAC_PI_2)))),
+    );
+    let q = at_origin(&half).as_rotation();
+    assert!(close(Vector3::new(1.0, 0.0, 0.0).apply_quaternion(q), Vector3::new(1.0, 0.0, -1.0).normalize()), "{q:?}");
+}
+
+/// Instances turned by an aligned rotation point exactly along the vector,
+/// straight down included, where an Euler round trip loses its way.
+#[test]
+fn instances_take_rotations_as_they_are() {
+    let points = nodes::points(3, &Field::vector(0.0, 0.0, 0.0), &Field::from(0.1));
+    for dir in [Vector3::new(0.0, -1.0, 0.0), Vector3::new(0.3, 0.2, -0.9).normalize(), Vector3::new(1e-4, 1.0, 0.0).normalize()] {
+        let rot = Field::function(functions::Function::Rotation {
+            op: functions::RotationOp::Align { axis: 1, pivot: None },
+            inputs: vec![std::sync::Arc::new(Field::Constant(Value::Rotation(crate::math::Quaternion::IDENTITY))), std::sync::Arc::new(Field::from(1.0)), std::sync::Arc::new(Field::from(dir))],
+        });
+        let inst = nodes::instance_on_points(&points, &true.into(), &nodes::mesh_cube(Vector3::ONE), &rot, &Field::vector(1.0, 1.0, 1.0));
+        let m = inst.instances.unwrap().transforms[0];
+        let up = Vector3::new(m.elements[4], m.elements[5], m.elements[6]);
+        assert!(close(up, dir), "{dir:?} → {up:?}");
+    }
+}
+
+#[test]
+fn rotation_attributes_survive_a_bake() {
+    let mut cloud = PointCloud { positions: vec![Vector3::ZERO, Vector3::ONE].into(), ..Default::default() };
+    let qs = vec![crate::math::Quaternion::IDENTITY, crate::math::Quaternion::from_axis_angle(Vector3::UP, 0.7)];
+    cloud.attributes.insert("orient".into(), Column::Rotation(qs.into()));
+    let g = Geometry::from_points(cloud);
+    assert_eq!(bake::decode(&bake::encode(&g)).unwrap(), g);
 }

@@ -917,3 +917,211 @@ mod tests {
         assert!(f(12) > 0.05, "the blurred foreground did not spread: {}", f(12));
     }
 }
+
+/// A clipping path for a retoucher: the outlines of where `matte` (`width ×
+/// height`, top row first — an alpha channel, an ID matte, a Cryptomatte
+/// pull) crosses `threshold`, as closed contours in pixel coordinates, the
+/// edge placed to a fraction of a pixel by interpolating the matte. Holes
+/// come out as contours of their own, wound the other way.
+pub fn matte_contours(matte: &[f32], width: u32, height: u32, threshold: f32) -> Vec<Vec<[f32; 2]>> {
+    let (w, h) = (width as i64, height as i64);
+    // Outside the frame is clear, so every contour closes.
+    let at = |x: i64, y: i64| if x < 0 || y < 0 || x >= w || y >= h { 0.0 } else { matte[(y * w + x) as usize] };
+    // Each cell between four pixel centres gives up to two segments, from
+    // edge to edge, oriented with the inside on their left.
+    let mut next: std::collections::HashMap<(i64, i64, u8), (i64, i64, u8)> = std::collections::HashMap::new();
+    let mut points: std::collections::HashMap<(i64, i64, u8), [f32; 2]> = std::collections::HashMap::new();
+    for y in -1..h {
+        for x in -1..w {
+            let v = [at(x, y), at(x + 1, y), at(x + 1, y + 1), at(x, y + 1)];
+            let inside = v.map(|a| a >= threshold);
+            let case = inside.iter().enumerate().fold(0u8, |c, (i, &b)| c | ((b as u8) << i));
+            if case == 0 || case == 15 {
+                continue;
+            }
+            // Edge e: 0 top (between corners 0 and 1), 1 right, 2 bottom,
+            // 3 left — keyed by the cell and edge it lies on, shared with
+            // the neighbouring cell.
+            let key = |e: u8| match e {
+                0 => (x, y, 0),
+                1 => (x + 1, y, 1),
+                2 => (x, y + 1, 0),
+                _ => (x, y, 1),
+            };
+            let pos = |e: u8| {
+                let (a, b) = [(0usize, 1usize), (1, 2), (3, 2), (0, 3)][e as usize];
+                let t = ((threshold - v[a]) / (v[b] - v[a])).clamp(0.0, 1.0);
+                let corner = |i: usize| [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]][i];
+                let (pa, pb) = (corner(a), corner(b));
+                [x as f32 + 0.5 + pa[0] + (pb[0] - pa[0]) * t, y as f32 + 0.5 + pa[1] + (pb[1] - pa[1]) * t]
+            };
+            // Segments as (from edge, to edge), inside on the left.
+            let segs: &[(u8, u8)] = match case {
+                1 => &[(3, 0)],
+                2 => &[(0, 1)],
+                3 => &[(3, 1)],
+                4 => &[(1, 2)],
+                5 => &[(3, 2), (1, 0)],
+                6 => &[(0, 2)],
+                7 => &[(3, 2)],
+                8 => &[(2, 3)],
+                9 => &[(2, 0)],
+                10 => &[(0, 3), (2, 1)],
+                11 => &[(2, 1)],
+                12 => &[(1, 3)],
+                13 => &[(1, 0)],
+                _ => &[(0, 3)],
+            };
+            for &(a, b) in segs {
+                // Orient by geometry, not by the table: the inside corner
+                // nearest the segment must be on its left (y down, so a
+                // positive cross product).
+                let (pa, pb) = (pos(a), pos(b));
+                let corner = |i: usize| [x as f32 + 0.5 + [0.0, 1.0, 1.0, 0.0][i], y as f32 + 0.5 + [0.0, 0.0, 1.0, 1.0][i]];
+                let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+                let c = (0..4)
+                    .filter(|&i| inside[i])
+                    .min_by(|&i, &j| {
+                        let d = |k: usize| (corner(k)[0] - mid[0]).powi(2) + (corner(k)[1] - mid[1]).powi(2);
+                        d(i).partial_cmp(&d(j)).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(corner)
+                    .unwrap_or(mid);
+                let cross = (pb[0] - pa[0]) * (c[1] - pa[1]) - (pb[1] - pa[1]) * (c[0] - pa[0]);
+                let (a, b) = if cross >= 0.0 { (a, b) } else { (b, a) };
+                points.insert(key(a), pos(a));
+                points.insert(key(b), pos(b));
+                next.insert(key(a), key(b));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(&start) = next.keys().next() {
+        let mut contour = Vec::new();
+        let mut k = start;
+        while let Some(n) = next.remove(&k) {
+            contour.push(points[&k]);
+            k = n;
+            if k == start {
+                break;
+            }
+        }
+        if contour.len() >= 3 {
+            out.push(contour);
+        }
+    }
+    out
+}
+
+/// Douglas–Peucker: the fewest of `points` (a closed contour) that stay
+/// within `tolerance` of it.
+pub fn simplify_contour(points: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
+    fn dp(p: &[[f32; 2]], tol: f32, keep: &mut [bool], lo: usize, hi: usize) {
+        if hi <= lo + 1 {
+            return;
+        }
+        let (a, b) = (p[lo], p[hi]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-9);
+        let (mut far, mut at) = (0.0f32, lo);
+        for (i, q) in p.iter().enumerate().take(hi).skip(lo + 1) {
+            let d = ((q[0] - a[0]) * dy - (q[1] - a[1]) * dx).abs() / len;
+            if d > far {
+                far = d;
+                at = i;
+            }
+        }
+        if far > tol {
+            keep[at] = true;
+            dp(p, tol, keep, lo, at);
+            dp(p, tol, keep, at, hi);
+        }
+    }
+    if points.len() < 4 {
+        return points.to_vec();
+    }
+    // Split the loop at its two most distant points so neither half is closed.
+    let far = (1..points.len())
+        .max_by(|&i, &j| {
+            let d = |k: usize| (points[k][0] - points[0][0]).powi(2) + (points[k][1] - points[0][1]).powi(2);
+            d(i).partial_cmp(&d(j)).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .unwrap_or(1);
+    let mut ring = points.to_vec();
+    ring.push(points[0]);
+    let mut keep = vec![false; ring.len()];
+    keep[0] = true;
+    keep[far] = true;
+    keep[ring.len() - 1] = true;
+    dp(&ring, tolerance, &mut keep, 0, far);
+    dp(&ring, tolerance, &mut keep, far, ring.len() - 1);
+    ring.pop();
+    keep.pop();
+    ring.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect()
+}
+
+/// [`matte_contours`], simplified to `tolerance` pixels, as one SVG path
+/// (`d`, nonzero fill) — the vector clipping path a retouching team asks for
+/// beside the render. Wrap it with [`clipping_path_svg`] for a file.
+pub fn clipping_path(matte: &[f32], width: u32, height: u32, threshold: f32, tolerance: f32) -> String {
+    let mut d = String::new();
+    for contour in matte_contours(matte, width, height, threshold) {
+        let c = simplify_contour(&contour, tolerance);
+        if c.len() < 3 {
+            continue;
+        }
+        for (i, p) in c.iter().enumerate() {
+            d.push_str(&format!("{}{:.2} {:.2} ", if i == 0 { "M" } else { "L" }, p[0], p[1]));
+        }
+        d.push_str("Z ");
+    }
+    d.trim_end().to_string()
+}
+
+/// A whole SVG document holding `path` over a `width × height` frame.
+pub fn clipping_path_svg(path: &str, width: u32, height: u32) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\">\n  <path id=\"clip\" fill-rule=\"nonzero\" d=\"{path}\"/>\n</svg>\n"
+    )
+}
+
+#[cfg(test)]
+mod clipping_tests {
+    use super::*;
+
+    #[test]
+    fn a_disc_s_clipping_path_is_its_circle() {
+        let (w, h) = (64u32, 48u32);
+        let (cx, cy, r) = (30.0f32, 22.0f32, 15.0f32);
+        // An antialiased disc.
+        let matte: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+                (r + 0.5 - ((x - cx).powi(2) + (y - cy).powi(2)).sqrt()).clamp(0.0, 1.0)
+            })
+            .collect();
+        let contours = matte_contours(&matte, w, h, 0.5);
+        assert_eq!(contours.len(), 1);
+        for p in &contours[0] {
+            let d = ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt();
+            assert!((d - r).abs() < 0.2, "{p:?} is {d} from the centre");
+        }
+        let simple = simplify_contour(&contours[0], 0.25);
+        assert!(simple.len() < contours[0].len() && simple.len() > 12, "{} points", simple.len());
+        let path = clipping_path(&matte, w, h, 0.5, 0.25);
+        assert!(path.starts_with('M') && path.ends_with('Z'));
+    }
+
+    #[test]
+    fn a_ring_gives_an_outline_and_a_hole() {
+        let (w, h) = (40u32, 40u32);
+        let matte: Vec<f32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 + 0.5 - 20.0, (i / w) as f32 + 0.5 - 20.0);
+                let d = (x * x + y * y).sqrt();
+                if d < 15.0 && d > 7.0 { 1.0 } else { 0.0 }
+            })
+            .collect();
+        assert_eq!(matte_contours(&matte, w, h, 0.5).len(), 2);
+    }
+}

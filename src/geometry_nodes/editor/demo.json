@@ -1,0 +1,21 @@
+{
+  "materials": ["ground", "snow"],
+  "inputs": {"Height": 1.2, "Density": 3, "Snow Line": 0.75},
+  "nodes": [
+    {"id": "grid", "type": "MeshGrid", "inputs": {"Size X": 6, "Size Y": 6, "Vertices X": 64, "Vertices Y": 64}},
+    {"id": "noise", "type": "NoiseTexture", "inputs": {"Scale": 0.55}},
+    {"id": "height", "type": "Math", "inputs": {"Operation": "Multiply", "A": {"node": "noise"}, "B": {"group": "Height"}}},
+    {"id": "lift", "type": "CombineXYZ", "inputs": {"Y": {"node": "height"}}},
+    {"id": "hill", "type": "SetPosition", "inputs": {"Geometry": {"node": "grid"}, "Offset": {"node": "lift"}}},
+    {"id": "p", "type": "Position"},
+    {"id": "y", "type": "SeparateXYZ", "inputs": {"Vector": {"node": "p"}}},
+    {"id": "high", "type": "Compare", "inputs": {"Operation": "Greater Than", "A": {"node": "y", "socket": "Y"}, "B": {"group": "Snow Line"}}},
+    {"id": "snow", "type": "SetMaterial", "inputs": {"Geometry": {"node": "hill"}, "Selection": {"node": "high"}, "Material": "snow"}},
+    {"id": "scatter", "type": "DistributePointsOnFaces", "inputs": {"Mesh": {"node": "hill"}, "Density": {"group": "Density"}, "Seed": 4}},
+    {"id": "rock", "type": "IcoSphere", "inputs": {"Radius": 0.09, "Subdivisions": 1}},
+    {"id": "turn", "type": "RandomValue", "inputs": {"Data Type": "Vector", "Min": 0, "Max": 6.28}},
+    {"id": "rocks", "type": "InstanceOnPoints", "inputs": {"Points": {"node": "scatter", "socket": "Points"}, "Instance": {"node": "rock"}, "Rotation": {"node": "turn"}}},
+    {"id": "all", "type": "JoinGeometry", "inputs": {"Geometry": [{"node": "snow"}, {"node": "rocks"}]}}
+  ],
+  "output": {"node": "all"}
+}

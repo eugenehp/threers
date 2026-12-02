@@ -357,6 +357,9 @@ pub fn build_rust_material(m: &GltfMaterial, textures: &mut [GltfTexture]) -> Ma
             s.metalness_map = tex("metalnessMap", false);
             s.ao_map = tex("aoMap", false);
             s.side = side;
+            // glTF `alphaMode`: MASK is an alpha test, BLEND transparency.
+            s.alpha_test = m.num("alphaTest").unwrap_or(0.0) as f32;
+            s.transparent = m.bool("transparent");
             if m.ty == MaterialType::MeshStandardMaterial {
                 return Material::Standard(s);
             }
@@ -374,6 +377,8 @@ pub fn build_rust_material(m: &GltfMaterial, textures: &mut [GltfTexture]) -> Ma
                 ao_intensity: s.ao_intensity,
                 normal_scale: s.normal_scale,
                 opacity: s.opacity,
+                alpha_test: s.alpha_test,
+                transparent: s.transparent,
                 map: s.map.clone(),
                 normal_map: s.normal_map.clone(),
                 roughness_map: s.roughness_map.clone(),

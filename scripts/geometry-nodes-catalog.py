@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Writes web/geometry-nodes/catalog.json, the node editor's palette, from
+"""Writes web/geometry-nodes/catalog.json, the node editor's palette, and
+the same catalogue as src/geometry_nodes/catalog.json (the Rust editor's,
+inside the published crate, which leaves web/ out), from
 the node table in docs/geometry_nodes.md.
 
 Each table row names one or more node types (`Type`), their inputs and
@@ -17,6 +19,8 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOC = ROOT / "docs" / "geometry_nodes.md"
 OUT = ROOT / "web" / "geometry-nodes" / "catalog.json"
+# The Rust editor's copy: the published crate has no web/.
+CRATE_OUT = ROOT / "src" / "geometry_nodes" / "catalog.json"
 
 # Rows the table describes in prose: their sockets as they are.
 OVERRIDES = {
@@ -151,9 +155,10 @@ def main():
         if c["type"] not in seen:
             seen.add(c["type"])
             unique.append(c)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(unique, indent=1) + "\n")
-    print(f"{len(unique)} node types -> {OUT.relative_to(ROOT)}")
+    for out in (OUT, CRATE_OUT):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(unique, indent=1) + "\n")
+        print(f"{len(unique)} node types -> {out.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
