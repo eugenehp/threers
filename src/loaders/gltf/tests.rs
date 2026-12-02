@@ -725,3 +725,64 @@ fn morph_targets_load_as_three() {
         assert_eq!(t.sample_scalar(1.0), Some(want[1]));
     }
 }
+
+/// A one-triangle file named "leaf" whose material is translucent green with
+/// the viewer-default skin-tone translucency colour.
+const LEAF_GLTF: &str = r#"{"asset":{"version":"2.0"},
+    "extensionsUsed":["KHR_materials_diffuse_transmission"],
+    "scene":0,"scenes":[{"nodes":[0]}],
+    "nodes":[{"name":"leaf","mesh":0}],
+    "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+    "materials":[{"name":"Leaf","pbrMetallicRoughness":{"baseColorFactor":[0.1,0.5,0.1,1.0]},
+        "extensions":{"KHR_materials_diffuse_transmission":{
+            "diffuseTransmissionFactor":0.6,
+            "diffuseTransmissionColorFactor":[1.0,0.37,0.3]}}}],
+    "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+    "bufferViews":[{"buffer":0,"byteLength":36}],
+    "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]}"#;
+
+fn leaf_material(options: GltfOptions) -> crate::materials::PhysicalMaterial {
+    let doc = Document::from_bytes(LEAF_GLTF.as_bytes()).unwrap();
+    let mut parser = GltfParser::new(doc, options).unwrap();
+    supply_images(&mut parser, &GltfImages::new()).unwrap();
+    let mut arena = ObjectArena::new();
+    parser.parse(&mut arena).unwrap();
+    assert!(parser.warnings.iter().all(|w| !w.contains("diffuse_transmission")), "{:?}", parser.warnings);
+    let id = parser.objects[find(&parser, "leaf")].id;
+    match &arena.get(id).unwrap().kind {
+        ObjectKind::Mesh(m) => match &*m.material {
+            Material::Physical(p) => p.clone(),
+            other => panic!("translucency makes a physical material, got {other:?}"),
+        },
+        other => panic!("not a mesh: {other:?}"),
+    }
+}
+
+/// `KHR_materials_diffuse_transmission` reads as translucency, its colour as
+/// the extension defines it — or, asked, the base colour.
+#[test]
+fn diffuse_transmission_reads_as_translucency() {
+    let p = leaf_material(GltfOptions::default());
+    assert!((p.diffuse_transmission - 0.6).abs() < 1e-6);
+    assert!((p.diffuse_transmission_color.g - 0.37).abs() < 1e-6);
+    let p = leaf_material(GltfOptions { translucency_from_base_color: true, ..Default::default() });
+    assert!((p.diffuse_transmission - 0.6).abs() < 1e-6);
+    let c = p.diffuse_transmission_color;
+    assert!((c.g - p.color.g).abs() < 1e-6 && (c.r - p.color.r).abs() < 1e-6, "{c:?} vs {:?}", p.color);
+}
+
+/// Images over `max_texture_size` are halved until they fit, by averaging.
+#[test]
+fn a_texture_cap_halves_big_images() {
+    // 4×2, left half black, right half white.
+    let px: Vec<u8> = (0..8).flat_map(|i| if i % 4 < 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+    let (w, h, out) = parser::shrink_rgba(4, 2, px.clone(), 2);
+    assert_eq!((w, h), (2, 1));
+    assert_eq!(&out[..4], &[0, 0, 0, 255]);
+    assert_eq!(&out[4..], &[255, 255, 255, 255]);
+    // Already small enough: untouched.
+    assert_eq!(parser::shrink_rgba(4, 2, px.clone(), 4).2, px);
+    // Odd sizes keep the edge texels.
+    let (w, h, _) = parser::shrink_rgba(5, 3, vec![9; 5 * 3 * 4], 2);
+    assert_eq!((w, h), (2, 1));
+}

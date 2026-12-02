@@ -36,7 +36,7 @@ const PI: f32 = 3.14159265358979;
 const INF: f32 = 0x1.fffffep+127;
 const SMOOTH_ALPHA: f32 = 1e-3;
 const MIN_ALPHA: f32 = 1e-4;
-const MAT_STRIDE: u32 = 123u;
+const MAT_STRIDE: u32 = 142u;
 const LIGHT_STRIDE: u32 = 32u;
 const DECAL_STRIDE: u32 = 36u;
 // 9 position + 9 normal + 6 uv + 9 colour. MUST match `TRI_STRIDE` in gpu.rs.
@@ -516,8 +516,14 @@ fn atlas_sample(rect: vec4<f32>, uv_in: vec2<f32>, wrap: u32) -> vec4<f32> {
 }
 
 // One map slot out of a material: 9 floats — rect, UV offset/repeat, rotation.
+// Where map slot `slot` starts: the first five at 36, the translucency
+// maps (5, 6) at 123 (the CPU's `map_at`).
+fn map_at(slot: u32) -> u32 {
+    return select(123u + (slot - 5u) * 9u, 36u + slot * 9u, slot < 5u);
+}
+
 fn map_transform_uv(base: u32, slot: u32, uv_in: vec2<f32>) -> vec2<f32> {
-    let o = base + 36u + slot * 9u;
+    let o = base + map_at(slot);
     var uv = uv_in;
     let rot = data[o + 8u];
     if (rot != 0.0) {
@@ -533,7 +539,7 @@ fn map_transform_uv(base: u32, slot: u32, uv_in: vec2<f32>) -> vec2<f32> {
 }
 
 fn map_sample(base: u32, slot: u32, uv: vec2<f32>, wrap: u32) -> vec4<f32> {
-    let o = base + 36u + slot * 9u;
+    let o = base + map_at(slot);
     let rect = vec4<f32>(data[o], data[o + 1u], data[o + 2u], data[o + 3u]);
     if (rect.z <= 0.0) {
         return vec4<f32>(1.0, 1.0, 1.0, 1.0);
@@ -542,14 +548,15 @@ fn map_sample(base: u32, slot: u32, uv: vec2<f32>, wrap: u32) -> vec4<f32> {
 }
 
 fn map_present(base: u32, slot: u32) -> bool {
-    return data[base + 36u + slot * 9u + 2u] > 0.0;
+    return data[base + map_at(slot) + 2u] > 0.0;
 }
 
 /// Two bits for the S axis then two for T, as `wrap_uv` expects.
 fn map_wrap(base: u32, slot: u32) -> u32 {
-    let bits = u32(data[base + 83u]);
-    let s = (bits >> (slot * 2u)) & 3u;
-    let t = (bits >> (10u + slot * 2u)) & 3u;
+    let bits = u32(data[base + select(141u, 83u, slot < 5u)]);
+    let k = select(slot - 5u, slot, slot < 5u);
+    let s = (bits >> (k * 2u)) & 3u;
+    let t = (bits >> (10u + k * 2u)) & 3u;
     return s | (t << 2u);
 }
 
@@ -1357,6 +1364,13 @@ fn load_surface(mat: u32, uv: vec2<f32>) -> Surface {
     }
     if (map_present(b, 3u)) {
         s.emission = s.emission * map_sample(b, 3u, uv, map_wrap(b, 3u)).rgb;
+    }
+    // Translucency's maps: alpha scales the share, RGB the colour.
+    if (map_present(b, 5u)) {
+        s.diffuse_transmission = s.diffuse_transmission * map_sample(b, 5u, uv, map_wrap(b, 5u)).a;
+    }
+    if (map_present(b, 6u)) {
+        s.diffuse_transmission_color = s.diffuse_transmission_color * map_sample(b, 6u, uv, map_wrap(b, 6u)).rgb;
     }
     return s;
 }
@@ -2696,6 +2710,36 @@ fn spot_cookie(b: u32, p: vec3<f32>, position: vec3<f32>, dir: vec3<f32>, right:
     return atlas_sample(rect, uv, u32(data[b + 29u])).rgb;
 }
 
+// The CPU's `ies_factor` and `ies_lookup`: a profile's relative intensity
+// along `to`, on its 181 × 73 grid (1° from the axis, 5° round it).
+fn ies_factor(at: u32, axis: vec3<f32>, to: vec3<f32>) -> f32 {
+    let l = length(to);
+    if (l <= 0.0) {
+        return 1.0;
+    }
+    let d = to / l;
+    let o = onb_make(axis);
+    let theta = acos(clamp(dot(d, axis), -1.0, 1.0));
+    let phi = atan2(dot(d, o.b), dot(d, o.t));
+    let x = clamp(degrees(theta), 0.0, 180.0) / 180.0 * 180.0;
+    var deg = degrees(phi) % 360.0;
+    if (deg < 0.0) {
+        deg = deg + 360.0;
+    }
+    let y = deg / 360.0 * 72.0;
+    let i = min(u32(x), 179u);
+    let j = min(u32(y), 71u);
+    let tx = x - f32(i);
+    let ty = y - f32(j);
+    let c00 = data[at + j * 181u + i];
+    let c10 = data[at + j * 181u + i + 1u];
+    let c01 = data[at + (j + 1u) * 181u + i];
+    let c11 = data[at + (j + 1u) * 181u + i + 1u];
+    let top = c00 + (c10 - c00) * tx;
+    let bottom = c01 + (c11 - c01) * tx;
+    return top + (bottom - top) * ty;
+}
+
 fn sample_analytic(li: u32, p: vec3<f32>, rng: ptr<function, Sampler>) -> LightSample {
     var out: LightSample;
     out.valid = false;
@@ -2763,6 +2807,11 @@ fn sample_analytic(li: u32, p: vec3<f32>, rng: ptr<function, Sampler>) -> LightS
                 return s;
             }
             s.weight = s.weight * cone * spot_cookie(b, p, v1, v2, v3);
+        }
+        // An IES profile (the CPU's `light_tint`): its table, the axis at 8–10.
+        let profile = bitcast<u32>(data[b + 19u]);
+        if (profile != 0xffffffffu) {
+            s.weight = s.weight * ies_factor(profile, v2, p - v1);
         }
         return s;
     }

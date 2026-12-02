@@ -75,6 +75,9 @@ pub struct RtMaterial {
     /// translucency — and its colour.
     pub diffuse_transmission: f32,
     pub diffuse_transmission_color: Vector3,
+    /// Their maps: alpha scales the share, RGB the colour.
+    pub diffuse_transmission_map: Option<Arc<CpuTexture>>,
+    pub diffuse_transmission_color_map: Option<Arc<CpuTexture>>,
     /// Dielectric F0 tint. Physical dielectrics are colourless at normal
     /// incidence; this exists to carry `MeshPhongMaterial::specular`.
     pub specular_tint: Vector3,
@@ -232,6 +235,8 @@ impl Default for RtMaterial {
             clearcoat_tint: Vector3::ONE,
             diffuse_transmission: 0.0,
             diffuse_transmission_color: Vector3::ONE,
+            diffuse_transmission_map: None,
+            diffuse_transmission_color_map: None,
             specular_tint: Vector3::new(1.0, 1.0, 1.0),
             anisotropy: 0.0,
             anisotropy_rotation: 0.0,
@@ -268,6 +273,7 @@ impl Default for RtMaterial {
             flake_roughness: 0.0,
             wear: [0.0; 15],
             measured: 0,
+            pass_index: 0,
         }
     }
 }
@@ -349,6 +355,20 @@ pub const MAX_LINK_SETS: usize = 32;
 /// for a `spread` (radians) — Cycles's soft-box grid: the share of the light
 /// the grid's slats do not hide, 1 on the axis and 0 from half the spread
 /// outwards. A spread of π is a bare panel: 1 over the whole hemisphere.
+/// An IES table's relative intensity along `to` (light to point), the
+/// profile's nadir along `axis` and its 0° round it along the axis's
+/// [`Onb`](super::sampler::Onb) tangent — the GPU's `ies_factor`.
+pub fn ies_factor(table: &[f32], axis: Vector3, to: Vector3) -> f32 {
+    let d = to.normalize();
+    if !d.x.is_finite() {
+        return 1.0;
+    }
+    let onb = super::sampler::Onb::new(axis);
+    let theta = d.dot(axis).clamp(-1.0, 1.0).acos();
+    let phi = d.dot(onb.b).atan2(d.dot(onb.t));
+    crate::lights::ies::ies_lookup(table, theta, phi)
+}
+
 pub fn spread_falloff(cos_theta: f32, spread: f32) -> f32 {
     if cos_theta <= 0.0 {
         return 0.0;
@@ -1283,6 +1303,12 @@ pub struct RaytraceScene {
     pub decals: Vec<RtDecal>,
     /// The measured BRDFs the materials use ([`RtMaterial::measured`]).
     pub measured: Vec<Arc<crate::materials::MeasuredBrdf>>,
+    /// IES profiles the lights use, each once.
+    pub ies: Vec<Arc<crate::lights::IesProfile>>,
+    /// Each analytic light's IES profile, parallel to `lights`: its place in
+    /// `ies` and the light's axis (towards the profile's nadir), `None` for
+    /// none.
+    pub light_profiles: Vec<Option<(u32, Vector3)>>,
     /// Each triangle's light group (low byte) and matte (high byte), 255 for
     /// none; parallel to `tris`.
     pub tri_tags: Vec<u16>,
@@ -1342,6 +1368,24 @@ type CollectedMesh = (
 type MeshCache = HashMap<(usize, u32, Option<(u32, u32)>), (Vec<[Vector3; 3]>, Vec<TriShading>)>;
 
 impl RaytraceScene {
+    /// What modulates analytic light `idx` towards `point`: its spot
+    /// cookie's colour, times its IES profile's relative intensity in that
+    /// direction.
+    pub fn light_tint(&self, idx: usize, point: Vector3) -> Vector3 {
+        let light = &self.lights[idx];
+        let mut tint = super::lights::cookie_tint(light, &self.cookies, point);
+        if let Some(Some((profile, axis))) = self.light_profiles.get(idx)
+            && let Some(table) = self.ies.get(*profile as usize)
+        {
+            let position = match *light {
+                RtLight::Point { position, .. } | RtLight::Spot { position, .. } => position,
+                _ => return tint,
+            };
+            tint = tint * ies_factor(&table.table, *axis, point - position);
+        }
+        tint
+    }
+
     /// Flatten `scene` for tracing.
     ///
     /// Takes `&mut Scene` for the same reason
@@ -1568,6 +1612,28 @@ impl RaytraceScene {
                     }
                     out.light_groups.resize(out.lights.len(), (tag.tag & 0xff) as u8);
                     out.light_links.resize(out.lights.len(), flags.light_link());
+                    // An IES profile on a point or spot light's object.
+                    let profile = match (light, obj.path_trace.as_deref().and_then(|o| o.ies.as_ref())) {
+                        (Light::Point(_) | Light::Spot(_), Some(p)) => {
+                            let at = match out.ies.iter().position(|q| Arc::ptr_eq(q, p)) {
+                                Some(i) => i,
+                                None => {
+                                    out.ies.push(p.clone());
+                                    out.ies.len() - 1
+                                }
+                            };
+                            let axis = match out.lights.last() {
+                                Some(RtLight::Spot { direction, .. }) => *direction,
+                                _ => transform_direction(&obj.matrix_world, Vector3::new(0.0, -1.0, 0.0)).normalize(),
+                            };
+                            Some((at as u32, axis))
+                        }
+                        _ => None,
+                    };
+                    out.light_profiles.resize(out.lights.len(), None);
+                    if let (Some(p), Light::Point(_) | Light::Spot(_)) = (profile, light) {
+                        *out.light_profiles.last_mut().unwrap() = Some(p);
+                    }
                 }
                 ObjectKind::LineSegments(ls) => {
                     let width = line_width_for(&ls.material);
@@ -2343,6 +2409,8 @@ fn convert_material(material: &Material, cache: &mut TextureCache) -> (RtMateria
                 clearcoat_tint: v3(m.clearcoat_tint),
                 diffuse_transmission: m.diffuse_transmission,
                 diffuse_transmission_color: v3(m.diffuse_transmission_color),
+                diffuse_transmission_map: tex(&m.diffuse_transmission_map),
+                diffuse_transmission_color_map: tex(&m.diffuse_transmission_color_map),
                 anisotropy: m.anisotropy,
                 anisotropy_rotation: m.anisotropy_rotation,
                 sheen: m.sheen,

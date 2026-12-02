@@ -152,6 +152,17 @@ impl GltfLoader {
         Self::parse_glb_with_images(bytes, &HashMap::new())
     }
 
+    /// [`Self::parse_glb`] with options — most usefully
+    /// [`GltfOptions::max_texture_size`], to bring a heavy asset's textures
+    /// down as they decode.
+    pub fn parse_glb_with_options(bytes: &[u8], options: GltfOptions) -> Result<GltfScene, GltfError> {
+        let doc = Document::from_bytes(bytes)?;
+        if !doc.is_glb {
+            return Err(GltfError::BadMagic);
+        }
+        load_with(doc, &HashMap::new(), options)
+    }
+
     /// Parse a `.gltf` JSON string with optional named buffers (caller supplies
     /// any external `.bin` blob data).
     pub fn parse_gltf(
@@ -211,7 +222,11 @@ pub fn supply_images(parser: &mut GltfParser, images: &GltfImages) -> Result<(),
 }
 
 fn load(doc: Document, images: &GltfImages) -> Result<GltfScene, GltfError> {
-    let mut parser = GltfParser::new(doc, GltfOptions::default())?;
+    load_with(doc, images, GltfOptions::default())
+}
+
+fn load_with(doc: Document, images: &GltfImages, options: GltfOptions) -> Result<GltfScene, GltfError> {
+    let mut parser = GltfParser::new(doc, options)?;
     supply_images(&mut parser, images)?;
     let mut arena = ObjectArena::new();
     parser.parse(&mut arena)?;

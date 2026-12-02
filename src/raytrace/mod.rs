@@ -108,6 +108,7 @@ mod bsdf;
 mod bvh;
 mod camera;
 mod checkpoint;
+mod data_passes;
 pub mod cryptomatte;
 mod denoise;
 pub mod denoise_net;
@@ -136,6 +137,7 @@ pub use backend::{
 pub use bsdf::{Bsdf, BsdfSample, Surface};
 pub use bvh::{RtBvh, RtHit};
 pub use camera::RtCamera;
+pub use data_passes::{DataPass, DataPassOptions, DataPasses, MistFalloff};
 pub use checkpoint::{encode_exr_channels, encode_exr_layers, encode_exr_rgba, ExrChannel, FilmCheckpoint};
 pub use denoise::{denoise, DenoiseExample, DenoiseGuides, DenoiseParams};
 pub use denoise_net::{DenoiseError, Denoiser as NetDenoiser, Widths as NetWidths};
@@ -146,7 +148,7 @@ pub use film::{encode_frame, tone_map, Film, Pixel};
 pub use render::render_tiled;
 pub use fingerprint::SceneFingerprint;
 pub use hybrid::{HybridCompositor, HybridError, HybridParams};
-pub use integrator::{Integrator, PathResult, Scratch};
+pub use integrator::{FirstHit, Integrator, PathResult, Scratch};
 pub use lights::{
     cookie_tint, distance_attenuation, emissive_pdf, sample_analytic, sample_emissive, sample_world,
     world_pdf, EmitterSample, LightSample,

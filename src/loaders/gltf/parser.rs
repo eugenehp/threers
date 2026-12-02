@@ -356,6 +356,18 @@ pub struct GltfOptions {
     /// does not implement. three.js only warns; the native API refuses, since
     /// such a file loads quietly wrong.
     pub refuse_unknown_required: bool,
+    /// Shrink any image wider or taller than this, by halving (a box filter)
+    /// until it fits, as it is decoded: a plant pack's 8K leaf maps at 2048
+    /// are a sixteenth of the memory, and nothing a tabletop shot can see
+    /// is lost. `None` (the default) keeps every image as authored.
+    pub max_texture_size: Option<u32>,
+    /// Take translucent light's colour from the base colour (factor and
+    /// texture) instead of `diffuseTransmissionColor`. The extension says
+    /// the transmitted light is that colour alone; files exported from a
+    /// viewer whose translucency colour was left at a default — every leaf
+    /// of a pack tinted (1, 0.37, 0.3), a skin tone — glow salmon read that
+    /// way, and their leaves' own green is the colour meant. Off by default.
+    pub translucency_from_base_color: bool,
 }
 
 impl Default for GltfOptions {
@@ -364,8 +376,37 @@ impl Default for GltfOptions {
             webp: false,
             avif: false,
             refuse_unknown_required: true,
+            max_texture_size: None,
+            translucency_from_base_color: false,
         }
     }
+}
+
+/// `rgba` (`width × height`) halved by a 2×2 box filter until no side is
+/// over `max`. 8-bit values averaged as stored; an sRGB colour map darkens
+/// fine detail very slightly this way, as most mip generators do.
+pub fn shrink_rgba(width: u32, height: u32, rgba: Vec<u8>, max: u32) -> (u32, u32, Vec<u8>) {
+    let (mut w, mut h, mut px) = (width, height, rgba);
+    while (w > max || h > max) && w > 1 && h > 1 {
+        let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
+        let mut out = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let (mut sum, mut n) = (0u32, 0u32);
+                    for yy in (2 * y)..(2 * y + 2).min(h) {
+                        for xx in (2 * x)..(2 * x + 2).min(w) {
+                            sum += px[((yy * w + xx) * 4 + c) as usize] as u32;
+                            n += 1;
+                        }
+                    }
+                    out[((y * nw + x) * 4 + c) as usize] = ((sum + n / 2) / n) as u8;
+                }
+            }
+        }
+        (w, h, px) = (nw, nh, out);
+    }
+    (w, h, px)
 }
 
 /// The extensions three.js r165's loader registers as plugins (always known).
@@ -384,6 +425,9 @@ const PLUGIN_EXTENSIONS: &[&str] = &[
     "KHR_materials_iridescence",
     "KHR_materials_anisotropy",
     "EXT_materials_bump",
+    // threers's own beyond three.js r165: leaf and paper translucency,
+    // which the path tracer renders.
+    "KHR_materials_diffuse_transmission",
     "KHR_lights_punctual",
     "EXT_meshopt_compression",
     "EXT_mesh_gpu_instancing",
@@ -409,6 +453,7 @@ const PHYSICAL_EXTENSIONS: &[&str] = &[
     "KHR_materials_iridescence",
     "KHR_materials_anisotropy",
     "EXT_materials_bump",
+    "KHR_materials_diffuse_transmission",
 ];
 
 /// glTF attribute semantic → three.js attribute name (`ATTRIBUTES`), falling
@@ -988,19 +1033,21 @@ impl GltfParser {
         if bytes.starts_with(&[0x89, b'P', b'N', b'G'])
             && let Ok(png) = crate::utils::png::decode_png(bytes)
         {
-            self.images[i] = ImageSlot::Decoded(ImageData::Rgba {
-                width: png.width,
-                height: png.height,
-                data: Arc::new(png.rgba),
-            });
+            self.set_image_rgba(i, png.width, png.height, png.rgba);
             return true;
         }
         false
     }
 
     /// Supply an image decoded elsewhere: 8-bit RGBA, rows top first.
+    /// Shrunk to [`GltfOptions::max_texture_size`] when it is set.
     pub fn set_image_rgba(&mut self, i: usize, width: u32, height: u32, rgba: Vec<u8>) {
         if i < self.images.len() {
+            let fits = rgba.len() == width as usize * height as usize * 4;
+            let (width, height, rgba) = match self.options.max_texture_size {
+                Some(max) if fits && (width > max || height > max) => shrink_rgba(width, height, rgba, max.max(1)),
+                _ => (width, height, rgba),
+            };
             self.images[i] = if rgba.len() == width as usize * height as usize * 4 {
                 ImageSlot::Decoded(ImageData::Rgba {
                     width,
@@ -2335,6 +2382,32 @@ impl GltfParser {
         {
             m.params.insert("emissiveIntensity", Param::Num(v));
         }
+        // Translucency (`KHR_materials_diffuse_transmission`): the factor
+        // and its texture's alpha, the colour and its texture's RGB (sRGB).
+        if let Some(e) = doc::get(exts, "KHR_materials_diffuse_transmission").cloned() {
+            m.params.insert(
+                "diffuseTransmission",
+                Param::Num(num(&e, "diffuseTransmissionFactor").unwrap_or(0.0)),
+            );
+            if let Some(t) = doc::get(&e, "diffuseTransmissionTexture").cloned() {
+                textured |= self.assign_texture(m, "diffuseTransmissionMap", &t, false)?;
+            }
+            let c = doc::floats(&e, "diffuseTransmissionColorFactor", 3, 0.0).unwrap_or(vec![1.0, 1.0, 1.0]);
+            m.params.insert("diffuseTransmissionColor", Param::Color([c[0], c[1], c[2]]));
+            if let Some(t) = doc::get(&e, "diffuseTransmissionColorTexture").cloned() {
+                textured |= self.assign_texture(m, "diffuseTransmissionColorMap", &t, true)?;
+            }
+            if self.options.translucency_from_base_color {
+                // The base colour's factor and texture, already parsed.
+                if let Some(c) = m.params.get("color").cloned() {
+                    m.params.insert("diffuseTransmissionColor", c);
+                }
+                match m.params.get("map").cloned() {
+                    Some(t) => m.params.insert("diffuseTransmissionColorMap", t),
+                    None => m.params.remove("diffuseTransmissionColorMap"),
+                };
+            }
+        }
         if let Some(e) = doc::get(exts, "KHR_materials_specular").cloned() {
             m.params.insert(
                 "specularIntensity",
@@ -3432,6 +3505,10 @@ fn collect_material_textures(def: &Value, out: &mut Vec<usize>) {
         ),
         ("KHR_materials_anisotropy", &["anisotropyTexture"]),
         ("EXT_materials_bump", &["bumpTexture"]),
+        (
+            "KHR_materials_diffuse_transmission",
+            &["diffuseTransmissionTexture", "diffuseTransmissionColorTexture"],
+        ),
     ];
     for (ext, keys) in ext_textures {
         if let Some(e) = doc::extension(def, ext) {

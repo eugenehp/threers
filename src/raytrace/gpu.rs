@@ -62,7 +62,7 @@ use super::settings::{BackgroundMode, RaytraceSettings};
 use crate::textures::CpuTexture;
 
 /// Floats per material record in the `data` buffer.
-const MAT_STRIDE: usize = 123;
+const MAT_STRIDE: usize = 142;
 /// Floats per analytic light.
 const LIGHT_STRIDE: usize = 32;
 /// Floats a decal (`RaytraceScene::decals`), as `DECAL_STRIDE` in the kernel.
@@ -1754,6 +1754,9 @@ struct Atlas {
     /// Rectangles already packed, by `Arc` identity — a map shared by twenty
     /// materials is copied in once, as it is decoded once.
     placed: HashMap<usize, [f32; 4]>,
+    /// How much each texture is shrunk going in (a power of two; 1 for not
+    /// at all), by `Arc` identity: [`Atlas::plan`]'s budget.
+    steps: HashMap<usize, u32>,
 }
 
 impl Atlas {
@@ -1766,17 +1769,55 @@ impl Atlas {
             shelf_height: 0,
             used_width: 0,
             placed: HashMap::new(),
+            steps: HashMap::new(),
         }
     }
 
     /// As [`Self::insert`], but returns the existing rectangle when this exact
     /// texture has already been packed.
+    /// Fit `textures` (each once) and `reserved` texels besides into the
+    /// atlas: while they would not fit — at 60% of its area, for what shelf
+    /// packing wastes — the largest is halved, so a scene with more texture
+    /// than the atlas holds keeps every texture at a lower resolution rather
+    /// than dropping some (a plant pack's twenty 4K maps). Returns how many
+    /// were shrunk.
+    fn plan<'t>(&mut self, textures: impl IntoIterator<Item = &'t Arc<CpuTexture>>, reserved: u64) -> usize {
+        let mut entries: Vec<(usize, u32, u32, u32)> = Vec::new();
+        for t in textures {
+            let key = Arc::as_ptr(t) as usize;
+            if !entries.iter().any(|e| e.0 == key) {
+                entries.push((key, t.width(), t.height(), 1));
+            }
+        }
+        let side = self.side as u64;
+        let budget = side * side * 6 / 10;
+        let area = |e: &(usize, u32, u32, u32)| {
+            (e.1.div_ceil(e.3) + ATLAS_PAD) as u64 * (e.2.div_ceil(e.3) + ATLAS_PAD) as u64
+        };
+        // Wider or taller than the atlas never fits.
+        for e in &mut entries {
+            while e.1.div_ceil(e.3) > self.side || e.2.div_ceil(e.3) > self.side {
+                e.3 *= 2;
+            }
+        }
+        while reserved + entries.iter().map(area).sum::<u64>() > budget {
+            let Some(e) = entries.iter_mut().filter(|e| e.1.div_ceil(e.3).max(e.2.div_ceil(e.3)) > 64).max_by_key(|e| area(e)) else {
+                break;
+            };
+            e.3 *= 2;
+        }
+        let shrunk = entries.iter().filter(|e| e.3 > 1).count();
+        self.steps = entries.into_iter().filter(|e| e.3 > 1).map(|e| (e.0, e.3)).collect();
+        shrunk
+    }
+
     fn insert_shared(&mut self, tex: &Arc<CpuTexture>) -> Option<[f32; 4]> {
         let key = Arc::as_ptr(tex) as usize;
         if let Some(rect) = self.placed.get(&key) {
             return Some(*rect);
         }
-        let rect = self.insert(tex)?;
+        let step = self.steps.get(&key).copied().unwrap_or(1);
+        let rect = self.insert_scaled(tex, step)?;
         self.placed.insert(key, rect);
         Some(rect)
     }
@@ -1790,7 +1831,15 @@ impl Atlas {
     /// Copy a decoded texture in and return its rectangle, or `None` if it does
     /// not fit.
     fn insert(&mut self, tex: &CpuTexture) -> Option<[f32; 4]> {
-        let (w, h) = (tex.width(), tex.height());
+        self.insert_scaled(tex, 1)
+    }
+
+    /// [`Self::insert`], each side shrunk `step` times (a box filter over
+    /// `step × step` texels, in linear).
+    fn insert_scaled(&mut self, tex: &CpuTexture, step: u32) -> Option<[f32; 4]> {
+        let step = step.max(1);
+        let (tw, th) = (tex.width(), tex.height());
+        let (w, h) = (tw.div_ceil(step), th.div_ceil(step));
         if w == 0 || h == 0 || w > self.side || h > self.side {
             return None;
         }
@@ -1810,7 +1859,22 @@ impl Atlas {
             // it — one branch removed from the innermost sampling path.
             let src_y = if flip { h - 1 - y } else { y };
             for x in 0..w {
-                let c = tex.texel_at(x, src_y);
+                let c = if step == 1 {
+                    tex.texel_at(x, src_y)
+                } else {
+                    let mut sum = [0.0f32; 4];
+                    let mut n = 0.0f32;
+                    for yy in src_y * step..((src_y + 1) * step).min(th) {
+                        for xx in x * step..((x + 1) * step).min(tw) {
+                            let t = tex.texel_at(xx, yy);
+                            for k in 0..4 {
+                                sum[k] += t[k];
+                            }
+                            n += 1.0;
+                        }
+                    }
+                    sum.map(|v| v / n.max(1.0))
+                };
                 let d = (((y0 + y) * self.side + x0 + x) * 4) as usize;
                 for (dst, v) in self.pixels[d..d + 4].iter_mut().zip(c) {
                     // Clamped to the largest finite half. An HDR environment
@@ -1990,6 +2054,30 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         data[start + 1] = l.cdf;
     }
 
+    // Budget the atlas before anything goes in: every map, cookie and
+    // decal, with the environment's faces reserved.
+    {
+        let maps: Vec<Arc<CpuTexture>> = scene
+            .materials
+            .iter()
+            .flat_map(|m| material_maps(m).into_iter().flatten())
+            .chain(scene.cookies.iter().cloned())
+            .chain(scene.decals.iter().map(|d| d.texture.clone()))
+            .collect();
+        let reserved = scene
+            .world
+            .env_faces()
+            .map_or(0, |f| f.iter().map(|t| (t.width() + ATLAS_PAD) as u64 * (t.height() + ATLAS_PAD) as u64).sum());
+        let shrunk = atlas.plan(&maps, reserved);
+        if shrunk > 0 {
+            notes.push(format!(
+                "{shrunk} of {} textures shrunk to fit the {}² texture atlas",
+                maps.len(),
+                atlas.side
+            ));
+        }
+    }
+
     let material_base = data.len() as u32;
     for (mi, m) in scene.materials.iter().enumerate() {
         let start = data.len();
@@ -2067,10 +2155,13 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         s[119] = m.diffuse_transmission;
         write3(s, 120, m.diffuse_transmission_color);
 
+        // Wrap modes, two bits an axis: the first five maps' in 83, the
+        // translucency maps' in 141 (an f32 holds 24 bits exactly).
         let mut wrap_bits = 0u32;
+        let mut wrap_bits_2 = 0u32;
         for (slot, tex) in material_maps(m).iter().enumerate() {
             let Some(tex) = tex else { continue };
-            let o = 36 + slot * 9;
+            let o = map_at(slot);
             match atlas.insert_shared(tex) {
                 Some(rect) => {
                     s[o..o + 4].copy_from_slice(&rect);
@@ -2081,8 +2172,9 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
                     s[o + 7] = repeat.y;
                     s[o + 8] = rotation;
                     let (wrap_s, wrap_t) = tex.wrap_modes();
-                    wrap_bits |= wrap_code(wrap_s) << (slot * 2);
-                    wrap_bits |= wrap_code(wrap_t) << (10 + slot * 2);
+                    let (bits, k) = if slot < 5 { (&mut wrap_bits, slot) } else { (&mut wrap_bits_2, slot - 5) };
+                    *bits |= wrap_code(wrap_s) << (k * 2);
+                    *bits |= wrap_code(wrap_t) << (10 + k * 2);
                 }
                 None => notes.push(format!(
                     "material {mi}, map {slot}: {}x{} does not fit the atlas; the constant is used instead",
@@ -2092,6 +2184,7 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
             }
         }
         s[83] = wrap_bits as f32;
+        s[141] = wrap_bits_2 as f32;
     }
 
     let light_base = data.len() as u32;
@@ -2104,6 +2197,9 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         // Its receiver and blocker sets and visibility (`light_links`).
         let link = scene.light_links.get(li).copied().unwrap_or_default();
         s[31] = (link.receivers as u32 | (link.blockers as u32) << 8 | (link.visibility as u32) << 16) as f32;
+        // Its IES table's place in `data`, filled in once the tables are
+        // placed; none until then.
+        s[19] = f32::from_bits(u32::MAX);
         match *l {
             RtLight::Directional {
                 direction,
@@ -2243,6 +2339,25 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
     for (mi, m) in scene.materials.iter().enumerate() {
         if let Some(&at) = table_at.get((m.measured as usize).wrapping_sub(1)) {
             data[material_base as usize + mi * MAT_STRIDE + 115] = f32::from_bits(at);
+        }
+    }
+
+    // --- IES tables, each once, and the lights pointed at them: the table's
+    // place at 19, and the axis at 8–10 (a spot's direction is already there).
+    let mut ies_at: Vec<u32> = Vec::with_capacity(scene.ies.len());
+    for p in &scene.ies {
+        ies_at.push(data.len() as u32);
+        data.extend_from_slice(&p.table);
+    }
+    for (li, profile) in scene.light_profiles.iter().enumerate() {
+        if let Some((k, axis)) = profile
+            && let Some(&at) = ies_at.get(*k as usize)
+        {
+            let s = light_base as usize + li * LIGHT_STRIDE;
+            data[s + 19] = f32::from_bits(at);
+            data[s + 8] = axis.x;
+            data[s + 9] = axis.y;
+            data[s + 10] = axis.z;
         }
     }
 
@@ -2403,14 +2518,23 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
 }
 
 /// The five map slots, in the order the kernel indexes them.
-fn material_maps(m: &RtMaterial) -> [Option<Arc<CpuTexture>>; 5] {
+fn material_maps(m: &RtMaterial) -> [Option<Arc<CpuTexture>>; 7] {
     [
         m.base_color_map.clone(),
         m.roughness_map.clone(),
         m.metallic_map.clone(),
         m.emissive_map.clone(),
         m.normal_map.clone(),
+        m.diffuse_transmission_map.clone(),
+        m.diffuse_transmission_color_map.clone(),
     ]
+}
+
+/// Where map slot `slot` starts in a material: the first five at 36, the
+/// translucency maps (5, 6) at 123, nine floats each (the kernel's
+/// `map_at`).
+fn map_at(slot: usize) -> usize {
+    if slot < 5 { 36 + slot * 9 } else { 123 + (slot - 5) * 9 }
 }
 
 fn write3(s: &mut [f32], at: usize, v: Vector3) {
@@ -2422,6 +2546,29 @@ fn write3(s: &mut [f32], at: usize, v: Vector3) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_atlas_over_budget_shrinks_textures_instead_of_dropping_them() {
+        // Twelve 512² textures into a 1024² atlas: three times what it holds.
+        let textures: Vec<Arc<CpuTexture>> = (0..12)
+            .map(|k| Arc::new(CpuTexture::from_linear_f32(512, 512, vec![k as f32 / 12.0; 512 * 512 * 4], true).unwrap()))
+            .collect();
+        let mut unplanned = Atlas::new(1024);
+        let dropped = textures.iter().filter(|t| unplanned.insert_shared(t).is_none()).count();
+        assert!(dropped > 0, "without a plan some do not fit");
+        let mut atlas = Atlas::new(1024);
+        let shrunk = atlas.plan(&textures, 0);
+        assert!(shrunk > 0);
+        for (k, t) in textures.iter().enumerate() {
+            let rect = atlas.insert_shared(t).unwrap_or_else(|| panic!("texture {k} dropped"));
+            assert!(rect[2] >= 128.0, "texture {k} shrunk too far: {rect:?}");
+        }
+        // A shrunk texture keeps its colour: a box filter of a flat field.
+        let rect = atlas.insert_shared(&textures[6]).unwrap();
+        let (x, y) = (rect[0] as u32 + 3, rect[1] as u32 + 3);
+        let v = crate::renderer::gpu_texture::f16_bits_to_f32(atlas.pixels[((y * atlas.side + x) * 4) as usize]);
+        assert!((v - 0.5).abs() < 1e-3, "{v}");
+    }
     use crate::cameras::PerspectiveCamera;
     use crate::core::{Mesh, Object3D};
     use crate::geometries::{BoxGeometry, PlaneGeometry, SphereGeometry};

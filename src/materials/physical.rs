@@ -211,6 +211,13 @@ pub struct PhysicalMaterial {
     pub specular_intensity_map: Option<Arc<Texture>>,
     /// three.js `specularColorMap`: its colour scales `specular_color`.
     pub specular_color_map: Option<Arc<Texture>>,
+    /// glTF's `diffuseTransmissionTexture`: its alpha scales
+    /// `diffuse_transmission` — a leaf translucent in its blade, opaque in
+    /// its veins. Path tracer only.
+    pub diffuse_transmission_map: Option<Arc<Texture>>,
+    /// glTF's `diffuseTransmissionColorTexture`: its colour scales
+    /// `diffuse_transmission_color`. Path tracer only.
+    pub diffuse_transmission_color_map: Option<Arc<Texture>>,
     /// three.js `clearcoatMap`: its red scales `clearcoat`.
     pub clearcoat_map: Option<Arc<Texture>>,
     /// three.js `clearcoatRoughnessMap`: its green scales `clearcoat_roughness`.
@@ -293,6 +300,8 @@ impl Default for PhysicalMaterial {
             iridescence_thickness_range: [100.0, 400.0],
             specular_intensity_map: None,
             specular_color_map: None,
+            diffuse_transmission_map: None,
+            diffuse_transmission_color_map: None,
             clearcoat_map: None,
             clearcoat_roughness_map: None,
             clearcoat_normal_map: None,

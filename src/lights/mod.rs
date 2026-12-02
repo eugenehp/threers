@@ -6,6 +6,7 @@
 mod ambient;
 mod directional;
 mod hemisphere;
+pub mod ies;
 mod point;
 mod rect_area;
 pub(crate) mod shadow;
@@ -14,6 +15,7 @@ mod spot;
 pub use ambient::AmbientLight;
 pub use directional::DirectionalLight;
 pub use hemisphere::HemisphereLight;
+pub use ies::{IesError, IesProfile};
 pub use point::PointLight;
 pub use rect_area::{AreaShape, RectAreaLight};
 pub use shadow::{ShadowSettings, ShadowType};

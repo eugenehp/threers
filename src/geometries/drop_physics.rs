@@ -244,7 +244,9 @@ pub fn condensation_haze(p: Vector3, physics: &DropPhysics, runs: &[Run]) -> f32
 }
 
 /// The drops as an instanced mesh of irregular caps in `material` (usually
-/// [`super::water_material`]): each sitting on the surface along its normal,
+/// [`super::water_material`]): each seated on the surface along its normal
+/// (its base a few percent of its radius into it — give the drops a higher
+/// path-tracing `priority` than the surface's material),
 /// drawn out downhill by its stretch, turned and shaped a little
 /// differently. `contact_angle` as for [`super::droplet_geometry`];
 /// `irregularity` as for [`super::irregular_droplet_geometry`].
@@ -263,7 +265,12 @@ pub fn drops_to_mesh(drops: &[SimDrop], material: Material, contact_angle: f32, 
         let aspect = 1.0 + (rng.unit() - 0.5) * irregularity;
         let (sx, sz) = (d.radius * d.stretch * aspect, d.radius / (d.stretch * aspect).sqrt());
         let r = d.radius;
-        let o = d.position + n * (r * 1e-3);
+        // Its base a little *into* the surface, not on it: a drop wets the
+        // glass, and a hair of air under it would make its base a mirror
+        // (total internal reflection), every drop a milky grey bead. Give
+        // the drops a higher `PathTraceOptions::priority` than the glass so
+        // the overlap is water, meeting the glass water to glass.
+        let o = d.position - n * (r * 0.08);
         mesh.set_matrix_at(
             i,
             Matrix4 {

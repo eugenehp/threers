@@ -671,9 +671,11 @@ impl RaytraceRenderer {
 
     /// As [`Self::prepare`], with an explicit layer mask.
     pub fn prepare_for_layers(&mut self, scene: &mut Scene, camera: &dyn Camera, layers: Layers) {
-        let fp = SceneFingerprint::of(scene, &self.settings);
         self.rebuild_scene(scene, camera, layers);
-        self.scene_fingerprint = Some(fp);
+        // Of the scene as built: building brings its world matrices up to
+        // date, and a fingerprint of them stale would make the next
+        // `prepare_if_changed` rebuild for nothing.
+        self.scene_fingerprint = Some(SceneFingerprint::of(scene, &self.settings));
     }
 
     /// Rebuild only when the scene fingerprint changed; refresh the camera only when it moved.
@@ -698,7 +700,7 @@ impl RaytraceRenderer {
         }
         self.camera_key = Some(key);
         self.rebuild_scene(scene, camera, layers);
-        self.scene_fingerprint = Some(fp);
+        self.scene_fingerprint = Some(SceneFingerprint::of(scene, &self.settings));
         true
     }
 
@@ -1297,6 +1299,18 @@ impl RaytraceRenderer {
         })
     }
 
+
+    /// The data passes `passes` of the prepared scene through the prepared
+    /// camera ([`super::DataPasses`]): AO, shadow, UV, motion vectors,
+    /// indices, each lobe's colour and the rest, at the film's size. `None`
+    /// before the scene is prepared. Motion vectors are against the camera
+    /// before the last camera move.
+    pub fn data_passes(&self, passes: &[super::DataPass], options: &super::DataPassOptions) -> Option<super::DataPasses> {
+        let scene = self.scene.as_ref()?;
+        let camera = self.camera.as_ref()?;
+        let (w, h) = self.size();
+        Some(super::DataPasses::render(scene, &self.settings, camera, self.prev_camera.as_ref(), w, h, passes, options))
+    }
 
     /// Light group `k`'s light (the `k`th of
     /// [`RaytraceSettings::light_groups`]), linear RGBA f32 like

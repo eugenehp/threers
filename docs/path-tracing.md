@@ -359,3 +359,43 @@ surface is most of what makes a render look rendered. Materials with no physical
 `MeshNormalMaterial`, `MeshToonMaterial`, `ShaderMaterial` — are mapped to the
 nearest surface that has one, and every such choice is listed in
 `renderer.report().approximated` rather than made silently.
+
+**Translucency and tinted coats.** `PhysicalMaterial::with_translucency(weight,
+color)` sends that share of the diffuse light through a thin surface and out of
+its far side — paper, a lampshade, a leaf, a label lit from behind — as glTF's
+`KHR_materials_diffuse_transmission` does; it adds nothing (half translucent
+paper puts half its light out of each side). The glTF loader reads that
+extension, its factor and colour textures included, so a downloaded plant's
+leaves glow when lit from behind. Some exports carry a viewer's default
+translucency colour instead of the leaf's — every leaf tinted (1, 0.37, 0.3),
+glowing salmon; `GltfOptions::translucency_from_base_color` takes the colour
+from the base colour instead. `GltfOptions::max_texture_size` halves images
+over a size as they decode (`GltfLoader::parse_glb_with_options`): a plant
+pack's 4K–8K maps at 2048 are a quarter to a sixteenth of the memory. On the
+GPU backend every texture shares one 8192² atlas; when a scene's textures
+would not fit, the largest are halved until they do, rather than any being
+dropped (`GpuBackend::report` notes how many). `with_clearcoat_tint(color)` makes
+the coat a coloured lacquer: what passes through it is absorbed by
+`tint^(1/cos)` each way, deeper at grazing angles, as Cycles's coat tint.
+
+**The shadow terminator.** A smooth-shaded low-poly mesh lit from the side
+steps its shadow line facet by facet: the shading normal says lit, the flat
+triangle shadows it. `RaytraceSettings::shadow_terminator` (0.1, Cycles's
+default; 0 is off) lifts each shadow ray near grazing off the facets onto the
+curved surface the vertex normals describe (Hanika, *Hacking the Shadow
+Terminator*, 2021) and lets that band be lit.
+
+**IES profiles.** `PathTraceOptions::ies` on a point or spot light's object
+gives it a real fixture's photometry (`lights::IesProfile::parse` reads
+IESNA LM-63, type C): a downlight's scallops on a wall, a spot's hot centre
+and soft skirt. The light's intensity is the profile's peak; its axis is a
+spot's direction, or a point light's local −Y.
+
+**Data passes.** Beside the light passes (`light_aovs`, light groups, mattes,
+Cryptomatte) and the utility passes (`Z`, `Position`, `Normal`),
+`RaytraceRenderer::data_passes` takes Cycles's data passes of the prepared
+scene, anti-aliased: `AO`, `Shadow`, `UV`, `Vector` (motion since the last
+camera move, in pixels), `IndexOB` (`PathTraceOptions::pass_index`),
+`IndexMA`, `DiffCol`, `GlossCol`, `TransCol`, `Emit`, `Roughness`,
+`Metallic` and `Mist`. `DataPasses::encode_exr` writes them all as layers of
+one EXR under those names.

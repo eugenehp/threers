@@ -883,3 +883,170 @@ fn the_terminator_offset_smooths_a_low_poly_sphere_s_shadow_line() {
         assert!((fine_on / fine_off - 1.0).abs() < 0.01, "{name}: fine {fine_off:.2} → {fine_on:.2}");
     }
 }
+
+#[test]
+fn the_data_passes_report_what_the_camera_sees() {
+    use threers::raytrace::{DataPass, DataPassOptions};
+    let mut scene = shadowed_floor(Some(PathTraceOptions { pass_index: 7, ..Default::default() }));
+    // A lamp: emissive, unshadowed, off to one side.
+    let mut lamp = Object3D::mesh(Mesh::new(
+        BoxGeometry::new(0.5, 0.5, 0.5),
+        Material::Standard(StandardMaterial::new(Color::BLACK).with_emissive(Color::new(1.0, 0.5, 0.25), 2.0)),
+    ));
+    lamp.position = Vector3::new(-1.1, 0.25, 0.0);
+    scene.add(lamp);
+    let cam = top_down();
+    let mut r = RaytraceRenderer::new(N, N);
+    r.set_settings(direct(BackgroundMode::Color));
+    r.prepare(&mut scene, &cam);
+    let options = DataPassOptions { samples: 4, ao_distance: 0.5, ao_rays: 64, shadow_samples: 4, mist_start: 0.0, mist_depth: 10.0, ..Default::default() };
+    let d = r.data_passes(&DataPass::ALL, &options).unwrap();
+    let at = |pass: DataPass, x: u32, y: u32| {
+        let p = &d.get(pass).unwrap()[((y * N + x) * 4) as usize..][..4];
+        [p[0], p[1], p[2], p[3]]
+    };
+    // The box's top is in the middle; the open floor at the corner. The
+    // box's shadow falls straight down, under it — hidden from this view —
+    // so the shadow pass is checked on a floor seen past a hidden box below.
+    let (mid, corner) = ((N / 2, N / 2), (N - 3, N - 3));
+    assert_eq!(at(DataPass::ObjectIndex, mid.0, mid.1)[0], 7.0, "the box's pass index");
+    assert_eq!(at(DataPass::ObjectIndex, corner.0, corner.1)[0], 0.0, "the floor has none");
+    assert_ne!(at(DataPass::MaterialIndex, mid.0, mid.1)[0], at(DataPass::MaterialIndex, corner.0, corner.1)[0]);
+    let diff = at(DataPass::DiffuseColor, corner.0, corner.1);
+    assert!((diff[0] - 1.0).abs() < 1e-3 && diff[3] == 1.0, "white floor's diffuse colour {diff:?}");
+    let gloss = at(DataPass::GlossyColor, corner.0, corner.1);
+    assert!((gloss[0] - 0.04).abs() < 1e-3, "a dielectric's F0 {gloss:?}");
+    assert!((at(DataPass::Roughness, corner.0, corner.1)[0] - 1.0).abs() < 1e-3);
+    // In full sun; the lamp's light is a little blocked by the box.
+    assert!(at(DataPass::Shadow, corner.0, corner.1)[0] > 0.98, "open floor in full sun");
+    assert!(at(DataPass::AmbientOcclusion, corner.0, corner.1)[0] > 0.99, "open floor is unoccluded");
+    // The lamp: emission, and the floor right beside its base occluded.
+    // Pixel columns go as 16 + x / 1.608 · 16 (a 30° view from 6 up).
+    let lamp_px = (5, N / 2);
+    let e = at(DataPass::Emission, lamp_px.0, lamp_px.1);
+    assert!((e[0] - 2.0).abs() < 0.05 && (e[1] - 1.0).abs() < 0.05, "lamp emission {e:?}");
+    let beside = (1, N / 2);
+    let ao = at(DataPass::AmbientOcclusion, beside.0, beside.1)[0];
+    assert!(ao < 0.9, "floor at the lamp's foot is occluded ({ao})");
+    // UVs run 0..1 across the floor plane; mist follows distance (6 to the
+    // floor of 10: quadratic 0.36; the box top nearer).
+    let uv = at(DataPass::Uv, corner.0, corner.1);
+    assert!((0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]) && uv[0] + uv[1] > 0.0, "uv {uv:?}");
+    let mist_floor = at(DataPass::Mist, N / 2, 1)[0];
+    let mist_box = at(DataPass::Mist, mid.0, mid.1)[0];
+    assert!(mist_box < mist_floor && (mist_floor - 0.37).abs() < 0.03, "mist box {mist_box} floor {mist_floor}");
+    // No previous camera: no motion.
+    assert_eq!(at(DataPass::Vector, mid.0, mid.1)[0], 0.0);
+
+    // The shadow itself, seen through a box hidden from the camera.
+    let hidden = PathTraceOptions { visibility: RayVisibility::HIDDEN_FROM_CAMERA, ..Default::default() };
+    let mut shadowed = shadowed_floor(Some(hidden));
+    r.prepare(&mut shadowed, &cam);
+    let d = r.data_passes(&[DataPass::Shadow], &options).unwrap();
+    let s = d.get(DataPass::Shadow).unwrap();
+    let (under, open) = (s[((N / 2 * N + N / 2) * 4) as usize], s[(((N - 3) * N + N - 3) * 4) as usize]);
+    assert!(under < 0.02 && open > 0.98, "shadow ratio under the box {under}, open {open}");
+
+    // Move the camera right: the world slides left across the frame.
+    let mut moved = PerspectiveCamera::new(30.0, 1.0, 0.1, 100.0);
+    moved.position = Vector3::new(0.3, 6.0, 0.0);
+    moved.up = Vector3::new(0.0, 0.0, -1.0);
+    moved.look_at(Vector3::new(0.3, 0.0, 0.0));
+    // Only the camera moved: the scene is kept and the old camera remembered.
+    assert!(!r.prepare_if_changed(&mut shadowed, &moved), "a camera move alone does not rebuild");
+    let d = r.data_passes(&[DataPass::Vector], &options).unwrap();
+    let v = &d.get(DataPass::Vector).unwrap()[((N / 2 * N + N / 2) * 4) as usize..][..2];
+    // 0.3 across a 30° view 6 away: 0.3 / (2·6·tan 15°) of the 32 pixels.
+    let expected = -0.3 / (2.0 * 6.0 * (15f32).to_radians().tan()) * N as f32;
+    assert!((v[0] - expected).abs() < 0.15 && v[1].abs() < 0.1, "motion {v:?}, expected {expected:.2} in x");
+    // And every pass goes into one EXR, by Cycles's names.
+    assert!(r.data_passes(&DataPass::ALL, &options).unwrap().encode_exr().is_ok());
+}
+
+#[test]
+fn an_ies_profile_shapes_a_point_light_s_beam() {
+    // A downlight: full straight down, nothing past 60° from the axis.
+    let profile = std::sync::Arc::new(
+        threers::lights::IesProfile::parse(
+            "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 5 1 1 2 0.1 0.1 0\n1 1 20\n0 15 30 45 60\n0\n1000 900 600 250 0\n",
+        )
+        .unwrap(),
+    );
+    for (name, mut r) in backends() {
+        let lit = |r: &mut RaytraceRenderer, ies: Option<std::sync::Arc<threers::lights::IesProfile>>, tilt: f32| {
+            let mut scene = Scene::new();
+            scene.background = Color::BLACK;
+            scene.add(floor(20.0));
+            let mut lamp = Object3D::light(PointLight::new(Color::WHITE, 4.0));
+            lamp.position = Vector3::new(0.0, 1.0, 0.0);
+            // Tilted about z: the beam swings towards +x.
+            lamp.quaternion = Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), tilt);
+            lamp.path_trace = Some(Box::new(PathTraceOptions { ies, ..Default::default() }));
+            scene.add(lamp);
+            let cam = camera_at(Vector3::new(0.0, 6.0, 0.001), Vector3::ZERO, 50.0);
+            render(r, &mut scene, &cam, direct(BackgroundMode::Color))
+        };
+        // Pixel columns: the floor 3·tan 25° ≈ 2.8 either side of the middle
+        // at this height… the camera sees x in ±2.8, 32 pixels.
+        let col = |x: f32| ((x / (6.0 * 25f32.to_radians().tan()) * 0.5 + 0.5) * N as f32) as u32;
+        let bare = lit(&mut r, None, 0.0);
+        let shaped = lit(&mut r, Some(profile.clone()), 0.0);
+        let tilted = lit(&mut r, Some(profile.clone()), 0.6);
+        let (below, wide) = (col(0.0), col(2.2));
+        let (b0, _) = probe(&bare, below, N / 2);
+        let (s0, _) = probe(&shaped, below, N / 2);
+        let (bw, _) = probe(&bare, wide, N / 2);
+        let (sw, _) = probe(&shaped, wide, N / 2);
+        // 2.2 out, 1 up: 65.6° from straight down — past the profile's 60°.
+        eprintln!("{name}: below {b0:.3} → {s0:.3}, at 2.2 {bw:.3} → {sw:.3}");
+        // Straight down is the peak; the probe's 3×3 pixels reach ~10° off
+        // the axis, where the profile is already a little under it.
+        let k = s0 / b0;
+        assert!((0.85..=1.0).contains(&k), "{name}: under the light ({s0:.3} vs {b0:.3})");
+        assert!(bw > 0.02 && sw < 0.02 * bw, "{name}: past the cutoff the floor is dark ({sw:.4} vs {bw:.4})");
+        // Turned 0.6 rad towards +x, the beam's centre moves 1·tan 0.6 ≈ 0.68
+        // over: brighter there than at the same distance the other way.
+        let (right, _) = probe(&tilted, col(0.68), N / 2);
+        let (left, _) = probe(&tilted, col(-0.68), N / 2);
+        assert!(right > 2.0 * left, "{name}: the tilted beam leans right ({right:.3} vs {left:.3})");
+    }
+}
+
+#[test]
+fn a_translucency_map_says_where_light_gets_through() {
+    // Alpha 1 on the left half, 0 on the right: translucent paper with an
+    // opaque print over half of it.
+    let (w, h) = (8u32, 8u32);
+    let data: Vec<u8> = (0..w * h).flat_map(|i| [255, 255, 255, if i % w < w / 2 { 255 } else { 0 }]).collect();
+    let mut tex = threers::textures::Texture::new(w, h, threers::textures::TextureFormat::Rgba8Unorm, data);
+    tex.mag_filter = threers::textures::TextureFilter::Nearest;
+    let map = std::sync::Arc::new(tex);
+    for (name, mut r) in backends() {
+        let mut paper = PhysicalMaterial::new(Color::WHITE).with_roughness(1.0).with_translucency(0.5, Color::WHITE);
+        paper.diffuse_transmission_map = Some(map.clone());
+        let under = {
+            let mut scene = Scene::new();
+            scene.background = Color::BLACK;
+            let mut sheet = Object3D::mesh(Mesh::new(PlaneGeometry::new(4.0, 4.0), Material::Physical(paper)));
+            sheet.quaternion = Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), -FRAC_PI_2);
+            scene.add(sheet);
+            let mut sun = Object3D::light(DirectionalLight::new(Color::WHITE, 2.0));
+            sun.position = Vector3::new(0.0, 10.0, 0.0);
+            scene.add(sun);
+            let mut cam = PerspectiveCamera::new(30.0, 1.0, 0.1, 100.0);
+            cam.position = Vector3::new(0.0, -6.0, 0.0);
+            cam.up = Vector3::new(0.0, 0.0, -1.0);
+            cam.look_at(Vector3::ZERO);
+            render(&mut r, &mut scene, &cam, direct(BackgroundMode::Color))
+        };
+        // From below the image is mirrored in x: sample both sides.
+        let (a, _) = probe(&under, N / 4, N / 2);
+        let (b, _) = probe(&under, 3 * N / 4, N / 2);
+        eprintln!("{name}: underside {a:.3} / {b:.3}");
+        let (lit, dark) = (a.max(b), a.min(b));
+        // Half translucent white paper puts ~0.31 out underneath (see
+        // `a_translucent_sheet_lets_light_through_to_its_far_side`).
+        assert!((lit - 0.31).abs() < 0.04, "{name}: translucent half {lit:.3}");
+        assert!(dark < 0.01, "{name}: opaque half {dark:.3}");
+    }
+}

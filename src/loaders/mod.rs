@@ -60,7 +60,7 @@ pub use gcode::{
 };
 pub use gltf::{
     add_to_scene as gltf_add_to_scene, add_to_scene_mapped, GltfError, GltfImages, GltfLoader,
-    GltfScene,
+    GltfOptions, GltfScene,
 };
 pub use gltf_write::{
     geometry_to_glb as gltf_geometry_to_glb, scene_to_glb, scene_to_glb_with, scene_to_gltf,

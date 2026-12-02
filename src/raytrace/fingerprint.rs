@@ -87,6 +87,8 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
         o.priority.hash(h);
         o.bevel.to_bits().hash(h);
         o.measured.as_ref().map(Arc::as_ptr).hash(h);
+        o.pass_index.hash(h);
+        o.ies.as_ref().map(Arc::as_ptr).hash(h);
         if let Some(w) = &o.wear {
             for v in [
                 w.edge_radius, w.edge_amount, w.edge_color.r, w.edge_color.g, w.edge_color.b, w.edge_metalness, w.edge_roughness,

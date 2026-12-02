@@ -18,6 +18,10 @@
 //! - a light behind the bottle aimed at the back wall, hidden, so the wall
 //!   glows behind the subject and falls off to the edges — separation;
 //! - a spot with a window-blind gobo throwing slatted light across the wall.
+//!   With `PLANTS=<folder>` holding `monstera-deliciosa-potted-mid-century-plant.glb`
+//!   and `rosemary-plant.glb`, a monstera out of frame throws its leaves'
+//!   shadows instead, another stands soft in the background, and a potted
+//!   rosemary sits behind the plinth.
 //!
 //! The surfaces carry wear baked into their roughness, and the glass has
 //! condensation grown by simulation and a printed label laid on as a decal.
@@ -69,17 +73,29 @@ fn main() {
     camera.shift_y = 0.08;
     camera.f_stop = 4.0;
     camera.focus_on(Vector3::new(0.0, PLINTH + 0.12, 0.0));
-    // `CLOSEUP=1`: the splash filling the frame, to judge it.
-    if std::env::var("CLOSEUP").is_ok() {
-        camera.position = Vector3::new(0.09, PLINTH + 0.06, 0.42);
-        camera.target = Vector3::new(0.09, PLINTH + 0.03, 0.085);
+    // `CLOSEUP=splash` (or 1), `bottle` or `rosemary`: that filling the
+    // frame, to judge it.
+    if let Ok(what) = std::env::var("CLOSEUP") {
+        let (eye, at) = match what.as_str() {
+            "bottle" => (Vector3::new(0.02, PLINTH + 0.09, 0.42), Vector3::new(0.0, PLINTH + 0.09, 0.0)),
+            "drops" => (Vector3::new(0.0, PLINTH + 0.146, 0.16), Vector3::new(0.0, PLINTH + 0.146, 0.05)),
+            "rosemary" => (Vector3::new(-0.08, PLINTH + 0.07, 0.36), Vector3::new(-0.1, PLINTH + 0.01, 0.11)),
+            _ => (Vector3::new(0.09, PLINTH + 0.06, 0.42), Vector3::new(0.09, PLINTH + 0.03, 0.085)),
+        };
+        camera.position = eye;
+        camera.target = at;
         camera.shift_y = 0.0;
         camera.f_stop = 16.0;
-        camera.focus_on(Vector3::new(0.09, PLINTH + 0.03, 0.085));
+        camera.focus_on(at);
     }
 
     let mut settings = RaytraceSettings {
         samples_per_pixel: spp,
+        // Millimetre drops on a four-metre set: the default offset (1e-4 of
+        // the scene, half a millimetre here) would step rays clean through
+        // the smallest drops and past where each is seated in the glass.
+        // 10 µm, still far above f32's precision at these distances.
+        ray_epsilon: 2e-6,
         max_bounces: 12,
         min_bounces: 4,
         // Glass in glass: a pane is two transmissions, and the bottle is
@@ -273,9 +289,14 @@ fn build(catcher: bool) -> Scene {
         started.elapsed()
     );
     let (beads, grown): (Vec<_>, Vec<_>) = visible.into_iter().partition(|d| d.radius < 0.0008);
-    for (drops, angle, irregularity, segments, name) in [(beads, 1.3, 0.2, 12, "beads"), (grown, 1.05, 0.35, 24, "drops")] {
+    // Contact angles of water on clean glass, 50–65°: small beads rounder,
+    // big drops flatter; rims only a little uneven.
+    for (drops, angle, irregularity, segments, name) in [(beads, 1.12, 0.08, 16, "beads"), (grown, 0.92, 0.14, 32, "drops")] {
         let mut o = Object3D::instanced_mesh(drops_to_mesh(&drops, water_material(), angle, irregularity, segments));
         o.name = name.into();
+        // Seated into the glass: where they overlap it is water (see
+        // `drops_to_mesh`).
+        o.path_trace_mut().priority = 1;
         scene.add(o);
     }
 
@@ -316,8 +337,9 @@ fn build(catcher: bool) -> Scene {
     let drink = PhysicalMaterial::new(Color::WHITE)
         .with_roughness(0.02)
         .with_transmission(1.0, 1.34, 0.05)
-        // Thin sheets of it are pale; only depth makes it amber.
-        .with_attenuation(Color::new(0.9, 0.55, 0.2), 0.12);
+        // Whisky: a millimetre sheet of it pale gold, the rim and the pool's
+        // few millimetres amber — the colour is in its depth.
+        .with_attenuation(Color::new(0.88, 0.52, 0.18), 0.012);
     let started = std::time::Instant::now();
     // A splash beside the bottle, made as a fluid simulator makes one:
     // liquid thrown out of an impact and flown to the moment frozen, then
@@ -412,13 +434,21 @@ fn build(catcher: bool) -> Scene {
     let glow = RectAreaLight::ellipse(Color::new(1.0, 0.9, 0.78), panel_radiance(0.5, 0.5, 0.5, 1.0), 0.5, 0.5)
         .with_map(softbox_gradient(64, SoftboxFalloff::Radial { edge: 0.1, exponent: 1.5 }));
     scene.add(hidden(studio::place(glow, "background", Vector3::new(0.05, 0.05, -0.45), Vector3::new(0.05, 0.55, -1.9))));
-    // Sun through blinds, raking across the wall from the upper left.
+    // Sun raking across the wall from the upper left: through blinds, or —
+    // with the plants to hand (`PLANTS`) — through a monstera's leaves.
     // A patch of it behind the bottle, not the whole wall: narrow, soft at
     // its edge, dimmer, so it frames the product instead of competing.
+    let plants = plants_dir();
     let mut sun = SpotLight::new(Color::new(1.0, 0.86, 0.66), 7.0);
     sun.angle = 0.13;
     sun.penumbra = 0.6;
-    sun.map = Some(gobo(512, Gobo::Blinds { slats: 11, open: 0.5, softness: 0.45, angle: 0.5 }));
+    if plants.is_none() {
+        sun.map = Some(gobo(512, Gobo::Blinds { slats: 11, open: 0.5, softness: 0.45, angle: 0.5 }));
+    } else {
+        // The leaves are the gobo: a little wider, so their shapes have room.
+        sun.angle = 0.16;
+        sun.penumbra = 0.5;
+    }
     // Aimed by the object, as the area lights are: down its local −Z.
     sun.direction = Vector3::new(0.0, 0.0, -1.0);
     let mut sun = Object3D::light(sun);
@@ -426,11 +456,120 @@ fn build(catcher: bool) -> Scene {
     sun.position = Vector3::new(-1.4, 1.6, 0.9);
     sun.look_at(Vector3::new(-0.12, 0.42, -1.85));
     scene.add(sun);
+    if let Some(dir) = &plants {
+        add_plants(&mut scene, dir);
+    }
     // Dust drifting through the sun's beam above the plinth.
     // Dust in the sun's beam only — a few motes near the wall where the beam
     // falls, not a haze over the frame.
     scene.add(studio::dust_motes(Vector3::new(-0.35, 0.35, -1.1), Vector3::new(0.25, 0.8, -0.7), 120, (0.0003, 0.0008), 5));
     scene
+}
+
+/// The folder `PLANTS` names, if it holds the two plants the shot uses —
+/// `monstera-deliciosa-potted-mid-century-plant.glb` and `rosemary-plant.glb`
+/// (downloaded models, not in the repository). Without it the shot renders
+/// as it always has.
+fn plants_dir() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var("PLANTS").ok()?);
+    let ok = [MONSTERA, ROSEMARY].iter().all(|f| dir.join(f).exists());
+    if !ok {
+        eprintln!("PLANTS: {} lacks {MONSTERA} or {ROSEMARY}; rendering without plants", dir.display());
+    }
+    ok.then_some(dir)
+}
+
+const MONSTERA: &str = "monstera-deliciosa-potted-mid-century-plant.glb";
+const ROSEMARY: &str = "rosemary-plant.glb";
+
+/// A glTF file's meshes whose names pass `keep`, each with its world matrix
+/// as the file placed it, and their world bounds together. Textures over
+/// 2048 are halved as they decode. (These two files' translucency colours
+/// are their leaves' own greens, so `translucency_from_base_color` stays
+/// off: it is for exports that carry a viewer's default instead.)
+fn load_meshes(path: &std::path::Path, keep: impl Fn(&str) -> bool) -> (Vec<(Mesh, Matrix4)>, Vector3, Vector3) {
+    use threers::loaders::{gltf_add_to_scene, GltfLoader, GltfOptions};
+    let bytes = std::fs::read(path).expect("read the plant");
+    let options = GltfOptions { max_texture_size: Some(2048), ..Default::default() };
+    let loaded = GltfLoader::parse_glb_with_options(&bytes, options).expect("parse the plant");
+    let mut file = Scene::new();
+    let roots = gltf_add_to_scene(&mut file, loaded);
+    file.update_world();
+    let (mut lo, mut hi) = (Vector3::new(f32::MAX, f32::MAX, f32::MAX), Vector3::new(f32::MIN, f32::MIN, f32::MIN));
+    let mut out = Vec::new();
+    let mut stack = roots;
+    while let Some(id) = stack.pop() {
+        let Some(o) = file.arena.get(id) else { continue };
+        stack.extend(o.children.iter().copied());
+        if let ObjectKind::Mesh(m) = &o.kind
+            && keep(&o.name)
+        {
+            for p in m.geometry.positions().into_iter().flatten() {
+                let p = p.apply_matrix4(&o.matrix_world);
+                lo = Vector3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+                hi = Vector3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+            }
+            out.push((m.clone(), o.matrix_world));
+        }
+    }
+    (out, lo, hi)
+}
+
+/// `meshes` under one group, so the group's transform places them all.
+fn grouped(scene: &mut Scene, meshes: Vec<(Mesh, Matrix4)>, group: Object3D) -> threers::core::ObjectId {
+    let g = scene.add(group);
+    for (m, world) in meshes {
+        let mut o = Object3D::mesh(m);
+        o.apply_matrix4(&world);
+        scene.add_to(g, o);
+    }
+    g
+}
+
+/// The plants: a monstera out of frame, in the sun's beam, its leaves the
+/// gobo — the shadow of real leaves on the wall, which no procedural dapple
+/// quite matches — hidden from the camera; the same monstera seen, soft, in
+/// the background; and a potted rosemary behind the plinth.
+fn add_plants(scene: &mut Scene, dir: &std::path::Path) {
+    let started = std::time::Instant::now();
+    // The monstera stands on the floor along the beam, two thirds of the way
+    // from the light to the wall: near enough to it that the leaves' shadows
+    // are leaf-sized and crisp-edged. Shadow only: neither the camera nor
+    // the glossy plinth sees it.
+    let (meshes, lo, _) = load_meshes(&dir.join(MONSTERA), |_| true);
+    let mut plant = Object3D::group();
+    plant.name = "monstera".into();
+    plant.position = Vector3::new(-0.55, -lo.y, -0.95);
+    plant.quaternion = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.7);
+    plant.path_trace = Some(Box::new(PathTraceOptions {
+        visibility: threers::core::RayVisibility { camera: false, glossy: false, transmission: false, diffuse: false, ..threers::core::RayVisibility::ALL },
+        ..Default::default()
+    }));
+    grouped(scene, meshes, plant);
+
+    // A second of it, seen: off its tall stand, its pot on the floor at the
+    // back right, where the wall is empty — cropped by the frame's edge and
+    // soft in the lens's depth of field, the room the product stands in.
+    let (meshes, lo, _) = load_meshes(&dir.join(MONSTERA), |n| !n.starts_with("Stand"));
+    let mut seen = Object3D::group();
+    seen.name = "monstera in the background".into();
+    seen.position = Vector3::new(0.62, -lo.y, -1.45);
+    seen.quaternion = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 2.3);
+    grouped(scene, meshes, seen);
+
+    // The rosemary in its terracotta pot, 22 cm tall, on the floor behind the
+    // plinth's left side: a kitchen herb by the drink, a little out of focus.
+    let (meshes, lo, hi) = load_meshes(&dir.join(ROSEMARY), |_| true);
+    let k = 0.22 / (hi.y - lo.y).max(1e-6);
+    let centre = (lo + hi) * 0.5;
+    let mut pot = Object3D::group();
+    pot.name = "rosemary".into();
+    pot.scale = Vector3::new(k, k, k);
+    pot.quaternion = threers::math::Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), 0.6);
+    let offset = Vector3::new(-centre.x * k, -lo.y * k, -centre.z * k).apply_quaternion(pot.quaternion);
+    pot.position = Vector3::new(-0.23, 0.0, -0.32) + offset;
+    grouped(scene, meshes, pot);
+    eprintln!("plants: in {:.2?}", started.elapsed());
 }
 
 /// A drum's outline: `radius` wide, `height` tall, its top edge rounded by

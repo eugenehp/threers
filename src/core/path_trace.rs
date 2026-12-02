@@ -163,6 +163,12 @@ pub struct PathTraceOptions {
     /// ([`crate::raytrace::DataPass::ObjectIndex`]) reports for it, to pick
     /// it out in compositing. 0 (the default) for none.
     pub pass_index: u32,
+    /// An IES photometric profile ([`crate::lights::IesProfile`]) shaping a
+    /// point or spot light on this object: the light's intensity becomes the
+    /// profile's peak, falling off with angle as the fixture's does. Its
+    /// axis is the light's: a spot's direction, a point light's local −Y
+    /// (straight down until the object is turned). Ignored on anything else.
+    pub ies: Option<Arc<crate::lights::IesProfile>>,
 }
 
 /// Wear by shape ([`PathTraceOptions::wear`]): masks measured at each hit,

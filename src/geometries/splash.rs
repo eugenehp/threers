@@ -638,85 +638,152 @@ impl ParticleSplash {
         let r = self.particle.max(1e-5);
         let spacing = r * 0.9;
         let n = self.jets.max(3);
-        let crests: Vec<f32> = (0..n).map(|j| (j as f32 + (rng.unit() - 0.5) * 0.35) / n as f32 * tau).collect();
-        // How close angle `a` is to a crest, 1 on it, 0 midway between.
+        let crests: Vec<f32> = (0..n).map(|j| (j as f32 + (rng.unit() - 0.5) * 0.45) / n as f32 * tau).collect();
+        // Each crest's own strength: how far its scallop stands up, how long
+        // its jet is (some have none yet).
+        let vigour: Vec<f32> = (0..n).map(|_| 0.4 + rng.unit() * 0.6).collect();
+        // The nearest crest to angle `a` and how close, 1 on it, 0 midway.
         let crest = |a: f32| {
-            let d = crests.iter().map(|&c| ((a - c + tau * 1.5) % tau - tau * 0.5).abs()).fold(f32::MAX, f32::min);
-            (1.0 - d / (tau / n as f32 * 0.5)).clamp(0.0, 1.0)
+            let (k, d) = crests
+                .iter()
+                .enumerate()
+                .map(|(k, &c)| (k, ((a - c + tau * 1.5) % tau - tau * 0.5).abs()))
+                .fold((0, f32::MAX), |b, x| if x.1 < b.1 { x } else { b });
+            (k, (1.0 - d / (tau / n as f32 * 0.5)).clamp(0.0, 1.0))
         };
+        // No splash is a lathe: the ejection is a little stronger on one
+        // side (a drop never falls quite straight) and uneven round the ring.
+        let phases: Vec<f32> = (0..4).map(|_| rng.unit() * tau).collect();
+        let uneven = |a: f32| {
+            1.0 + 0.07 * (a + phases[0]).sin() + 0.045 * (2.0 * a + phases[1]).sin() + 0.03 * (3.0 * a + phases[2]).sin()
+        };
+        let lean = Vector3::new(phases[3].sin(), 0.0, phases[3].cos()) * 0.06;
         let mut out = Vec::new();
         // Where a parcel ejected at `te` with speed scale `k`, at angle `a`
         // round the ring and `tilt` above the horizontal, is at the moment.
         let fly = |a: f32, te: f32, k: f32, tilt: f32| {
-            let v = self.speed * (self.onset / (te + self.onset * 0.25)).sqrt() * k;
+            let v = self.speed * (self.onset / (te + self.onset * 0.25)).sqrt() * k * uneven(a);
             let dt = (self.time - te).max(0.0);
-            let out = Vector3::new(a.sin(), 0.0, a.cos());
+            let dir = Vector3::new(a.sin(), 0.0, a.cos());
             let horizontal = v * tilt.cos() * dt;
             let vertical = v * tilt.sin() * dt - 0.5 * self.gravity * dt * dt;
-            out * (self.radius + horizontal) + Vector3::new(0.0, vertical.max(0.0), 0.0)
+            let h = vertical.max(0.0);
+            dir * (self.radius + horizontal) + lean * h + Vector3::new(0.0, h, 0.0)
         };
-        // The sheet: parcels ejected through time, spaced so neighbours on
-        // the frozen sheet are about a particle apart.
-        let steps = 120;
-        for s in 0..steps {
-            let te = self.time * 0.85 * (s as f32 / steps as f32).powi(2);
+        // The sheet: parcels ejected through time, in rings half a particle
+        // apart on the frozen sheet both ways — the time step chosen from how
+        // fast the sheet's position changes with ejection time, so the rings
+        // do not part where the old, fast liquid is stretched thin (they
+        // would show as ripples). No jitter: a liquid sheet is smooth.
+        let t_end = self.time * 0.85;
+        let golden = 0.618_034f32;
+        // The rim's height: the first liquid out, highest.
+        let top = fly(0.0, 0.0, 1.0, self.angle).y.max(1e-6);
+        let mut te = 0.0f32;
+        let mut ring_index = 0u32;
+        while te < t_end {
             let p0 = fly(0.0, te, 1.0, self.angle);
             let ring = (p0.x * p0.x + p0.z * p0.z).sqrt().max(self.radius);
-            let around = ((tau * ring / spacing) as usize).max(24);
-            // The newest liquid at the foot is thick; the old sheet near the
-            // rim has thinned and torn between the crests.
-            let age = 1.0 - s as f32 / steps as f32;
+            let around = ((tau * ring / (spacing * 0.55)) as usize).max(24);
+            // How far up the sheet. The new liquid at the foot is thick, the
+            // sheet thins as it rises; under each crest a rib runs down it
+            // (the rim's instability, left on the wall); just under the rim
+            // it has torn between the crests, each scallop its own depth.
+            let up = (p0.y / top).clamp(0.0, 1.0);
+            let phase = (ring_index as f32 * golden).fract();
             for i in 0..around {
-                let a = (i as f32 + rng.unit() * 0.6) / around as f32 * tau;
-                let c = crest(a);
-                if age > 0.8 && c < 0.35 && rng.unit() < (age - 0.8) * 5.0 {
+                let a = (i as f32 + phase) / around as f32 * tau;
+                let (k, c) = crest(a);
+                // The scallops between the crests are torn down from the rim,
+                // the crests tapering to cusps where the jets begin.
+                let torn_from = 1.0 - 0.2 * vigour[k];
+                if up > torn_from && c < ((up - torn_from) / (1.0 - torn_from)).powf(0.75) * 0.97 {
                     continue;
                 }
-                let p = fly(a, te, 1.0 + 0.12 * c * age, self.angle + (rng.unit() - 0.5) * 0.04);
-                out.push((p, r * (1.0 + 0.3 * (1.0 - age))));
+                let p = fly(a, te, 1.0 + 0.07 * c * vigour[k] * up * up, self.angle);
+                let rib = 1.0 + 0.3 * c * c * up;
+                out.push((p, r * (1.0 + 0.35 * (1.0 - up)) * rib * (1.0 - 0.25 * up)));
+            }
+            // The next ring half a particle further along the sheet.
+            let h = (self.time * 1e-3).max(1e-7);
+            let speed = (fly(0.0, te + h, 1.0, self.angle) - p0).length() / h;
+            te += (spacing * 0.55 / speed.max(1e-6)).max(self.time * 1e-4);
+            ring_index += 1;
+        }
+        // The rim: the liquid the sheet sheds rolls up into a bead along its
+        // top edge, swelling into each crest, where the jets start.
+        let around = ((tau * fly(0.0, 0.0, 1.0, self.angle).length() / (spacing * 0.5)) as usize).max(48);
+        for i in 0..around {
+            let a = i as f32 / around as f32 * tau;
+            let (k, c) = crest(a);
+            // Only the cusp's tip: the scallops between have torn away.
+            if c < 0.9 {
+                continue;
+            }
+            let p = fly(a, 0.0, 1.0 + 0.07 * c * vigour[k], self.angle);
+            out.push((p, r * (1.0 + 0.3 * vigour[k])));
+        }
+        // The jets: a ligament from each lively crest, the earliest and
+        // fastest liquid, smooth and thinning, its end swollen into a drop
+        // about to pinch off; beyond it, drops already gone (Rayleigh's
+        // breakup leaves them about two ligament diameters across).
+        for (k, &a) in crests.iter().enumerate() {
+            if vigour[k] < 0.55 {
+                continue;
+            }
+            let reach = 1.08 + 0.16 * vigour[k] * (0.6 + rng.unit() * 0.8);
+            let root = 1.0 + 0.07 * vigour[k];
+            let lig = r * (0.9 + rng.unit() * 0.3);
+            let tilt = self.angle - 0.05 - rng.unit() * 0.1;
+            let step = |k0: f32, k1: f32| ((fly(a, 0.0, k1, tilt) - fly(a, 0.0, k0, tilt)).length() / (lig * 0.35)).ceil().max(2.0) as usize;
+            let steps = step(root, reach);
+            for s in 0..=steps {
+                let t = s as f32 / steps as f32;
+                let kk = root + (reach - root) * t;
+                // A cone out of the crest, thinning to the ligament, the tip
+                // a round bulb.
+                let bulb = (-((1.0 - t) / 0.1).powi(2)).exp();
+                let cone = 1.0 + 0.9 * (1.0 - t / 0.4).max(0.0).powi(2);
+                out.push((fly(a, 0.0, kk, tilt), lig * (0.75 * cone + 1.1 * bulb)));
+            }
+            let mut kk = reach;
+            let mut drop = lig * 1.9;
+            for _ in 0..(rng.unit() * 2.5) as usize {
+                kk += 0.05 + rng.unit() * 0.08;
+                out.push((fly(a, 0.0, kk, tilt + (rng.unit() - 0.5) * 0.05), drop));
+                drop *= 0.7;
             }
         }
-        // The jets: ligaments from the crests, the earliest liquid, faster
-        // still, beading into drops at Rayleigh's spacing (4.5 ligament
-        // diameters) and pinching off at the tip.
-        for &a in &crests {
-            let reach = 1.15 + rng.unit() * 0.3;
-            let beads = 3 + (rng.unit() * 4.0) as usize;
-            let ligament = r * (1.2 + rng.unit() * 0.5);
-            let mut k = 1.0 + 0.12;
-            for b in 0..beads * 6 {
-                k += (reach - 1.12) / (beads * 6) as f32;
-                let p = fly(a + (rng.unit() - 0.5) * 0.01, 0.0, k, self.angle - 0.08);
-                let bead = (b % 6) as f32 / 6.0;
-                let swell = 1.0 + 0.6 * (bead * tau).cos();
-                // The tip's beads have pinched off: no neck between them.
-                if b >= beads * 6 - 6 * 2 && (bead - 0.5).abs() < 0.25 {
-                    continue;
-                }
-                out.push((p, ligament * swell));
-            }
-        }
-        // Spray: drops shed earlier from the crests, flying ahead.
+        // Spray: fine drops shed earlier from the crests, flying ahead.
         for _ in 0..(n * 3) {
             let a = crests[(rng.unit() * n as f32) as usize % n as usize] + (rng.unit() - 0.5) * 0.15;
-            let p = fly(a, 0.0, 1.5 + rng.unit() * 0.4, self.angle - 0.2 + rng.unit() * 0.3);
-            out.push((p, r * (0.7 + rng.unit() * 1.0)));
+            let p = fly(a, 0.0, 1.5 + rng.unit() * 0.5, self.angle - 0.2 + rng.unit() * 0.3);
+            out.push((p, r * (0.5 + rng.unit().powi(2) * 1.1)));
         }
-        // The pool: a layer of liquid round the foot, its surface lifted in
-        // the ring wave travelling out from the crown.
+        // The pool: a puddle, not a disc — its edge uneven, its film thinning
+        // to it — lifted in the ring wave travelling out from the crown; and
+        // a thinner film inside the crown, where the drop struck.
         if self.pool > 0.0 {
-            let rows = (self.pool / spacing) as i32;
+            let rows = (self.pool / spacing) as i32 + 2;
             let wave_at = self.radius + 0.35 * (self.pool - self.radius);
+            let edge_phase: Vec<f32> = (0..3).map(|_| rng.unit() * tau).collect();
+            let edge = |a: f32| {
+                self.pool * (1.0 + 0.08 * (2.0 * a + edge_phase[0]).sin() + 0.05 * (3.0 * a + edge_phase[1]).sin() + 0.03 * (5.0 * a + edge_phase[2]).sin())
+            };
             for i in -rows..=rows {
                 for j in -rows..=rows {
                     let (x, z) = (i as f32 * spacing, j as f32 * spacing);
                     let d = (x * x + z * z).sqrt();
-                    if d > self.pool || d < self.radius * 0.6 {
+                    let a = x.atan2(z);
+                    let reach = edge(a);
+                    if d > reach {
                         continue;
                     }
-                    let fade = 1.0 - (d / self.pool).powi(4);
+                    let to_edge = ((reach - d) / (r * 8.0)).clamp(0.0, 1.0);
+                    let inside = d < self.radius * 0.9;
                     let wave = r * 2.0 * (-((d - wave_at) / (r * 6.0)).powi(2)).exp();
-                    out.push((Vector3::new(x, (wave - r * 0.4) * fade, z), r * 1.1));
+                    let size = if inside { 0.75 } else { 1.1 } * (0.55 + 0.45 * to_edge);
+                    out.push((Vector3::new(x, wave * to_edge - r * (1.0 - size) - r * 0.4, z), r * size));
                 }
             }
         }

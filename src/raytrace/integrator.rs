@@ -19,7 +19,7 @@ use crate::math::{Vector2, Vector3};
 use super::bsdf::{luminance, Bsdf, Surface};
 use super::bvh::RtHit;
 use super::lights::{
-    cookie_tint, emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
+    emissive_pdf, sample_analytic, sample_emissive, sample_world, world_pdf, Modulate,
 };
 use super::sampler::{cosine_hemisphere, power_heuristic, uniform_sphere, Onb, Rng};
 use super::scene::{
@@ -228,6 +228,35 @@ impl Media {
 const BEVEL_SAMPLES: usize = 6;
 /// Occlusion rays wear casts per hit for its cavity mask.
 const WEAR_AO_RAYS: usize = 4;
+
+/// The first surface a camera ray meets, as the data passes report it
+/// ([`Integrator::first_hit`]).
+#[derive(Debug, Clone, Copy)]
+pub struct FirstHit {
+    pub position: Vector3,
+    /// The shading normal (normal map and bevel applied), facing the camera.
+    pub normal: Vector3,
+    pub uv: Vector2,
+    /// Along the ray from the camera.
+    pub distance: f32,
+    /// Its material slot in the traced scene.
+    pub material: u32,
+    /// Its object's pass index.
+    pub pass_index: u32,
+    /// The BSDF's colour by lobe, as Cycles's colour passes: what the
+    /// diffuse, glossy (normal incidence) and transmission lobes multiply
+    /// their light by.
+    pub diffuse_color: Vector3,
+    pub glossy_color: Vector3,
+    pub transmission_color: Vector3,
+    pub emission: Vector3,
+    pub roughness: f32,
+    pub metallic: f32,
+    /// The share of the hemisphere open within the AO reach.
+    pub ao: f32,
+    /// The direct light that arrives over what would with nothing in the way.
+    pub shadow: f32,
+}
 
 /// Per-thread reusable buffers, so tracing a path allocates nothing.
 #[derive(Debug, Default, Clone)]
@@ -1148,7 +1177,7 @@ impl<'a> Integrator<'a> {
             if let Some(mut ls) = sample_analytic(light, info.p, rng)
                 && links(link.receivers, membership)
             {
-                ls.weight = up(ls.weight.mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p)));
+                ls.weight = up(ls.weight.mul_componentwise(self.scene.light_tint(idx, info.p)));
                 let (f, _) = lobes(ls.direction, link.visibility);
                 let cos = ls.direction.dot(info.ns).abs();
                 if cos > 0.0 && sum(&f).length_sq() > 0.0 {
@@ -1240,7 +1269,7 @@ impl<'a> Integrator<'a> {
                 && links(link.receivers, membership)
             {
                 let (f, _) = bsdf.eval(wo, ls.direction);
-                let w = ls.weight.mul_componentwise(cookie_tint(light, &self.scene.cookies, info.p));
+                let w = ls.weight.mul_componentwise(self.scene.light_tint(idx, info.p));
                 let cos = ls.direction.dot(info.ns).abs();
                 add(self, luminance(f.mul_componentwise(w)) * cos, ls.direction, ls.distance, link.blockers, scratch);
             }
@@ -1317,7 +1346,7 @@ impl<'a> Integrator<'a> {
                 if phase > 0.0 && vis.length_sq() > 0.0 {
                     let k = ls
                         .weight
-                        .mul_componentwise(cookie_tint(light, &self.scene.cookies, p))
+                        .mul_componentwise(self.scene.light_tint(idx, p))
                         .mul_componentwise(vis)
                         * (phase * n_lights as f32);
                     let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
@@ -1621,6 +1650,123 @@ impl<'a> Integrator<'a> {
         }
     }
 
+    /// The first surface the camera sees along a ray, with what the data
+    /// passes ([`super::DataPass`]) report of it, or `None` for the
+    /// background. Surfaces hidden from the camera, and coverage under one
+    /// half (an alpha cut-out's holes), are looked through. `ao` is the
+    /// ambient-occlusion reach and ray count; `shadow_samples` how many light
+    /// samples the shadow ratio averages (0 skips both).
+    pub fn first_hit(&self, origin: Vector3, dir: Vector3, ao: (f32, u32), shadow_samples: u32, rng: &mut Rng, scratch: &mut Scratch) -> Option<FirstHit> {
+        let mut o = origin;
+        let mut travelled = 0.0f32;
+        for _ in 0..64 {
+            let hit = self.scene.intersect(o, dir, self.epsilon, f32::INFINITY)?;
+            let mut info = self.hit_info(&hit, dir);
+            let material = &self.scene.materials[info.material as usize];
+            let step = (info.p - o).length();
+            let mut coverage = material.opacity;
+            let mut base_color = material.base_color.mul_componentwise(info.vcolor);
+            if let Some(map) = &material.base_color_map {
+                let c = map.sample(info.uv);
+                base_color = base_color.mul_componentwise(Vector3::new(c[0], c[1], c[2]));
+                coverage *= c[3];
+            }
+            if material.visibility & VIS_CAMERA == 0 || coverage < 0.5f32.max(material.alpha_test) {
+                travelled += step;
+                o = info.p - info.ng_facing * self.epsilon;
+                continue;
+            }
+            if material.bevel > 0.0 {
+                let ns = self.bevel_normal(&info, material.bevel, rng);
+                info.ns = ns;
+                info.ns_facing = if info.front { ns } else { -ns };
+            }
+            if let Some(map) = &material.normal_map {
+                let ns = self.perturb_normal(&info, map, material.normal_scale);
+                info.ns = ns;
+                info.ns_facing = if info.front { ns } else { -ns };
+            }
+            let surface = self.surface_at(&info, base_color, material);
+            let dielectric = (1.0 - surface.metallic) * (1.0 - surface.transmission);
+            let f0 = ((surface.ior - 1.0) / (surface.ior + 1.0)).powi(2);
+            let glossy = surface.specular_tint * (f0 * (1.0 - surface.metallic)) + surface.base_color * surface.metallic;
+            let mut emission = material.emission;
+            if let Some(map) = &material.emissive_map {
+                let c = map.sample(info.uv);
+                emission = emission.mul_componentwise(Vector3::new(c[0], c[1], c[2]));
+            }
+            let shadow_origin = info.p + info.ng_facing * self.epsilon;
+            let (reach, rays) = ao;
+            let ao = if rays == 0 || reach <= 0.0 {
+                1.0
+            } else {
+                let onb = Onb::new(info.ns_facing);
+                let open = (0..rays)
+                    .filter(|_| {
+                        let (u1, u2) = rng.next_2d();
+                        let d = onb.to_world(cosine_hemisphere(u1, u2));
+                        d.dot(info.ng_facing) <= 0.0 || !self.scene.occluded(shadow_origin, d, self.epsilon, reach)
+                    })
+                    .count();
+                open as f32 / rays as f32
+            };
+            let shadow = self.shadow_ratio(&info, shadow_origin, shadow_samples, rng, scratch);
+            return Some(FirstHit {
+                position: info.p,
+                normal: info.ns_facing,
+                uv: info.uv,
+                distance: travelled + step,
+                material: info.material,
+                pass_index: material.pass_index,
+                diffuse_color: surface.base_color * (dielectric * (1.0 - surface.diffuse_transmission.clamp(0.0, 1.0))),
+                glossy_color: glossy,
+                transmission_color: surface.base_color * ((1.0 - surface.metallic) * surface.transmission)
+                    + surface.diffuse_transmission_color * (dielectric * surface.diffuse_transmission.clamp(0.0, 1.0)),
+                emission,
+                roughness: surface.roughness,
+                metallic: surface.metallic,
+                ao,
+                shadow,
+            });
+        }
+        None
+    }
+
+    /// Cycles's shadow pass at a hit: the direct light it gets over what it
+    /// would get with nothing in the way, each light weighted by what it
+    /// delivers (by luminance, at the shading normal's cosine). 1 where no
+    /// light reaches at all.
+    fn shadow_ratio(&self, info: &HitInfo, shadow_origin: Vector3, samples: u32, rng: &mut Rng, scratch: &mut Scratch) -> f32 {
+        let (mut lit, mut open) = (0.0f32, 0.0f32);
+        for _ in 0..samples {
+            for (idx, light) in self.scene.lights.iter().enumerate() {
+                let link = self.light_link(idx);
+                if let Some(ls) = sample_analytic(light, info.p, rng) {
+                    let w = luminance(ls.weight.mul_componentwise(self.scene.light_tint(idx, info.p))) * ls.direction.dot(info.ns_facing).max(0.0);
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    open += w;
+                    let from = self.terminator_origin(info, ls.direction, shadow_origin);
+                    lit += w * luminance(self.visibility(from, ls.direction, ls.distance, ShadowQuery::blockers(link.blockers), scratch));
+                }
+            }
+            if let Some(es) = sample_emissive(self.scene, info.p, rng) {
+                let w = luminance(es.radiance) * es.direction.dot(info.ns_facing).max(0.0) / es.pdf.max(1e-12);
+                if w > 0.0 && w.is_finite() {
+                    open += w;
+                    let from = self.terminator_origin(info, es.direction, shadow_origin);
+                    lit += w * luminance(self.visibility(from, es.direction, es.distance * (1.0 - 1e-3), ShadowQuery::ALL, scratch));
+                }
+            }
+        }
+        if open <= 0.0 {
+            1.0
+        } else {
+            (lit / open).clamp(0.0, 1.0)
+        }
+    }
+
     /// Where a shadow ray along `wi` leaves from: `origin`, lifted towards
     /// the smooth surface the vertex normals describe when the ray leaves
     /// near grazing (Hanika 2021; Cycles's shadow-terminator geometry
@@ -1701,8 +1847,11 @@ impl<'a> Integrator<'a> {
             clearcoat: material.clearcoat,
             clearcoat_roughness: material.clearcoat_roughness,
             clearcoat_tint: material.clearcoat_tint,
-            diffuse_transmission: material.diffuse_transmission,
-            diffuse_transmission_color: material.diffuse_transmission_color,
+            diffuse_transmission: material.diffuse_transmission
+                * material.diffuse_transmission_map.as_ref().map_or(1.0, |t| t.sample(info.uv)[3]),
+            diffuse_transmission_color: material.diffuse_transmission_color.mul_componentwise(
+                material.diffuse_transmission_color_map.as_ref().map_or(Vector3::ONE, |t| t.sample_rgb(info.uv)),
+            ),
             specular_tint: material.specular_tint,
             anisotropy: material.anisotropy,
             anisotropy_rotation: material.anisotropy_rotation,
