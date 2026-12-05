@@ -71,6 +71,7 @@
 
 mod io;
 mod render;
+mod sog;
 mod spz;
 
 pub use io::SplatError;

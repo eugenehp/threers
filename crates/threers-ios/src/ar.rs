@@ -30,6 +30,18 @@ use objc2_core_foundation::CGRect;
 
 #[link(name = "ARKit", kind = "framework")]
 unsafe extern "C" {}
+#[link(name = "CoreVideo", kind = "framework")]
+unsafe extern "C" {
+    fn CVPixelBufferLockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
+    fn CVPixelBufferUnlockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
+    fn CVPixelBufferGetWidthOfPlane(buffer: *mut c_void, plane: usize) -> usize;
+    fn CVPixelBufferGetHeightOfPlane(buffer: *mut c_void, plane: usize) -> usize;
+    fn CVPixelBufferGetBytesPerRowOfPlane(buffer: *mut c_void, plane: usize) -> usize;
+    fn CVPixelBufferGetBaseAddressOfPlane(buffer: *mut c_void, plane: usize) -> *const u8;
+    fn CVPixelBufferGetPlaneCount(buffer: *mut c_void) -> usize;
+}
+/// `kCVPixelBufferLock_ReadOnly`
+const LOCK_READ_ONLY: u64 = 1;
 #[link(name = "UIKit", kind = "framework")]
 unsafe extern "C" {}
 #[link(name = "objc", kind = "dylib")]
@@ -370,6 +382,57 @@ impl ArSession {
             .invert()
             .elements;
             Some((world, flat(projection)))
+        }
+    }
+
+    /// The camera's picture now, grey, for computer vision (finding markers,
+    /// say): the luma plane of ARKit's captured image, every `step`-th pixel
+    /// each way, with the camera's intrinsics for that size and where the
+    /// camera was. `None` before ARKit's first frame.
+    pub fn camera_image(&self, step: usize) -> Option<crate::CameraImage> {
+        let step = step.max(1);
+        unsafe {
+            let session: Retained<AnyObject> = msg_send![&*self.view, session];
+            let frame: Option<Retained<AnyObject>> = msg_send![&*session, currentFrame];
+            let frame = frame?;
+            let buffer: *mut c_void = msg_send![&*frame, capturedImage];
+            if buffer.is_null() || CVPixelBufferGetPlaneCount(buffer) == 0 {
+                return None;
+            }
+            if CVPixelBufferLockBaseAddress(buffer, LOCK_READ_ONLY) != 0 {
+                return None;
+            }
+            let (w, h) = (CVPixelBufferGetWidthOfPlane(buffer, 0), CVPixelBufferGetHeightOfPlane(buffer, 0));
+            let row = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+            let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0);
+            let (ow, oh) = (w / step, h / step);
+            let mut luma = Vec::with_capacity(ow * oh);
+            if !base.is_null() {
+                for y in 0..oh {
+                    let line = std::slice::from_raw_parts(base.add(y * step * row), w);
+                    luma.extend(line.iter().step_by(step).take(ow));
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, LOCK_READ_ONLY);
+            if luma.len() != ow * oh {
+                return None;
+            }
+            let camera: Retained<AnyObject> = msg_send![&*frame, camera];
+            let cam = Retained::as_ptr(&camera) as usize;
+            // a simd_float3x3 comes back in v0–v2, as a 4x4's does in v0–v3
+            let k = call_int(cam, sel_bits(sel!(intrinsics)), 0);
+            let transform = call_int(cam, sel_bits(sel!(transform)), 0);
+            let s = step as f32;
+            Some(crate::CameraImage {
+                width: ow,
+                height: oh,
+                luma,
+                fx: k[0][0] / s,
+                fy: k[1][1] / s,
+                cx: k[2][0] / s,
+                cy: k[2][1] / s,
+                camera_to_world: flat(transform),
+            })
         }
     }
 

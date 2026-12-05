@@ -69,6 +69,40 @@ pub use pieces::{PieceOf, PieceSet};
 pub use reality::{RealityLighting, VolumeDrawing};
 pub use view::{Key, Mode, View};
 
+/// A camera frame for computer vision, from ARKit ([`App::wants_camera_image`]):
+/// grey pixels, rows top first, the image in the camera sensor's own
+/// orientation (landscape), not the screen's.
+#[derive(Clone, Debug)]
+pub struct CameraImage {
+    pub width: usize,
+    pub height: usize,
+    pub luma: Vec<u8>,
+    /// Focal lengths and principal point, pixels of this image.
+    pub fx: f32,
+    pub fy: f32,
+    pub cx: f32,
+    pub cy: f32,
+    /// ARKit's camera → world (column-major; the camera looks down its −z
+    /// with +y up the image), metres, when the picture was taken.
+    pub camera_to_world: [f32; 16],
+}
+
+thread_local! {
+    static CAMERA_IMAGE: std::cell::RefCell<Option<CameraImage>> = const { std::cell::RefCell::new(None) };
+}
+
+/// This frame's camera image, once: in AR, for an app whose
+/// [`wants_camera_image`](App::wants_camera_image) says so; call it from
+/// [`App::update`].
+pub fn take_camera_image() -> Option<CameraImage> {
+    CAMERA_IMAGE.with(|c| c.borrow_mut().take())
+}
+
+#[allow(dead_code)]
+pub(crate) fn put_camera_image(image: Option<CameraImage>) {
+    CAMERA_IMAGE.with(|c| *c.borrow_mut() = image);
+}
+
 /// What an app can ask for while it runs.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

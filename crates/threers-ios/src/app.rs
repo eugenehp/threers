@@ -329,6 +329,13 @@ pub trait App: Sized + 'static {
     /// not.
     fn update(&mut self, _scene: &mut Scene, _frame: &Frame) {}
 
+    /// In AR, the camera's picture each frame, downsampled by this step (1
+    /// for full size) for [`take_camera_image`](crate::take_camera_image);
+    /// `None`, the default, for none (copying it costs a little).
+    fn wants_camera_image(&self) -> Option<usize> {
+        None
+    }
+
     /// The lens: its field of view is the window's, its near and far planes
     /// every mode's.
     fn lens(&self) -> PerspectiveCamera {

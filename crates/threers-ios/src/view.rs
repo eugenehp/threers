@@ -831,9 +831,11 @@ impl<A: App> View<A> {
         #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
         if let Some(session) = &self.session {
             let lens = self.app.lens();
-            if let Some((world, projection)) =
-                session.camera(self.surface.size(), lens.near, lens.far)
-            {
+            // the picture for the app's own vision, if it asks, with the pose
+            let image = self.app.wants_camera_image().and_then(|step| session.camera_image(step));
+            let camera = session.camera(self.surface.size(), lens.near, lens.far);
+            crate::put_camera_image(image);
+            if let Some((world, projection)) = camera {
                 self.set_ar_camera(world, projection);
             }
         }
