@@ -52,6 +52,38 @@ pub struct TessellateOptions {
     pub max_depth: u32,
     /// Stop splitting once the result has this many triangles.
     pub max_triangles: usize,
+    /// Screen-space dicing, as Cycles's adaptive subdivision: split any
+    /// edge that looks longer than a number of pixels from a camera, so the
+    /// mesh is fine near it and coarse far away. `None` leaves the view out
+    /// of it.
+    pub view: Option<ViewDicing>,
+}
+
+/// A camera, as [`TessellateOptions::view`] sees it — in the geometry's own
+/// units and space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewDicing {
+    /// The camera's position, in the geometry's space.
+    pub eye: Vector3,
+    /// Pixels a geometry unit covers at unit distance (perspective: the
+    /// image height over `2·tan(fov/2)`), or at any distance (orthographic).
+    pub pixels_per_unit: f32,
+    pub perspective: bool,
+    /// Split an edge longer than this many pixels on screen.
+    pub rate: f32,
+}
+
+impl ViewDicing {
+    /// How many pixels the edge `a`–`b` covers, measured at its middle.
+    pub fn pixels(&self, a: Vector3, b: Vector3) -> f32 {
+        let len = (a - b).length();
+        if self.perspective {
+            let d = ((a + b) * 0.5 - self.eye).length().max(1e-6);
+            len / d * self.pixels_per_unit
+        } else {
+            len * self.pixels_per_unit
+        }
+    }
 }
 
 impl Default for TessellateOptions {
@@ -62,6 +94,7 @@ impl Default for TessellateOptions {
             scale: 1.0,
             max_depth: 10,
             max_triangles: 4_000_000,
+            view: None,
         }
     }
 }
@@ -181,6 +214,12 @@ fn needs_split(m: &Mesh, a: u32, b: u32, map: &CpuTexture, o: &TessellateOptions
     let (a, b) = if a < b { (a, b) } else { (b, a) };
     let (pa, pb) = (m.p[a as usize], m.p[b as usize]);
     if o.max_edge > 0.0 && (pa - pb).length() > o.max_edge {
+        return true;
+    }
+    if let Some(v) = &o.view
+        && v.rate > 0.0
+        && v.pixels(pa, pb) > v.rate
+    {
         return true;
     }
     if o.tolerance > 0.0 {
@@ -375,6 +414,39 @@ mod tests {
             }
         }
         assert!(edges_ok(&g));
+    }
+
+    /// Dicing by the view: edges near the camera come out about the rate in
+    /// pixels, edges far away much longer in the world but the same on
+    /// screen, and no cracks.
+    #[test]
+    fn view_dicing_is_fine_near_the_camera_and_coarse_far() {
+        // A square running away from a camera low over its near edge.
+        let view = ViewDicing { eye: Vector3::new(0.0, -0.6, 0.15), pixels_per_unit: 300.0, perspective: true, rate: 4.0 };
+        let g = tessellate_for_displacement(
+            &PlaneGeometry::new(1.0, 1.0),
+            &spot_map(),
+            &TessellateOptions { view: Some(view), max_depth: 12, ..Default::default() },
+        );
+        assert!(edges_ok(&g));
+        let pos = &g.get_attribute("position").unwrap().array;
+        let p = |i: u32| Vector3::new(pos[i as usize * 3], pos[i as usize * 3 + 1], pos[i as usize * 3 + 2]);
+        let (mut near, mut far) = ((0.0f32, 0), (0.0f32, 0));
+        for t in g.index.as_ref().unwrap().chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (pa, pb) = (p(a), p(b));
+                assert!(view.pixels(pa, pb) <= view.rate + 1e-3, "an edge of {} px", view.pixels(pa, pb));
+                let y = (pa.y + pb.y) * 0.5;
+                let len = (pa - pb).length();
+                if y < -0.4 {
+                    near = (near.0 + len, near.1 + 1);
+                } else if y > 0.4 {
+                    far = (far.0 + len, far.1 + 1);
+                }
+            }
+        }
+        let (near, far) = (near.0 / near.1 as f32, far.0 / far.1 as f32);
+        assert!(far > 2.5 * near, "edges {near} near, {far} far");
     }
 
     #[test]

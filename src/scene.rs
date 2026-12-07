@@ -60,6 +60,16 @@ pub struct Scene {
     /// along each surface's view ray, so the sky behind shows no shafts
     /// there.
     pub medium: Option<Medium>,
+    /// Volumes that vary through space — smoke, fire, clouds — as voxel
+    /// grids ([`GridVolume`](crate::grid_volume::GridVolume)). The path
+    /// tracer renders them (CPU and GPU); the raster renderers do not draw
+    /// them.
+    pub volumes: Vec<crate::grid_volume::GridVolume>,
+    /// Bounced light for the raster renderers: a box of irradiance probes
+    /// ([`ProbeVolume`](crate::probe_volume::ProbeVolume)), usually baked by
+    /// the path tracer. Surfaces inside it take their indirect diffuse light
+    /// from it. The path tracer ignores it — it traces that light itself.
+    pub probe_volume: Option<std::sync::Arc<crate::probe_volume::ProbeVolume>>,
 }
 
 impl Scene {
@@ -97,6 +107,8 @@ impl Scene {
             environment_rotation: crate::math::Euler::default(),
             fog: FogParams::default(),
             medium: None,
+            volumes: Vec::new(),
+            probe_volume: None,
         }
     }
 

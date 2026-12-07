@@ -17,12 +17,15 @@ mod gpos;
 mod hdr;
 pub mod json;
 pub mod ktx2;
+pub(crate) mod lz4_block;
 pub mod meshopt;
 mod obj;
 mod ply;
 mod stl;
 #[cfg(feature = "usd")]
 pub mod usd;
+pub mod vdb;
+pub mod materialx;
 // Font loading only asks whether a face has mark positioning; reading the
 // attachments is for `captions`.
 #[cfg_attr(not(feature = "captions"), allow(dead_code))]

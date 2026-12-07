@@ -43,6 +43,28 @@ let panel = presets::solar_cell();       // dark cells + cover-glass clearcoat
 let bell  = presets::anodized_titanium(320.0);  // thin-film hue by thickness (nm)
 ```
 
+## MaterialX
+
+`loaders::materialx` reads MaterialX documents (`.mtlx`), the format studios
+hand look development between tools in, onto `PhysicalMaterial`: Autodesk
+Standard Surface, OpenPBR Surface, `UsdPreviewSurface` and glTF PBR, each
+with MaterialX 1.39's own defaults (generated from its library). An input
+connected to a lone image becomes that texture, its tiling kept; a node graph
+of images and arithmetic — tint, mix, extract, clamp, remap, `place2d`,
+normal maps — is evaluated per texel and baked into one. What the material
+has no slot for, and any node outside that set, is listed in the material's
+`notes` rather than dropped silently.
+
+```rust
+for m in threers::loaders::materialx::load("brass.mtlx")? {
+    let mesh = Mesh::new(geometry.clone(), Material::Physical(m.material));
+}
+```
+
+`tests/materialx.rs` holds every model to the values MaterialX itself
+resolves for the same document, and the graphs to the texels of images whose
+contents are known.
+
 ## Glass
 
 A `PhysicalMaterial` with `transmission` is glass. `transparency` picks how
@@ -170,6 +192,53 @@ In the three.js shim, `renderer.shadowMap.type`, `light.shadow.bias`,
 `.normalBias`, `.radius` and `.mapSize` reach the renderer as three.js has
 them (bias negative); from `WebLight`, `setShadowParams`, `setShadowMapSize`,
 `setShadowCascades` and `setShadowSoftness`.
+
+## Bounced light
+
+A rasteriser shades a surface from the lights alone. Light that bounced off
+something first — a red wall's glow on a white floor, the sky a window lets
+into a room — needs the rest of the scene, and `Scene::probe_volume` brings it
+in: a box of irradiance probes on a grid (`probe_volume::ProbeVolume`), each
+holding the light arriving at its point from every direction. A surface
+inside the box reads the eight probes around it, interpolated, each turned to
+the surface's normal, as its indirect diffuse light. Where the box covers it,
+that replaces the environment map's diffuse light (a probe has the sky in it,
+as the scene occludes it); ambient and hemisphere lights still add.
+
+The path tracer fills the probes:
+
+```rust
+use std::sync::Arc;
+use threers::probe_volume::ProbeVolume;
+use threers::raytrace::{bake_probe_volume, RaytraceSettings};
+
+let (lo, hi) = (Vector3::new(-1.4, 0.1, -1.4), Vector3::new(1.4, 2.9, 1.4));
+let layout = ProbeVolume::new(lo, hi, ProbeVolume::dims_for(lo, hi)).unwrap();
+let baked = bake_probe_volume(&mut scene, layout, 512, &RaytraceSettings::default());
+scene.probe_volume = Some(Arc::new(baked));
+```
+
+A probe gathers what the raster renderer does not already shade directly:
+point, spot and directional light only after a bounce, rect-area lights not
+on their faces, and the environment, emissive meshes and every bounce of
+every light in full. Each probe keeps irradiance as order-1 spherical
+harmonics — twelve numbers — so a whole volume of up to 340 probes is one
+uniform buffer, and needs no texture unit (WebGL2's sixteen are all taken).
+Re-bake when the lights or the room change; moving objects are lit by the
+probes but do not change them.
+
+Light leaking through walls is held back two ways. A probe a quarter or more
+of whose rays meet back faces is inside geometry and takes no part, and a
+probe behind the surface being shaded counts far less than one in front
+(DDGI's weighting). Walls thinner than the probe spacing can still leak a
+little. In the browser, `scene.setProbeVolume(minX, minY, minZ, maxX, maxY,
+maxZ, nx, ny, nz, coefficients)` takes a baked volume's twelve numbers a
+probe.
+
+`tests/probe_volume.rs` checks the shader against the CPU's
+`ProbeVolume::irradiance` pixel for pixel, and that in a room lit by one point
+light the probes take a raster render's mean error from the path tracer from
+0.200 to 0.044, with each wall's colour on the floor beside it.
 
 ## Fur
 

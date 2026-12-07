@@ -755,7 +755,7 @@ impl WgpuWindow {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("threers window"),
-                required_features: adapter.features() & crate::gpu::TEXTURE_FEATURES,
+                required_features: crate::gpu::renderer_features(&adapter),
                 required_limits: limits,
                 ..Default::default()
             })

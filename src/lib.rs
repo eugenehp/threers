@@ -75,7 +75,8 @@
 //! | `iges` | | IGES 5.3 file syntax: sections, directory entries, parameters | — |
 //! | `assembly-check` | | Assembly motion checks (body correspondence, axis recovery, swept volume) | — |
 //! | `learned-denoise` | | Trained U-Net denoiser beside À-Trous (implies `raytrace`) | — |
-//! | `learned-denoise-metal`, `learned-denoise-gpu` | | The same network on Metal or wgpu (imply `learned-denoise`) | — |
+//! | `learned-denoise-gpu` | | The learned denoiser on the GPU (wgpu) when there is one (implies `learned-denoise`) | — |
+//! | `learned-denoise-metal` | | Accepted for compatibility; the same as `learned-denoise` | — |
 //! | `webgl` | | WebGL2 in the browser through wgpu's GL backend, where WebGPU is missing (implies `render`) | — |
 //!
 //! ## Meta bundles
@@ -222,6 +223,9 @@ pub mod fur;
 pub mod fx;
 pub use fur::{FurGroom, FurMaterial};
 pub mod geometries;
+pub mod grid_volume;
+pub mod probe_volume;
+pub mod ocio;
 pub mod helpers;
 pub mod kinematics;
 pub mod lights;

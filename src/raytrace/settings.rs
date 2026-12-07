@@ -288,6 +288,31 @@ pub struct RaytraceSettings {
     /// under others, as they would in a photograph. Off by default, when
     /// transport is RGB; noisier by a little in saturated colours.
     pub spectral: bool,
+    /// Pick lights by a light tree ([`super::light_tree`]): by how much each
+    /// is likely to give the point being shaded — near, bright, facing it —
+    /// rather than by its power alone (emitting meshes) or at random
+    /// (analytic lights). What makes a scene with hundreds or thousands of
+    /// lights render; on by default, as in Cycles. Off, the old global
+    /// choice: the same image, with the noise of that choice.
+    pub light_tree: bool,
+    /// Caustics by photon mapping ([`super::photons`]): photons shot from
+    /// the lights each pass, through glass and mirrors onto what is behind
+    /// them — the focused light a path tracer renders as speckle or, from a
+    /// point light or the sun, not at all. 0 (the default) is off; 100 000
+    /// to a million a pass is the usual range. Biased at any sample count
+    /// and consistent as passes accumulate (the gather radius shrinks). CPU
+    /// backend only, and not in spectral mode; [`Self::caustic_roughness`]
+    /// should stay 0 beside it.
+    pub caustic_photons: u32,
+    /// Where this renderer's sample indices start: distributed rendering.
+    /// Worker `k` of `n`, each tracing `s` samples, sets `k · s`; their films
+    /// merged ([`super::RaytraceRenderer::merge_film_checkpoint`]) are then
+    /// the film one machine tracing `n · s` would have made — the same
+    /// stratified sequence, split, rather than `n` copies of its first `s`.
+    pub sample_offset: u32,
+    /// The photon gather radius of the first pass, world units; 0 picks one
+    /// from the scene's size.
+    pub caustic_photon_radius: f32,
     /// Displacement finer than the mesh: where a material has a
     /// `displacement_map`, split its geometry until the map's detail shows —
     /// edges at most eight times this long, and shorter where the surface
@@ -296,6 +321,15 @@ pub struct RaytraceSettings {
     /// [`crate::geometries::tessellate_for_displacement`]). 0 (the default)
     /// moves the mesh's own vertices only, as the raster renderers do.
     pub displacement_edge: f32,
+    /// Displacement diced by the view, as Cycles's adaptive subdivision: split
+    /// a displaced mesh until each edge covers at most this many pixels from
+    /// the camera — fine near it, coarse far away. What is off screen is
+    /// diced as if it were on it (Cycles dices it coarser), bounded by the
+    /// tessellator's four-million-triangle cap. Cycles's default is 1; 0
+    /// (the default here) leaves it to `displacement_edge`. The scene is re-diced when the
+    /// camera moves. Instanced geometry, shared by copies at many distances,
+    /// keeps to `displacement_edge`.
+    pub dicing_rate: f32,
     /// Light groups (Cycles's, V-Ray's light selects): one pass each for
     /// the light that came from the lights and emitting meshes with these
     /// object names — or under an object with one — direct and bounced, all
@@ -387,10 +421,15 @@ impl Default for RaytraceSettings {
             shadow_terminator: 0.1,
             catcher_reflections: false,
             spectral: false,
+            light_tree: true,
+            caustic_photons: 0,
+            sample_offset: 0,
+            caustic_photon_radius: 0.0,
             light_aovs: false,
             utility_passes: false,
             cryptomatte: false,
             displacement_edge: 0.0,
+            dicing_rate: 0.0,
             light_groups: Vec::new(),
             mattes: Vec::new(),
         }

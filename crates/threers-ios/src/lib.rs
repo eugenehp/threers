@@ -138,6 +138,9 @@ pub enum CameraRequest {
     Home,
     /// Turn about the focus on its own, or stop.
     Spin(bool),
+    /// Turn about the focus by these angles (radians): about the vertical,
+    /// and up or down (a phone's gyroscope turning the view).
+    Turn(f32, f32),
 }
 
 /// For the view: window or AR.

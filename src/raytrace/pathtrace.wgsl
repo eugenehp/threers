@@ -50,6 +50,8 @@ const ACCUM_STRIDE: u32 = 14u;
 // nodes on any tree deeper than that — geometry missing from the render and
 // light leaking through it, with nothing to say so.
 const MAX_STACK: u32 = 64u;
+// A texture rectangle's atlas page rides in its x; MUST match gpu.rs.
+const ATLAS_PAGE_STRIDE: f32 = 16384.0;
 
 struct Uniforms {
     // xyz = camera position, w = 1 for perspective
@@ -125,6 +127,12 @@ struct Uniforms {
     medium_albedo: vec4<f32>,
     medium_min: vec4<f32>,
     medium_max: vec4<f32>,
+    // Voxel volumes (`Scene::volumes`): count, where their headers start in
+    // `data` (VOL_STRIDE each), emission points per segment, unused.
+    volumes: vec4<u32>,
+    // Light trees: 1 if on, their header in `data`, analytic lights in the
+    // tree, distant lights.
+    light_tree: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> uni: Uniforms;
@@ -138,7 +146,7 @@ struct Uniforms {
 // (`RaytraceSettings::light_aovs`) — 21 more a pixel, `LightAov::ALL`'s seven
 // RGB sums, after every pixel's record.
 @group(0) @binding(4) var<storage, read_write> accum: array<f32>;
-@group(0) @binding(5) var atlas: texture_2d<f32>;
+@group(0) @binding(5) var atlas: texture_2d_array<f32>;
 
 // ---------------------------------------------------------------- random
 
@@ -485,6 +493,9 @@ fn atlas_sample(rect: vec4<f32>, uv_in: vec2<f32>, wrap: u32) -> vec4<f32> {
     if (size.x <= 0.0 || size.y <= 0.0) {
         return vec4<f32>(1.0, 1.0, 1.0, 1.0);
     }
+    // The page rides in x (`Atlas::insert_scaled`).
+    let page = floor(rect.x / ATLAS_PAGE_STRIDE);
+    let origin = vec2<f32>(rect.x - page * ATLAS_PAGE_STRIDE, rect.y);
     let uv = wrap_uv(uv_in, wrap);
     let f = uv * size - vec2<f32>(0.5, 0.5);
     let i0 = floor(f);
@@ -507,7 +518,7 @@ fn atlas_sample(rect: vec4<f32>, uv_in: vec2<f32>, wrap: u32) -> vec4<f32> {
             } else {
                 p.y = clamp(p.y, 0.0, size.y - 1.0);
             }
-            let texel = textureLoad(atlas, vec2<i32>(rect.xy + p), 0);
+            let texel = textureLoad(atlas, vec2<i32>(origin + p), i32(page), 0);
             let w = (select(1.0 - t.x, t.x, dx == 1)) * (select(1.0 - t.y, t.y, dy == 1));
             c = c + texel * w;
         }
@@ -753,17 +764,14 @@ fn tri_vertex(tri: u32, i: u32) -> vec3<f32> {
     let b = uni.data_offsets.x + tri * TRI_STRIDE + i * 3u;
     return vec3<f32>(data[b], data[b + 1u], data[b + 2u]);
 }
-
 fn tri_normal_at(tri: u32, i: u32) -> vec3<f32> {
     let b = uni.data_offsets.x + tri * TRI_STRIDE + 9u + i * 3u;
     return vec3<f32>(data[b], data[b + 1u], data[b + 2u]);
 }
-
 fn tri_uv_at(tri: u32, i: u32) -> vec2<f32> {
     let b = uni.data_offsets.x + tri * TRI_STRIDE + 18u + i * 2u;
     return vec2<f32>(data[b], data[b + 1u]);
 }
-
 fn tri_color_at(tri: u32, i: u32) -> vec3<f32> {
     let b = uni.data_offsets.x + tri * TRI_STRIDE + 24u + i * 3u;
     return vec3<f32>(data[b], data[b + 1u], data[b + 2u]);
@@ -2913,23 +2921,38 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
         return out;
     }
     let n = uni.counts.w;
-    let u0 = rand(rng);
-    let slot = emissive_pick(u0, 0u, n);
-    var p_select = emissive_prob(slot);
+    var slot = 0u;
+    var p_select = 0.0;
+    var v = 0.0;
+    if (lt_on() && lt_header(6u) > 0u) {
+        // By the light tree, then a fresh number for a copy's triangle
+        // (`RaytraceScene::pick_emitter`).
+        let pick = lt_sample(lt_header(3u), p, rng);
+        if (!pick.ok) {
+            return out;
+        }
+        slot = pick.item;
+        p_select = pick.pdf;
+        v = rand(rng);
+    } else {
+        let u0 = rand(rng);
+        slot = emissive_pick(u0, 0u, n);
+        p_select = emissive_prob(slot);
+        var prev = 0.0;
+        if (slot > 0u) {
+            prev = emissive_cdf(slot - 1u);
+        }
+        v = clamp((u0 - prev) / max(p_select, 1e-30), 0.0, 1.0);
+    }
     if (p_select <= 0.0) {
         return out;
     }
     var tri = idx[uni.idx_offsets.w + slot];
     var inst = NO_INSTANCE;
-    // A copy: then a triangle among its geometry's emitters, by where u0 fell
-    // in the copy's share (as `EmissiveSet::sample`), placed through it.
+    // A copy: then a triangle among its geometry's emitters, by `v` (as
+    // `EmissiveSet::sample`), placed through it.
     if (tri == COPY_ENTRY) {
         inst = emissive_instance(slot);
-        var prev = 0.0;
-        if (slot > 0u) {
-            prev = emissive_cdf(slot - 1u);
-        }
-        let v = clamp((u0 - prev) / p_select, 0.0, 1.0);
         let first = n + bitcast<u32>(data[instance_at(inst) + 29u]);
         let count = bitcast<u32>(data[instance_at(inst) + 30u]);
         let j = emissive_pick(v, first, first + count);
@@ -3003,7 +3026,7 @@ fn sample_emissive(p: vec3<f32>, rng: ptr<function, Sampler>) -> EmitterSample {
     return out;
 }
 
-fn emissive_pdf_for(tri: u32, inst: u32, area: f32, distance: f32, cos_light: f32) -> f32 {
+fn emissive_pdf_for(tri: u32, inst: u32, area: f32, distance: f32, cos_light: f32, seen_from: vec3<f32>) -> f32 {
     if (uni.counts.w == 0u) {
         return 0.0;
     }
@@ -3012,6 +3035,7 @@ fn emissive_pdf_for(tri: u32, inst: u32, area: f32, distance: f32, cos_light: f3
         return 0.0;
     }
     var p_select = 0.0;
+    var entry_of = slot;
     if (inst == NO_INSTANCE) {
         p_select = emissive_prob(slot);
     } else {
@@ -3028,11 +3052,188 @@ fn emissive_pdf_for(tri: u32, inst: u32, area: f32, distance: f32, cos_light: f3
             lprev = emissive_cdf(j - 1u);
         }
         p_select = emissive_prob(entry) * max(emissive_cdf(j) - lprev, 0.0);
+        entry_of = entry;
+    }
+    // With the light tree, the entry's share is the tree's from `seen_from`, not
+    // the global one (`RaytraceScene::emitter_probability`).
+    if (lt_on() && lt_header(6u) > 0u) {
+        p_select = p_select / max(emissive_prob(entry_of), 1e-30)
+            * lt_pdf(lt_header(3u), bitcast<u32>(data[lt_header(4u) + entry_of]), seen_from);
     }
     if (p_select <= 0.0 || area <= 0.0 || abs(cos_light) <= 1e-6) {
         return 0.0;
     }
     return p_select * distance * distance / (abs(cos_light) * area);
+}
+
+// ---------------------------------------------------------------- light tree
+//
+// The CPU's `raytrace::light_tree`: nodes of LT_STRIDE floats (`pack_light_trees`),
+// a child picked by importance at each level.
+
+const LT_STRIDE: u32 = 16u;
+const LT_NONE: u32 = 0xffffffffu;
+const LT_ANGLE_MARGIN: f32 = 2e-3;
+
+fn lt_on() -> bool {
+    return uni.light_tree.x != 0u;
+}
+
+fn lt_header(i: u32) -> u32 {
+    return bitcast<u32>(data[uni.light_tree.y + i]);
+}
+
+fn lt_f(nodes: u32, n: u32, i: u32) -> f32 {
+    return data[nodes + n * LT_STRIDE + i];
+}
+
+fn lt_importance(nodes: u32, n: u32, p: vec3<f32>) -> f32 {
+    let energy = lt_f(nodes, n, 6u);
+    if (energy <= 0.0) {
+        return 0.0;
+    }
+    let lo = vec3<f32>(lt_f(nodes, n, 0u), lt_f(nodes, n, 1u), lt_f(nodes, n, 2u));
+    let hi = vec3<f32>(lt_f(nodes, n, 3u), lt_f(nodes, n, 4u), lt_f(nodes, n, 5u));
+    let c = (lo + hi) * 0.5;
+    let r = length(hi - lo) * 0.5;
+    let to_p = p - c;
+    let d2 = dot(to_p, to_p);
+    let d2c = max(max(d2, r * r * 0.25), 1e-12);
+    let theta_o = lt_f(nodes, n, 10u);
+    let theta_e = lt_f(nodes, n, 11u);
+    if (theta_o + theta_e >= PI) {
+        return energy / d2c;
+    }
+    let d = sqrt(d2);
+    if (d <= r) {
+        return energy / d2c;
+    }
+    let axis = vec3<f32>(lt_f(nodes, n, 7u), lt_f(nodes, n, 8u), lt_f(nodes, n, 9u));
+    let theta = acos(clamp(dot(to_p / d, axis), -1.0, 1.0));
+    let theta_u = asin(clamp(r / d, 0.0, 1.0));
+    let theta_p = max(theta - theta_o - theta_u - LT_ANGLE_MARGIN, 0.0);
+    if (theta_p >= theta_e) {
+        return 0.0;
+    }
+    return energy * cos(theta_p) / d2c;
+}
+
+struct LtPick {
+    ok: bool,
+    item: u32,
+    pdf: f32,
+};
+
+// `LightTree::sample`.
+fn lt_sample(nodes: u32, p: vec3<f32>, rng: ptr<function, Sampler>) -> LtPick {
+    var out: LtPick;
+    out.ok = false;
+    if (lt_importance(nodes, 0u, p) <= 0.0) {
+        return out;
+    }
+    var n = 0u;
+    var pdf = 1.0;
+    for (var depth = 0u; depth < 64u; depth = depth + 1u) {
+        let item = bitcast<u32>(lt_f(nodes, n, 13u));
+        if (item != LT_NONE) {
+            out.ok = true;
+            out.item = item;
+            out.pdf = pdf;
+            return out;
+        }
+        let l = n + 1u;
+        let r = bitcast<u32>(lt_f(nodes, n, 12u));
+        let il = lt_importance(nodes, l, p);
+        let ir = lt_importance(nodes, r, p);
+        let total = il + ir;
+        if (!(total > 0.0) || total > INF) {
+            return out;
+        }
+        let pl = il / total;
+        if (rand(rng) < pl) {
+            n = l;
+            pdf = pdf * pl;
+        } else {
+            n = r;
+            pdf = pdf * (1.0 - pl);
+        }
+    }
+    return out;
+}
+
+// `LightTree::pdf`: the probability of reaching `leaf` from the root.
+fn lt_pdf(nodes: u32, leaf: u32, p: vec3<f32>) -> f32 {
+    if (leaf == LT_NONE) {
+        return 0.0;
+    }
+    var pdf = 1.0;
+    var n = leaf;
+    for (var depth = 0u; depth < 64u && n != 0u; depth = depth + 1u) {
+        let parent = bitcast<u32>(lt_f(nodes, n, 14u));
+        let l = parent + 1u;
+        let r = bitcast<u32>(lt_f(nodes, parent, 12u));
+        let il = lt_importance(nodes, l, p);
+        let ir = lt_importance(nodes, r, p);
+        let total = il + ir;
+        if (!(total > 0.0) || total > INF) {
+            return 0.0;
+        }
+        pdf = pdf * select(ir, il, n == l) / total;
+        n = parent;
+    }
+    return pdf;
+}
+
+struct LightPick {
+    ok: bool,
+    index: u32,
+    pdf: f32,
+};
+
+// `RaytraceScene::pick_light`: an analytic light for `p`, and its probability.
+fn pick_light(p: vec3<f32>, rng: ptr<function, Sampler>) -> LightPick {
+    var out: LightPick;
+    out.ok = false;
+    let n = uni.counts.z;
+    if (n == 0u) {
+        return out;
+    }
+    let n_tree = uni.light_tree.z;
+    let n_far = uni.light_tree.w;
+    let nodes = lt_header(0u);
+    let live = lt_on() && n_tree > 0u && lt_importance(nodes, 0u, p) > 0.0;
+    if (!live) {
+        if (lt_on()) {
+            if (n_far == 0u) {
+                return out;
+            }
+            let i = min(u32(rand(rng) * f32(n_far)), n_far - 1u);
+            out.ok = true;
+            out.index = bitcast<u32>(data[lt_header(2u) + i]);
+            out.pdf = 1.0 / f32(n_far);
+            return out;
+        }
+        out.ok = true;
+        out.index = min(u32(rand(rng) * f32(n)), n - 1u);
+        out.pdf = 1.0 / f32(n);
+        return out;
+    }
+    let q = f32(n_far) / f32(n_far + n_tree);
+    if (rand(rng) < q) {
+        let i = min(u32(rand(rng) * f32(n_far)), n_far - 1u);
+        out.ok = true;
+        out.index = bitcast<u32>(data[lt_header(2u) + i]);
+        out.pdf = q / f32(n_far);
+        return out;
+    }
+    let pick = lt_sample(nodes, p, rng);
+    if (!pick.ok) {
+        return out;
+    }
+    out.ok = true;
+    out.index = bitcast<u32>(data[lt_header(1u) + pick.item]);
+    out.pdf = (1.0 - q) * pick.pdf;
+    return out;
 }
 
 // ---------------------------------------------------------------- visibility
@@ -3083,14 +3284,18 @@ fn medium_transmittance(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> f32 {
     return exp(-(sp.y - sp.x) * uni.medium.x);
 }
 
+// The anisotropy of the medium the path last collided in: the homogeneous
+// medium's or a voxel volume's.
+var<private> phase_g: f32;
+
 fn hg_phase(cos: f32) -> f32 {
-    let g = clamp(uni.medium.y, -0.99, 0.99);
+    let g = clamp(phase_g, -0.99, 0.99);
     let denom = 1.0 + g * g - 2.0 * g * cos;
     return (1.0 - g * g) / (4.0 * PI * denom * sqrt(max(denom, 1e-12)));
 }
 
 fn hg_sample(d: vec3<f32>, u1: f32, u2: f32) -> vec3<f32> {
-    let g = clamp(uni.medium.y, -0.99, 0.99);
+    let g = clamp(phase_g, -0.99, 0.99);
     var ct = 1.0 - 2.0 * u1;
     if (abs(g) >= 1e-3) {
         let s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
@@ -3108,10 +3313,352 @@ fn visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32, query: u32) -
         shadow_query = query | 0x200u;
     }
     let v = surface_visibility(o, d, t_max_in, eps);
-    if (uni.medium.x > 0.0 && dot(v, v) > 0.0) {
-        return v * medium_transmittance(o, d, t_max_in);
+    if (dot(v, v) <= 0.0) {
+        return v;
     }
-    return v;
+    var tr = 1.0;
+    if (uni.medium.x > 0.0) {
+        tr = medium_transmittance(o, d, t_max_in);
+    }
+    if (uni.volumes.x > 0u && tr > 0.0) {
+        // No sampler on a shadow ray: random numbers from the ray itself, as
+        // the CPU's `RayRng`, so the render does not depend on batching.
+        var st = hash32(bitcast<u32>(o.x) ^ hash32(bitcast<u32>(o.y) ^ hash32(bitcast<u32>(o.z)
+            ^ hash32(bitcast<u32>(d.x) ^ hash32(bitcast<u32>(d.y) ^ hash32(bitcast<u32>(d.z)))))));
+        for (var k = 0u; k < uni.volumes.x; k = k + 1u) {
+            tr = tr * vol_transmittance(k, o, d, t_max_in, &st);
+            if (tr <= 0.0) {
+                break;
+            }
+        }
+    }
+    return v * tr;
+}
+
+// ---------------------------------------------------------------- voxel volumes
+//
+// The CPU's `raytrace::volumes`, transcribed: a ray taken into the density
+// grid's voxel space, a 3D DDA over 8³-voxel bricks, delta tracking against
+// each brick's majorant for collisions, ratio tracking for shadow rays, and
+// emission integrated over the emitting bricks in front of the path's next
+// event.
+
+const VOL_STRIDE: u32 = 40u;
+const VOL_BRICK: f32 = 8.0;
+// Bricks a ray may cross in one volume before it is cut off: a guard against
+// a degenerate transform, far past any real grid's diagonal.
+const VOL_MAX_STEPS: u32 = 4096u;
+
+fn vol_f(k: u32, i: u32) -> f32 {
+    return data[uni.volumes.y + k * VOL_STRIDE + i];
+}
+
+fn vol_u(k: u32, i: u32) -> u32 {
+    return bitcast<u32>(vol_f(k, i));
+}
+
+fn vol_dims(k: u32, i: u32) -> vec3<u32> {
+    return vec3<u32>(vol_u(k, i), vol_u(k, i + 1u), vol_u(k, i + 2u));
+}
+
+fn grid_at(base: u32, dims: vec3<u32>, c: vec3<i32>) -> f32 {
+    let q = vec3<u32>(clamp(c, vec3<i32>(0, 0, 0), vec3<i32>(dims) - vec3<i32>(1, 1, 1)));
+    return data[base + (q.z * dims.y + q.y) * dims.x + q.x];
+}
+
+// Trilinear at `p` in voxel units, samples at cell centres, edges clamped.
+fn grid_voxel(base: u32, dims: vec3<u32>, p: vec3<f32>) -> f32 {
+    let x = p - vec3<f32>(0.5, 0.5, 0.5);
+    let f = floor(x);
+    let c = vec3<i32>(f);
+    let t = x - f;
+    let c00 = mix(grid_at(base, dims, c), grid_at(base, dims, c + vec3<i32>(1, 0, 0)), t.x);
+    let c10 = mix(grid_at(base, dims, c + vec3<i32>(0, 1, 0)), grid_at(base, dims, c + vec3<i32>(1, 1, 0)), t.x);
+    let c01 = mix(grid_at(base, dims, c + vec3<i32>(0, 0, 1)), grid_at(base, dims, c + vec3<i32>(1, 0, 1)), t.x);
+    let c11 = mix(grid_at(base, dims, c + vec3<i32>(0, 1, 1)), grid_at(base, dims, c + vec3<i32>(1, 1, 1)), t.x);
+    return mix(mix(c00, c10, t.y), mix(c01, c11, t.y), t.z);
+}
+
+// At `p` in the unit cube; 0 outside it.
+fn grid_unit(base: u32, dims: vec3<u32>, p: vec3<f32>) -> f32 {
+    if (any(p < vec3<f32>(0.0, 0.0, 0.0)) || any(p > vec3<f32>(1.0, 1.0, 1.0))) {
+        return 0.0;
+    }
+    return grid_voxel(base, dims, p * vec3<f32>(dims));
+}
+
+fn vol_sigma(k: u32, p: vec3<f32>) -> f32 {
+    return max(grid_voxel(vol_u(k, 27u), vol_dims(k, 12u), p), 0.0) * vol_f(k, 18u);
+}
+
+fn blackbody_color(kelvin: f32) -> vec3<f32> {
+    let t = clamp(kelvin, 1000.0, 40000.0) / 100.0;
+    var r = 255.0;
+    var g = 99.4708 * log(t) - 161.11957;
+    var b = 255.0;
+    if (t > 66.0) {
+        r = 329.69873 * pow(t - 60.0, -0.13320476);
+        g = 288.12217 * pow(t - 60.0, -0.07551485);
+    } else if (t <= 19.0) {
+        b = 0.0;
+    } else {
+        b = 138.51773 * log(t - 10.0) - 305.0448;
+    }
+    let c = clamp(vec3<f32>(r, g, b) / 255.0, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4, 2.4, 2.4)), c / 12.92, c <= vec3<f32>(0.04045, 0.04045, 0.04045));
+}
+
+// `GridVolume::emission_at` at `p` in the unit cube.
+fn vol_emission_at(k: u32, p: vec3<f32>) -> vec3<f32> {
+    var e = vec3<f32>(0.0, 0.0, 0.0);
+    let eb = vol_u(k, 30u);
+    if (eb != 0xffffffffu) {
+        e = e + vec3<f32>(vol_f(k, 23u), vol_f(k, 24u), vol_f(k, 25u)) * grid_unit(eb, vol_dims(k, 31u), p);
+    }
+    let tb = vol_u(k, 34u);
+    if (tb != 0xffffffffu) {
+        let kelvin = grid_unit(tb, vol_dims(k, 35u), p);
+        if (kelvin >= 800.0) {
+            let t2 = kelvin * kelvin;
+            // σ·10⁻⁶/π, as `grid_volume::BLACKBODY_SCALE`.
+            e = e + blackbody_color(kelvin) * (1.8049e-14 * t2 * t2 * vol_f(k, 26u));
+        }
+    }
+    return e;
+}
+
+struct VolRay {
+    o: vec3<f32>,
+    d: vec3<f32>,
+};
+
+fn vol_ray(k: u32, o: vec3<f32>, d: vec3<f32>) -> VolRay {
+    var r: VolRay;
+    let r0 = vec4<f32>(vol_f(k, 0u), vol_f(k, 1u), vol_f(k, 2u), vol_f(k, 3u));
+    let r1 = vec4<f32>(vol_f(k, 4u), vol_f(k, 5u), vol_f(k, 6u), vol_f(k, 7u));
+    let r2 = vec4<f32>(vol_f(k, 8u), vol_f(k, 9u), vol_f(k, 10u), vol_f(k, 11u));
+    let o4 = vec4<f32>(o, 1.0);
+    r.o = vec3<f32>(dot(r0, o4), dot(r1, o4), dot(r2, o4));
+    r.d = vec3<f32>(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d));
+    return r;
+}
+
+struct Dda {
+    cell: vec3<i32>,
+    step: vec3<i32>,
+    next: vec3<f32>,
+    delta: vec3<f32>,
+    bricks: vec3<i32>,
+    t: f32,
+    t1: f32,
+    live: bool,
+    steps: u32,
+    // The brick `dda_next` last returned. Kept as an integer: through an f32
+    // a small index is a denormal, which a GPU may flush to zero.
+    idx: u32,
+};
+
+// Clip the voxel-space ray to the grid within [0, t_max) and set up the
+// walk over its bricks (`RtVolume::walk`).
+fn dda_begin(k: u32, r: VolRay, t_max: f32) -> Dda {
+    var s: Dda;
+    s.live = false;
+    s.steps = 0u;
+    let hi = vec3<f32>(vol_dims(k, 12u));
+    var t0 = 0.0;
+    var t1 = t_max;
+    for (var a = 0u; a < 3u; a = a + 1u) {
+        if (abs(r.d[a]) < 1e-20) {
+            if (r.o[a] < 0.0 || r.o[a] > hi[a]) {
+                return s;
+            }
+            continue;
+        }
+        var ta = (0.0 - r.o[a]) / r.d[a];
+        var tb = (hi[a] - r.o[a]) / r.d[a];
+        if (ta > tb) {
+            let x = ta;
+            ta = tb;
+            tb = x;
+        }
+        t0 = max(t0, ta);
+        t1 = min(t1, tb);
+    }
+    if (!(t0 < t1)) {
+        return s;
+    }
+    s.bricks = vec3<i32>(vol_dims(k, 15u));
+    s.t = t0;
+    s.t1 = t1;
+    s.live = true;
+    for (var a = 0u; a < 3u; a = a + 1u) {
+        let p = r.o[a] + r.d[a] * t0;
+        s.cell[a] = clamp(i32(floor(p / VOL_BRICK)), 0, s.bricks[a] - 1);
+        s.step[a] = 0;
+        s.next[a] = INF;
+        s.delta[a] = INF;
+        if (r.d[a] > 1e-20) {
+            s.step[a] = 1;
+            s.next[a] = (f32(s.cell[a] + 1) * VOL_BRICK - r.o[a]) / r.d[a];
+            s.delta[a] = VOL_BRICK / r.d[a];
+        } else if (r.d[a] < -1e-20) {
+            s.step[a] = -1;
+            s.next[a] = (f32(s.cell[a]) * VOL_BRICK - r.o[a]) / r.d[a];
+            s.delta[a] = -VOL_BRICK / r.d[a];
+        }
+    }
+    return s;
+}
+
+// The next brick: (enter, leave), its index in `idx`, and the walk moved
+// on; `live` false once there is none. A segment may be empty.
+fn dda_next(s: ptr<function, Dda>) -> vec2<f32> {
+    if (!(*s).live || (*s).t >= (*s).t1 || (*s).steps >= VOL_MAX_STEPS) {
+        (*s).live = false;
+        return vec2<f32>(0.0, 0.0);
+    }
+    (*s).steps = (*s).steps + 1u;
+    let n = (*s).next;
+    var a = 2u;
+    if (n.x <= n.y && n.x <= n.z) {
+        a = 0u;
+    } else if (n.y <= n.z) {
+        a = 1u;
+    }
+    let enter = (*s).t;
+    let leave = min(n[a], (*s).t1);
+    let c = (*s).cell;
+    let b = (*s).bricks;
+    (*s).idx = u32((c.z * b.y + c.y) * b.x + c.x);
+    (*s).t = leave;
+    (*s).cell[a] = c[a] + (*s).step[a];
+    if ((*s).cell[a] < 0 || (*s).cell[a] >= b[a]) {
+        (*s).live = false;
+    }
+    (*s).next[a] = n[a] + (*s).delta[a];
+    return vec2<f32>(enter, max(leave, enter));
+}
+
+// Delta tracking: distance to the first real collision before `t_max`, INF
+// for none (`RtVolume::sample_collision`).
+fn vol_collision(k: u32, o: vec3<f32>, d: vec3<f32>, t_max: f32, rng: ptr<function, Sampler>) -> f32 {
+    let r = vol_ray(k, o, d);
+    var s = dda_begin(k, r, t_max);
+    let maj_base = vol_u(k, 28u);
+    loop {
+        let seg = dda_next(&s);
+        if (seg.y <= seg.x) {
+            if (!s.live) {
+                break;
+            }
+            continue;
+        }
+        let maj = data[maj_base + s.idx];
+        if (maj > 0.0) {
+            var t = seg.x;
+            loop {
+                t = t - log(max(1.0 - rand(rng), 1e-12)) / maj;
+                if (t >= seg.y) {
+                    break;
+                }
+                if (rand(rng) * maj < vol_sigma(k, r.o + r.d * t)) {
+                    return t;
+                }
+            }
+        }
+        if (!s.live) {
+            break;
+        }
+    }
+    return INF;
+}
+
+fn hash_rand(st: ptr<function, u32>) -> f32 {
+    var state = *st;
+    let v = pcg(&state);
+    *st = state;
+    return f32(v >> 8u) * (1.0 / 16777216.0);
+}
+
+// Ratio tracking, with roulette once the weight is small
+// (`RtVolume::transmittance`).
+fn vol_transmittance(k: u32, o: vec3<f32>, d: vec3<f32>, t_max: f32, st: ptr<function, u32>) -> f32 {
+    let r = vol_ray(k, o, d);
+    var s = dda_begin(k, r, t_max);
+    let maj_base = vol_u(k, 28u);
+    var tr = 1.0;
+    loop {
+        let seg = dda_next(&s);
+        if (seg.y > seg.x) {
+            let maj = data[maj_base + s.idx];
+            if (maj > 0.0) {
+                var t = seg.x;
+                loop {
+                    t = t - log(max(1.0 - hash_rand(st), 1e-12)) / maj;
+                    if (t >= seg.y) {
+                        break;
+                    }
+                    tr = tr * max(1.0 - vol_sigma(k, r.o + r.d * t) / maj, 0.0);
+                    if (tr < 0.1) {
+                        if (hash_rand(st) >= tr * 10.0) {
+                            return 0.0;
+                        }
+                        tr = 0.1;
+                    }
+                }
+            }
+        }
+        if (!s.live) {
+            break;
+        }
+    }
+    return tr;
+}
+
+// `∫ e dt` from 0 to `t_end`, from `uni.volumes.z` points stratified over the
+// length in emitting bricks (`RtVolume::emission`). The points are in
+// increasing order, so a second walk places them all.
+fn vol_emission(k: u32, o: vec3<f32>, d: vec3<f32>, t_end: f32, rng: ptr<function, Sampler>) -> vec3<f32> {
+    let r = vol_ray(k, o, d);
+    let flags = vol_u(k, 29u);
+    var total = 0.0;
+    var s = dda_begin(k, r, t_end);
+    loop {
+        let seg = dda_next(&s);
+        if (seg.y > seg.x && data[flags + s.idx] > 0.5) {
+            total = total + (seg.y - seg.x);
+        }
+        if (!s.live) {
+            break;
+        }
+    }
+    let n = uni.volumes.z;
+    if (total <= 0.0 || n == 0u) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    let inv = 1.0 / vec3<f32>(vol_dims(k, 12u));
+    var sum = vec3<f32>(0.0, 0.0, 0.0);
+    var i = 0u;
+    var goal = rand(rng) / f32(n) * total;
+    var passed = 0.0;
+    var w = dda_begin(k, r, t_end);
+    loop {
+        let seg = dda_next(&w);
+        if (seg.y > seg.x && data[flags + w.idx] > 0.5) {
+            let len = seg.y - seg.x;
+            while (i < n && goal <= passed + len) {
+                let p = r.o + r.d * (seg.x + (goal - passed));
+                sum = sum + vol_emission_at(k, p * inv);
+                i = i + 1u;
+                goal = (f32(i) + rand(rng)) / f32(n) * total;
+            }
+            passed = passed + len;
+        }
+        if (!w.live || i >= n) {
+            break;
+        }
+    }
+    return sum * (total / f32(n));
 }
 
 fn surface_visibility(o: vec3<f32>, d: vec3<f32>, t_max_in: f32, eps: f32) -> vec3<f32> {
@@ -3394,9 +3941,9 @@ fn direct_light_add(
     eps: f32,
 ) -> vec3<f32> {
     var out = vec3<f32>(0.0, 0.0, 0.0);
-    let n_lights = uni.counts.z;
-    if (n_lights > 0u) {
-        let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
+    let lp = pick_light(hp, rng);
+    if (lp.ok) {
+        let li = lp.index;
         let ls = sample_analytic(li, hp, rng);
         let link = light_link(li);
         if (ls.valid && links(link & 0xffu, membership)) {
@@ -3406,7 +3953,7 @@ fn direct_light_add(
                 let vis = visibility(nee_origin(shadow_origin, hp, ls.dir), ls.dir, ls.dist, eps, (link >> 8u) & 0xffu);
                 if (dot(vis, vis) > 0.0) {
                     light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
-                    out = out + gather_eval(e, throughput * up(ls.weight) * vis * (cos * f32(n_lights)), bounce);
+                    out = out + gather_eval(e, throughput * up(ls.weight) * vis * (cos / lp.pdf), bounce);
                 }
             }
         }
@@ -3472,13 +4019,13 @@ fn catcher_ratio(
 ) -> f32 {
     var shadowed = 0.0;
     var unshadowed = 0.0;
-    let n_lights = uni.counts.z;
-    if (n_lights > 0u) {
-        let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
+    let lp = pick_light(hp, rng);
+    if (lp.ok) {
+        let li = lp.index;
         let ls = sample_analytic(li, hp, rng);
         let link = light_link(li);
         if (ls.valid && links(link & 0xffu, membership)) {
-            let c = luminance(bsdf_eval(b, wo, ls.dir).f * ls.weight) * abs(dot(ls.dir, ns));
+            let c = luminance(bsdf_eval(b, wo, ls.dir).f * ls.weight) * abs(dot(ls.dir, ns)) / lp.pdf;
             let blockers = (link >> 8u) & 0xffu;
             if (c > 0.0) {
                 let o = luminance(visibility(shadow_origin, ls.dir, ls.dist, eps, blockers | 0x100u));
@@ -3539,9 +4086,9 @@ fn catcher_ratio(
 fn direct_light_medium(p: vec3<f32>, d: vec3<f32>, throughput: vec3<f32>, bounce: u32, rng: ptr<function, Sampler>, eps: f32) -> vec3<f32> {
     var out = vec3<f32>(0.0, 0.0, 0.0);
     let z = vec3<f32>(0.0, 0.0, 0.0);
-    let n_lights = uni.counts.z;
-    if (n_lights > 0u) {
-        let li = min(u32(rand(rng) * f32(n_lights)), n_lights - 1u);
+    let lp = pick_light(p, rng);
+    if (lp.ok) {
+        let li = lp.index;
         let ls = sample_analytic(li, p, rng);
         let link = light_link(li);
         if (ls.valid && ((link >> 16u) & VIS_DIFFUSE) != 0u) {
@@ -3549,7 +4096,7 @@ fn direct_light_medium(p: vec3<f32>, d: vec3<f32>, throughput: vec3<f32>, bounce
             let vis = visibility(p, ls.dir, ls.dist, eps, (link >> 8u) & 0xffu);
             if (phase > 0.0 && dot(vis, vis) > 0.0) {
                 light_group = u32(data[uni.data_offsets.w + li * LIGHT_STRIDE + 30u]);
-                out = out + gather(throughput * up(ls.weight) * vis * (phase * f32(n_lights)), z, z, bounce);
+                out = out + gather(throughput * up(ls.weight) * vis * (phase / lp.pdf), z, z, bounce);
             }
         }
     }
@@ -3797,6 +4344,8 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
     var prev_specular = true;
     var prev_pdf = 0.0;
     var prev_normal = dir;
+    // Where the path last scattered, for the light tree's MIS probability.
+    var prev_point = origin;
     // The denoiser's guide passes follow the path through specular and
     // transmissive surfaces rather than stopping at the first hit — see
     // `guide_split`.
@@ -3841,15 +4390,54 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         let h = trace_closest(origin, dir, eps, INF);
 
         // A participating medium (the CPU's `trace`): a particle met before
-        // the surface scatters the path there.
+        // the surface scatters the path there. The homogeneous medium and
+        // each voxel volume are independent processes, so the first real
+        // collision is the earliest of each one's own.
+        let t_surface = select(INF, h.t, h.hit);
+        var coll_t = INF;
+        var coll_albedo = vec3<f32>(0.0, 0.0, 0.0);
+        var coll_g = 0.0;
         if (uni.medium.x > 0.0) {
-            let sp = medium_span(origin, dir, select(INF, h.t, h.hit));
+            let sp = medium_span(origin, dir, t_surface);
             if (sp.z != 0.0) {
                 let t = sp.x - log(max(1.0 - rand(rng), 1e-12)) / uni.medium.x;
                 if (t < sp.y) {
+                    coll_t = t;
+                    coll_albedo = uni.medium_albedo.rgb;
+                    coll_g = uni.medium.y;
+                }
+            }
+        }
+        if (uni.volumes.x > 0u) {
+            for (var k = 0u; k < uni.volumes.x; k = k + 1u) {
+                let t = vol_collision(k, origin, dir, min(coll_t, t_surface), rng);
+                if (t < coll_t) {
+                    coll_t = t;
+                    coll_albedo = vec3<f32>(vol_f(k, 19u), vol_f(k, 20u), vol_f(k, 21u));
+                    coll_g = vol_f(k, 22u);
+                }
+            }
+            // What the volumes emit in front of that event.
+            let t_end = min(coll_t, t_surface);
+            for (var k = 0u; k < uni.volumes.x; k = k + 1u) {
+                if (vol_f(k, 38u) > 0.5) {
+                    let e = vol_emission(k, origin, dir, t_end, rng);
+                    if (dot(e, e) > 0.0) {
+                        light_route = arrival(bounce, first_lobe);
+                        light_group = 255u;
+                        res.radiance = res.radiance + gather(throughput * up(e), zero3, zero3, bounce);
+                    }
+                }
+            }
+        }
+        {
+            {
+                if (coll_t < INF) {
+                    phase_g = coll_g;
+                    let t = coll_t;
                     let mp = origin + dir * t;
                     travelled = travelled + t;
-                    throughput = throughput * up(uni.medium_albedo.rgb);
+                    throughput = throughput * up(coll_albedo);
                     if (bounce >= uni.limits.x || dot(throughput, throughput) <= 0.0) {
                         break;
                     }
@@ -3864,6 +4452,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                     prev_specular = false;
                     prev_pdf = hg_phase(dot(dir, out_dir));
                     prev_normal = dir;
+                    prev_point = mp;
                     origin = mp;
                     dir = out_dir;
                     camera_ray_flag = false;
@@ -4034,7 +4623,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                     var w = 1.0;
                     if (!prev_specular) {
                         let cos_light = abs(dot(dir, face));
-                        w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light));
+                        w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light, prev_point));
                     }
                     light_route = arrival(bounce, first_lobe);
                     light_group = tri_group(h.tri);
@@ -4139,6 +4728,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
                     prev_specular = smp0.specular;
                     prev_pdf = smp0.pdf;
                     prev_normal = ns_facing;
+                    prev_point = hp;
                     camera_ray_flag = false;
                     ray_bit = select(VIS_GLOSSY, VIS_DIFFUSE, smp0.diffuse);
                     prev_membership = membership;
@@ -4165,7 +4755,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             var w = 1.0;
             if (!prev_specular) {
                 let cos_light = abs(dot(dir, face));
-                w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light));
+                w = power_heuristic(prev_pdf, emissive_pdf_for(h.tri, h.inst, 0.5 * length(face_raw), h.t, cos_light, prev_point));
             }
             light_route = arrival(bounce, first_lobe);
             light_group = tri_group(h.tri);
@@ -4298,6 +4888,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
             prev_specular = false;
             prev_pdf = cos_out / PI;
             prev_normal = exit.n;
+            prev_point = exit.p;
             camera_ray_flag = false;
             ray_bit = VIS_DIFFUSE;
             prev_membership = membership;
@@ -4373,6 +4964,7 @@ fn trace_path(ray_in: Ray, rng: ptr<function, Sampler>) -> PathResult {
         prev_specular = smp.specular;
         prev_pdf = smp.pdf;
         prev_normal = ns_facing;
+        prev_point = hp;
         camera_ray_flag = false;
         ray_bit = select(select(VIS_GLOSSY, VIS_DIFFUSE, smp.diffuse), VIS_TRANSMISSION, smp.transmitted);
         prev_membership = membership;

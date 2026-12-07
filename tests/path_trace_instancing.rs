@@ -241,10 +241,14 @@ fn emitting_instances_light_as_copies_do() {
     let mut cam = PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
     cam.position = Vector3::new(0.0, 5.0, 7.0);
     cam.look_at(Vector3::new(0.0, 0.3, 0.0));
+    // The global choice of emitter: with it the two scenes draw the same
+    // lamps with the same numbers (below). The light tree groups a copy's
+    // triangles under one leaf, so it agrees only on average —
+    // `emitting_instances_light_as_copies_do_by_the_tree`.
     let run = |make: &dyn Fn() -> RaytraceRenderer, backend: &str| {
         let render = |instanced: bool| {
             let mut r = make();
-            r.set_settings(RaytraceSettings { samples_per_pixel: 64, ..settings() });
+            r.set_settings(RaytraceSettings { samples_per_pixel: 64, light_tree: false, ..settings() });
             r.render_to_hdr(&mut lamps(instanced), &cam)
         };
         let (inst, flat) = (render(true), render(false));
@@ -401,5 +405,48 @@ fn a_tinted_unlit_emitter_lights_in_its_tint() {
         eprintln!("{backend}: floor under a red panel {p:?}");
         assert!(p[0] > 0.01, "{backend}: the panel does not light the floor");
         assert!(p[0] > 5.0 * p[2], "{backend}: the panel's light is not red: {p:?}");
+    }
+}
+
+/// The same with the light tree, which groups a copy's emitters under one
+/// leaf and the copied lamps' triangles each under its own: different
+/// choices, so the two agree as converged images do. A copy hit by a BSDF
+/// ray takes its probability from its entry's leaf and its share within it.
+#[test]
+fn emitting_instances_light_as_copies_do_by_the_tree() {
+    let mut cam = PerspectiveCamera::new(50.0, 1.0, 0.1, 100.0);
+    cam.position = Vector3::new(0.0, 5.0, 7.0);
+    cam.look_at(Vector3::new(0.0, 0.3, 0.0));
+    let spp = 1024;
+    let run = |make: &dyn Fn() -> RaytraceRenderer, backend: &str| {
+        let render = |instanced: bool| {
+            let mut r = make();
+            r.set_settings(RaytraceSettings { samples_per_pixel: spp, light_tree: true, ..settings() });
+            r.render_to_hdr(&mut lamps(instanced), &cam)
+        };
+        let (inst, flat) = (render(true), render(false));
+        let mean = |h: &[f32]| {
+            let mut m = [0.0f64; 3];
+            for p in h.chunks(4) {
+                for c in 0..3 {
+                    m[c] += p[c] as f64;
+                }
+            }
+            m.map(|v| v / (h.len() / 4) as f64)
+        };
+        let (a, b) = (mean(&inst), mean(&flat));
+        eprintln!("{backend}, tree: mean {a:.4?} instanced, {b:.4?} one mesh a lamp");
+        // 0.1 % apart at 1024 and 4096 samples; the wrong-copy MIS weight
+        // this guards against was 0.45 %.
+        for c in 0..3 {
+            assert!((a[c] - b[c]).abs() < 0.0025 * b[c], "{backend}: channel {c}: {} instanced, {} copied", a[c], b[c]);
+        }
+    };
+    run(&|| RaytraceRenderer::new(N, N), "cpu");
+    if threers::raytrace::gpu::GpuBackend::headless().is_ok() {
+        run(
+            &|| RaytraceRenderer::with_backend(N, N, Box::new(threers::raytrace::gpu::GpuBackend::headless().unwrap())),
+            "gpu",
+        );
     }
 }

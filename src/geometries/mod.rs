@@ -52,7 +52,7 @@ pub use circle_geometry::CircleGeometry;
 pub use cone_geometry::ConeGeometry;
 pub use convex_geometry::{ConvexGeometry, ConvexHull, HullFace};
 pub use cylinder_geometry::CylinderGeometry;
-pub use displacement::{bake_displacement, displace, tessellate_for_displacement, TessellateOptions};
+pub use displacement::{bake_displacement, displace, tessellate_for_displacement, TessellateOptions, ViewDicing};
 pub use decal_geometry::{DecalGeometry, EulerOrder};
 pub use edges_geometry::{EdgesGeometry, WireframeGeometry};
 pub use extrude_geometry::{

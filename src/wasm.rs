@@ -599,7 +599,7 @@ pub async fn acquire_browser_gpu(
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("threers device"),
-            required_features: adapter.features() & crate::gpu::TEXTURE_FEATURES,
+            required_features: crate::gpu::renderer_features(&adapter),
             required_limits: adapter.limits(),
             ..Default::default()
         })
@@ -1768,6 +1768,17 @@ impl WebRenderer {
         self.renderer.cached_geometry_count()
     }
 
+    /// `[main pass, shadow passes]`, GPU ms on the GPU's own clock
+    /// (`Renderer::gpu_frame_ms`, `gpu_shadow_ms`): a few frames old, 0 until
+    /// one lands and always on WebGL2, which has no timestamp queries. What a
+    /// page times itself — submit to `onSubmittedWorkDone` — is the browser's
+    /// delivery as much as the GPU's work: a frame (~17 ms) in Firefox,
+    /// whatever the GPU did.
+    #[wasm_bindgen(js_name = gpuTimings)]
+    pub fn gpu_timings(&self) -> Vec<f64> {
+        vec![self.renderer.gpu_frame_ms() as f64, self.renderer.gpu_shadow_ms() as f64]
+    }
+
     pub fn render(&mut self, scene: &mut WebScene, camera: &WebCamera) {
         #[cfg(feature = "splats")]
         match &camera.inner {
@@ -2291,6 +2302,48 @@ impl WebScene {
             density,
             mode,
         };
+    }
+
+    /// Bounced light for this scene (`Scene::probe_volume`): a box of
+    /// irradiance probes from `min` to `max`, `nx × ny × nz` of them (at most
+    /// 340), with twelve coefficients a probe, x fastest — per channel r, g,
+    /// b `[a, bx, by, bz]`, so a surface facing `n` receives `a + b·n`; a
+    /// negative red `a` marks a probe inside geometry. Bake them natively
+    /// with `threers::raytrace::bake_probe_volume`. Returns false, leaving
+    /// the scene as it was, for a shape it cannot hold.
+    #[wasm_bindgen(js_name = setProbeVolume)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_probe_volume(
+        &mut self,
+        min_x: f32,
+        min_y: f32,
+        min_z: f32,
+        max_x: f32,
+        max_y: f32,
+        max_z: f32,
+        nx: u32,
+        ny: u32,
+        nz: u32,
+        coefficients: &[f32],
+    ) -> bool {
+        match crate::probe_volume::ProbeVolume::from_coefficients(
+            crate::math::Vector3::new(min_x, min_y, min_z),
+            crate::math::Vector3::new(max_x, max_y, max_z),
+            [nx, ny, nz],
+            coefficients,
+        ) {
+            Some(v) => {
+                self.inner.probe_volume = Some(std::sync::Arc::new(v));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Remove the scene's probe volume.
+    #[wasm_bindgen(js_name = clearProbeVolume)]
+    pub fn clear_probe_volume(&mut self) {
+        self.inner.probe_volume = None;
     }
 
     /// Bind a cube render target as this scene's environment map. Pass `0`

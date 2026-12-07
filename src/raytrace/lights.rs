@@ -273,14 +273,15 @@ pub struct EmitterSample {
     pub instance: u32,
 }
 
-/// Pick an emissive triangle by the scene's area×luminance distribution, then a
-/// point uniformly on it.
+/// Pick an emissive triangle — by the light tree for `point`
+/// ([`RaytraceScene::pick_emitter`]), or by the scene's area×luminance
+/// distribution with it off — then a point uniformly on it.
 pub fn sample_emissive(
     scene: &RaytraceScene,
     point: Vector3,
     rng: &mut Rng,
 ) -> Option<EmitterSample> {
-    let (entry, p_select) = scene.emissive.sample(rng.next_f32())?;
+    let (entry, p_select) = scene.pick_emitter(point, &mut || rng.next_f32())?;
     // An instanced emitter's triangle is placed in the world through its copy.
     let tri = &scene.world_triangle(entry.triangle, entry.instance);
     let sh = &scene.shading[entry.triangle as usize];
@@ -360,9 +361,10 @@ pub fn sample_emissive(
 /// that reached it.
 ///
 /// `instance` is the hit's (`RtHit::instance`): a copy of an instanced
-/// emitter has its own entries, and its own area in the world.
-pub fn emissive_pdf(scene: &RaytraceScene, triangle: u32, instance: u32, distance: f32, cos_light: f32) -> f32 {
-    let p_select = scene.emissive.probability_of(triangle, instance);
+/// emitter has its own entries, and its own area in the world. `from` is
+/// the point the ray left, which the light tree's choice depends on.
+pub fn emissive_pdf(scene: &RaytraceScene, triangle: u32, instance: u32, distance: f32, cos_light: f32, from: Vector3) -> f32 {
+    let p_select = scene.emitter_probability(triangle, instance, from);
     if p_select <= 0.0 || cos_light.abs() <= 1e-6 {
         return 0.0;
     }
@@ -780,7 +782,7 @@ mod tests {
             let tri = &rt.tris[s.triangle as usize];
             let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
             let cos_light = (s.direction * -1.0).dot(face).abs();
-            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light);
+            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light, p);
             assert!(
                 (pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0),
                 "sample pdf {} vs emissive_pdf {}",
@@ -838,7 +840,7 @@ mod tests {
             let tri = rt.world_triangle(s.triangle, s.instance);
             let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize();
             let cos_light = (s.direction * -1.0).dot(face).abs();
-            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light);
+            let pdf = emissive_pdf(&rt, s.triangle, s.instance, s.distance, cos_light, Vector3::ZERO);
             assert!((pdf - s.pdf).abs() < 1e-3 * s.pdf.max(1.0), "sample pdf {} vs emissive_pdf {pdf}", s.pdf);
             checked += 1;
         }

@@ -11,9 +11,12 @@
 //! limits — and it means the bind group is built once per scene rather than per
 //! draw.
 //!
-//! **One texture.** Every decoded map is shelf-packed into a single
-//! `rgba16float` atlas, along with the six environment faces, and each material
-//! carries the sub-rectangle it owns. Per-material texture bindings would need
+//! **One texture.** Every decoded map is shelf-packed into one `rgba16float`
+//! atlas — the layers of a texture array, a page at a time, up to the
+//! texture budget ([`GpuBackend::with_texture_budget`]) — along with the six
+//! environment faces, and each material carries the sub-rectangle it owns
+//! (its page in the rectangle's x). Only once the pages are full are the
+//! largest textures halved. Per-material texture bindings would need
 //! binding arrays, which wgpu exposes only as a native-only feature and WebGPU
 //! does not guarantee at all; an atlas gets the same result with one binding, no
 //! rebinding between materials, and one code path on both targets.
@@ -43,7 +46,8 @@
 //! tests compare converged means instead.
 //!
 //! A texture's `rotation` is applied in the kernel (offset and repeat are too).
-//! Any texture too large for the atlas falls back to its material's constant.
+//! Any texture too large for an atlas page falls back to its material's
+//! constant.
 //! Both are reported by [`crate::raytrace::gpu::GpuBackend::report`].
 
 use std::borrow::Cow;
@@ -88,6 +92,21 @@ const ATLAS_SIZE: u32 = 8192;
 /// cannot reach its neighbour.
 const ATLAS_PAD: u32 = 2;
 
+/// A rectangle's page rides in its x: `page · ATLAS_PAGE_STRIDE + x`. MUST
+/// match `ATLAS_PAGE_STRIDE` in pathtrace.wgsl; more than any atlas side.
+const ATLAS_PAGE_STRIDE: u32 = 16384;
+/// Pages the encoding has room for, exactly in f32.
+const ATLAS_MAX_PAGES: u32 = 64;
+
+/// GPU memory the texture atlas may take by default: 2 GiB, four 8192²
+/// `rgba16float` pages. In wasm one page, as before pages: each is packed in
+/// 512 MB of the module's own memory first, and wasm32 has four gigabytes in
+/// all.
+#[cfg(not(target_arch = "wasm32"))]
+pub const DEFAULT_TEXTURE_BUDGET: u64 = 2 << 30;
+#[cfg(target_arch = "wasm32")]
+pub const DEFAULT_TEXTURE_BUDGET: u64 = 512 << 20;
+
 /// Device limits that matter to the path-tracer kernel, derived once from the
 /// [`wgpu::Device`] so packing and uploads fail with a clear message instead of
 /// a validation error halfway through a progressive render.
@@ -103,6 +122,11 @@ pub struct GpuCaps {
     pub max_uniform_binding: u64,
     /// Shelf atlas side actually used (≤ `ATLAS_SIZE` and ≤ `max_texture_2d`).
     pub atlas_side: u32,
+    /// Pages of `atlas_side²` the atlas may grow to (layers of one texture
+    /// array): [`DEFAULT_TEXTURE_BUDGET`] over a page's size, at most
+    /// `max_texture_array_layers`; [`GpuBackend::with_texture_budget`]
+    /// changes it. Textures are shrunk only once these are full.
+    pub atlas_pages: u32,
     /// Maximum film pixels the accum buffer may cover.
     pub max_accum_pixels: u64,
 }
@@ -131,14 +155,24 @@ impl GpuCaps {
         let max_accum_pixels =
             (max_storage_binding / accum_stride).min(max_buffer_size / accum_stride);
 
-        Self {
+        let mut caps = Self {
             max_storage_binding,
             max_buffer_size,
             max_texture_2d,
             max_uniform_binding,
             atlas_side,
+            atlas_pages: 1,
             max_accum_pixels,
-        }
+        };
+        caps.set_texture_budget(DEFAULT_TEXTURE_BUDGET, limits.max_texture_array_layers);
+        caps
+    }
+
+    /// Size the atlas to `bytes` of `rgba16float` pages, at least one and at
+    /// most `max_layers`.
+    fn set_texture_budget(&mut self, bytes: u64, max_layers: u32) {
+        let page = self.atlas_side as u64 * self.atlas_side as u64 * 8;
+        self.atlas_pages = ((bytes / page.max(1)) as u32).clamp(1, max_layers.clamp(1, ATLAS_MAX_PAGES));
     }
 
     fn kernel_uniform_bytes() -> u64 {
@@ -298,6 +332,13 @@ struct Uniforms {
     medium_albedo: [f32; 4],
     medium_min: [f32; 4],
     medium_max: [f32; 4],
+    /// `Scene::volumes`: how many, where their headers start in `data`
+    /// (`VOL_STRIDE` each), emission points per segment, unused.
+    volumes: [u32; 4],
+    /// The light trees (`RaytraceSettings::light_tree`): 1 if on, where
+    /// their header is in `data` (`pack_light_trees`), how many analytic
+    /// lights are in the tree, how many are distant.
+    light_tree: [u32; 4],
 }
 
 /// The packed scene, ready to upload.
@@ -329,12 +370,18 @@ struct Packed {
     env_packed: bool,
     hemi: [[f32; 4]; 12],
     hemi_count: u32,
+    volume_base: u32,
+    light_tree_base: u32,
     notes: Vec<String>,
 }
 
 /// Device resources for one scene. Dropped and rebuilt when the scene changes.
 struct SceneResources {
     bind_group: wgpu::BindGroup,
+    /// The hardware acceleration structures, with ray queries
+    /// ([`GpuBackend::headless_hardware_rt`]); kept alive with the bind group
+    /// that names the TLAS.
+    accel: Option<Accel>,
     accum: wgpu::Buffer,
     /// Floats of light-path AOV sums after the pixels in `accum`
     /// (`LIGHT_STRIDE_AOV` a pixel), 0 when the film keeps none.
@@ -387,6 +434,8 @@ pub struct GpuBackend {
     /// Exposed because "did that resize repack the scene?" is otherwise
     /// invisible, and it is the single most expensive thing this backend does.
     packs: usize,
+    /// Tracing through hardware acceleration structures (ray queries).
+    ray_query: bool,
 }
 
 impl std::fmt::Debug for GpuBackend {
@@ -417,6 +466,11 @@ impl GpuBackend {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn headless_sync() -> Result<Self, RaytraceError> {
+        // `THREERS_GPU_RT=1`: every headless backend on the ray-tracing
+        // hardware, so the whole GPU suite can run against it.
+        if std::env::var_os("THREERS_GPU_RT").is_some_and(|v| v != "0") {
+            return Self::headless_hardware_rt();
+        }
         // No `Default` for `InstanceDescriptor` in wgpu 30: a display handle is
         // either present or deliberately absent, and this path is headless.
         let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -493,11 +547,17 @@ impl GpuBackend {
     /// [`HeadlessRenderer::device`](crate::HeadlessRenderer::device), or a
     /// window's.
     pub fn with_device(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Self {
+        // A device that can make ray queries traces through the hardware's
+        // acceleration structures; any other, through the kernel's own BVH.
+        let ray_query = device.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+        let source: Cow<'static, str> = if ray_query {
+            Cow::Owned(ray_query_source(crate::wgsl!(include_str!("pathtrace.wgsl"))))
+        } else {
+            Cow::Borrowed(crate::wgsl!(include_str!("pathtrace.wgsl")))
+        };
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers pathtrace"),
-            source: wgpu::ShaderSource::Wgsl(Cow::Borrowed(crate::wgsl!(include_str!(
-                "pathtrace.wgsl"
-            )))),
+            source: wgpu::ShaderSource::Wgsl(source),
         });
 
         let storage = |binding: u32, read_only: bool| wgpu::BindGroupLayoutEntry {
@@ -532,12 +592,18 @@ impl GpuBackend {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         multisampled: false,
                     },
                     count: None,
                 },
-            ],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::AccelerationStructure { vertex_return: false },
+                    count: None,
+                },
+            ][..if ray_query { 7 } else { 6 }],
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -568,12 +634,86 @@ impl GpuBackend {
             caps,
             notes: Vec::new(),
             packs: 0,
+            ray_query,
         }
+    }
+
+    /// As [`Self::headless`], tracing with the GPU's ray-tracing hardware
+    /// (Vulkan or DirectX ray queries, Metal ray tracing) through wgpu's
+    /// experimental ray queries, instead of the kernel's own BVH walk: the
+    /// same integrator and the same image. An error where the adapter has no
+    /// ray queries — and on Apple GPUs, where wgpu 30's Metal ray queries
+    /// rendered this kernel too dark and could hang the GPU. Native only.
+    /// Experimental; on RADV it is checked against the BVH path in
+    /// `tests/hardware_rt.rs`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn headless_hardware_rt() -> Result<Self, RaytraceError> {
+        // On Apple Silicon (wgpu 30, macOS 27) the kernel's ray queries
+        // rendered too dark, and with filtered shadow rays hung the GPU
+        // until a reboot, while a one-triangle probe was fine. Refused there
+        // rather than risk it.
+        if cfg!(target_os = "macos") {
+            return Err(RaytraceError::NoDevice(
+                "ray queries are not used on Apple GPUs: wgpu 30's Metal path rendered wrongly and hung the GPU".into(),
+            ));
+        }
+        let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance_desc.backends = wgpu::Backends::PRIMARY;
+        let instance = wgpu::Instance::new(instance_desc);
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .map_err(|e| RaytraceError::NoDevice(format!("no wgpu adapter: {e}")))?;
+        if !adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            return Err(RaytraceError::NoDevice("this adapter has no ray queries".into()));
+        }
+        let limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("threers path tracer (ray queries)"),
+            required_features: wgpu::Features::EXPERIMENTAL_RAY_QUERY,
+            required_limits: Self::request_limits(&limits).using_minimum_supported_acceleration_structure_values(),
+            // SAFETY: wgpu marks ray queries experimental: bugs in its
+            // implementation may be undefined behaviour. Opted into here
+            // only, by name, and checked against the BVH path in tests.
+            experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
+            ..Default::default()
+        }))
+        .map_err(|e| RaytraceError::NoDevice(format!("request_device failed: {e:?}")))?;
+        Ok(Self::with_device(Arc::new(device), Arc::new(queue)))
+    }
+
+    /// Whether this backend traces through hardware acceleration structures.
+    pub fn uses_hardware_rt(&self) -> bool {
+        self.ray_query
     }
 
     /// Limits the path tracer will respect on this device.
     pub fn caps(&self) -> GpuCaps {
         self.caps
+    }
+
+    /// GPU memory the texture atlas may use, in bytes
+    /// ([`DEFAULT_TEXTURE_BUDGET`] by default): pages of `atlas_side²`
+    /// `rgba16float` texels. Textures are shrunk only once the pages are
+    /// full. Takes effect at the next scene upload.
+    pub fn with_texture_budget(mut self, bytes: u64) -> Self {
+        let layers = self.device.limits().max_texture_array_layers;
+        self.caps.set_texture_budget(bytes, layers);
+        self.resources = None;
+        self
+    }
+
+    /// A smaller atlas page than the device allows, so tests can overflow
+    /// one with a few small textures.
+    #[doc(hidden)]
+    pub fn with_atlas_side(mut self, side: u32, pages: u32) -> Self {
+        self.caps.atlas_side = side.clamp(256, self.caps.atlas_side);
+        self.caps.atlas_pages = pages.clamp(1, ATLAS_MAX_PAGES);
+        self.resources = None;
+        self
     }
 
     /// Merge downlevel portability floors with whatever the adapter can actually
@@ -740,7 +880,13 @@ impl GpuBackend {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&old.atlas_view),
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(old.accel.as_ref().map(|a| wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::AccelerationStructure(&a.tlas),
+            }))
+            .collect::<Vec<_>>(),
         });
         self.resources = Some(SceneResources {
             bind_group,
@@ -864,6 +1010,7 @@ impl GpuBackend {
 
         let atlas_view = packed.atlas.upload(&self.device, &self.queue, self.caps);
         let (node_buf, data_buf, idx_buf) = (node_buf, data_buf, idx_buf);
+        let accel = if self.ray_query { Some(build_accel(&self.device, &self.queue, scene)?) } else { None };
 
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pathtrace bind group"),
@@ -893,11 +1040,18 @@ impl GpuBackend {
                     binding: 5,
                     resource: wgpu::BindingResource::TextureView(&atlas_view),
                 },
-            ],
+            ]
+            .into_iter()
+            .chain(accel.as_ref().map(|a| wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::AccelerationStructure(&a.tlas),
+            }))
+            .collect::<Vec<_>>(),
         });
 
         self.resources = Some(SceneResources {
             bind_group,
+            accel,
             accum,
             light_len,
             uniform,
@@ -935,6 +1089,8 @@ impl GpuBackend {
             hemi_count: packed.hemi_count,
             instance_base: packed.instance_base,
             instance_count: packed.instance_count,
+            volume_base: packed.volume_base,
+            light_tree_base: packed.light_tree_base,
         });
         Ok(())
     }
@@ -965,6 +1121,8 @@ struct Offsets {
     env_packed: bool,
     hemi: [[f32; 4]; 12],
     hemi_count: u32,
+    volume_base: u32,
+    light_tree_base: u32,
 }
 
 impl RaytraceBackend for GpuBackend {
@@ -995,6 +1153,12 @@ impl RaytraceBackend for GpuBackend {
         first_sample: u32,
         samples: u32,
     ) -> Result<(), RaytraceError> {
+        if settings.caustic_photons > 0 {
+            const NOTE: &str = "caustic photons are CPU-only; the GPU path-traces caustics as before";
+            if !self.notes.iter().any(|n| n == NOTE) {
+                self.notes.push(NOTE.into());
+            }
+        }
         self.render_clipped(scene, camera, settings, film, first_sample, samples, None)
     }
 }
@@ -1712,6 +1876,13 @@ fn build_uniforms(
         medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
         medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
         medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
+        volumes: [scene.volumes.len() as u32, off.volume_base, super::integrator::VOLUME_EMISSION_SAMPLES, 0],
+        light_tree: [
+            scene.use_light_tree as u32,
+            off.light_tree_base,
+            scene.tree_lights.len() as u32,
+            scene.distant_lights.len() as u32,
+        ],
     }
 }
 
@@ -1745,12 +1916,17 @@ fn motion_uniforms(camera: &RtCamera) -> MotionUniforms {
 /// power-of-two sizes textures actually are.
 struct Atlas {
     side: u32,
-    pixels: Vec<u16>,
+    /// Pages packed so far, each `side²` texels of rgba16f; the last is the
+    /// one shelves are going into.
+    pages: Vec<Vec<u16>>,
+    max_pages: u32,
     shelf_x: u32,
     shelf_y: u32,
     shelf_height: u32,
-    /// Rightmost column any shelf reached, so the upload can be cropped.
+    /// Rightmost column and lowest row any shelf on any page reached, so the
+    /// upload can be cropped.
     used_width: u32,
+    used_height: u32,
     /// Rectangles already packed, by `Arc` identity — a map shared by twenty
     /// materials is copied in once, as it is decoded once.
     placed: HashMap<usize, [f32; 4]>,
@@ -1760,14 +1936,16 @@ struct Atlas {
 }
 
 impl Atlas {
-    fn new(side: u32) -> Self {
+    fn new(side: u32, max_pages: u32) -> Self {
         Self {
             side: side.max(256),
-            pixels: Vec::new(),
+            pages: Vec::new(),
+            max_pages: max_pages.max(1),
             shelf_x: 0,
             shelf_y: 0,
             shelf_height: 0,
             used_width: 0,
+            used_height: 0,
             placed: HashMap::new(),
             steps: HashMap::new(),
         }
@@ -1776,8 +1954,8 @@ impl Atlas {
     /// As [`Self::insert`], but returns the existing rectangle when this exact
     /// texture has already been packed.
     /// Fit `textures` (each once) and `reserved` texels besides into the
-    /// atlas: while they would not fit — at 60% of its area, for what shelf
-    /// packing wastes — the largest is halved, so a scene with more texture
+    /// atlas: while they would not fit — at 60% of its pages' area, for what
+    /// shelf packing wastes — the largest is halved, so a scene with more texture
     /// than the atlas holds keeps every texture at a lower resolution rather
     /// than dropping some (a plant pack's twenty 4K maps). Returns how many
     /// were shrunk.
@@ -1790,7 +1968,7 @@ impl Atlas {
             }
         }
         let side = self.side as u64;
-        let budget = side * side * 6 / 10;
+        let budget = side * side * self.max_pages as u64 * 6 / 10;
         let area = |e: &(usize, u32, u32, u32)| {
             (e.1.div_ceil(e.3) + ATLAS_PAD) as u64 * (e.2.div_ceil(e.3) + ATLAS_PAD) as u64
         };
@@ -1823,9 +2001,21 @@ impl Atlas {
     }
 
     fn ensure_allocated(&mut self) {
-        if self.pixels.is_empty() {
-            self.pixels = vec![0u16; (self.side * self.side * 4) as usize];
+        if self.pages.is_empty() {
+            self.pages.push(vec![0u16; (self.side * self.side * 4) as usize]);
         }
+    }
+
+    /// Move on to a fresh page, if there is room for one.
+    fn next_page(&mut self) -> bool {
+        if self.pages.is_empty() || self.pages.len() as u32 >= self.max_pages {
+            return false;
+        }
+        self.pages.push(vec![0u16; (self.side * self.side * 4) as usize]);
+        self.shelf_x = 0;
+        self.shelf_y = 0;
+        self.shelf_height = 0;
+        true
     }
 
     /// Copy a decoded texture in and return its rectangle, or `None` if it does
@@ -1843,15 +2033,16 @@ impl Atlas {
         if w == 0 || h == 0 || w > self.side || h > self.side {
             return None;
         }
+        self.ensure_allocated();
         if self.shelf_x + w + ATLAS_PAD > self.side {
             self.shelf_y += self.shelf_height + ATLAS_PAD;
             self.shelf_x = 0;
             self.shelf_height = 0;
         }
-        if self.shelf_y + h > self.side {
+        if self.shelf_y + h > self.side && !self.next_page() {
             return None;
         }
-        self.ensure_allocated();
+        let page = self.pages.len() - 1;
         let (x0, y0) = (self.shelf_x, self.shelf_y);
         let flip = tex.flips_y();
         for y in 0..h {
@@ -1876,7 +2067,7 @@ impl Atlas {
                     sum.map(|v| v / n.max(1.0))
                 };
                 let d = (((y0 + y) * self.side + x0 + x) * 4) as usize;
-                for (dst, v) in self.pixels[d..d + 4].iter_mut().zip(c) {
+                for (dst, v) in self.pages[page][d..d + 4].iter_mut().zip(c) {
                     // Clamped to the largest finite half. An HDR environment
                     // can legitimately hold values past this, and letting one
                     // become an infinity would put a NaN into the film on the
@@ -1890,7 +2081,9 @@ impl Atlas {
         self.shelf_x += w + ATLAS_PAD;
         self.used_width = self.used_width.max(x0 + w);
         self.shelf_height = self.shelf_height.max(h);
-        Some([x0 as f32, y0 as f32, w as f32, h as f32])
+        self.used_height = self.used_height.max(y0 + h);
+        let x = page as u32 * ATLAS_PAGE_STRIDE + x0;
+        Some([x as f32, y0 as f32, w as f32, h as f32])
     }
 
     /// Crop to what was packed and upload.
@@ -1908,28 +2101,13 @@ impl Atlas {
         caps: GpuCaps,
     ) -> wgpu::TextureView {
         let used_w = self.used_width.max(1);
-        let used_h = (self.shelf_y + self.shelf_height).max(1);
-        let (upload_w, upload_h, pixels) = if caps.check_texture_upload(used_w, used_h).is_ok() {
-            let mut pixels = vec![0u16; (used_w * used_h * 4) as usize];
-            if !self.pixels.is_empty() {
-                for y in 0..used_h {
-                    let src = (y * self.side * 4) as usize;
-                    let dst = (y * used_w * 4) as usize;
-                    let n = (used_w * 4) as usize;
-                    pixels[dst..dst + n].copy_from_slice(&self.pixels[src..src + n]);
-                }
-            }
-            (used_w, used_h, pixels)
-        } else {
-            (1u32, 1u32, vec![0u16; 4])
-        };
+        let used_h = self.used_height.max(1);
+        let fits = caps.check_texture_upload(used_w, used_h).is_ok();
+        let (w, h) = if fits && !self.pages.is_empty() { (used_w, used_h) } else { (1, 1) };
+        let layers = if fits { self.pages.len().max(1) as u32 } else { 1 };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("pathtrace atlas"),
-            size: wgpu::Extent3d {
-                width: upload_w,
-                height: upload_h,
-                depth_or_array_layers: 1,
-            },
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: layers },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -1937,26 +2115,35 @@ impl Atlas {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&pixels),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(upload_w * 8),
-                rows_per_image: Some(upload_h),
-            },
-            wgpu::Extent3d {
-                width: upload_w,
-                height: upload_h,
-                depth_or_array_layers: 1,
-            },
-        );
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
+        // A page at a time, each cropped to the rows and columns any page
+        // used: the rectangles are measured from each page's origin, so
+        // they stay valid.
+        for layer in 0..layers {
+            let mut pixels = vec![0u16; (w * h * 4) as usize];
+            if let Some(page) = self.pages.get(layer as usize).filter(|_| fits) {
+                for y in 0..h {
+                    let src = (y * self.side * 4) as usize;
+                    let dst = (y * w * 4) as usize;
+                    let n = (w * 4) as usize;
+                    pixels[dst..dst + n].copy_from_slice(&page[src..src + n]);
+                }
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&pixels),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 8), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
     }
 }
 
@@ -1971,7 +2158,7 @@ fn wrap_code(w: TextureWrap) -> u32 {
 /// Flatten the scene into the four device buffers.
 fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
     let n_tris = scene.tris.len();
-    let mut atlas = Atlas::new(caps.atlas_side);
+    let mut atlas = Atlas::new(caps.atlas_side, caps.atlas_pages);
     let mut notes: Vec<String> = Vec::new();
     if caps.atlas_side < ATLAS_SIZE {
         notes.push(format!(
@@ -2383,6 +2570,11 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         env_dist_total = dist.total();
     }
 
+    // --- voxel volumes.
+    let volume_base = pack_volumes(&scene.volumes, &mut data);
+    // --- light trees.
+    let light_tree_base = pack_light_trees(scene, &mut data);
+
     // --- idx: order, per-triangle material, emissive slot, emissive triangle.
     let order_base = 0u32;
     let mut idx: Vec<u32> = Vec::with_capacity(n_tris * 3 + scene.emissive.len());
@@ -2513,8 +2705,123 @@ fn pack_scene(scene: &RaytraceScene, caps: GpuCaps) -> Packed {
         env_packed,
         hemi,
         hemi_count: hemi_count as u32,
+        volume_base,
+        light_tree_base,
         notes,
     }
+}
+
+/// Floats a light-tree node takes in `data`; MUST match `LT_STRIDE` in
+/// pathtrace.wgsl.
+const LT_STRIDE: usize = 16;
+
+/// Append the light trees to `data`; returns where their header is. Header
+/// (as bits): the analytic tree's nodes, `tree_lights`, `distant_lights`, the
+/// emitter tree's nodes, each emitter entry's leaf. A node: min, max,
+/// energy, cone axis, `θo`, `θe`, then (as bits) its right child and item
+/// (`u32::MAX` for none) and parent.
+fn pack_light_trees(scene: &RaytraceScene, data: &mut Vec<f32>) -> u32 {
+    let base = data.len() as u32;
+    data.resize(data.len() + 8, 0.0);
+    let bits = f32::from_bits;
+    let nodes = |data: &mut Vec<f32>, tree: &super::light_tree::LightTree| {
+        let at = data.len() as u32;
+        data.reserve(tree.nodes.len() * LT_STRIDE);
+        for n in &tree.nodes {
+            data.extend_from_slice(&[
+                n.min.x,
+                n.min.y,
+                n.min.z,
+                n.max.x,
+                n.max.y,
+                n.max.z,
+                n.energy,
+                n.cone.axis.x,
+                n.cone.axis.y,
+                n.cone.axis.z,
+                n.cone.theta_o,
+                n.cone.theta_e,
+                bits(n.right),
+                bits(n.item),
+                bits(n.parent),
+                0.0,
+            ]);
+        }
+        at
+    };
+    let analytic = nodes(data, &scene.light_tree);
+    let tree_lights = data.len() as u32;
+    data.extend(scene.tree_lights.iter().map(|&i| bits(i)));
+    let distant = data.len() as u32;
+    data.extend(scene.distant_lights.iter().map(|&i| bits(i)));
+    let emissive = nodes(data, &scene.emissive_tree);
+    let leaves = data.len() as u32;
+    data.extend(scene.emissive_tree.leaf_of.iter().map(|&i| bits(i)));
+    let h = base as usize;
+    data[h..h + 5].copy_from_slice(&[bits(analytic), bits(tree_lights), bits(distant), bits(emissive), bits(leaves)]);
+    data[h + 5] = bits(scene.light_tree.nodes.len() as u32);
+    data[h + 6] = bits(scene.emissive_tree.nodes.len() as u32);
+    base
+}
+
+/// Floats a voxel volume's header takes in `data`; MUST match `VOL_STRIDE`
+/// in pathtrace.wgsl.
+const VOL_STRIDE: usize = 40;
+
+/// Append `scene.volumes` to `data`, headers first (`VOL_STRIDE` each), then
+/// each one's grids, majorants and emitting-brick flags; returns where the
+/// headers start. Header: world-to-voxel rows (12), density dims and brick
+/// counts (as bits), density scale, albedo, anisotropy, emission colour
+/// times strength, black-body intensity, then the offsets of the density,
+/// majorant, flag, emission and temperature arrays (as bits, `u32::MAX`
+/// for none) with the latter two's dims, and whether any brick emits.
+fn pack_volumes(volumes: &[super::volumes::RtVolume], data: &mut Vec<f32>) -> u32 {
+    let base = data.len() as u32;
+    data.resize(data.len() + volumes.len() * VOL_STRIDE, 0.0);
+    let bits = |v: u32| f32::from_bits(v);
+    for (k, v) in volumes.iter().enumerate() {
+        let push = |data: &mut Vec<f32>, values: &[f32]| {
+            let at = data.len() as u32;
+            data.extend_from_slice(values);
+            at
+        };
+        let density_at = push(data, &v.volume.density.values);
+        let majorant_at = push(data, &v.majorant);
+        let flags: Vec<f32> = v.emits.iter().map(|&e| e as u32 as f32).collect();
+        let emits_at = push(data, &flags);
+        let grid = |data: &mut Vec<f32>, g: &Option<Arc<crate::grid_volume::VoxelGrid>>, on: bool| match g {
+            Some(g) if on => (push(data, &g.values), g.dims),
+            _ => (u32::MAX, [1, 1, 1]),
+        };
+        let vol = &v.volume;
+        let (emission_at, emission_dims) = grid(data, &vol.emission, vol.emission_strength > 0.0);
+        let (temperature_at, temperature_dims) = grid(data, &vol.temperature, vol.blackbody_intensity > 0.0);
+        let h = &mut data[base as usize + k * VOL_STRIDE..base as usize + (k + 1) * VOL_STRIDE];
+        let e = &v.to_voxel.elements;
+        for r in 0..3 {
+            for c in 0..4 {
+                h[r * 4 + c] = e[c * 4 + r];
+            }
+        }
+        let d = vol.density.dims;
+        h[12..15].copy_from_slice(&[bits(d[0]), bits(d[1]), bits(d[2])]);
+        h[15..18].copy_from_slice(&[bits(v.bricks[0]), bits(v.bricks[1]), bits(v.bricks[2])]);
+        h[18] = vol.density_scale.max(0.0);
+        h[19..22].copy_from_slice(&[vol.albedo.x, vol.albedo.y, vol.albedo.z]);
+        h[22] = vol.anisotropy;
+        let ec = vol.emission_color * vol.emission_strength;
+        h[23..26].copy_from_slice(&[ec.x, ec.y, ec.z]);
+        h[26] = vol.blackbody_intensity;
+        h[27] = bits(density_at);
+        h[28] = bits(majorant_at);
+        h[29] = bits(emits_at);
+        h[30] = bits(emission_at);
+        h[31..34].copy_from_slice(&[bits(emission_dims[0]), bits(emission_dims[1]), bits(emission_dims[2])]);
+        h[34] = bits(temperature_at);
+        h[35..38].copy_from_slice(&[bits(temperature_dims[0]), bits(temperature_dims[1]), bits(temperature_dims[2])]);
+        h[38] = v.emits() as u32 as f32;
+    }
+    base
 }
 
 /// The five map slots, in the order the kernel indexes them.
@@ -2543,6 +2850,185 @@ fn write3(s: &mut [f32], at: usize, v: Vector3) {
     s[at + 2] = v.z;
 }
 
+/// Hardware acceleration structures for a scene: a BLAS for the world-space
+/// triangles and one for each instanced geometry, and the TLAS over them —
+/// the world-space BLAS first (when there are any), then the scene's
+/// instances in order, each instance's custom index its first triangle.
+struct Accel {
+    tlas: wgpu::Tlas,
+    _blases: Vec<wgpu::Blas>,
+    _vertices: wgpu::Buffer,
+}
+
+fn build_accel(device: &wgpu::Device, queue: &wgpu::Queue, scene: &RaytraceScene) -> Result<Accel, RaytraceError> {
+    use wgpu::util::DeviceExt;
+    let positions: Vec<f32> = scene.tris.iter().flat_map(|t| t.iter().flat_map(|p| [p.x, p.y, p.z])).collect();
+    let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("pathtrace BLAS vertices"),
+        contents: bytemuck::cast_slice(if positions.is_empty() { &[0.0f32; 9][..] } else { &positions[..] }),
+        usage: wgpu::BufferUsages::BLAS_INPUT,
+    });
+    // (first triangle, count) of each BLAS: world space, then each geometry.
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    if scene.flat_count > 0 {
+        ranges.push((0, scene.flat_count));
+    }
+    let geometry_first = ranges.len();
+    for b in &scene.blases {
+        if b.count == 0 {
+            return Err(RaytraceError::NoDevice("an empty instanced geometry; ray queries need triangles".into()));
+        }
+        ranges.push((b.first, b.count));
+    }
+    let sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor> = ranges
+        .iter()
+        .map(|&(_, count)| wgpu::BlasTriangleGeometrySizeDescriptor {
+            vertex_format: wgpu::VertexFormat::Float32x3,
+            vertex_count: count * 3,
+            index_format: None,
+            index_count: None,
+            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+        })
+        .collect();
+    let blases: Vec<wgpu::Blas> = sizes
+        .iter()
+        .map(|size| {
+            device.create_blas(
+                &wgpu::CreateBlasDescriptor {
+                    label: Some("pathtrace BLAS"),
+                    flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+                    update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+                },
+                wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size.clone()] },
+            )
+        })
+        .collect();
+    let instances = (scene.flat_count > 0) as usize + scene.instances.len();
+    let mut tlas = device.create_tlas(&wgpu::CreateTlasDescriptor {
+        label: Some("pathtrace TLAS"),
+        max_instances: instances.max(1) as u32,
+        flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
+        update_mode: wgpu::AccelerationStructureUpdateMode::Build,
+    });
+    let identity = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let mut slot = 0usize;
+    if scene.flat_count > 0 {
+        tlas[0] = Some(wgpu::TlasInstance::new(&blases[0], identity, 0, 0xff));
+        slot = 1;
+    }
+    for inst in &scene.instances {
+        let b = geometry_first + inst.blas as usize;
+        let e = &inst.world.elements;
+        let rows = [e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14]];
+        let first = ranges[b].0;
+        if first >= 1 << 24 {
+            return Err(RaytraceError::NoDevice("more triangles than a TLAS custom index can address".into()));
+        }
+        tlas[slot] = Some(wgpu::TlasInstance::new(&blases[b], rows, first, 0xff));
+        slot += 1;
+    }
+    let entries: Vec<wgpu::BlasBuildEntry> = blases
+        .iter()
+        .zip(&sizes)
+        .zip(&ranges)
+        .map(|((blas, size), &(first, _))| wgpu::BlasBuildEntry {
+            blas,
+            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
+                size,
+                vertex_buffer: &vertices,
+                first_vertex: first * 3,
+                vertex_stride: 12,
+                index_buffer: None,
+                first_index: None,
+                transform_buffer: None,
+                transform_buffer_offset: None,
+            }]),
+        })
+        .collect();
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pathtrace AS build") });
+    enc.build_acceleration_structures(entries.iter(), std::iter::once(&tlas));
+    queue.submit([enc.finish()]);
+    drop(entries);
+    Ok(Accel { tlas, _blases: blases, _vertices: vertices })
+}
+
+/// The kernel with its two traversals answered by ray queries against the
+/// TLAS (binding 6) instead of its own BVH walk; everything else as it is.
+fn ray_query_source(src: &str) -> String {
+    let mut s = String::with_capacity(src.len() + 4096);
+    s.push_str("enable wgpu_ray_query;\n");
+    s.push_str(&src.replace("fn trace_closest(", "fn trace_closest_bvh(").replace("fn trace_any(", "fn trace_any_bvh("));
+    s.push_str(RAY_QUERY_TRAVERSAL);
+    s
+}
+
+const RAY_QUERY_TRAVERSAL: &str = r#"
+// ---------------------------------------------------------------- ray queries
+@group(0) @binding(6) var tlas: acceleration_structure;
+
+// The TLAS's first instance is the world-space triangles when there are any.
+fn rq_instance(index: u32) -> u32 {
+    if (flat_count() > 0u) {
+        if (index == 0u) {
+            return NO_INSTANCE;
+        }
+        return index - 1u;
+    }
+    return index;
+}
+
+fn trace_closest(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> Hit {
+    var best: Hit;
+    best.hit = false;
+    best.t = t_max;
+    best.tri = 0u;
+    best.u = 0.0;
+    best.v = 0.0;
+    best.inst = NO_INSTANCE;
+    var rq: ray_query;
+    rayQueryInitialize(&rq, tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE, 0xffu, t_min, t_max, o, d));
+    rayQueryProceed(&rq);
+    let it = rayQueryGetCommittedIntersection(&rq);
+    if (it.kind != RAY_QUERY_INTERSECTION_NONE) {
+        best.hit = true;
+        best.t = it.t;
+        best.tri = it.instance_custom_data + it.primitive_index;
+        best.u = it.barycentrics.x;
+        best.v = it.barycentrics.y;
+        best.inst = rq_instance(it.instance_index);
+    }
+    return best;
+}
+
+// Candidates a shadow ray looks at before it gives up and counts itself
+// blocked: a guard against a driver that keeps offering them.
+const RQ_MAX_CANDIDATES: u32 = 1024u;
+
+// Anything between that blocks this shadow ray (`shadow_blocks` judges each
+// candidate, as the BVH walk's leaves do).
+fn trace_any(o: vec3<f32>, d: vec3<f32>, t_min: f32, t_max: f32) -> bool {
+    var rq: ray_query;
+    if ((shadow_query & 0x200u) == 0u) {
+        // Every surface blocks (`shadow_blocks` would say yes to all): the
+        // hardware's own opaque any-hit, stopping at the first.
+        rayQueryInitialize(&rq, tlas, RayDesc(RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_TERMINATE_ON_FIRST_HIT, 0xffu, t_min, t_max, o, d));
+        rayQueryProceed(&rq);
+        return rayQueryGetCommittedIntersection(&rq).kind != RAY_QUERY_INTERSECTION_NONE;
+    }
+    rayQueryInitialize(&rq, tlas, RayDesc(RAY_FLAG_FORCE_NO_OPAQUE, 0xffu, t_min, t_max, o, d));
+    var seen = 0u;
+    while (rayQueryProceed(&rq)) {
+        seen = seen + 1u;
+        let c = rayQueryGetCandidateIntersection(&rq);
+        if (seen > RQ_MAX_CANDIDATES || shadow_blocks(c.instance_custom_data + c.primitive_index)) {
+            rayQueryConfirmIntersection(&rq);
+            rayQueryTerminate(&rq);
+        }
+    }
+    return rayQueryGetCommittedIntersection(&rq).kind != RAY_QUERY_INTERSECTION_NONE;
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2553,10 +3039,10 @@ mod tests {
         let textures: Vec<Arc<CpuTexture>> = (0..12)
             .map(|k| Arc::new(CpuTexture::from_linear_f32(512, 512, vec![k as f32 / 12.0; 512 * 512 * 4], true).unwrap()))
             .collect();
-        let mut unplanned = Atlas::new(1024);
+        let mut unplanned = Atlas::new(1024, 1);
         let dropped = textures.iter().filter(|t| unplanned.insert_shared(t).is_none()).count();
         assert!(dropped > 0, "without a plan some do not fit");
-        let mut atlas = Atlas::new(1024);
+        let mut atlas = Atlas::new(1024, 1);
         let shrunk = atlas.plan(&textures, 0);
         assert!(shrunk > 0);
         for (k, t) in textures.iter().enumerate() {
@@ -2566,8 +3052,28 @@ mod tests {
         // A shrunk texture keeps its colour: a box filter of a flat field.
         let rect = atlas.insert_shared(&textures[6]).unwrap();
         let (x, y) = (rect[0] as u32 + 3, rect[1] as u32 + 3);
-        let v = crate::renderer::gpu_texture::f16_bits_to_f32(atlas.pixels[((y * atlas.side + x) * 4) as usize]);
+        let v = crate::renderer::gpu_texture::f16_bits_to_f32(atlas.pages[0][((y * atlas.side + x) * 4) as usize]);
         assert!((v - 0.5).abs() < 1e-3, "{v}");
+    }
+
+    /// With room for more pages, textures that overflow one go onto the
+    /// next at full size, each rectangle's page in its x.
+    #[test]
+    fn an_atlas_with_pages_keeps_textures_whole() {
+        let textures: Vec<Arc<CpuTexture>> = (0..8)
+            .map(|k| Arc::new(CpuTexture::from_linear_f32(500, 500, vec![k as f32 / 8.0; 500 * 500 * 4], true).unwrap()))
+            .collect();
+        let mut atlas = Atlas::new(1024, 4);
+        assert_eq!(atlas.plan(&textures, 0), 0, "nothing needs shrinking across four pages");
+        for (k, t) in textures.iter().enumerate() {
+            let rect = atlas.insert_shared(t).unwrap();
+            assert_eq!((rect[2], rect[3]), (500.0, 500.0), "texture {k}");
+            let page = (rect[0] as u32 / ATLAS_PAGE_STRIDE) as usize;
+            let (x, y) = (rect[0] as u32 % ATLAS_PAGE_STRIDE + 7, rect[1] as u32 + 7);
+            let v = crate::renderer::gpu_texture::f16_bits_to_f32(atlas.pages[page][((y * atlas.side + x) * 4) as usize]);
+            assert!((v - k as f32 / 8.0).abs() < 1e-3, "texture {k} on page {page}: {v}");
+        }
+        assert!(atlas.pages.len() >= 2, "{} pages", atlas.pages.len());
     }
     use crate::cameras::PerspectiveCamera;
     use crate::core::{Mesh, Object3D};

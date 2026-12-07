@@ -1550,6 +1550,10 @@ pub struct Renderer {
     /// The frame group with the stand-in capture, for the capture passes.
     frame_bind_group_dummy: wgpu::BindGroup,
     frame_buffer_for_bg: wgpu::Buffer,
+    /// `Scene::probe_volume`'s uniform (frame group binding 4), and the
+    /// volume it holds now — re-uploaded when the scene's is another.
+    probe_buffer: wgpu::Buffer,
+    probes_uploaded: Option<Option<std::sync::Arc<crate::probe_volume::ProbeVolume>>>,
     transmission_sampler: wgpu::Sampler,
     transmission: Option<TransmissionCapture>,
     /// Which capture pass is running: `None` outside them, `Some(false)` the
@@ -3607,6 +3611,7 @@ fn frame_bg(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buffer: &wgpu::Buffer,
+    probes: &wgpu::Buffer,
     capture: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
     label: &str,
@@ -3626,6 +3631,10 @@ fn frame_bg(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: probes.as_entire_binding(),
             },
         ],
     })

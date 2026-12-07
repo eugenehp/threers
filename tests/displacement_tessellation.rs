@@ -227,3 +227,56 @@ fn instanced_displacement_is_tessellated_once() {
         assert!(rim.abs() < 0.01, "copy ×{sc}: the field around the disc is at {rim}");
     }
 }
+
+/// Diced by the view (`RaytraceSettings::dicing_rate`): the disc stands up
+/// as with a fixed edge length, the triangles near the camera are about the
+/// rate in pixels and those far off much bigger in the world, a closer
+/// camera gets more of them, and moving the camera re-dices.
+#[test]
+fn view_dicing_follows_the_camera() {
+    let settings = RaytraceSettings { dicing_rate: 2.0, ..Default::default() };
+    let cam_at = |d: f32| {
+        let mut c = PerspectiveCamera::new(40.0, 1.0, 0.01, 100.0);
+        c.position = Vector3::new(0.0, 0.6 * d, 1.6 * d);
+        c.look_at(Vector3::ZERO);
+        c
+    };
+    let build = |d: f32| {
+        let cam = cam_at(d);
+        RaytraceScene::build_for_view(&mut scene(), &settings, Layers::default(), Some(&cam), Some(256))
+    };
+    let (near, far) = (build(1.0), build(3.0));
+    eprintln!("diced at 2 px on a 256-px image: {} triangles near, {} far", near.tris.len(), far.tris.len());
+    assert!(near.tris.len() > 2000 && near.tris.len() > 3 * far.tris.len(), "{} near vs {} far", near.tris.len(), far.tris.len());
+
+    // The disc is up where the map says.
+    for (x, z, want) in [(0.0, 0.0, HEIGHT), (0.2, -0.1, HEIGHT), (0.8, 0.8, 0.0), (-0.85, 0.3, 0.0)] {
+        let got = height_at(&near, x, z).unwrap();
+        assert!((got - want).abs() < 0.01, "at ({x}, {z}): {got}");
+    }
+
+    // Edges near the camera (the plane's +z edge) are short; far ones long.
+    let mean_edge = |rt: &RaytraceScene, zlo: f32, zhi: f32| {
+        let (mut s, mut n) = (0.0f32, 0);
+        for t in &rt.tris {
+            let c = (t[0] + t[1] + t[2]) * (1.0 / 3.0);
+            if c.z > zlo && c.z < zhi {
+                s += (t[0] - t[1]).length();
+                n += 1;
+            }
+        }
+        s / n.max(1) as f32
+    };
+    let (front, back) = (mean_edge(&near, 0.7, 1.0), mean_edge(&near, -1.0, -0.7));
+    assert!(back > 1.3 * front, "edges {front} near the camera, {back} far from it");
+
+    // Rendered: the scene says it depends on the camera, so moving the
+    // camera re-dices it.
+    let mut r = threers::raytrace::RaytraceRenderer::new(64, 64);
+    r.set_settings(RaytraceSettings { samples_per_pixel: 1, ..settings.clone() });
+    r.render(&mut scene(), &cam_at(1.0)).unwrap();
+    let n1 = r.traced_scene().unwrap().tris.len();
+    r.render(&mut scene(), &cam_at(3.0)).unwrap();
+    let n3 = r.traced_scene().unwrap().tris.len();
+    assert!(n1 > 2 * n3, "re-diced: {n1} then {n3}");
+}

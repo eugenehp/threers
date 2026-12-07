@@ -1089,6 +1089,18 @@ impl<A: App> View<A> {
                     self.controls.reseed_from_camera(&self.camera);
                 }
                 CameraRequest::Zoom(_) => {}
+                CameraRequest::Turn(yaw, pitch) if yaw.is_finite() && pitch.is_finite() => {
+                    let t = self.camera.target;
+                    let d = self.camera.position - t;
+                    let r = d.length();
+                    if r > 0.0 {
+                        let az = d.x.atan2(d.z) + yaw;
+                        let el = ((d.y / r).clamp(-1.0, 1.0).asin() + pitch).clamp(-1.45, 1.45);
+                        self.camera.position = t + threers::math::Vector3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos()) * r;
+                        self.controls.reseed_from_camera(&self.camera);
+                    }
+                }
+                CameraRequest::Turn(..) => {}
             }
         }
         // what the app's UI leaves of the view (a docked sidebar off its

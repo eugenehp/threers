@@ -1942,3 +1942,46 @@ async fn a_spot_light_cookie_tints_its_light() {
         "the cookie's halves did not land: {red_left} red px on the left, {green_right} green on the right"
     );
 }
+
+/// Bounced light from a probe volume (`setProbeVolume`) reaches a Lambert
+/// plane: the probe uniform — 16 KiB, WebGL2's smallest uniform buffer — binds
+/// and the shader reads each channel's coefficients. Every probe gives a
+/// surface facing +z red irradiance π/2 and green π/4, so the plane shows
+/// 0.5 red and 0.25 green, linear or sRGB-encoded as the target stores it.
+#[wasm_bindgen_test]
+async fn a_probe_volume_lights_a_plane() {
+    let (shared, _canvas) = super::views_renderer().await;
+    let mut renderer = shared.borrow_mut();
+    reset(&mut renderer);
+    let target = threers::wasm::WebRenderTarget::new(&renderer, 32, 32);
+    let mut scene = threers::wasm::WebScene::new();
+    scene.set_background(&threers::wasm::WebColor::new(0.0, 0.0, 0.0));
+    let white = threers::wasm::WebColor::new(1.0, 1.0, 1.0);
+    scene.add(&threers::wasm::WebMesh::new(
+        &threers::wasm::WebGeometry::plane(8.0, 8.0),
+        &threers::wasm::WebMaterial::lambert(&white),
+    ));
+    let pi = std::f32::consts::PI;
+    // Half of each channel's light from the front (+z), as `b`.
+    let probe = [pi / 4.0, 0.0, 0.0, pi / 4.0, pi / 8.0, 0.0, 0.0, pi / 8.0, 0.0, 0.0, 0.0, 0.0];
+    let dims = [4u32, 3, 3];
+    let coefficients: Vec<f32> = (0..dims.iter().product::<u32>()).flat_map(|_| probe).collect();
+    assert!(scene.set_probe_volume(-3.0, -3.0, -1.0, 3.0, 3.0, 1.0, dims[0], dims[1], dims[2], &coefficients));
+    assert!(!scene.set_probe_volume(-3.0, -3.0, -1.0, 3.0, 3.0, 1.0, 9, 9, 9, &coefficients), "took 729 probes");
+
+    let mut camera = threers::wasm::WebCamera::perspective(40.0, 1.0, 0.1, 100.0);
+    camera.set_position(0.0, 0.0, 4.0);
+    renderer.set_render_target(target.id);
+    renderer.render(&mut scene, &camera);
+    let lit = read_target(&renderer, target.id, 32, 32).await;
+    scene.clear_probe_volume();
+    renderer.render(&mut scene, &camera);
+    let dark = read_target(&renderer, target.id, 32, 32).await;
+
+    let p = &lit[((16 * 32 + 16) * 4) as usize..][..3];
+    let linear = (p[0] as i32 - 128).abs() <= 3 && (p[1] as i32 - 64).abs() <= 3;
+    let srgb = (p[0] as i32 - 188).abs() <= 3 && (p[1] as i32 - 137).abs() <= 3;
+    assert!((linear || srgb) && p[2] <= 2, "probe-lit plane reads {p:?}, not (128, 64, 0) linear or (188, 137, 0) sRGB");
+    let q = &dark[((16 * 32 + 16) * 4) as usize..][..3];
+    assert!(q.iter().all(|&c| c <= 2), "light left after clearing the volume: {q:?}");
+}

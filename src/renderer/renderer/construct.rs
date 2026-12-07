@@ -77,11 +77,23 @@ impl Renderer {
             count: None,
         };
 
-        // 1–2: the transmission capture and its trilinear sampler.
+        // 1–2: the transmission capture and its trilinear sampler. 4: the
+        // probe volume (`Scene::probe_volume`), a uniform because the layout
+        // has no texture unit to spare on WebGL2.
         let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers frame bgl"),
             entries: &[
                 uniform_entry(0),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -3240,10 +3252,19 @@ impl Renderer {
             (texture, view)
         };
         let frame_buffer_for_bg = frame_buffer.clone();
+        let probe_buffer = {
+            use wgpu::util::DeviceExt;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("threers probe volume"),
+                contents: bytemuck::cast_slice(&crate::probe_volume::ProbeVolume::pack_none()),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
+        };
         let frame_bind_group = frame_bg(
             &device,
             &frame_bgl,
             &frame_buffer,
+            &probe_buffer,
             &transmission_dummy.1,
             &transmission_sampler,
             "threers frame bg",
@@ -3252,6 +3273,7 @@ impl Renderer {
             &device,
             &frame_bgl,
             &frame_buffer,
+            &probe_buffer,
             &transmission_dummy.1,
             &transmission_sampler,
             "threers frame bg (capture)",
@@ -3852,6 +3874,8 @@ impl Renderer {
             frame_bind_group,
             frame_bind_group_dummy,
             frame_buffer_for_bg,
+            probe_buffer,
+            probes_uploaded: None,
             transmission_sampler,
             transmission: None,
             capturing_transmission: None,

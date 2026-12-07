@@ -706,7 +706,7 @@ impl RaytraceRenderer {
 
     fn rebuild_scene(&mut self, scene: &mut Scene, camera: &dyn Camera, layers: Layers) {
         self.camera_key = Some(camera_key(camera));
-        let flat = RaytraceScene::build_for_camera(scene, &self.settings, layers, Some(camera));
+        let flat = RaytraceScene::build_for_view(scene, &self.settings, layers, Some(camera), Some(self.film.height()));
         self.camera = Some(self.build_camera(camera, &flat));
         self.scene = Some(flat);
         self.film.clear();
@@ -747,7 +747,7 @@ impl RaytraceRenderer {
         let (Some(scene), Some(camera)) = (self.scene.as_ref(), self.camera.as_ref()) else {
             return Err(RaytraceError::NotPrepared);
         };
-        let first = self.film.samples();
+        let first = self.film.samples() + self.settings.sample_offset;
         self.backend.render(
             scene,
             camera,
@@ -777,7 +777,7 @@ impl RaytraceRenderer {
             width,
             height,
         };
-        let first = self.film.samples();
+        let first = self.film.samples() + self.settings.sample_offset;
         if let Some(gpu) = self
             .backend
             .as_any_mut()
@@ -874,7 +874,7 @@ impl RaytraceRenderer {
         let (Some(scene), Some(camera)) = (self.scene.as_ref(), self.camera.as_ref()) else {
             return Ok(());
         };
-        let first = self.film.samples();
+        let first = self.film.samples() + self.settings.sample_offset;
         if tiles.len() == 1 {
             let r = tiles[0];
             return self.accumulate_region(r.x, r.y, r.width, r.height, samples);
@@ -1138,6 +1138,49 @@ impl RaytraceRenderer {
     pub fn render_to_hdr(&mut self, scene: &mut Scene, camera: &dyn Camera) -> Vec<f32> {
         let _ = self.render(scene, camera);
         self.resolve_hdr()
+    }
+
+    /// A deep image ([`super::deep`]) of `scene` from `camera`: each pixel's
+    /// surfaces at their depths, `samples` camera paths a pixel, traced on
+    /// the CPU with these settings. Flattened, it is what `render_to_hdr`
+    /// gives over a transparent background for the same samples.
+    pub fn render_deep(&mut self, scene: &mut Scene, camera: &dyn Camera, samples: u32) -> super::deep::DeepImage {
+        self.prepare(scene, camera);
+        let (w, h) = (self.film.width(), self.film.height());
+        let (Some(flat), Some(cam)) = (self.scene.as_ref(), self.camera.as_ref()) else {
+            return super::deep::DeepImage { width: w, height: h, pixels: vec![Vec::new(); (w * h) as usize] };
+        };
+        let settings = &self.settings;
+        let integrator = super::integrator::Integrator::new(flat, settings);
+        let row = |y: u32, scratch: &mut super::integrator::Scratch| -> Vec<Vec<super::deep::DeepSample>> {
+            (0..w)
+                .map(|x| {
+                    let mut hits = Vec::with_capacity(samples as usize);
+                    for i in 0..samples {
+                        let mut rng = super::sampler::Rng::for_sample(x, y, i + settings.sample_offset, settings.seed);
+                        rng.set_bounce(0);
+                        let jitter = rng.next_2d();
+                        let lens = rng.next_2d();
+                        let shutter = rng.next_f32();
+                        let (o, d) = cam.pixel_ray(x, y, w, h, jitter, lens, shutter);
+                        let r = integrator.trace(o, d, &mut rng, scratch);
+                        hits.push((r.depth, r.radiance));
+                    }
+                    super::deep::deep_pixel(hits, samples as usize)
+                })
+                .collect()
+        };
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        let rows: Vec<Vec<Vec<super::deep::DeepSample>>> = {
+            use rayon::prelude::*;
+            (0..h).into_par_iter().map_init(super::integrator::Scratch::default, |s, y| row(y, s)).collect()
+        };
+        #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+        let rows: Vec<Vec<Vec<super::deep::DeepSample>>> = {
+            let mut s = super::integrator::Scratch::default();
+            (0..h).map(|y| row(y, &mut s)).collect()
+        };
+        super::deep::DeepImage { width: w, height: h, pixels: rows.into_iter().flatten().collect() }
     }
 
     /// Render and encode the beauty pass as a ZIP-compressed linear EXR.

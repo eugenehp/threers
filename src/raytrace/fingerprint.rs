@@ -27,6 +27,8 @@ impl SceneFingerprint {
         settings.sun_angular_radius.to_bits().hash(&mut h);
         settings.light_radius.to_bits().hash(&mut h);
         settings.displacement_edge.to_bits().hash(&mut h);
+        settings.dicing_rate.to_bits().hash(&mut h);
+        settings.light_tree.hash(&mut h);
         settings.light_groups.hash(&mut h);
         settings.mattes.hash(&mut h);
         settings.cryptomatte.hash(&mut h);
@@ -52,6 +54,18 @@ impl SceneFingerprint {
                     v.to_bits().hash(&mut h);
                 }
             }
+        }
+        for v in &scene.volumes {
+            Arc::as_ptr(&v.density).hash(&mut h);
+            v.transform.elements.iter().for_each(|e| e.to_bits().hash(&mut h));
+            for x in [v.density_scale, v.albedo.x, v.albedo.y, v.albedo.z, v.anisotropy] {
+                x.to_bits().hash(&mut h);
+            }
+            for x in [v.emission_color.x, v.emission_color.y, v.emission_color.z, v.emission_strength, v.blackbody_intensity] {
+                x.to_bits().hash(&mut h);
+            }
+            v.emission.as_ref().map(Arc::as_ptr).hash(&mut h);
+            v.temperature.as_ref().map(Arc::as_ptr).hash(&mut h);
         }
         hash_opt_cube(&mut h, &scene.environment);
         hash_object(scene, scene.root, &mut h);

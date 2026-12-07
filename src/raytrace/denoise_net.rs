@@ -47,9 +47,9 @@
 //! across eight workers it lands near **12-19 seconds**. That is usable for
 //! denoising a finished render in a browser, and for a progressive render where
 //! each pass improves what is already on screen. It is **not** an interactive
-//! viewport, and nothing here should be read as claiming one — reaching that
-//! needs the convolutions on the GPU, which this crate already has the wgpu
-//! plumbing for.
+//! viewport. [`super::denoise_gpu::GpuDenoiser`] runs the same network on
+//! the GPU, to float rounding the same: 0.23 s for a 1080p frame at the wide
+//! preset on an M4 Pro, 45 times one core here.
 //!
 //! [`crate::raytrace::denoise_net::TilePlan`] is what makes the parallel part possible: the pieces share no
 //! state and none reads another's output, so N workers produce the same frame
@@ -131,6 +131,7 @@ pub struct Widths {
 }
 
 /// One convolution: `[out, in, 3, 3]` weights, flattened.
+#[derive(Clone)]
 struct Conv {
     out_channels: usize,
     in_channels: usize,
@@ -200,6 +201,7 @@ impl Conv {
 }
 
 /// The trained network: twelve convolutions and the widths they were sized for.
+#[derive(Clone)]
 pub struct Denoiser {
     widths: Widths,
     inputs: usize,
@@ -329,6 +331,12 @@ impl Denoiser {
     /// What plane 10 meant to whoever trained this, when there is one.
     pub fn guides(&self) -> Guides {
         self.guides
+    }
+
+    /// Each convolution's output and input channels and its `[out, in, 3,
+    /// 3]` weights, in the order the forward pass runs them.
+    pub fn conv_weights(&self) -> impl Iterator<Item = (usize, usize, &[f32])> {
+        self.convs.iter().map(|c| (c.out_channels, c.in_channels, &c.weights[..]))
     }
 
     pub fn parameter_count(&self) -> usize {

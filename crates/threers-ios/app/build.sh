@@ -49,7 +49,7 @@ case $kind in
   *) echo "usage: app/build.sh path/to/crate [ios|ios-device|ios-reality|ios-reality-device|vision|vision-window|vision-device|mac]"; exit 1 ;;
 esac
 if [[ $kind == ios* ]]; then
-  frameworks=(-framework ARKit -framework SceneKit -framework RealityKit -framework QuickLook -framework UIKit) families='[1,2]'
+  frameworks=(-framework ARKit -framework SceneKit -framework RealityKit -framework QuickLook -framework UIKit -framework CoreMotion) families='[1,2]'
 elif [[ $kind == mac ]]; then
   frameworks=(-framework RealityKit -framework AppKit)
 else

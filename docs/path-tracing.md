@@ -64,6 +64,22 @@ On an Apple M-series integrated GPU the `path_trace_gpu` example runs about
 two frames agree to four decimal places — which is what the CPU↔GPU test in the
 suite checks, along with a white-furnace test on each.
 
+**Ray-tracing hardware** (experimental). `GpuBackend::headless_hardware_rt()`
+runs the same kernel with its two traversals answered by wgpu's ray queries
+against hardware acceleration structures (a BLAS for the world-space
+triangles and one per instanced geometry, a TLAS over them) instead of its
+own BVH walk. On an AMD Radeon 780M (RADV, Vulkan) it renders what the BVH
+path renders — the same converged mean, 3 pixels in 4096 a rounding apart,
+glass, instances and cut-out shadows included (`tests/hardware_rt.rs`), and
+the whole GPU suite passes on it (`THREERS_GPU_RT=1`) — but
+is not faster there: 0.77× on 400 000 triangles. Discrete RTX hardware is
+where it should pay, and is not measured yet. On Apple Silicon (wgpu 30,
+macOS 27) it is refused: a one-triangle probe was right, but this kernel
+rendered too dark (0.48 against 0.53, even at 1.3× the speed), and with
+filtered shadow rays its first dispatch never returned, leaving the GPU busy
+until a reboot. `THREERS_GPU_RT=1` puts every
+headless backend on it, to run the whole GPU suite against it.
+
 **Image-based lighting.** The usual way to light a realistic render is one
 HDRI and no lights at all — `hdri_lighting` does exactly that: no
 `DirectionalLight`, no `AmbientLight`, every shadow and highlight and bit of
@@ -85,8 +101,24 @@ have to be read in the orientation they were written in.
 
 **Sampling.** Three strategies, all combined by the power heuristic so none is
 trusted where it is poor: the BSDF's own lobes; the lights, including emissive
-geometry by an area×luminance distribution; and the environment, by a 256×128
-density built over its own brightness.
+geometry; and the environment, by a 256×128 density built over its own
+brightness.
+
+**Many lights.** Which light a shading point samples is chosen by a light tree
+(`RaytraceSettings::light_tree`, on by default; Conty Estevez and Kulla 2018,
+as Cycles): a tree over the point, spot and rect lights and the emitting
+triangles, each node bounding its lights' positions, power and the directions
+they emit in. From each point, a light is reached by choosing at every node
+the child likely to give more there — nearer, brighter, facing it — and the
+probability of that walk is recomputed for MIS when a BSDF ray hits an
+emitter by itself. Directional lights stay outside it. Without it, analytic
+lights were picked at random and emitters by their power alone, which in a
+scene of thousands of lights sends nearly every shadow ray to one too far
+away to matter: on five thousand point lights over a 200-unit city block the
+tree's error is 7.6× lower at equal samples (about 58× fewer samples for the
+same noise), and 2× on a denser scene of three hundred lights and a hundred
+and fifty glowing tiles over a glossy floor. Converged, the two choices
+render the same image (`tests/light_tree.rs`, both backends).
 
 Underneath all of them, the *numbers* are stratified rather than independent.
 Nearly every decision a path makes is two-dimensional — a point on a light, a
@@ -182,8 +214,16 @@ Measured: ~0.7 s a 128×128 tile at the default widths on one core, ~1.1 s at
 memory-bound, not compute-bound. A 1080p frame is ~135 tiles, which across
 eight workers is **12–19 seconds** — enough to denoise a finished render in the
 browser, or to sharpen a progressive one between passes, and **not** an
-interactive viewport. Getting there means putting the convolutions on the GPU,
-which the crate already has the wgpu plumbing for.
+interactive viewport on its own.
+
+**On the GPU**, `raytrace::denoise_gpu::GpuDenoiser` runs the same network
+as one compute kernel, twelve dispatches a tile, with pooling, upsampling
+and the skip connections folded into how each convolution reads its input:
+0.23 s for a 1080p frame at the wide preset on an M4 Pro (45× one core),
+equal to the CPU pass to 2·10⁻⁶ (`tests/denoise_gpu.rs`).
+`LearnedDenoiser::use_gpu` switches the renderer's learned denoiser to it,
+and the `learned-denoise-gpu` feature does so by default;
+`denoise_frame_async` runs it in a browser without blocking.
 
 **Progressive denoising.** `render_progressive` traces in batches and denoises
 the accumulated film after each, so a viewport shows a usable image from the
@@ -222,14 +262,125 @@ scattering; emissive geometry as area lights; `Directional` / `Point` / `Spot`
 lights, optionally with an angular or spherical size for soft shadows, and
 `RectArea` lights as surfaces (below); `Ambient` and `Hemisphere` lights and
 `scene.environment` as importance-sampled image-based lighting; a homogeneous
-participating medium (`Scene::medium`); alpha cutouts whose shadows are
+participating medium (`Scene::medium`), and smoke, fire and clouds as voxel
+grids (`Scene::volumes`, below); alpha cutouts whose shadows are
 cutout-shaped; Beer–Lambert absorption inside transmissive solids; RGB
 dispersion; depth of field; motion blur.
 
-**What is not:** full spectral transport — light is RGB, except that a smooth
-dispersive refraction collapses its path to one sampled wavelength, so crystal
-throws a continuous spectrum — and unbiased caustics through next-event
-estimation (`with_caustics` regularises them, biased).
+**Spectral.** Transport is RGB by default. `RaytraceSettings::spectral`
+makes it spectral, on both backends: each path carries three wavelengths (a
+hero and two a third of the visible range on), every colour that enters is
+turned into a smooth spectrum (Smits) and evaluated at them, and the result
+goes back to RGB through the CIE 1931 matching functions — so dispersion
+follows the hero wavelength exactly and metamers part under different
+lights. In RGB mode, a smooth dispersive refraction still collapses its path
+to one sampled wavelength, so crystal throws a continuous spectrum.
+
+**Caustics by photon mapping.** `RaytraceSettings::caustic_photons` shoots
+that many photons from the lights each pass, follows them through glass and
+mirrors, and keeps those that land on a diffuse surface; camera paths gather
+them there within a radius that shrinks pass by pass (progressive photon
+mapping, Knaus and Zwicker), so the caustic sharpens as samples accumulate.
+It is what renders a point light or the sun focused by glass, which a path
+tracer cannot: under a point light, a glass ball's shadow returns 96 % of
+the floor's light with photons (the rest is what the glass reflects) and
+67 % without. Under a small area light, where both work, photons at 256
+samples agree with an 8192-sample path-traced reference to 2 %
+(`tests/caustics.rs`). The path tracer drops exactly the paths the photons
+cover, so nothing is counted twice. CPU backend only, not in spectral mode;
+biased at any sample count, consistent as passes accumulate.
+`with_caustics` is the other route: path-space regularisation, cheaper and
+blurrier.
+
+**Displacement.** A displacement map moves vertices, so it shows only as
+much detail as the mesh has. The path tracer splits displaced meshes until it
+shows, crack-free, either to an edge length in the world
+(`RaytraceSettings::displacement_edge`, also splitting where the map bends)
+or to an edge length on screen (`dicing_rate`, in pixels, as Cycles's
+adaptive subdivision): fine near the camera, coarse far from it, re-diced
+when the camera moves. Instanced geometry, one mesh for copies at every
+distance, uses the world edge length.
+
+## Smoke, fire and clouds
+
+`Scene::medium` is one density everywhere in a box. A plume of smoke is
+thick in its core, wispy at its edges and empty around it, and a flame glows
+where it is hot, not where it is dense. `Scene::volumes` holds those as
+voxel grids (`grid_volume::GridVolume`), with Cycles's Principled Volume
+parameters: a density grid and its scale, a scattering albedo and
+anisotropy, and optionally a temperature grid in kelvin that glows as a
+black body and a flame grid that glows with a colour. Each grid has its own
+resolution; a transform places the unit cube they fill anywhere in the
+scene, rotated or not.
+
+```bash
+cargo run --release --example volumes --features raytrace,parallel                 # a cloud and a fire
+cargo run --release --example volumes --features raytrace,parallel -- explosion.vdb # any OpenVDB file
+```
+
+```rust
+use threers::grid_volume::{GridVolume, VoxelGrid};
+
+let density = VoxelGrid::from_fn([64, 64, 64], |p| cloud_shape(p));
+scene.volumes.push(
+    GridVolume::new(density, min_corner, max_corner, 12.0)   // extinction per unit at density 1
+        .with_albedo(Vector3::new(0.99, 0.99, 0.99))
+        .with_anisotropy(0.6),
+);
+```
+
+**OpenVDB.** `loaders::vdb::VdbFile` reads the files Houdini, Blender and
+EmberGen write: float, double and half-float grids, uncompressed, zlib or
+Blosc (LZ4 or zlib), with OpenVDB's active-mask compression, on any linear
+transform. `file.volume(density_scale)` makes a `GridVolume` of the
+`density`, `temperature` and `flame` grids; `file.grid(name)` gives any one
+of them, sparse as stored (`VdbGrid`: tiles and 8³ leaves). Grids of other
+types (velocity, points) are skipped and listed in `file.skipped`. The
+reader is held voxel for voxel to OpenVDB 13's own reading of the files in
+`tests/vdb_fixtures`, a Blender smoke cache among them, and is fuzzed with
+corrupt files: they are errors, never panics.
+
+**How it is traced.** Delta tracking against a coarse grid of per-brick
+maximum densities (8³ voxels a brick), walked by 3D DDA, so empty space costs
+one step per brick and a thin wisp is not sampled at the density of the
+core. Shadow rays use ratio tracking, which returns a fraction rather than
+all or nothing. Emission is integrated over the bricks that can emit, in
+front of the path's next event. Several volumes, and the homogeneous
+medium, are independent processes along a ray, combined by taking the
+earliest collision. All of it is unbiased, and runs the same on the CPU and
+the GPU kernel. A constant grid renders the same as `Scene::medium`, and two
+overlapping grids of half the density the same again, both to about 1 %
+(`tests/grid_volumes.rs`). The two backends agree to 0.3 % on a fireball.
+
+What is not there yet: volumes are not sampled as lights, so a fire lights
+its surroundings only through paths that happen to hit it, as in Cycles; a
+grid is made dense over its active bounds, four bytes a voxel of its
+bounding box; and the raster renderers do not draw voxel volumes.
+
+**Deep output.** `RaytraceRenderer::render_deep(scene, camera, samples)`
+keeps every surface a pixel sees at its own depth (`raytrace::deep`): a
+compositor slots other renders between them afterwards, and an edge pixel
+keeps both its foreground and its background. Flattened, it is the flat
+render over a transparent background for the same samples, to 3·10⁻⁷;
+`DeepImage::encode_exr` writes an OpenEXR deep scanline file that OpenEXR
+3.4 reads back sample for sample (`tests/deep_exr.rs`).
+
+**Distributed rendering.** Split one render's samples between machines or
+processes: worker `k` of `n`, each tracing `s` samples, sets
+`RaytraceSettings::sample_offset = k · s`, renders, and sends
+`film_checkpoint().to_bytes()`; the head merges them with
+`merge_film_checkpoint` and resolves. Each worker traces its own share of
+the same stratified sequence, so the merge is the film one machine tracing
+all `n · s` would make — to 5·10⁻⁷ (`tests/distributed_render.rs`). Sharing
+by region instead works with `accumulate_region`.
+
+**OpenColorIO.** `threers::ocio::OcioConfig` loads a studio's
+`config.ocio` and builds processors from a colour space to a display and
+view (`display_view`) or to another space (`processor`), to grade a render
+the way Blender, Nuke or Maya would. On Blender 5.1's own config, AgX,
+Filmic, Standard, False Color, Khronos PBR Neutral and ACES 1.3 SDR on every
+display, and every colour space, match PyOpenColorIO 2.5 (`tests/ocio.rs`);
+ACES 2.0 and the ACES 1.1 HDR outputs are refused by name.
 
 ## Studio controls
 
@@ -372,9 +523,11 @@ glowing salmon; `GltfOptions::translucency_from_base_color` takes the colour
 from the base colour instead. `GltfOptions::max_texture_size` halves images
 over a size as they decode (`GltfLoader::parse_glb_with_options`): a plant
 pack's 4K–8K maps at 2048 are a quarter to a sixteenth of the memory. On the
-GPU backend every texture shares one 8192² atlas; when a scene's textures
-would not fit, the largest are halved until they do, rather than any being
-dropped (`GpuBackend::report` notes how many). `with_clearcoat_tint(color)` makes
+GPU backend every texture shares one atlas of 8192² pages — the layers of a
+texture array, as many as the texture budget allows (2 GiB, four pages, by
+default; `GpuBackend::with_texture_budget`). Only when a scene's textures
+would not fit in those are the largest halved until they do, rather than any
+being dropped (`GpuBackend::report` notes how many). `with_clearcoat_tint(color)` makes
 the coat a coloured lacquer: what passes through it is absorbed by
 `tint^(1/cos)` each way, deeper at grazing angles, as Cycles's coat tint.
 

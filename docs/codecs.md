@@ -33,6 +33,8 @@ let (_info, frames) = decode_gif(&bytes).unwrap();
 
 See the `threers_codec` crate docs and `crates/threers-codec/tests/{gif,apng,webm,h264_*,hevc_*}.rs` for VP9/WebM, APNG, H.264/MP4, and HEVC usage.
 
+`VideoExporter` and `export_video` encode H.264 in-process with P-frames (`h264::InterEncoder`, streamed by `mp4_stream::Mp4StreamWriter`): a keyframe every `keyframe_interval` frames, two seconds by default, and only those marked as sync samples so players seek correctly. Rendered animation repeats most of each picture, so this is an order of magnitude smaller than all-intra: a 71 s 1600×1000 tour went from 91 MB to 7.5 MB at the same quantizer. `keyframe_interval(1)`, a `bitrate` target, or embedded captions select the all-intra encoder, which has the rate control and the text track. `tests/video_export_streaming.rs` checks the keyframe placement, the size and that every picture decodes.
+
 ## Encoding AV1
 
 `threers_codec::av1::Av1Encoder` writes AV1 from scratch: 8-bit 4:2:0, sides a multiple of 8, a `qidx` from 1 to 255. Every picture is a key frame, so a clip compresses like Motion JPEG rather than like video.

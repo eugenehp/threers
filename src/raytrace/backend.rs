@@ -135,7 +135,7 @@ fn trace_one(
     extra: &mut [f32],
     scratch: &mut Scratch,
 ) {
-    let index = pixel.samples;
+    let index = pixel.samples + settings.sample_offset;
     let mut rng = Rng::for_sample(x, y, index, settings.seed);
     rng.set_bounce(0);
     let jitter = rng.next_2d();
@@ -406,6 +406,19 @@ pub trait RaytraceBackend {
     }
 }
 
+/// One pass's caustic photon map, when `RaytraceSettings::caustic_photons`
+/// asks for one: shot afresh for each batch, gathered at a radius that
+/// shrinks with the samples taken so far (`first_sample`).
+fn caustic_pass(scene: &RaytraceScene, settings: &RaytraceSettings, first_sample: u32) -> Option<super::photons::PhotonMap> {
+    if settings.caustic_photons == 0 || settings.spectral {
+        return None;
+    }
+    let shooter = Integrator::new(scene, settings);
+    let photons = shooter.shoot_caustic_photons(settings.caustic_photons, settings.seed ^ (first_sample as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let r0 = if settings.caustic_photon_radius > 0.0 { settings.caustic_photon_radius } else { scene.scale() * 0.005 };
+    Some(super::photons::PhotonMap::new(photons, super::photons::radius_for_pass(r0, first_sample + 1)))
+}
+
 /// The reference backend: plain Rust, one path at a time.
 ///
 /// It is the definition of correct for this module — the GPU kernel is checked
@@ -481,7 +494,8 @@ impl CpuBackend {
         if samples == 0 {
             return Ok(());
         }
-        let integrator = Integrator::new(scene, settings);
+        let photons = caustic_pass(scene, settings, first_sample);
+        let integrator = Integrator::new(scene, settings).with_caustic_map(photons.as_ref());
         let (fw, fh) = (film.width(), film.height());
         let y_end = rect.y.saturating_add(rect.height).min(fh);
         let x_end = rect.x.saturating_add(rect.width).min(fw);
@@ -586,7 +600,8 @@ impl RaytraceBackend for CpuBackend {
         if samples == 0 {
             return Ok(());
         }
-        let integrator = Integrator::new(scene, settings);
+        let photons = caustic_pass(scene, settings, first_sample);
+        let integrator = Integrator::new(scene, settings).with_caustic_map(photons.as_ref());
         let (width, height) = (film.width(), film.height());
         let rows = self.rows_per_task.max(1);
         let chunk = width as usize * rows;

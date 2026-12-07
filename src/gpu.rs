@@ -331,6 +331,15 @@ pub fn report_uncaptured_errors(device: &wgpu::Device, label: &'static str) {
     }));
 }
 
+/// The optional features a renderer's device should be opened with, masked by
+/// what `adapter` has — for a caller that opens its own device rather than
+/// taking a [`GpuContext`]. Asking for only [`TEXTURE_FEATURES`] leaves out
+/// `TIMESTAMP_QUERY`, and [`Renderer::gpu_frame_ms`](crate::renderer::Renderer::gpu_frame_ms)
+/// then reads 0.0 for good: a device cannot be given a feature later.
+pub fn renderer_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+    adapter.features() & OPTIONAL_FEATURES
+}
+
 pub fn renderer_limits(adapter: &wgpu::Adapter) -> wgpu::Limits {
     let adapter_limits = adapter.limits();
     let floor = if adapter.get_info().backend == wgpu::Backend::Gl {

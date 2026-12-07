@@ -112,6 +112,7 @@ mod data_passes;
 pub mod cryptomatte;
 mod denoise;
 pub mod denoise_net;
+pub mod denoise_gpu;
 mod distribution;
 mod film;
 mod fingerprint;
@@ -119,6 +120,7 @@ mod glare;
 mod lens;
 mod hybrid;
 mod integrator;
+pub mod light_tree;
 #[cfg(all(feature = "learned-denoise", not(target_arch = "wasm32")))]
 pub mod learned;
 mod lights;
@@ -128,6 +130,10 @@ mod sampler;
 mod scene;
 mod settings;
 mod temporal;
+pub mod deep;
+pub mod photons;
+mod probe_bake;
+pub mod volumes;
 
 pub mod gpu;
 
@@ -146,6 +152,7 @@ pub use distribution::{
 };
 pub use film::{encode_frame, tone_map, Film, Pixel};
 pub use render::render_tiled;
+pub use probe_bake::bake_probe_volume;
 pub use fingerprint::SceneFingerprint;
 pub use hybrid::{HybridCompositor, HybridError, HybridParams};
 pub use integrator::{FirstHit, Integrator, PathResult, Scratch};

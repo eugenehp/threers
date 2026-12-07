@@ -232,6 +232,8 @@ pub struct SketchOptions {
     /// Multisampling. `1` is off; `4` is the usual choice when edges matter.
     /// Quad-view panes are multisampled too.
     pub msaa: u32,
+    /// See [`reversed_z`](Self::reversed_z).
+    pub reversed_z: bool,
     /// Draw through this quad view instead of one full-window view. See
     /// [`quad_view`](Self::quad_view).
     pub quad_view: Option<QuadView>,
@@ -283,6 +285,17 @@ impl SketchOptions {
 
     pub fn msaa(mut self, samples: u32) -> Self {
         self.msaa = samples;
+        self
+    }
+
+    /// Store depth reversed, for precision that is nearly even with distance
+    /// ([`Renderer::set_reversed_z`](crate::Renderer::set_reversed_z)). Turn
+    /// it on when a scene spans a wide range of depths — a near plane of a
+    /// centimetre and a room behind it — and distant surfaces that are close
+    /// together flicker against each other as the camera moves. Off by
+    /// default. The native Metal backend ignores it.
+    pub fn reversed_z(mut self, on: bool) -> Self {
+        self.reversed_z = on;
         self
     }
 
@@ -400,6 +413,19 @@ pub enum SketchEvent {
     DropFile(std::path::PathBuf),
 }
 
+/// A key's name in [`Frame::keys_held`]: as [`SketchEvent::Key`] names it,
+/// a character in lower case, so that shift does not make `w` and `W` two
+/// keys that are each released without the other.
+fn held_name(key: &winit::keyboard::Key) -> Option<String> {
+    use winit::keyboard::{Key, NamedKey};
+    match key {
+        Key::Named(NamedKey::Space) => Some(" ".to_string()),
+        Key::Named(n) => Some(format!("{n:?}")),
+        Key::Character(c) => Some(c.to_lowercase()),
+        _ => None,
+    }
+}
+
 /// The pointer's shape over the window ([`Frame::cursor`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cursor {
@@ -420,6 +446,7 @@ impl Default for SketchOptions {
             background: Color::from_hex(0x101018),
             fov: 60.0,
             msaa: 1,
+            reversed_z: false,
             quad_view: None,
             quad_controls: true,
             retain_overlay: false,
@@ -473,6 +500,12 @@ pub struct Frame<'a> {
     /// wants and saves every sketch the same two lines.
     pub pointer_ndc: Vector2,
     pub pointer_down: bool,
+    /// The keys held down now, named as [`SketchEvent::Key`] names them, a
+    /// character key in lower case whatever the shift (`"w"`, `" "`,
+    /// `"ArrowUp"`). For steering with held keys, where `Key` events only
+    /// say when one went down. Emptied when the window loses focus, since a
+    /// key released elsewhere sends no release here.
+    pub keys_held: &'a std::collections::HashSet<String>,
     /// Whether the pointer is over the window. When it leaves, `pointer` keeps
     /// the last position it had, which is rarely what hover effects want.
     pub pointer_inside: bool,
@@ -551,6 +584,11 @@ where
         // `THREERS_BACKEND=metal`.
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         view.set_msaa(options.msaa);
+        if options.reversed_z
+            && let Some(renderer) = view.renderer()
+        {
+            renderer.set_reversed_z(true);
+        }
         // Viewport and scissor rectangles — the quad view's panes — are logical
         // pixels, like the window size asked for; this maps them to the surface.
         view.set_pixel_ratio(window.scale_factor() as f32);
@@ -579,6 +617,7 @@ where
         let mut frame_index: u64 = 0;
         let mut pointer = Vector2::new(0.0, 0.0);
         let mut pointer_down = false;
+        let mut keys_held = std::collections::HashSet::<String>::new();
         let mut pointer_inside = false;
         let mut cursor_visible = true;
         let win = window.clone();
@@ -622,7 +661,12 @@ where
             match event {
                 WindowEvent::Ime(Ime::Preedit(text, cursor)) => events.push(SketchEvent::Compose { text, cursor }),
                 WindowEvent::Ime(Ime::Commit(text)) => events.push(SketchEvent::Commit(text)),
-                WindowEvent::Focused(on) => events.push(SketchEvent::Focus(on)),
+                WindowEvent::Focused(on) => {
+                    if !on {
+                        keys_held.clear();
+                    }
+                    events.push(SketchEvent::Focus(on));
+                }
                 WindowEvent::DroppedFile(path) => events.push(SketchEvent::DropFile(path)),
                 WindowEvent::ThemeChanged(t) => {
                     dark_appearance = t == winit::window::Theme::Dark;
@@ -652,7 +696,15 @@ where
                         meta: st.super_key(),
                     };
                 }
+                WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Released => {
+                    if let Some(name) = held_name(&key.logical_key) {
+                        keys_held.remove(&name);
+                    }
+                }
                 WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
+                    if let Some(name) = held_name(&key.logical_key) {
+                        keys_held.insert(name);
+                    }
                     let name = match &key.logical_key {
                         Key::Named(NamedKey::Space) => Some(" ".to_string()),
                         Key::Named(n) => Some(format!("{n:?}")),
@@ -786,6 +838,7 @@ where
                             1.0 - pointer.y / view.size().1.max(1) as f32 * 2.0,
                         ),
                         pointer_down,
+                        keys_held: &keys_held,
                         pointer_inside,
                         cursor_visible,
                         // Read rather than cached, so dragging the window to a

@@ -1214,6 +1214,56 @@ fn alpha_map_of(uv : vec2<f32>) -> f32 {
 
 // three.js `lights_fragment_maps`: the light map's texel times
 // `lightMapIntensity`, added to the indirect irradiance.
+// DDGI's smooth back-face weight (probe_volume.rs `facing_weight`).
+fn probe_facing(to_probe : vec3<f32>, n : vec3<f32>) -> f32 {
+    let len = length(to_probe);
+    var c = 1.0;
+    if (len > 1e-6) {
+        c = dot(to_probe, n) / len;
+    }
+    let w = (c + 1.0) * 0.5;
+    return w * w + 0.05;
+}
+
+// The probe volume's irradiance at `p` on a surface facing `n`: the eight
+// probes around it, trilinear, weighted by facing, invalid ones skipped —
+// probe_volume.rs `ProbeVolume::irradiance`, which the tests hold this to.
+// w is 1 where the volume lit the point and 0 where it did not.
+fn probe_irradiance(p : vec3<f32>, n : vec3<f32>) -> vec4<f32> {
+    let head = probes.v[0];
+    if (head.w < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    let lo = head.xyz;
+    let cell = probes.v[1].xyz;
+    let dims = probes.v[2].xyz;
+    let q = p + n * (0.25 * min(cell.x, min(cell.y, cell.z)));
+    let g = clamp((q - lo) / cell, vec3<f32>(0.0), dims - 1.0);
+    let base = min(floor(g), dims - 2.0);
+    let f = g - base;
+    let nn = vec4<f32>(1.0, n);
+    var sum = vec3<f32>(0.0);
+    var weights = 0.0;
+    for (var c : u32 = 0u; c < 8u; c = c + 1u) {
+        let o = vec3<f32>(f32(c & 1u), f32((c >> 1u) & 1u), f32(c >> 2u));
+        let ijk = base + o;
+        let slot = 3u + 3u * u32(ijk.x + dims.x * (ijk.y + dims.y * ijk.z));
+        let red = probes.v[slot];
+        if (red.x < 0.0) {
+            continue;
+        }
+        let t = mix(vec3<f32>(1.0) - f, f, o);
+        let w = t.x * t.y * t.z * probe_facing(lo + ijk * cell - p, n);
+        let e = vec3<f32>(dot(red, nn), dot(probes.v[slot + 1u], nn), dot(probes.v[slot + 2u], nn));
+        sum = sum + max(e, vec3<f32>(0.0)) * w;
+        weights = weights + w;
+    }
+    if (weights <= 1e-6) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(sum / weights, 1.0);
+}
+
 fn light_map_irradiance(uv : vec2<f32>) -> vec3<f32> {
     if (HAS_LIGHT_MAP) {
         return sample_light_map(uv).rgb * map_params().x;
@@ -1482,6 +1532,14 @@ struct MeshUniforms {
 };
 
 @group(0) @binding(0) var<uniform> frame : FrameUniforms;
+/// `Scene::probe_volume` (probe_volume.rs `ProbeVolume::pack`): x min corner
+/// and probe count (0 for none), then the spacing, then the probes per axis,
+/// then three `vec4`s a probe — per channel `[a, b]` with `E(n) = a + b·n`,
+/// red's `a` negative for a probe inside geometry.
+struct ProbeGrid {
+    v : array<vec4<f32>, 1023>,
+};
+@group(0) @binding(4) var<uniform> probes : ProbeGrid;
 // The shadow passes' own group 0 (renderer.rs `shadow_pass_bgl`).
 @group(0) @binding(3) var<uniform> shadow_pass : ShadowPass;
 
@@ -4136,7 +4194,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             if (i >= MAX_LIGHTS_PER_KIND) { break; }
             indirect = indirect + shade_hemi(n_geom, frame.hemi_lights[i]);
         }
-        indirect = indirect + light_map_irradiance(in.uv);
+        indirect = indirect + light_map_irradiance(in.uv) + probe_irradiance(in.world_pos, n_geom).rgb;
         if ((tex_flags & FLAG_AO_MAP) != 0u) {
             let ao_texel = sample_ao_map(in.uv).r;
             indirect = indirect * ((ao_texel - 1.0) * mesh.params2.x + 1.0);
@@ -4604,6 +4662,10 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     // through, and a reflection happens in front of it. Filled in by whichever
     // of the two branches below runs.
     var spec_coverage = 0.0;
+    // Bounced light from `Scene::probe_volume`, where it covers this point:
+    // it has the environment in it, as the scene occludes it, so there it
+    // replaces the environment's diffuse light.
+    let probe = probe_irradiance(in.world_pos, n_geom);
 
     // IBL — mirrors three.js MeshStandardMaterial envmap_physical_pars_fragment +
     // RE_IndirectSpecular_Physical (getIBLRadiance + computeMultiscattering).
@@ -4640,7 +4702,10 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         // `SPEC_AA_SIGMA` alike.
         let radiance = sample_env_cube(reflect_vec, roughness_env);
 
-        let irradiance = PI * sample_env_cube(n_geom, 1.0);
+        var irradiance = PI * sample_env_cube(n_geom, 1.0);
+        if (probe.w > 0.0) {
+            irradiance = probe.rgb;
+        }
         let fab = dfg_approx(n_geom, v_dir, roughness_env);
         let fss_ess = specular_color * fab.x + specular_f90 * fab.y;
         let ess = fab.x + fab.y;
@@ -4681,6 +4746,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
         let fab_a = dfg_approx(n_geom, v_dir, roughness_env);
         let refl = lobe.f0 * fab_a.x + vec3<f32>(lobe.f90 * fab_a.y);
         spec_coverage = clamp(max(max(refl.r, refl.g), refl.b), 0.0, 1.0);
+        lit = lit + diffuse_color * (1.0 - spec_coverage) * probe.rgb * RECIP_PI * ao;
     }
 
     var out_opacity = opacity;

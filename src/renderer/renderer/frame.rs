@@ -2575,6 +2575,19 @@ impl Renderer {
         // -- Upload uniforms + rebuild per-mesh tex bind groups. --
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
+        let same_probes = self.probes_uploaded.as_ref().is_some_and(|up| match (up, &scene.probe_volume) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        });
+        if !same_probes {
+            let packed = match &scene.probe_volume {
+                Some(v) => v.pack(),
+                None => crate::probe_volume::ProbeVolume::pack_none(),
+            };
+            self.queue.write_buffer(&self.probe_buffer, 0, bytemuck::cast_slice(&packed));
+            self.probes_uploaded = Some(scene.probe_volume.clone());
+        }
         for (i, d) in draws.iter().enumerate() {
             let mut flags: u32 = 0;
             if d.slots.map.is_some() {

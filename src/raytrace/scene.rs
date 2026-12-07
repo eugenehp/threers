@@ -814,6 +814,39 @@ impl EmissiveSet {
         ))
     }
 
+    /// Within entry `i` of `tris`: the triangle `u` picks (for a copy, by its
+    /// geometry's distribution), and the probability of that within it.
+    pub fn pick_in_entry(&self, i: usize, u: f32) -> (EmitterPick, f32) {
+        let e = &self.tris[i];
+        if e.triangle != COPY_ENTRY {
+            return (EmitterPick { triangle: e.triangle, instance: NO_INSTANCE }, 1.0);
+        }
+        let c = self.copies[e.instance as usize];
+        let list = &self.local[c.first as usize..(c.first + c.count) as usize];
+        let j = list.partition_point(|l| l.cdf <= u).min(list.len() - 1);
+        let lp = cdf_step(list[j].cdf, if j == 0 { 0.0 } else { list[j - 1].cdf });
+        (EmitterPick { triangle: list[j].triangle, instance: e.instance }, lp)
+    }
+
+    /// The entry of `tris` triangle `tri` (through copy `instance`) is
+    /// picked by, and the probability of it within that entry; `None` if it
+    /// does not emit.
+    pub fn entry_of(&self, tri: u32, instance: u32) -> Option<(u32, f32)> {
+        let slot = match self.slot_of.get(tri as usize) {
+            Some(&s) if s != u32::MAX => s as usize,
+            _ => return None,
+        };
+        if instance == NO_INSTANCE {
+            return (slot < self.tris.len() && self.tris[slot].triangle == tri).then_some((slot as u32, 1.0));
+        }
+        let c = self.copies.get(instance as usize)?;
+        if c.entry == u32::MAX || slot < c.first as usize || slot >= (c.first + c.count) as usize {
+            return None;
+        }
+        let prev = if slot == c.first as usize { 0.0 } else { self.local[slot - 1].cdf };
+        Some((c.entry, cdf_step(self.local[slot].cdf, prev)))
+    }
+
     /// Probability that [`Self::sample`] would return triangle `tri` through
     /// copy `instance` (`NO_INSTANCE` for a world-space triangle), or 0 if it
     /// does not emit.
@@ -1322,6 +1355,18 @@ pub struct RaytraceScene {
     /// The scene's participating medium (`Scene::medium`) with a density
     /// above 0.
     pub medium: Option<crate::scene::Medium>,
+    /// Light trees ([`RaytraceSettings::light_tree`]): one over the analytic
+    /// lights that have a place (`tree_lights` maps its items to `lights`),
+    /// the rest (`distant_lights`) picked uniformly; one over
+    /// `emissive.tris`, item for entry.
+    pub use_light_tree: bool,
+    pub light_tree: super::light_tree::LightTree,
+    pub tree_lights: Vec<u32>,
+    pub distant_lights: Vec<u32>,
+    pub emissive_tree: super::light_tree::LightTree,
+    /// The scene's voxel volumes (`Scene::volumes`) that can scatter or
+    /// emit anything.
+    pub volumes: Vec<super::volumes::RtVolume>,
     /// How many of `tris` are in world space — the first ones, which `bvh`
     /// covers. The rest are instanced geometries in their own space
     /// (`blases`), placed by `instances`, found through `tlas`: trace with
@@ -1420,6 +1465,30 @@ impl RaytraceScene {
         layers: Layers,
         camera: Option<&dyn crate::cameras::Camera>,
     ) -> Self {
+        Self::build_for_view(scene, settings, layers, camera, None)
+    }
+
+    /// As [`Self::build_for_camera`], knowing the height of the image in
+    /// pixels too — what [`RaytraceSettings::dicing_rate`] measures edges
+    /// against.
+    pub fn build_for_view(
+        scene: &mut Scene,
+        settings: &RaytraceSettings,
+        layers: Layers,
+        camera: Option<&dyn crate::cameras::Camera>,
+        image_height: Option<u32>,
+    ) -> Self {
+        // The view to dice displacement by: the eye, and pixels per unit at
+        // unit distance (perspective) or at all (orthographic).
+        let dicing = match (camera, image_height) {
+            (Some(cam), Some(h)) if settings.dicing_rate > 0.0 && h > 0 => {
+                let p = cam.projection_matrix();
+                let perspective = crate::core::RaycastCamera::from_camera(cam).perspective;
+                let eye = Vector3::ZERO.apply_matrix4(&cam.view_matrix().invert());
+                Some((eye, 0.5 * h as f32 * p.elements[5].abs(), perspective))
+            }
+            _ => None,
+        };
         let camera = camera.map(crate::core::RaycastCamera::from_camera);
         scene.update_world();
 
@@ -1472,6 +1541,12 @@ impl RaytraceScene {
             .collect();
         out.crypto_names = crypto_names;
         out.medium = scene.medium.filter(|m| m.density > 0.0);
+        out.volumes = scene
+            .volumes
+            .iter()
+            .map(super::volumes::RtVolume::new)
+            .filter(|v| v.majorant.iter().any(|&m| m > 0.0) || v.emits())
+            .collect();
         let flags_of = object_flags(scene, &mut out.report.skipped, &mut out.decals, &mut cache, &mut out.measured);
 
         let root = scene.root;
@@ -1720,7 +1795,16 @@ impl RaytraceScene {
             // displace on the CPU with the normals recomputed from the moved
             // surface, and trace that instead (the material then displaces
             // nothing more).
-            let (geometry, span) = match displace_finer(&geometry, span, &mut mat, stretch_of(&world), settings) {
+            let view = dicing.map(|(eye, ppu, perspective)| crate::geometries::ViewDicing {
+                eye: eye.apply_matrix4(&world.invert()),
+                pixels_per_unit: ppu * stretch_of(&world),
+                perspective,
+                rate: settings.dicing_rate,
+            });
+            if view.is_some() && mat.displacement_map.is_some() {
+                out.camera_dependent = true;
+            }
+            let (geometry, span) = match displace_finer(&geometry, span, &mut mat, stretch_of(&world), settings, view) {
                 Some(displaced) => {
                     out.report.approximated.push(format!(
                         "displacement tessellated to {} triangles",
@@ -1797,7 +1881,7 @@ impl RaytraceScene {
                     .iter()
                     .map(|t| stretch_of(&draw.world.multiply(t)))
                     .fold(0.0f32, f32::max);
-                let (geometry, span) = match displace_finer(&draw.geometry, draw.span, &mut mat, stretch, settings) {
+                let (geometry, span) = match displace_finer(&draw.geometry, draw.span, &mut mat, stretch, settings, None) {
                     Some(displaced) => {
                         out.report.approximated.push(format!(
                             "displacement tessellated to {} triangles, once for {} copies",
@@ -1858,6 +1942,8 @@ impl RaytraceScene {
             || out.light_links.iter().any(|l| l.blockers != NO_LINK);
         out.has_catchers = out.materials.iter().any(|m| m.shadow_catcher);
         out.build_emissive_set();
+        out.use_light_tree = settings.light_tree;
+        out.build_light_trees();
         out.bvh = RtBvh::build(&out.tris[..out.flat_count as usize]);
 
         out.report.triangles = out.tris.len();
@@ -2225,6 +2311,141 @@ impl RaytraceScene {
         }
     }
 
+    /// The light trees: analytic lights with a position by their bounds,
+    /// intensity and emission cone (a spot's by its outer angle, a rect's by
+    /// its face; a profiled light's is all directions); emitter entries by
+    /// their world bounds and weight, a one-sided area light's face as its
+    /// cone. Directional lights stay out.
+    fn build_light_trees(&mut self) {
+        use super::light_tree::{Cone, LightItem, LightTree};
+        let mut items = Vec::new();
+        self.tree_lights.clear();
+        self.distant_lights.clear();
+        for (i, l) in self.lights.iter().enumerate() {
+            let profiled = self.light_profiles.get(i).is_some_and(|p| p.is_some());
+            let item = match *l {
+                RtLight::Directional { .. } => None,
+                RtLight::Point { position, intensity, radius, .. } => {
+                    let r = Vector3::new(radius, radius, radius);
+                    Some(LightItem { min: position - r, max: position + r, energy: luminance(intensity), cone: Cone::SPHERE })
+                }
+                RtLight::Spot { position, direction, intensity, radius, cos_outer, .. } => {
+                    let r = Vector3::new(radius, radius, radius);
+                    let cone = if profiled {
+                        Cone::SPHERE
+                    } else {
+                        Cone { axis: direction.normalize(), theta_o: 0.0, theta_e: cos_outer.clamp(-1.0, 1.0).acos() }
+                    };
+                    Some(LightItem { min: position - r, max: position + r, energy: luminance(intensity), cone })
+                }
+                RtLight::Rect { position, right, up, radiance } => {
+                    let corners = [position + right + up, position + right - up, position - right + up, position - right - up];
+                    let min = corners.iter().fold(corners[0], |a, &c| a.min(c));
+                    let max = corners.iter().fold(corners[0], |a, &c| a.max(c));
+                    let face = right.cross(up);
+                    let area = 4.0 * face.length();
+                    Some(LightItem { min, max, energy: luminance(radiance) * area, cone: Cone::surface(face.normalize()) })
+                }
+            };
+            match item {
+                Some(it) if it.energy > 0.0 && it.energy.is_finite() => {
+                    items.push(it);
+                    self.tree_lights.push(i as u32);
+                }
+                Some(_) => {}
+                None => self.distant_lights.push(i as u32),
+            }
+        }
+        self.light_tree = LightTree::build(&items);
+
+        let total = self.emissive.total_weight;
+        let mut items = Vec::with_capacity(self.emissive.tris.len());
+        let mut prev = 0.0f32;
+        for e in &self.emissive.tris {
+            let energy = ((e.cdf - prev) * total).max(0.0);
+            prev = e.cdf;
+            let mut min = Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
+            let mut max = -min;
+            let cone = if e.triangle != COPY_ENTRY {
+                let t = self.tris[e.triangle as usize];
+                for p in t {
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+                let m = &self.materials[self.shading[e.triangle as usize].material as usize];
+                let face = (t[1] - t[0]).cross(t[2] - t[0]);
+                if m.area_light && face.length_sq() > 0.0 { Cone::surface(face.normalize()) } else { Cone::SPHERE }
+            } else {
+                let c = self.emissive.copies[e.instance as usize];
+                for l in &self.emissive.local[c.first as usize..(c.first + c.count) as usize] {
+                    for p in self.world_triangle(l.triangle, e.instance) {
+                        min = min.min(p);
+                        max = max.max(p);
+                    }
+                }
+                Cone::SPHERE
+            };
+            items.push(LightItem { min, max, energy, cone });
+        }
+        self.emissive_tree = LightTree::build(&items);
+    }
+
+    /// Pick an analytic light for point `p`: its index in `lights`, and the
+    /// probability of the pick. Distant lights uniformly, with their share
+    /// of the count; the rest by the light tree — or, with it off or nothing
+    /// in it able to light `p`, everything uniformly.
+    pub fn pick_light(&self, p: Vector3, rand: &mut impl FnMut() -> f32) -> Option<(usize, f32)> {
+        let n = self.lights.len();
+        if n == 0 {
+            return None;
+        }
+        let tree_live = self.use_light_tree && !self.light_tree.is_empty() && self.light_tree.importance(0, p) > 0.0;
+        if !tree_live {
+            if self.use_light_tree && !self.distant_lights.is_empty() {
+                // Only the distant ones can light it.
+                let k = self.distant_lights.len();
+                let i = ((rand() * k as f32) as usize).min(k - 1);
+                return Some((self.distant_lights[i] as usize, 1.0 / k as f32));
+            }
+            if self.use_light_tree {
+                return None;
+            }
+            let i = ((rand() * n as f32) as usize).min(n - 1);
+            return Some((i, 1.0 / n as f32));
+        }
+        let q = self.distant_lights.len() as f32 / (self.distant_lights.len() + self.tree_lights.len()) as f32;
+        if rand() < q {
+            let k = self.distant_lights.len();
+            let i = ((rand() * k as f32) as usize).min(k - 1);
+            return Some((self.distant_lights[i] as usize, q / k as f32));
+        }
+        let (item, pdf) = self.light_tree.sample(p, rand)?;
+        Some((self.tree_lights[item as usize] as usize, (1.0 - q) * pdf))
+    }
+
+    /// Pick an emitting triangle for point `p` ([`EmissiveSet::sample`] by
+    /// the light tree when it is on): it, and the probability of the pick.
+    pub fn pick_emitter(&self, p: Vector3, rand: &mut impl FnMut() -> f32) -> Option<(EmitterPick, f32)> {
+        if !self.use_light_tree || self.emissive_tree.is_empty() {
+            return self.emissive.sample(rand());
+        }
+        let (entry, p_entry) = self.emissive_tree.sample(p, rand)?;
+        let (pick, p_local) = self.emissive.pick_in_entry(entry as usize, rand());
+        Some((pick, (p_entry * p_local).max(1e-12)))
+    }
+
+    /// The probability [`Self::pick_emitter`] picks triangle `tri` through
+    /// copy `instance` for point `p`.
+    pub fn emitter_probability(&self, tri: u32, instance: u32, p: Vector3) -> f32 {
+        if !self.use_light_tree || self.emissive_tree.is_empty() {
+            return self.emissive.probability_of(tri, instance);
+        }
+        match self.emissive.entry_of(tri, instance) {
+            Some((entry, p_local)) => self.emissive_tree.pdf(entry, p) * p_local,
+            None => 0.0,
+        }
+    }
+
     fn build_emissive_set(&mut self) {
         let mut slot_of = vec![u32::MAX; self.tris.len()];
         let mut tris: Vec<EmissiveTri> = Vec::new();
@@ -2338,8 +2559,9 @@ fn displace_finer(
     material: &mut RtMaterial,
     stretch: f32,
     settings: &RaytraceSettings,
+    view: Option<crate::geometries::ViewDicing>,
 ) -> Option<Arc<crate::core::BufferGeometry>> {
-    if settings.displacement_edge <= 0.0 {
+    if settings.displacement_edge <= 0.0 && view.is_none() {
         return None;
     }
     let map = material.displacement_map.as_ref()?;
@@ -2348,6 +2570,10 @@ fn displace_finer(
         max_edge: edge * 8.0,
         tolerance: edge * 0.25,
         scale: material.displacement_scale,
+        view,
+        // Dicing by the view keeps halving edges near the camera; depth is
+        // bounded by the triangle cap instead.
+        max_depth: if view.is_some() { 16 } else { 10 },
         ..Default::default()
     };
     let dense = crate::geometries::displacement::tessellate_cpu(geometry, span, map, &options);

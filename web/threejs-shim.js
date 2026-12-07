@@ -13675,7 +13675,13 @@ export class WebGLRenderer {
                 // threers: replaced geometry's buffers kept for reuse, and uploads they served
                 bufferPool: (([bytes, reused]) => ({ bytes, reused }))(this._w.bufferPoolStats?.() ?? [0, 0]),
             },
-            render: { frame: this._frame ?? 0 },
+            render: {
+                frame: this._frame ?? 0,
+                // threers: GPU ms of the main pass and the shadow passes, on the
+                // GPU's clock, a few frames old; null without timestamp queries
+                // (WebGL2) or before the first lands
+                ...(([gpuMs, shadowGpuMs]) => ({ gpuMs: gpuMs || null, shadowGpuMs: shadowGpuMs || null }))(this._w.gpuTimings?.() ?? [0, 0]),
+            },
             programs: null,
             autoReset: true,
             reset() {},

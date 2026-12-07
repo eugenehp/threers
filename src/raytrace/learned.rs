@@ -131,6 +131,9 @@ pub enum Prefilter {
 /// A trained denoiser, compiled for one tile shape.
 pub struct LearnedDenoiser {
     denoiser: Denoiser,
+    /// The same network on the GPU ([`Self::use_gpu`]); the CPU forward pass
+    /// without one.
+    gpu: Option<super::denoise_gpu::GpuDenoiser>,
     /// Planes this model takes — 9 without the depth and error guides, 11 with.
     inputs: usize,
     passes: Passes,
@@ -164,7 +167,12 @@ impl LearnedDenoiser {
     /// wgpu graph is a set of loops that run wherever the crate does.
     pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let bytes = std::fs::read(path.as_ref()).map_err(|e| e.to_string())?;
-        let net = Denoiser::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        Self::from_bytes(&bytes)
+    }
+
+    /// Load weights already in memory.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let net = Denoiser::from_bytes(bytes).map_err(|e| e.to_string())?;
         // The guide planes this fills are the ones below; weights trained
         // against a different definition of plane 10 would load without
         // complaint and denoise slightly wrong for good.
@@ -187,12 +195,48 @@ impl LearnedDenoiser {
                 net.guides()
             ));
         }
-        Ok(Self {
+        #[allow(unused_mut)]
+        let mut this = Self {
             denoiser: net,
+            gpu: None,
             inputs,
             passes: Passes::default(),
             prefilter: Prefilter::default(),
-        })
+        };
+        // With `learned-denoise-gpu`, on the GPU when there is one.
+        #[cfg(feature = "learned-denoise-gpu")]
+        let _ = this.use_gpu();
+        Ok(this)
+    }
+
+    /// Run the network on the GPU from now on ([`GpuDenoiser`]: the same
+    /// result to float rounding, tens of times faster). An error when there
+    /// is no adapter, and the CPU stays in use.
+    ///
+    /// [`GpuDenoiser`]: super::denoise_gpu::GpuDenoiser
+    pub fn use_gpu(&mut self) -> Result<(), String> {
+        self.gpu = Some(super::denoise_gpu::GpuDenoiser::headless(&self.denoiser).map_err(|e| e.to_string())?);
+        Ok(())
+    }
+
+    /// Back to the CPU forward pass.
+    pub fn use_cpu(&mut self) {
+        self.gpu = None;
+    }
+
+    /// Whether the network runs on the GPU.
+    pub fn on_gpu(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Every tile's input through the network: on the GPU in one batch, or
+    /// one after another on the CPU.
+    fn run_network(&self, inputs: &[Vec<f32>]) -> Result<Vec<Vec<f32>>, String> {
+        if let Some(gpu) = &self.gpu {
+            let tiles: Vec<(&[f32], usize, usize)> = inputs.iter().map(|i| (&i[..], TILE, TILE)).collect();
+            return gpu.denoise_batch(&tiles).map_err(|e| e.to_string());
+        }
+        inputs.iter().map(|i| self.denoiser.denoise(i, TILE, TILE).map_err(|e| e.to_string())).collect()
     }
 
     /// Clean the guides before denoising with them. See [`Prefilter`].
@@ -230,30 +274,11 @@ impl LearnedDenoiser {
             let mut sum = vec![0.0f32; w * h * OUT_CHANNELS];
             let mut weight = vec![0.0f32; w * h];
 
-            // Step by the tile less both margins, so every interior pixel is
-            // covered by at least one tile that saw its full neighbourhood.
-            let step = TILE.saturating_sub(2 * MARGIN).max(1);
-            let mut y0 = 0usize;
-            loop {
-                let mut x0 = 0usize;
-                loop {
-                    self.run_tile(
-                        &planes,
-                        Frame { w, h },
-                        (x0, y0),
-                        mirror,
-                        &mut sum,
-                        &mut weight,
-                    )?;
-                    if x0 + TILE >= w {
-                        break;
-                    }
-                    x0 = (x0 + step).min(w.saturating_sub(TILE));
-                }
-                if y0 + TILE >= h {
-                    break;
-                }
-                y0 = (y0 + step).min(h.saturating_sub(TILE));
+            let origins = tile_origins(w, h);
+            let inputs: Vec<Vec<f32>> = origins.iter().map(|&o| self.tile_input(&planes, Frame { w, h }, o, mirror)).collect();
+            let outs = self.run_network(&inputs)?;
+            for (&o, out) in origins.iter().zip(&outs) {
+                accumulate(out, Frame { w, h }, o, mirror, &mut sum, &mut weight);
             }
 
             for i in 0..w * h {
@@ -318,28 +343,11 @@ impl LearnedDenoiser {
     ) -> Result<Vec<[f32; 3]>, String> {
         let mut sum = vec![0.0f32; w * h * OUT_CHANNELS];
         let mut weight = vec![0.0f32; w * h];
-        let step = TILE.saturating_sub(2 * MARGIN).max(1);
-        let mut y0 = 0usize;
-        loop {
-            let mut x0 = 0usize;
-            loop {
-                self.run_guide_tile(
-                    planes,
-                    guide,
-                    Frame { w, h },
-                    (x0, y0),
-                    &mut sum,
-                    &mut weight,
-                )?;
-                if x0 + TILE >= w {
-                    break;
-                }
-                x0 = (x0 + step).min(w.saturating_sub(TILE));
-            }
-            if y0 + TILE >= h {
-                break;
-            }
-            y0 = (y0 + step).min(h.saturating_sub(TILE));
+        let origins = tile_origins(w, h);
+        let inputs: Vec<Vec<f32>> = origins.iter().map(|&o| self.guide_tile_input(planes, guide, Frame { w, h }, o)).collect();
+        let outs = self.run_network(&inputs)?;
+        for (&o, out) in origins.iter().zip(&outs) {
+            accumulate(out, Frame { w, h }, o, (false, false), &mut sum, &mut weight);
         }
 
         let mut out = vec![[0.0f32; 3]; w * h];
@@ -357,17 +365,9 @@ impl LearnedDenoiser {
         Ok(out)
     }
 
-    /// One tile of a guide plane.
-    #[allow(clippy::too_many_arguments)]
-    fn run_guide_tile(
-        &mut self,
-        planes: &Planes,
-        guide: Guide,
-        frame: Frame,
-        origin: (usize, usize),
-        sum: &mut [f32],
-        weight: &mut [f32],
-    ) -> Result<(), String> {
+    /// One tile of a guide plane, as the network's input: the plane being
+    /// cleaned in the colour slot, the raw guides after it.
+    fn guide_tile_input(&self, planes: &Planes, guide: Guide, frame: Frame, origin: (usize, usize)) -> Vec<f32> {
         let Frame { w, h } = frame;
         let (x0, y0) = origin;
         let pixels = TILE * TILE;
@@ -388,56 +388,13 @@ impl LearnedDenoiser {
                 }
             }
         }
-
-        let out = self
-            .denoiser
-            .denoise(&input, TILE, TILE)
-            .map_err(|e| e.to_string())?;
-        for ty in 0..TILE {
-            let sy = y0 + ty;
-            if sy >= h {
-                continue;
-            }
-            for tx in 0..TILE {
-                let sx = x0 + tx;
-                if sx >= w {
-                    continue;
-                }
-                let f = feather(tx, TILE, x0 == 0, x0 + TILE >= w)
-                    * feather(ty, TILE, y0 == 0, y0 + TILE >= h);
-                if f <= 0.0 {
-                    continue;
-                }
-                let i = sy * w + sx;
-                weight[i] += f;
-                for c in 0..OUT_CHANNELS {
-                    sum[i * OUT_CHANNELS + c] += f * out[c * pixels + ty * TILE + tx];
-                }
-            }
-        }
-        Ok(())
+        input
     }
 
-    /// One tile, accumulated into the frame with a feathered weight.
-    fn run_tile(
-        &mut self,
-        planes: &Planes,
-        frame: Frame,
-        origin: (usize, usize),
-        mirror: (bool, bool),
-        sum: &mut [f32],
-        weight: &mut [f32],
-    ) -> Result<(), String> {
+    /// One tile of the frame, as the network's input.
+    fn tile_input(&self, planes: &Planes, frame: Frame, origin: (usize, usize), mirror: (bool, bool)) -> Vec<f32> {
         let Frame { w, h } = frame;
         let (x0, y0) = origin;
-        let (flip_x, flip_y) = mirror;
-        // The mirror is applied when reading the source and undone when writing
-        // the result, so the tiling and feathering never see it.
-        let src = |x: usize, y: usize| {
-            let sx = if flip_x { w - 1 - x } else { x };
-            let sy = if flip_y { h - 1 - y } else { y };
-            sy * w + sx
-        };
         let pixels = TILE * TILE;
         let mut input = vec![0.0f32; self.inputs * pixels];
         for c in 0..self.inputs {
@@ -447,38 +404,72 @@ impl LearnedDenoiser {
                 let sy = (y0 + ty).min(h - 1);
                 for tx in 0..TILE {
                     let sx = (x0 + tx).min(w - 1);
-                    input[c * pixels + ty * TILE + tx] = planes.at(c, src(sx, sy));
+                    input[c * pixels + ty * TILE + tx] = planes.at(c, mirrored(frame, mirror, sx, sy));
                 }
             }
         }
+        input
+    }
+}
 
-        let out = self
-            .denoiser
-            .denoise(&input, TILE, TILE)
-            .map_err(|e| e.to_string())?;
-        for ty in 0..TILE {
-            let sy = y0 + ty;
-            if sy >= h {
+/// Where the tiles go: stepping by the tile less both margins, so every
+/// interior pixel is covered by at least one tile that saw its full
+/// neighbourhood.
+fn tile_origins(w: usize, h: usize) -> Vec<(usize, usize)> {
+    let step = TILE.saturating_sub(2 * MARGIN).max(1);
+    let mut out = Vec::new();
+    let mut y0 = 0usize;
+    loop {
+        let mut x0 = 0usize;
+        loop {
+            out.push((x0, y0));
+            if x0 + TILE >= w {
+                break;
+            }
+            x0 = (x0 + step).min(w.saturating_sub(TILE));
+        }
+        if y0 + TILE >= h {
+            break;
+        }
+        y0 = (y0 + step).min(h.saturating_sub(TILE));
+    }
+    out
+}
+
+/// The frame index a tile's pixel reads under `mirror`: applied when reading
+/// the source and undone when writing the result, so the tiling and
+/// feathering never see it.
+fn mirrored(frame: Frame, mirror: (bool, bool), x: usize, y: usize) -> usize {
+    let sx = if mirror.0 { frame.w - 1 - x } else { x };
+    let sy = if mirror.1 { frame.h - 1 - y } else { y };
+    sy * frame.w + sx
+}
+
+/// One tile's output, accumulated into the frame with a feathered weight.
+fn accumulate(out: &[f32], frame: Frame, origin: (usize, usize), mirror: (bool, bool), sum: &mut [f32], weight: &mut [f32]) {
+    let Frame { w, h } = frame;
+    let (x0, y0) = origin;
+    let pixels = TILE * TILE;
+    for ty in 0..TILE {
+        let sy = y0 + ty;
+        if sy >= h {
+            continue;
+        }
+        for tx in 0..TILE {
+            let sx = x0 + tx;
+            if sx >= w {
                 continue;
             }
-            for tx in 0..TILE {
-                let sx = x0 + tx;
-                if sx >= w {
-                    continue;
-                }
-                let f = feather(tx, TILE, x0 == 0, x0 + TILE >= w)
-                    * feather(ty, TILE, y0 == 0, y0 + TILE >= h);
-                if f <= 0.0 {
-                    continue;
-                }
-                let i = src(sx, sy);
-                weight[i] += f;
-                for c in 0..OUT_CHANNELS {
-                    sum[i * OUT_CHANNELS + c] += f * out[c * pixels + ty * TILE + tx];
-                }
+            let f = feather(tx, TILE, x0 == 0, x0 + TILE >= w) * feather(ty, TILE, y0 == 0, y0 + TILE >= h);
+            if f <= 0.0 {
+                continue;
+            }
+            let i = mirrored(frame, mirror, sx, sy);
+            weight[i] += f;
+            for c in 0..OUT_CHANNELS {
+                sum[i * OUT_CHANNELS + c] += f * out[c * pixels + ty * TILE + tx];
             }
         }
-        Ok(())
     }
 }
 
@@ -719,6 +710,77 @@ mod tests {
     }
     use super::*;
 
+    /// A checkpoint of random weights, at about He scale.
+    fn random_checkpoint(inputs: usize) -> Vec<u8> {
+        let (w0, w1, w2, w3) = (8usize, 12, 16, 20);
+        let shapes = [
+            [w0, inputs],
+            [w1, w0],
+            [w2, w1],
+            [w3, w2],
+            [w3, w3],
+            [w2, w3],
+            [w2, w2 * 2],
+            [w1, w2],
+            [w1, w1 * 2],
+            [w0, w1],
+            [w0, w0 * 2],
+            [3, w0],
+        ];
+        let mut b: Vec<u8> = b"RLXDW004".to_vec();
+        for v in [inputs, w0, w1, w2, w3, 0, 0, 1, 1, shapes.len()] {
+            b.extend_from_slice(&(v as u32).to_le_bytes());
+        }
+        let mut s = 0x9e37_79b9u32;
+        for [oc, ic] in shapes {
+            let n = oc * ic * 9;
+            b.extend_from_slice(&(n as u32).to_le_bytes());
+            for _ in 0..n {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                let u = (s as f32 / u32::MAX as f32 * 2.0 - 1.0) * (2.0 / (ic * 9) as f32).sqrt();
+                b.extend_from_slice(&u.to_le_bytes());
+            }
+        }
+        b
+    }
+
+    /// The GPU forward pass, through all of `apply` — tiling, feathering,
+    /// mirrored passes and the guide prefilter — gives what the CPU's does.
+    #[test]
+    fn the_gpu_denoises_a_film_as_the_cpu_does() {
+        use crate::math::Vector3;
+        let (w, h) = (300u32, 220u32);
+        let mut film = Film::new(w, h);
+        for (i, p) in film.pixels_mut().iter_mut().enumerate() {
+            let (x, y) = ((i as u32 % w) as f32, (i as u32 / w) as f32);
+            let v = 0.5 + 0.4 * (x * 0.05).sin() * (y * 0.07).cos();
+            p.add(Vector3::new(v, v * 0.5 + 0.1, 1.5 - v), 1.0);
+            p.add(Vector3::new(v * 1.3, v * 0.4 + 0.2, 1.2 - v), 1.0);
+        }
+        // The film's own count: with none, `apply` returns the film as it is
+        // and the two paths would agree by never running.
+        film.set_samples(2);
+        let mut net = LearnedDenoiser::from_bytes(&random_checkpoint(CORE_CHANNELS)).unwrap();
+        net.use_cpu();
+        net.set_passes(Passes::Mirrored);
+        net.set_prefilter(Prefilter::Guides);
+        let cpu = net.apply(&film, 4.0).unwrap();
+        if net.use_gpu().is_err() {
+            eprintln!("no GPU: skipped");
+            return;
+        }
+        assert!(net.on_gpu());
+        let gpu = net.apply(&film, 4.0).unwrap();
+        let worst = cpu.iter().zip(&gpu).map(|(a, b)| (a - b).abs() / a.abs().max(0.1)).fold(0.0f32, f32::max);
+        // And the network did something: the result is not the film.
+        let moved = cpu.iter().zip(film.resolve_hdr()).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        eprintln!("worst relative difference {worst:.2e}; the network moved values by up to {moved:.3}");
+        assert!(moved > 0.01, "the network did not run");
+        assert!(worst < 1e-4, "{worst}");
+    }
+
     #[test]
     fn compression_round_trips() {
         for v in [0.0f32, 0.25, 1.0, 7.5, 1000.0] {
@@ -812,6 +874,8 @@ mod tests {
             p.add(Vector3::new(v, v * 0.5 + 0.1, 2.0 - v), 1.0);
             p.add(Vector3::new(v * 1.2, v * 0.4 + 0.1, 1.8 - v), 1.0);
         }
+        // Or `apply` returns the film without running the network at all.
+        film.set_samples(2);
         let expected = film.resolve_hdr();
 
         let path = std::env::temp_dir().join("threers_learned_identity.bin");
@@ -847,6 +911,8 @@ mod tests {
             p.add(Vector3::new(v, 0.4 + 0.5 * v, 1.0 - v), 1.0);
             p.add(Vector3::new(v * 1.1, 0.4 + 0.4 * v, 0.9 - v), 1.0);
         }
+        // Or `apply` returns the film without running the network at all.
+        film.set_samples(2);
         let expected = film.resolve_hdr();
 
         let path = std::env::temp_dir().join("threers_prefilter.bin");
@@ -895,6 +961,8 @@ mod tests {
             p.add(Vector3::new(x, y, 0.3 + 0.5 * x * y), 1.0);
             p.add(Vector3::new(x * 0.9, y * 1.1, 0.3 + 0.4 * x * y), 1.0);
         }
+        // Or `apply` returns the film without running the network at all.
+        film.set_samples(2);
         let expected = film.resolve_hdr();
 
         let path = std::env::temp_dir().join("threers_tta.bin");
@@ -928,6 +996,8 @@ mod tests {
             p.add(Vector3::new(v, v * 0.6, 1.0 - v), 1.0);
             p.add(Vector3::new(v * 1.1, v * 0.5, 0.9 - v), 1.0);
         }
+        // Or `apply` returns the film without running the network at all.
+        film.set_samples(2);
         let expected = film.resolve_hdr();
 
         let path = std::env::temp_dir().join("threers_core_guides.bin");

@@ -108,6 +108,9 @@ struct SssExit {
     weight: Vector3,
 }
 
+/// Points per voxel volume per ray segment at which emission is sampled.
+pub(crate) const VOLUME_EMISSION_SAMPLES: u32 = 4;
+
 /// The single-scattering albedo whose random walk in a semi-infinite medium
 /// reflects `a` in all — Chiang, Kutz and Burley's fit (2016), the mapping
 /// Cycles and Arnold use, so a material's base colour is the colour its
@@ -305,6 +308,9 @@ struct HitInfo {
 pub struct Integrator<'a> {
     scene: &'a RaytraceScene,
     settings: &'a RaytraceSettings,
+    /// This pass's caustic photons ([`super::photons`]), when
+    /// `RaytraceSettings::caustic_photons` is on.
+    caustics: Option<&'a super::photons::PhotonMap>,
     /// Ray offset, scaled to the scene so that a model in millimetres and the
     /// same model in kilometres both work. A fixed epsilon cannot: too small
     /// and a large scene self-shadows, too large and a small one leaks.
@@ -317,8 +323,197 @@ impl<'a> Integrator<'a> {
         Self {
             scene,
             settings,
+            caustics: None,
             epsilon,
         }
+    }
+
+    /// Shoot `count` photons for one caustic pass (`super::photons`): from
+    /// point, spot and directional lights and emitting triangles in
+    /// proportion to their power, through delta bounces, kept where they
+    /// then land on a surface with a diffuse lobe. Their power is already
+    /// divided by `count`. Rect lights traced as their faces come through
+    /// the emitting triangles; the environment and participating media do
+    /// not take part.
+    pub fn shoot_caustic_photons(&self, count: u32, seed: u64) -> Vec<super::photons::Photon> {
+        use super::scene::RtLight;
+        let scene = self.scene;
+        let (lo, hi) = scene.bounds();
+        let centre = (lo + hi) * 0.5;
+        let radius = ((hi - lo).length() * 0.5).max(1e-6);
+        // What each light gives off in all, for choosing between them.
+        let mut powers: Vec<f32> = scene
+            .lights
+            .iter()
+            .map(|l| match *l {
+                RtLight::Point { intensity, .. } => 4.0 * std::f32::consts::PI * luminance(intensity),
+                RtLight::Spot { intensity, cos_outer, .. } => 2.0 * std::f32::consts::PI * (1.0 - cos_outer).max(0.0) * luminance(intensity),
+                RtLight::Directional { radiance, .. } => std::f32::consts::PI * radius * radius * luminance(radiance),
+                RtLight::Rect { .. } => 0.0,
+            })
+            .collect();
+        // Mesh emitters radiate from both faces (an area light's from one).
+        powers.push(2.0 * std::f32::consts::PI * scene.emissive.total_weight());
+        let total: f32 = powers.iter().sum();
+        if total.is_nan() || total <= 0.0 || count == 0 {
+            return Vec::new();
+        }
+        let shoot = |i: u32| -> Option<super::photons::Photon> {
+            let mut rng = Rng::new(seed ^ 0x5eed_9407, i as u64);
+            // A light, by power.
+            let mut u = rng.next_f32() * total;
+            let mut k = 0;
+            while k + 1 < powers.len() && u >= powers[k] {
+                u -= powers[k];
+                k += 1;
+            }
+            let p_light = powers[k] / total;
+            if p_light <= 0.0 {
+                return None;
+            }
+            let (origin, dir, flux) = if k < scene.lights.len() {
+                match scene.lights[k] {
+                    RtLight::Point { position, intensity, .. } => {
+                        let d = uniform_sphere(rng.next_f32(), rng.next_f32());
+                        let i = intensity.mul_componentwise(scene.light_tint(k, position + d));
+                        (position, d, i * (4.0 * std::f32::consts::PI / p_light))
+                    }
+                    RtLight::Spot { position, direction, intensity, cos_outer, cos_inner, .. } => {
+                        // Uniform in the cone, shaped by its falloff.
+                        let cos = 1.0 - rng.next_f32() * (1.0 - cos_outer);
+                        let sin = (1.0 - cos * cos).max(0.0).sqrt();
+                        let phi = std::f32::consts::TAU * rng.next_f32();
+                        let d = Onb::new(direction).to_world(Vector3::new(sin * phi.cos(), sin * phi.sin(), cos));
+                        let t = ((cos - cos_outer) / (cos_inner - cos_outer).max(1e-6)).clamp(0.0, 1.0);
+                        let shape = t * t * (3.0 - 2.0 * t);
+                        let solid = 2.0 * std::f32::consts::PI * (1.0 - cos_outer);
+                        let i = intensity.mul_componentwise(scene.light_tint(k, position + d)) * shape;
+                        (position, d, i * (solid / p_light))
+                    }
+                    RtLight::Directional { direction, radiance, .. } => {
+                        // A disc as wide as the scene, behind it.
+                        let onb = Onb::new(direction);
+                        let r = radius * rng.next_f32().sqrt();
+                        let phi = std::f32::consts::TAU * rng.next_f32();
+                        let o = centre - direction * (2.0 * radius) + onb.to_world(Vector3::new(r * phi.cos(), r * phi.sin(), 0.0));
+                        (o, direction, radiance * (std::f32::consts::PI * radius * radius / p_light))
+                    }
+                    RtLight::Rect { .. } => return None,
+                }
+            } else {
+                let (pick, p_tri) = scene.emissive.sample(rng.next_f32())?;
+                let tri = scene.world_triangle(pick.triangle, pick.instance);
+                let sh = &scene.shading[pick.triangle as usize];
+                let m = &scene.materials[sh.material as usize];
+                let face = (tri[1] - tri[0]).cross(tri[2] - tri[0]);
+                let area = 0.5 * face.length();
+                if area <= 0.0 {
+                    return None;
+                }
+                let (u1, u2) = (rng.next_f32(), rng.next_f32());
+                let su = u1.sqrt();
+                let (b0, b1, b2) = (1.0 - su, u2 * su, su * (1.0 - u2));
+                let q = tri[0] * b0 + tri[1] * b1 + tri[2] * b2;
+                let mut n = face.normalize();
+                let mut p_side = 1.0;
+                if !m.area_light {
+                    p_side = 0.5;
+                    if rng.next_f32() < 0.5 {
+                        n = -n;
+                    }
+                }
+                let local = cosine_hemisphere(rng.next_f32(), rng.next_f32());
+                let d = Onb::new(n).to_world(local);
+                let mut le = m.emission;
+                if let Some(map) = &m.emissive_map {
+                    let uv = sh.uvs[0] * b0 + sh.uvs[1] * b1 + sh.uvs[2] * b2;
+                    le = le.mul_componentwise(map.sample_rgb(uv));
+                }
+                if m.area_light {
+                    le = le * super::scene::spread_falloff(local.z, m.spread);
+                }
+                // Cosine-weighted: L·cos / (pdf_area · cos/π) = L·A·π.
+                let flux = le * (area * std::f32::consts::PI / (p_tri * p_side * p_light));
+                (q + n * self.epsilon, d, flux)
+            };
+            self.trace_photon(origin, dir, flux * (1.0 / count as f32), &mut rng)
+        };
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            use rayon::prelude::*;
+            (0..count).into_par_iter().filter_map(shoot).collect()
+        }
+        #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+        {
+            (0..count).filter_map(shoot).collect()
+        }
+    }
+
+    /// Follow one photon through delta bounces to the first surface with a
+    /// diffuse lobe; stored there if it got there by at least one.
+    fn trace_photon(&self, mut o: Vector3, mut d: Vector3, mut flux: Vector3, rng: &mut Rng) -> Option<super::photons::Photon> {
+        let mut delta_bounces = 0u32;
+        for depth in 0..32 {
+            let hit = self.scene.intersect(o, d, self.epsilon, f32::INFINITY)?;
+            let mut info = self.hit_info(&hit, d);
+            let material = &self.scene.materials[info.material as usize];
+            // An area light's face lets everything past.
+            if material.area_light {
+                o = info.p - info.ng_facing * self.epsilon;
+                continue;
+            }
+            if material.unlit {
+                return None;
+            }
+            let mut base_color = material.base_color.mul_componentwise(info.vcolor);
+            if let Some(map) = &material.base_color_map {
+                let s = map.sample(info.uv);
+                base_color = base_color.mul_componentwise(Vector3::new(s[0], s[1], s[2]));
+                if material.opacity * s[3] < 0.5 {
+                    o = info.p - info.ng_facing * self.epsilon;
+                    continue;
+                }
+            }
+            if let Some(map) = &material.normal_map {
+                let ns = self.perturb_normal(&info, map, material.normal_scale);
+                info.ns = ns;
+                info.ns_facing = if info.front { ns } else { -ns };
+            }
+            let surface = self.surface_at(&info, base_color, material);
+            let bsdf = self.make_bsdf(&info, surface);
+            let wo = -d;
+            // Where it lands on a diffuse lobe having come by delta bounces,
+            // it is a caustic photon. It may also go on through a delta lobe
+            // of the same surface (a coat), as a path from the camera would.
+            if !bsdf.is_delta() && delta_bounces > 0 {
+                return Some(super::photons::Photon { p: info.p, wi: wo, n: info.ns_facing, power: flux });
+            }
+            let s = bsdf.sample(wo, rng)?;
+            if !s.specular || s.pdf <= 0.0 {
+                return None;
+            }
+            let cos = s.direction.dot(info.ns).abs();
+            flux = flux.mul_componentwise(s.value * (cos / s.pdf));
+            delta_bounces += 1;
+            o = if s.transmitted { info.p - info.ng_facing * self.epsilon } else { info.p + info.ng_facing * self.epsilon };
+            d = s.direction;
+            // Past a few bounces (light trapped between mirrors), a fixed
+            // chance of going on.
+            if depth >= 4 {
+                if rng.next_f32() >= 0.9 {
+                    return None;
+                }
+                flux = flux * (1.0 / 0.9);
+            }
+        }
+        None
+    }
+
+    /// Gather caustics from `map` at diffuse surfaces, and leave the paths
+    /// it covers to it.
+    pub fn with_caustic_map(mut self, map: Option<&'a super::photons::PhotonMap>) -> Self {
+        self.caustics = map;
+        self
     }
 
     pub fn epsilon(&self) -> f32 {
@@ -328,10 +523,39 @@ impl<'a> Integrator<'a> {
     /// Trace one path and return its contribution.
     pub fn trace(
         &self,
+        origin: Vector3,
+        dir: Vector3,
+        rng: &mut Rng,
+        scratch: &mut Scratch,
+    ) -> PathResult {
+        self.trace_from(origin, dir, rng, scratch, false)
+    }
+
+    /// The light arriving at `origin` from `-dir`, as an irradiance probe
+    /// gathers it (`super::probe_bake`): the ray is a diffuse bounce's, so it
+    /// sees the environment rather than the background and only what is
+    /// visible to diffuse rays, and it passes rect lights' faces unlit — the
+    /// raster renderer shades those itself.
+    pub(crate) fn trace_probe(&self, origin: Vector3, dir: Vector3, rng: &mut Rng, scratch: &mut Scratch) -> Vector3 {
+        self.trace_from(origin, dir, rng, scratch, true).radiance
+    }
+
+    /// Whether the first surface along the ray shows it its back face: `None`
+    /// when it meets nothing, or only a light's face.
+    pub(crate) fn sees_back_face(&self, origin: Vector3, dir: Vector3) -> Option<bool> {
+        let hit = self.scene.intersect(origin, dir, self.epsilon, f32::INFINITY)?;
+        let info = self.hit_info(&hit, dir);
+        let material = &self.scene.materials[info.material as usize];
+        (!material.area_light).then_some(!info.front)
+    }
+
+    fn trace_from(
+        &self,
         mut origin: Vector3,
         mut dir: Vector3,
         rng: &mut Rng,
         scratch: &mut Scratch,
+        probe: bool,
     ) -> PathResult {
         let mut throughput = Vector3::ONE;
         // Spectral mode: the path's three wavelengths, and RGB to spectral
@@ -376,10 +600,10 @@ impl<'a> Integrator<'a> {
         // A camera ray sees `scene.background`; every later ray sees the
         // environment. Keeping them apart is what lets a subject be lit by an
         // HDRI while sitting on a flat backdrop.
-        let mut camera_ray = true;
+        let mut camera_ray = !probe;
         // The kind of ray this is, as a `RtMaterial::visibility` bit: a
         // surface whose visibility lacks it is not there for this ray.
-        let mut ray_bit = VIS_CAMERA;
+        let mut ray_bit = if probe { VIS_DIFFUSE } else { VIS_CAMERA };
         // The light-linking sets of the surface the ray left (all, for the
         // camera's): whether a linked emitter it hits lights that surface.
         let mut prev_membership = u32::MAX;
@@ -395,6 +619,14 @@ impl<'a> Integrator<'a> {
         let mut prev_specular = true;
         let mut prev_bsdf_pdf = 0.0f32;
         let mut prev_normal = dir;
+        // Where the path last scattered: the point the light tree chose from,
+        // which an emitter hit by the BSDF's ray needs for its MIS weight.
+        let mut prev_point = origin;
+        // The last bounce that was not a delta one sampled the diffuse lobe,
+        // and every one since has been delta: an emitter reached now is a
+        // caustic the photon map has (`super::photons`).
+        let mut diffuse_then_delta = false;
+        let photon_caustics = self.caustics.is_some() && lanes.is_none();
         // Extinction of the medium the ray is currently inside, if any.
         let mut medium: Option<Vector3> = None;
         // The dielectric volumes it is inside.
@@ -413,11 +645,50 @@ impl<'a> Integrator<'a> {
             // drawn by its density (and passes it with the probability the
             // light would, so no weight is needed for that). Met before the
             // surface, the path scatters there instead.
+            //
+            // The homogeneous medium and each voxel volume are independent
+            // processes along the ray, so the first real collision of all of
+            // them is the earliest of each one's own; each is searched only
+            // as far as the best so far.
+            let t_surface = hit.map_or(f32::INFINITY, |h| h.t);
+            let mut collision: Option<(f32, crate::scene::Medium)> = None;
             if let Some(m) = self.scene.medium
-                && let Some((enter, leave)) = m.span(origin, dir, hit.map_or(f32::INFINITY, |h| h.t))
+                && let Some((enter, leave)) = m.span(origin, dir, t_surface)
             {
                 let t = enter - (1.0 - rng.next_f32()).max(1e-12).ln() / m.density;
                 if t < leave {
+                    collision = Some((t, m));
+                }
+            }
+            if !self.scene.volumes.is_empty() {
+                let mut rand = || rng.next_f32();
+                for v in &self.scene.volumes {
+                    let limit = collision.map_or(t_surface, |c| c.0);
+                    if let Some(t) = v.sample_collision(origin, dir, limit, &mut rand) {
+                        // Only the scattering colour and phase are read off
+                        // a collision's medium.
+                        let m = crate::scene::Medium {
+                            density: 1.0,
+                            albedo: v.volume.albedo,
+                            anisotropy: v.volume.anisotropy,
+                            bounds: None,
+                        };
+                        collision = Some((t, m));
+                    }
+                }
+                // What the volumes emit in front of that event. The event is
+                // drawn with the real transmittance, so integrating the
+                // emission plainly up to it gives `∫ T e` on average.
+                let t_end = collision.map_or(t_surface, |c| c.0);
+                for v in self.scene.volumes.iter().filter(|v| v.emits()) {
+                    let e = v.emission(origin, dir, t_end, VOLUME_EMISSION_SAMPLES, &mut rand);
+                    if e.length_sq() > 0.0 {
+                        self.emit(&mut radiance, throughput.mul_componentwise(up(e)), bounce, arrival(bounce, first_lobe), NO_GROUP);
+                    }
+                }
+            }
+            if let Some((t, m)) = collision {
+                {
                     let p = origin + dir * t;
                     travelled += t;
                     throughput = throughput.mul_componentwise(up(m.albedo));
@@ -441,6 +712,8 @@ impl<'a> Integrator<'a> {
                     prev_specular = false;
                     prev_bsdf_pdf = m.phase(dir.dot(out));
                     prev_normal = dir;
+                    prev_point = p;
+                    diffuse_then_delta = false;
                     origin = p;
                     dir = out;
                     camera_ray = false;
@@ -532,18 +805,19 @@ impl<'a> Integrator<'a> {
             // --- not there for this kind of ray, or an area light's face,
             // which every ray passes (lighting it on the way, from the front).
             if material.visibility & ray_bit == 0 || material.area_light {
-                if material.area_light && material.visibility & ray_bit != 0 && info.front {
+                if material.area_light && material.visibility & ray_bit != 0 && info.front && !(probe && bounce == 0) {
                     let mut emission = material.emission;
                     if let Some(map) = &material.emissive_map {
                         emission = emission.mul_componentwise(map.sample_rgb(info.uv));
                     }
                     emission = emission * spread_falloff(-dir.dot(info.face), material.spread);
-                    if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) {
+                    let caught = photon_caustics && prev_specular && diffuse_then_delta;
+                    if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) && !caught {
                         let weight = if prev_specular {
                             1.0
                         } else {
                             let cos_light = dir.dot(info.face).abs();
-                            let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light);
+                            let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light, prev_point);
                             power_heuristic(1.0, prev_bsdf_pdf, 1.0, light_pdf)
                         };
                         self.emit(
@@ -702,6 +976,10 @@ impl<'a> Integrator<'a> {
                         prev_specular = sample.specular;
                         prev_bsdf_pdf = sample.pdf;
                         prev_normal = info.ns_facing;
+                        prev_point = info.p;
+                        if !sample.specular {
+                            diffuse_then_delta = sample.diffuse;
+                        }
                         camera_ray = false;
                         ray_bit = ray_kind(false, sample.diffuse);
                         prev_membership = material.link_membership;
@@ -736,12 +1014,13 @@ impl<'a> Integrator<'a> {
             if let Some(map) = &material.emissive_map {
                 emission = emission.mul_componentwise(map.sample_rgb(info.uv));
             }
-            if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) {
+            let caught = photon_caustics && prev_specular && diffuse_then_delta;
+            if emission.length_sq() > 0.0 && links(material.link_receivers, prev_membership) && !caught {
                 let weight = if prev_specular {
                     1.0
                 } else {
                     let cos_light = dir.dot(info.face).abs();
-                    let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light);
+                    let light_pdf = emissive_pdf(self.scene, hit.triangle, hit.instance, hit.t, cos_light, prev_point);
                     power_heuristic(1.0, prev_bsdf_pdf, 1.0, light_pdf)
                 };
                 self.emit(
@@ -840,6 +1119,18 @@ impl<'a> Integrator<'a> {
                 * (1.0 - surface.transmission);
             let mut sss_exit: Option<SssExit> = None;
 
+            if photon_caustics
+                && !bsdf.is_delta()
+                && let Some(map) = self.caustics
+            {
+                // Caustic light, through the diffuse lobe alone: the path
+                // tracer keeps what reaches the glossy one.
+                let c = map.estimate(info.p, info.ns_facing, |wi| bsdf.eval_lobes(wo, wi).0[0]);
+                if c.length_sq() > 0.0 {
+                    let aov = if bounce == 0 { LightAov::DiffuseIndirect } else { lobe_aov(first_lobe, false) };
+                    self.emit(&mut radiance, throughput.mul_componentwise(c), bounce, aov, NO_GROUP);
+                }
+            }
             if !bsdf.is_delta() {
                 let route = if bounce == 0 {
                     Route::ByLobe
@@ -945,6 +1236,8 @@ impl<'a> Integrator<'a> {
                 prev_specular = false;
                 prev_bsdf_pdf = cos / std::f32::consts::PI;
                 prev_normal = n;
+                prev_point = exit.info.p;
+                diffuse_then_delta = false;
                 camera_ray = false;
                 ray_bit = VIS_DIFFUSE;
                 prev_membership = material.link_membership;
@@ -1027,6 +1320,10 @@ impl<'a> Integrator<'a> {
             prev_specular = sample.specular;
             prev_bsdf_pdf = sample.pdf;
             prev_normal = info.ns_facing;
+            prev_point = info.p;
+            if !sample.specular {
+                diffuse_then_delta = sample.diffuse;
+            }
             camera_ray = false;
             ray_bit = ray_kind(sample.transmitted, sample.diffuse);
             prev_membership = material.link_membership;
@@ -1169,9 +1466,7 @@ impl<'a> Integrator<'a> {
         // scaled by the count, rather than shadow-raying all of them: the cost
         // of direct lighting then does not grow with the number of lights, only
         // its variance does.
-        let n_lights = self.scene.lights.len();
-        if n_lights > 0 {
-            let idx = rng.next_index(n_lights);
+        if let Some((idx, pick)) = self.scene.pick_light(info.p, &mut || rng.next_f32()) {
             let light = &self.scene.lights[idx];
             let link = self.light_link(idx);
             if let Some(mut ls) = sample_analytic(light, info.p, rng)
@@ -1183,7 +1478,7 @@ impl<'a> Integrator<'a> {
                 if cos > 0.0 && sum(&f).length_sq() > 0.0 {
                     let vis = self.visibility(from(ls.direction), ls.direction, ls.distance, ShadowQuery::blockers(link.blockers), scratch);
                     if vis.length_sq() > 0.0 {
-                        let k = ls.weight.mul_componentwise(vis) * (cos * n_lights as f32);
+                        let k = ls.weight.mul_componentwise(vis) * (cos / pick);
                         let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
                         self.emit_parts(radiance, times(f, k), bounce, route, group);
                     }
@@ -1260,9 +1555,7 @@ impl<'a> Integrator<'a> {
             shadowed += contribution * vis;
             open += contribution * open_vis;
         };
-        let n_lights = self.scene.lights.len();
-        if n_lights > 0 {
-            let idx = rng.next_index(n_lights);
+        if let Some((idx, pick)) = self.scene.pick_light(info.p, &mut || rng.next_f32()) {
             let light = &self.scene.lights[idx];
             let link = self.light_link(idx);
             if let Some(ls) = sample_analytic(light, info.p, rng)
@@ -1271,7 +1564,7 @@ impl<'a> Integrator<'a> {
                 let (f, _) = bsdf.eval(wo, ls.direction);
                 let w = ls.weight.mul_componentwise(self.scene.light_tint(idx, info.p));
                 let cos = ls.direction.dot(info.ns).abs();
-                add(self, luminance(f.mul_componentwise(w)) * cos, ls.direction, ls.distance, link.blockers, scratch);
+                add(self, luminance(f.mul_componentwise(w)) * cos / pick, ls.direction, ls.distance, link.blockers, scratch);
             }
         }
         if !self.scene.emissive.is_empty()
@@ -1333,9 +1626,7 @@ impl<'a> Integrator<'a> {
         let lanes = radiance.lanes;
         let up = |c: Vector3| lanes.map_or(c, |l| super::bsdf::upsample(c, l));
         let parts = |k: Vector3| [throughput.mul_componentwise(up(k)), Vector3::ZERO, Vector3::ZERO];
-        let n_lights = self.scene.lights.len();
-        if n_lights > 0 {
-            let idx = rng.next_index(n_lights);
+        if let Some((idx, pick)) = self.scene.pick_light(p, &mut || rng.next_f32()) {
             let light = &self.scene.lights[idx];
             let link = self.light_link(idx);
             if let Some(ls) = sample_analytic(light, p, rng)
@@ -1348,7 +1639,7 @@ impl<'a> Integrator<'a> {
                         .weight
                         .mul_componentwise(self.scene.light_tint(idx, p))
                         .mul_componentwise(vis)
-                        * (phase * n_lights as f32);
+                        * (phase / pick);
                     let group = self.scene.light_groups.get(idx).copied().unwrap_or(NO_GROUP);
                     self.emit_parts(radiance, parts(k), bounce, route, group);
                 }
@@ -1506,11 +1797,28 @@ impl<'a> Integrator<'a> {
         scratch: &mut Scratch,
     ) -> Vector3 {
         let surfaces = self.surface_visibility(origin, dir, t_max, query, scratch);
-        match &self.scene.medium {
-            // A participating medium dims every shadow ray by what it crosses.
-            Some(m) if surfaces.length_sq() > 0.0 => surfaces * m.transmittance(origin, dir, t_max),
-            _ => surfaces,
+        if surfaces.length_sq() <= 0.0 {
+            return surfaces;
         }
+        let mut tr = match &self.scene.medium {
+            // A participating medium dims every shadow ray by what it crosses.
+            Some(m) => m.transmittance(origin, dir, t_max),
+            None => 1.0,
+        };
+        if !self.scene.volumes.is_empty() && tr > 0.0 {
+            // Ratio tracking needs random numbers and a shadow ray has no
+            // sampler: draw them from the ray itself, so the estimate is
+            // still independent of how the render was batched.
+            let mut r = super::volumes::RayRng::new(origin, dir, 0);
+            let mut rand = || r.next_f32();
+            for v in &self.scene.volumes {
+                tr *= v.transmittance(origin, dir, t_max, &mut rand);
+                if tr <= 0.0 {
+                    break;
+                }
+            }
+        }
+        surfaces * tr
     }
 
     /// [`Self::visibility`] through the surfaces alone.

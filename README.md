@@ -72,7 +72,7 @@ self-contained subsystem, behind a Cargo feature where it says so.
 
 | | |
 |---|---|
-| [Materials](docs/materials.md) | Clearcoat, transmission, dispersion, anisotropy, sheen, iridescence; HDR pipeline, IBL, area lights |
+| [Materials](docs/materials.md) | Clearcoat, transmission, dispersion, anisotropy, sheen, iridescence; HDR pipeline, IBL, area lights; [bounced light](docs/materials.md#bounced-light) from path-traced probes |
 | [Fur and hair](docs/materials.md#fur) | Shell fur and strand hair, on static or skinned meshes: wind, drag and inertia, shadows, MSAA per strand, a hand that strokes them; `THREE.Fur` and `THREE.Hair` in the shim, demo in `web/examples/fur.html` |
 | [Particles, snow and sand](docs/particles.md) | Emitters with drag, turbulence and buoyancy; snow and sand that pile up at their angle of repose, drift and form dunes; lit, shadowed, black-body fire and smoke; GPU weather; dune seas shaded after Journey's sand; `THREE.Particles`, `THREE.SandBed` and `THREE.DesertSky` in the shim, demos in `web/examples/particles.html` and `dunes.html` |
 | [Gaussian splats](docs/splats.md) (`splats`) | Captured scenes as millions of splats, drawn with the scene on WebGPU, WebGL2 and Metal: the reference trainer's PLY, compressed PLY, Niantic's `.spz` and `.splat`; projection and colour checked against the reference rasteriser; a SIMD radix sort; `scene.addSplats` in the browser, viewer in `web/splats.html` |
@@ -85,7 +85,7 @@ self-contained subsystem, behind a Cargo feature where it says so.
 | [Embedding](docs/embedding.md) | Viewports on an app's own windows (Tauri, Wry, tao, winit, raw handles), lazy pipelines warmed on worker threads, and a pipeline cache kept between runs |
 | [Deploying](docs/deploying.md) | A static site for Vercel, GitHub Pages, Netlify or Cloudflare: hashed wasm, preloading, caching headers, sizes |
 | [Web](docs/web.md) · [WebGL2](docs/webgl.md) (`webgl`) | WebAssembly on WebGPU, or WebGL2 where WebGPU is missing |
-| [Path tracing](docs/path-tracing.md) (`raytrace`) | Global illumination, refraction and depth of field, on CPU and GPU, with denoising |
+| [Path tracing](docs/path-tracing.md) (`raytrace`) | Global illumination, refraction and depth of field, smoke, fire and clouds (OpenVDB), on CPU and GPU, with denoising |
 | [Fluid](docs/fluid.md) (`fluid`, `metal-fluid`) | 2D and 3D fluids as render passes, so they run on WebGL2 too; both on Metal alone too, without wgpu |
 | [Planets](docs/planets.md) (`planet`) | Atmospheres, starfields, Earth from NASA imagery |
 | [Mesh BVH and CSG](docs/mesh-bvh-csg.md) (`mesh-bvh`, `bvh-csg`) | Accelerated raycasts, and booleans with three-bvh-csg parity |

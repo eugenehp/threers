@@ -38,10 +38,23 @@ pub struct GpuTimer {
     period: f32,
     /// Set while `staging` is mapped or a map is in flight.
     mapping: std::sync::Arc<std::sync::atomic::AtomicU8>,
-    /// Ticks from the last completed readback, one per mark.
+    /// Ticks from the last readback that passed [`fresh`], one per mark.
     ticks: Vec<u64>,
+    /// The last mark of the latest in-order readback, kept or not: a later
+    /// frame's first mark cannot come before it.
+    prev_end: u64,
     marks: u32,
     last_ms: f32,
+}
+
+/// Whether a readback's first and last marks bound one frame's work. They
+/// must be in order, and the first must not come before the previous
+/// readback's last: Firefox's WebGPU on Metal now and then resolves a mark
+/// the frame never wrote, an older frame's tick in its place — a stale end
+/// comes back before its begin, a stale begin makes a span reaching back over
+/// earlier frames (hundreds of ms for a 2 ms pass).
+fn fresh(first: u64, last: u64, prev_end: u64) -> bool {
+    last > first && first >= prev_end
 }
 
 /// `mapping` states. A plain bool cannot tell "never asked" from "asked and
@@ -95,6 +108,7 @@ impl GpuTimer {
             period: queue.get_timestamp_period(),
             mapping: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(IDLE)),
             ticks: vec![0; marks as usize],
+            prev_end: 0,
             marks,
             last_ms: 0.0,
         })
@@ -195,17 +209,21 @@ impl GpuTimer {
             }
             READY => {
                 if let Ok(view) = self.staging.slice(..).get_mapped_range() {
-                    for (i, slot) in self.ticks.iter_mut().enumerate() {
-                        *slot =
-                            u64::from_le_bytes(view[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8]));
+                    let ticks: Vec<u64> = (0..self.marks as usize)
+                        .map(|i| u64::from_le_bytes(view[i * 8..i * 8 + 8].try_into().unwrap_or([0; 8])))
+                        .collect();
+                    let (first, last) = (ticks[0], ticks[ticks.len() - 1]);
+                    // Timestamps can come back equal, out of order or stale
+                    // (see `fresh`); report nothing new rather than a negative
+                    // or absurd figure, and keep `span_ms` on the same frame.
+                    if fresh(first, last, self.prev_end) {
+                        self.last_ms = (last - first) as f32 * self.period / 1.0e6;
+                        self.ticks = ticks;
                     }
-                    // Timestamps can come back equal or out of order on a pass
-                    // the driver reordered; report nothing rather than a
-                    // negative or absurd figure.
-                    if self.ticks[self.marks as usize - 1] > self.ticks[0] {
-                        self.last_ms = (self.ticks[self.marks as usize - 1] - self.ticks[0]) as f32
-                            * self.period
-                            / 1.0e6;
+                    // Moved on even when this one was dropped, so a clock that
+                    // jumped back (a reset device) costs one reading, not all.
+                    if last > first {
+                        self.prev_end = last;
                     }
                 }
                 self.staging.unmap();
@@ -221,5 +239,48 @@ impl GpuTimer {
     /// most recent completed readback. Zero until the first one lands.
     pub fn last_ms(&self) -> f32 {
         self.last_ms
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fresh;
+
+    /// Readbacks Firefox 161 (WebGPU, Metal, M4 Pro) returned for one ~2 ms
+    /// pass a frame: the fourth's end is an older frame's.
+    #[test]
+    fn firefox_stale_end_is_dropped() {
+        let reads = [
+            (6814252040125, 6814253878541),
+            (6814552288500, 6814552858125),
+            (6814852270958, 6814853884083),
+            (6815152407541, 6814854568125),
+            (6815452554916, 6815454816250),
+        ];
+        let mut prev_end = 0;
+        let mut kept = vec![];
+        for (first, last) in reads {
+            if fresh(first, last, prev_end) {
+                kept.push((last - first) as f64 / 1e6);
+            }
+            if last > first {
+                prev_end = last;
+            }
+        }
+        assert_eq!(kept.len(), 4);
+        assert!(kept.iter().all(|&ms| ms > 0.0 && ms < 5.0), "{kept:?}");
+    }
+
+    #[test]
+    fn stale_begin_is_dropped() {
+        // begin left over from the frame before, end this frame's
+        assert!(!fresh(1_000, 21_000_000, 2_000_000));
+        assert!(fresh(3_000_000, 5_000_000, 2_000_000));
+    }
+
+    #[test]
+    fn out_of_order_or_equal_is_dropped() {
+        assert!(!fresh(10, 10, 0));
+        assert!(!fresh(10, 5, 0));
     }
 }

@@ -84,7 +84,13 @@ fn check(r: &mut RaytraceRenderer, backend: &str) {
     assert!(worst < 1e-3, "{backend}: key + rim = beauty only within {worst}");
 
     // The key alone, rendered on its own with the same seed: the same paths,
-    // so the same light, to float rounding.
+    // so the same light, to float rounding. Path for path only when the
+    // choice of light does not depend on how bright each is: the light tree
+    // never picks the rim at zero, so with it the two agree only on average
+    // (as the converged test below checks).
+    r.set_settings(RaytraceSettings { light_tree: false, ..settings() });
+    r.render(&mut scene(true, true), &camera()).unwrap();
+    let key = r.resolve_light_group(0).unwrap();
     r.render(&mut scene(true, false), &camera()).unwrap();
     let alone = r.resolve_hdr();
     let mut off = 0.0f32;

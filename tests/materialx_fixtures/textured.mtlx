@@ -1,0 +1,52 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG_paint">
+    <tiledimage name="checker" type="color3">
+      <input name="file" type="filename" value="checker.png" colorspace="srgb_texture" />
+      <input name="uvtiling" type="vector2" value="2, 2" />
+    </tiledimage>
+    <multiply name="tinted" type="color3">
+      <input name="in1" type="color3" nodename="checker" />
+      <input name="in2" type="color3" value="0.5, 1, 1" />
+    </multiply>
+    <output name="base_color_out" type="color3" nodename="tinted" />
+    <image name="rough_img" type="vector3">
+      <input name="file" type="filename" value="rough.png" />
+    </image>
+    <extract name="rough_r" type="float">
+      <input name="in" type="vector3" nodename="rough_img" />
+      <input name="index" type="integer" value="0" />
+    </extract>
+    <multiply name="rough_half" type="float">
+      <input name="in1" type="float" nodename="rough_r" />
+      <input name="in2" type="float" value="0.5" />
+    </multiply>
+    <output name="roughness_out" type="float" nodename="rough_half" />
+    <image name="normal_img" type="vector3">
+      <input name="file" type="filename" value="normal.png" />
+    </image>
+    <normalmap name="nmap" type="vector3">
+      <input name="in" type="vector3" nodename="normal_img" />
+      <input name="scale" type="float" value="0.7" />
+    </normalmap>
+    <output name="normal_out" type="vector3" nodename="nmap" />
+  </nodegraph>
+  <tiledimage name="plain_checker" type="color3">
+    <input name="file" type="filename" value="checker.png" colorspace="srgb_texture" />
+    <input name="uvtiling" type="vector2" value="3, 3" />
+  </tiledimage>
+  <standard_surface name="painted" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_paint" output="base_color_out" />
+    <input name="specular_roughness" type="float" nodegraph="NG_paint" output="roughness_out" />
+    <input name="normal" type="vector3" nodegraph="NG_paint" output="normal_out" />
+  </standard_surface>
+  <surfacematerial name="painted_mat" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="painted" />
+  </surfacematerial>
+  <standard_surface name="plain" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="plain_checker" />
+  </standard_surface>
+  <surfacematerial name="plain_mat" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="plain" />
+  </surfacematerial>
+</materialx>

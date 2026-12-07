@@ -834,6 +834,10 @@ name = "path_trace_gpu"
 required-features = ["raytrace"]
 
 [[example]]
+name = "volumes"
+required-features = ["raytrace"]
+
+[[example]]
 name = "denoise_dataset"
 required-features = ["raytrace"]
 
@@ -1230,6 +1234,42 @@ required-features = ["raytrace"]
 
 [[test]]
 name = "participating_medium"
+required-features = ["raytrace"]
+
+[[test]]
+name = "probe_volume"
+required-features = ["raytrace"]
+
+[[test]]
+name = "grid_volumes"
+required-features = ["raytrace"]
+
+[[test]]
+name = "light_tree"
+required-features = ["raytrace"]
+
+[[test]]
+name = "path_trace_textures"
+required-features = ["raytrace"]
+
+[[test]]
+name = "denoise_gpu"
+required-features = ["raytrace"]
+
+[[test]]
+name = "caustics"
+required-features = ["raytrace"]
+
+[[test]]
+name = "deep_exr"
+required-features = ["raytrace"]
+
+[[test]]
+name = "distributed_render"
+required-features = ["raytrace"]
+
+[[test]]
+name = "hardware_rt"
 required-features = ["raytrace"]
 
 [[test]]

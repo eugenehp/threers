@@ -198,6 +198,13 @@ fn odt(oces: [f64; 3]) -> [f64; 3] {
     mul(&D60_TO_D65, mul(&AP1_TO_XYZ, cv))
 }
 
+/// ACES 1.0 SDR video from ACES2065-1 to display-referred CIE XYZ (D65):
+/// the RRT and the Rec. 709 100-nit dim-surround ODT — OpenColorIO's
+/// built-in `ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - SDR-VIDEO_1.0`.
+pub fn aces_1_sdr_video_xyz(aces: [f64; 3]) -> [f64; 3] {
+    odt(rrt(aces))
+}
+
 /// ACES 1.0 SDR video on a linear Rec. 709 scene colour: the colour a
 /// Rec. 709 display shows, as linear Rec. 709 — unclamped (white sits near
 /// 1, very bright colours a little over), for the caller to clamp and encode.
