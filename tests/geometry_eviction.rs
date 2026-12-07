@@ -168,3 +168,170 @@ fn remove_subtree_takes_the_descendants() {
     let root = scene.root;
     assert!(!scene.arena.get(root).unwrap().children.contains(&parent));
 }
+
+/// The upload budget spreads new meshes over renders: past it, a new mesh waits
+/// for a later render, the first new one of a render always goes, and meshes
+/// already uploaded are never held back.
+#[test]
+fn upload_budget_spreads_new_meshes_over_renders() {
+    let Some(mut rig) = Rig::new() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    rig.renderer.set_cache_retention(u64::MAX);
+    let mut scene = Scene::new();
+    scene.add(cube(0.0));
+    rig.render(&mut scene);
+    assert_eq!(rig.renderer.cached_geometry_count(), 1);
+
+    // One byte: every render uploads exactly its first new mesh.
+    rig.renderer.set_upload_budget(Some(1));
+    assert_eq!(rig.renderer.upload_budget(), Some(1));
+    for i in 0..4 {
+        scene.add(cube(i as f32 * 0.1));
+    }
+    rig.render(&mut scene);
+    assert_eq!(rig.renderer.cached_geometry_count(), 2);
+    assert_eq!(rig.renderer.deferred_uploads(), 3);
+    let mut renders = 1;
+    while rig.renderer.deferred_uploads() > 0 {
+        rig.render(&mut scene);
+        renders += 1;
+        assert!(renders < 10, "uploads never finished");
+    }
+    assert_eq!(rig.renderer.cached_geometry_count(), 5);
+    assert_eq!(renders, 4);
+
+    rig.renderer.set_upload_budget(None);
+    assert_eq!(rig.renderer.upload_budget(), None);
+}
+
+/// `compile` uploads a scene's geometry, in view or not, without a budget.
+#[test]
+fn compile_uploads_what_is_out_of_view() {
+    let Some(mut rig) = Rig::new() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    rig.renderer.set_cache_retention(u64::MAX);
+    rig.renderer.set_upload_budget(Some(1));
+    let mut scene = Scene::new();
+    scene.add(cube(0.0));
+    scene.add(cube(500.0)); // far outside the frustum
+    let mut cam = PerspectiveCamera::new(60.0, 1.0, 0.1, 100.0);
+    cam.position = Vector3::new(0.0, 0.0, 8.0);
+    cam.look_at(Vector3::ZERO);
+    rig.renderer.compile(&mut scene, &cam);
+    assert_eq!(rig.renderer.cached_geometry_count(), 2);
+    assert_eq!(
+        rig.renderer.upload_budget(),
+        Some(1),
+        "compile left the budget lifted"
+    );
+}
+
+/// `release_geometry` drops the GPU buffers at once; drawn again, it re-uploads.
+#[test]
+fn released_geometry_is_uploaded_again_when_drawn() {
+    let Some(mut rig) = Rig::new() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    rig.renderer.set_cache_retention(u64::MAX);
+    let mut scene = Scene::new();
+    let geom = Arc::new(BoxGeometry::new(1.0, 1.0, 1.0));
+    let mut m = Mesh::new(
+        BoxGeometry::new(1.0, 1.0, 1.0),
+        Material::Basic(Default::default()),
+    );
+    m.geometry = geom.clone();
+    scene.add(Object3D::mesh(m));
+    rig.render(&mut scene);
+    assert_eq!(rig.renderer.cached_geometry_count(), 1);
+    rig.renderer.release_geometry(&geom);
+    assert_eq!(rig.renderer.cached_geometry_count(), 0);
+    rig.render(&mut scene);
+    assert_eq!(rig.renderer.cached_geometry_count(), 1);
+}
+
+/// Under a budget, a higher `upload_priority` goes first, then what is in
+/// view, then scene order.
+#[test]
+fn budgeted_uploads_go_by_priority_then_view() {
+    let Some(mut rig) = Rig::new() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    rig.renderer.set_cache_retention(u64::MAX);
+    rig.renderer.set_upload_budget(Some(1));
+    let mut scene = Scene::new();
+    // scene order: out of view, in view, out of view with priority
+    let behind = scene.add(cube(500.0));
+    let front = scene.add(cube(0.0));
+    let mut urgent = cube(-500.0);
+    urgent.upload_priority = 5;
+    let urgent = scene.add(urgent);
+    let geom = |scene: &Scene, id| match &scene.arena.get(id).unwrap().kind {
+        threers::ObjectKind::Mesh(m) => m.geometry.clone(),
+        _ => unreachable!(),
+    };
+    let (g_behind, g_front, g_urgent) = (
+        geom(&scene, behind),
+        geom(&scene, front),
+        geom(&scene, urgent),
+    );
+
+    rig.render(&mut scene);
+    assert!(
+        rig.renderer.vertex_buffer(&g_urgent).is_some(),
+        "priority first"
+    );
+    assert!(rig.renderer.vertex_buffer(&g_front).is_none());
+    rig.render(&mut scene);
+    assert!(
+        rig.renderer.vertex_buffer(&g_front).is_some(),
+        "then what is in view"
+    );
+    assert!(rig.renderer.vertex_buffer(&g_behind).is_none());
+    rig.render(&mut scene);
+    assert!(rig.renderer.vertex_buffer(&g_behind).is_some());
+    assert_eq!(rig.renderer.deferred_uploads(), 0);
+}
+
+/// A replaced geometry's buffers serve the next upload of about their size,
+/// and a pool of 0 bytes keeps nothing.
+#[test]
+fn recycled_buffers_serve_the_next_upload() {
+    let Some(mut rig) = Rig::new() else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    rig.renderer.set_cache_retention(u64::MAX);
+    let mut scene = Scene::new();
+    let first = scene.add(cube(0.0));
+    rig.render(&mut scene);
+    let old = match &scene.arena.get(first).unwrap().kind {
+        threers::ObjectKind::Mesh(m) => m.geometry.clone(),
+        _ => unreachable!(),
+    };
+    scene.arena.remove_subtree(first);
+    rig.renderer.recycle_geometry(&old);
+    assert!(rig.renderer.buffer_pool_stats().0 > 0, "nothing pooled");
+    // the same size again: served from the pool
+    scene.add(cube(0.0));
+    rig.render(&mut scene);
+    let (bytes, reused) = rig.renderer.buffer_pool_stats();
+    assert_eq!(reused, 2, "vertex and index buffers reused");
+    assert_eq!(bytes, 0);
+    assert_eq!(rig.renderer.cached_geometry_count(), 1);
+
+    rig.renderer.set_buffer_pool_bytes(0);
+    let g = scene.add(cube(0.0));
+    rig.render(&mut scene);
+    let gg = match &scene.arena.get(g).unwrap().kind {
+        threers::ObjectKind::Mesh(m) => m.geometry.clone(),
+        _ => unreachable!(),
+    };
+    rig.renderer.recycle_geometry(&gg);
+    assert_eq!(rig.renderer.buffer_pool_stats().0, 0);
+}

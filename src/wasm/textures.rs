@@ -9,6 +9,13 @@ pub struct WebTexture {
 }
 #[wasm_bindgen]
 impl WebTexture {
+    /// The texture's id, for `WebRenderer.releaseTextureId` (three.js
+    /// `texture.dispose()`). A number: ids stay far below 2^53.
+    #[wasm_bindgen(getter, js_name = textureId)]
+    pub fn texture_id(&self) -> f64 {
+        self.inner.id as f64
+    }
+
     /// three.js `texture.colorSpace`: `true` for `SRGBColorSpace` (the bytes
     /// are sRGB-encoded and the sampler decodes them), `false` for none or
     /// linear. Applies to every format with an sRGB twin (8-bit RGBA and the
@@ -263,6 +270,13 @@ impl WebDataTexture {
 
 #[wasm_bindgen]
 impl WebDataTexture {
+    /// The texture's id, for `WebRenderer.releaseTextureId` (three.js
+    /// `texture.dispose()`). A number: ids stay far below 2^53.
+    #[wasm_bindgen(getter, js_name = textureId)]
+    pub fn texture_id(&self) -> f64 {
+        self.inner.id as f64
+    }
+
     /// three.js `texture.colorSpace`: `true` for `SRGBColorSpace` (the bytes
     /// are sRGB-encoded and the sampler decodes them), `false` for none or
     /// linear. Applies to every format with an sRGB twin (8-bit RGBA and the

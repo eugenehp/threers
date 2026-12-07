@@ -147,6 +147,14 @@ function patchWebGpuDeviceLimits() {
 patchWebGpuDeviceLimits();
 
 let _wasmReady = null;
+/// Load and compile the wasm. `initThreers()` fetches `pkg/threers_bg.wasm`
+/// next to the glue; `initThreers(url)` or `initThreers({ module_or_path })`
+/// another one (a URL, a `Response`, a compiled `WebAssembly.Module`).
+///
+/// A URL ending in `.gz`, or `{ module_or_path, gzip: true }`, is a gzipped
+/// wasm served as plain bytes (a static host that will not set
+/// `Content-Encoding`): it is unpacked as it streams in, and still compiled
+/// while it downloads.
 export async function initThreers(wasmUrl) {
     if (!patchWebGpuDeviceLimits()) {
         for (let i = 0; i < 100 && !patchWebGpuDeviceLimits(); i++) {
@@ -154,11 +162,24 @@ export async function initThreers(wasmUrl) {
         }
     }
     if (_wasmReady) return _wasmReady;
-    const opts = (wasmUrl != null && typeof wasmUrl === 'object')
-        ? wasmUrl
+    const opts = (wasmUrl != null && typeof wasmUrl === 'object' && !(wasmUrl instanceof URL))
+        ? { ...wasmUrl }
         : { module_or_path: wasmUrl };
+    const src = opts.module_or_path;
+    const isUrl = typeof src === 'string' || src instanceof URL;
+    if (isUrl && (opts.gzip === true || (opts.gzip !== false && /\.gz([?#]|$)/.test(String(src))))) {
+        opts.module_or_path = _gunzipWasm(src);
+    }
+    delete opts.gzip;
     _wasmReady = init(opts);
     return _wasmReady;
+}
+/// A gzipped wasm at `url` as a streaming `application/wasm` Response.
+async function _gunzipWasm(url) {
+    if (typeof DecompressionStream === 'undefined') throw new Error(`initThreers: ${url} is gzipped and this browser has no DecompressionStream`);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`initThreers: ${url}: HTTP ${r.status}`);
+    return new Response(r.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } });
 }
 
 // Material.side (exported early — csg/mesh-bvh import these by name).
@@ -5521,6 +5542,28 @@ function _mirrorMove(obj, graph) {
     obj._m = null;
     return graph.w.adoptNode(m.graph.w, m.handle) ?? null;
 }
+/// Objects taken out of their parent since the last sync. Their nodes go at
+/// the next sync unless they were put back by then: a move (`add` to another
+/// parent, `attach`) goes through `remove`, and should not rebuild a subtree.
+/// Without this a removed object's node, and the geometry it holds, stayed in
+/// the scene's wasm graph until the object was garbage-collected.
+const _mirrorRemoved = new Set();
+function _mirrorDropRemoved() {
+    if (!_mirrorRemoved.size) return;
+    for (const obj of _mirrorRemoved) {
+        // still out, and its node in a Scene's graph (a root drawn or cast on
+        // its own lives in the hidden graph, and keeps its node)
+        if (obj.parent !== null || obj.isScene || !obj._m?.graph?.scene) continue;
+        const subtree = [];
+        obj.traverse((d) => { subtree.push(d); });
+        // children before parents
+        for (let i = subtree.length - 1; i >= 0; i--) {
+            const d = subtree[i];
+            if (d._m && !d.isScene) _mirrorDrop(d);
+        }
+    }
+    _mirrorRemoved.clear();
+}
 /// Forget the object's node (and delete it from its graph).
 function _mirrorDrop(obj) {
     const m = obj._m;
@@ -5548,6 +5591,7 @@ function _mirrorPush(obj, flags) {
         w.setRenderOrder(h, Number.isFinite(order) ? order | 0 : (order < 0 ? -2147483648 : 2147483647));
         w.setObjectCastShadow(h, obj.castShadow === true);
         w.setObjectReceiveShadow(h, obj.receiveShadow === true);
+        w.setUploadPriority?.(h, Number(obj.uploadPriority) | 0);
     }
     if (flags & (_D_GEOMETRY | _D_MATERIAL | _D_DATA)) obj._mirrorContent(w, h, flags, m);
     if (flags & _D_CHILDREN) _mirrorChildren(obj, m.graph);
@@ -5643,6 +5687,7 @@ function _mirrorPoll(graph) {
 /// are used (they catch up when linked or cast).
 function _mirrorSyncScene(scene) {
     const graph = scene._graph;
+    _mirrorDropRemoved();
     _mirrorPreSync(graph);
     if (_mirrorQueue.size) {
         for (const obj of Array.from(_mirrorQueue)) {
@@ -5892,6 +5937,11 @@ export class Object3D {
     set receiveShadow(v) { v = !!v; if (v !== this._receiveShadow) { this._receiveShadow = v; this._dirty(_D_DRAW); } }
     get renderOrder() { return this._renderOrder; }
     set renderOrder(v) { if (v !== this._renderOrder) { this._renderOrder = v; this._dirty(_D_DRAW); } }
+    /// threers extension: under `renderer.uploadBudget`, which new meshes are
+    /// uploaded first. Higher first, then those in view, then scene order.
+    /// Default 0. It orders first uploads only; drawing is unaffected.
+    get uploadPriority() { return this._uploadPriority ?? 0; }
+    set uploadPriority(v) { if (v !== this._uploadPriority) { this._uploadPriority = v; this._dirty(_D_DRAW); } }
     get matrixAutoUpdate() { return this._matrixAutoUpdate; }
     set matrixAutoUpdate(v) { v = !!v; if (v !== this._matrixAutoUpdate) { this._matrixAutoUpdate = v; this._dirty(_D_TRS); } }
     /// The object's node handle in its wasm graph — mirrored (with its graph
@@ -6017,6 +6067,7 @@ export class Object3D {
             object.parent = null;
             this.children.splice(index, 1);
             this._dirty(_D_CHILDREN);
+            if (object._m) _mirrorRemoved.add(object);
             object.dispatchEvent?.({ type: 'removed' });
             this.dispatchEvent?.({ type: 'childremoved', child: object });
         }
@@ -6155,6 +6206,7 @@ export class Object3D {
         this.receiveShadow = source.receiveShadow;
         this.frustumCulled = source.frustumCulled;
         this.renderOrder = source.renderOrder;
+        if (source._uploadPriority !== undefined) this.uploadPriority = source._uploadPriority;
         this.animations = source.animations.slice();
         this.userData = JSON.parse(JSON.stringify(source.userData ?? {}));
         if (recursive === true) {
@@ -7323,9 +7375,10 @@ export class BatchedMesh extends Mesh {
 
 export class BufferAttribute {
     constructor(array, itemSize) {
-        // wasm-bindgen Vec<f32> expects a regular Float32Array (or Array).
-        const arr = (array instanceof Float32Array) ? array : new Float32Array(array);
-        this._w = new WebBufferAttribute(arr, itemSize);
+        // The array is kept as given, as three.js does: a Uint32Array index
+        // stays exact past 2^24, where a Float32Array copy would round it.
+        // A plain Array becomes a Float32Array.
+        const arr = ArrayBuffer.isView(array) ? array : new Float32Array(array ?? []);
         this.array = arr;
         this.itemSize = itemSize;
         this.count = arr.length / itemSize | 0;
@@ -7335,6 +7388,24 @@ export class BufferAttribute {
         /// it is flagged `needsUpdate`.
         this._owners = new Set();
     }
+    /// The attribute as a wasm `WebBufferAttribute`, made on first use: the
+    /// geometry's own wasm build copies the array when it is drawn, so an
+    /// eager copy here only doubled every attribute's memory.
+    get _w() {
+        if (this._wAttr === undefined) {
+            const a = this.array;
+            this._wAttr = a ? new WebBufferAttribute(a instanceof Float32Array ? a : new Float32Array(a), this.itemSize) : null;
+        }
+        return this._wAttr;
+    }
+    set _w(v) { this._wAttr = v; }
+    /// three.js `onUpload(callback)`: `callback` runs (with `this` the
+    /// attribute) once the array has gone to wasm for drawing. With
+    /// `function () { this.array = null; }` the page keeps no copy of a mesh
+    /// it will not edit — the wasm build keeps drawing it. Set the array
+    /// again (and `needsUpdate`) to change the mesh later.
+    onUpload(callback) { this.onUploadCallback = callback; return this; }
+    onUploadCallback() {}
     /// three.js: flag edits made in place to `array` — they reach the wasm
     /// objects drawn with it at the next sync.
     set needsUpdate(value) {
@@ -7382,6 +7453,13 @@ export class BufferGeometry {
         this.boundingSphere = null;
         this.userData = {};
     }
+    /// threers extension: upload in the compact vertex layout, 36 bytes a
+    /// vertex instead of 64 (positions and UVs stay 32-bit floats, normals
+    /// 16-bit, vertex colours and tangents 8-bit; an HDR vertex colour is
+    /// clamped to 0..1). Draws the same with every material. For large static
+    /// meshes, where GPU memory is what runs out. Default false.
+    get compactVertices() { return this._compactVertices ?? false; }
+    set compactVertices(v) { v = !!v; if (v !== this.compactVertices) { this._compactVertices = v; this._bump(); } }
     get drawRange() { return this._drawRange; }
     set drawRange(r) { this._drawRange.start = r?.start ?? 0; this._drawRange.count = r?.count ?? Infinity; }
     get groups() { return this._groups; }
@@ -7409,14 +7487,22 @@ export class BufferGeometry {
     /// something it reads changed; a draw-range change alone re-ranges the
     /// existing build. Null without positions.
     _wasmGeometry() {
-        if (!this.attributes.position?.array?.length) return null;
-        if (this._geom && this._geomVersion === this._version) {
+        // Arrays let go after the upload (`onUpload`): the build is the only
+        // copy left, so it keeps drawing until the arrays come back.
+        const released = this._geom && (Object.values(this.attributes).some((a) => a && !a.isInterleavedBufferAttribute && a.array == null)
+            || (this._indexAttr && this._indexAttr.array == null));
+        if (!released && !this.attributes.position?.array?.length) return null;
+        if (this._geom && (released || this._geomVersion === this._version)) {
             if (this._geomRange !== this._rangeVersion) {
                 this._geom.setDrawRange(this._drawRange.start, this._drawRange.count);
                 this._geomRange = this._rangeVersion;
             }
             return this._geom;
         }
+        // The build this one replaces: its GPU buffers go to each renderer's
+        // pool, where this build's upload (about the same size) can take them.
+        const superseded = this._geom;
+        if (superseded) _forEachRenderer((r) => r.recycleGeometry?.(superseded));
         const g = WebGeometry.shareBufferGeometry(this._syncWasmFromJs());
         const dr = this._drawRange;
         if (dr.start !== 0 || dr.count !== Infinity) g.setDrawRange(dr.start, dr.count);
@@ -7434,10 +7520,17 @@ export class BufferGeometry {
         this._geom = g;
         this._geomVersion = this._version;
         this._geomRange = this._rangeVersion;
+        // three.js `onUpload`: the arrays are in wasm now.
+        for (const attr of Object.values(this.attributes)) {
+            if (attr && typeof attr.onUploadCallback === 'function' && attr.onUploadCallback !== BufferAttribute.prototype.onUploadCallback) attr.onUploadCallback.call(attr);
+        }
+        const index = this._indexAttr;
+        if (index && typeof index.onUploadCallback === 'function' && index.onUploadCallback !== BufferAttribute.prototype.onUploadCallback) index.onUploadCallback.call(index);
         return g;
     }
     _syncWasmFromJs() {
         this._w = new WebBufferGeometry();
+        if (this._compactVertices) this._w.setCompactVertices?.(true);
         const uploaded = new Set();
         for (const [name, attr] of Object.entries(this.attributes)) {
             // Interleaved: this attribute's components out of the shared buffer.
@@ -7604,10 +7697,30 @@ export class BufferGeometry {
         if (this.boundingSphere === null) this.boundingSphere = new Sphere();
         _computeGeometrySphere(this, this.boundingSphere);
     }
+    /// three.js `dispose()`: the GPU buffers go now, on every renderer, not
+    /// after the renderer's cache retention. The wasm build goes too when the
+    /// arrays can make it again; drawn again, the geometry is re-uploaded.
     dispose() {
         this.boundsTree = null;
         this.halfEdges = null;
         this.groupIndices = null;
+        // Out of each renderer's cache now; the buffers go to its pool (capped,
+        // 64 MiB by default; `renderer.bufferPoolBytes = 0` frees them outright),
+        // where the next upload of about their size reuses them.
+        const build = this._geom;
+        if (build) _forEachRenderer((r) => (r.recycleGeometry ?? r.releaseGeometry)?.call(r, build));
+        const rebuildable = this.attributes.position?.array?.length
+            && !Object.values(this.attributes).some((a) => a && !a.isInterleavedBufferAttribute && a.array == null)
+            && !(this._indexAttr && this._indexAttr.array == null);
+        if (rebuildable) {
+            try { build?.free?.(); } catch { /* already freed */ }
+            try { if (this._w instanceof WebBufferGeometry) this._w.free(); } catch { /* already freed */ }
+            this._geom = null;
+            this._w = undefined;
+            // the meshes drawing it take the next build at their next sync
+            this._bump();
+        }
+        this.dispatchEvent?.({ type: 'dispose' });
         return this;
     }
     translate(x, y, z) {
@@ -7826,6 +7939,7 @@ export class BufferGeometry {
         }
         this.morphAttributes = morph;
         this.morphTargetsRelative = !!other.morphTargetsRelative;
+        this.compactVertices = !!other._compactVertices;
         this._polygons = other._polygons ? new Uint32Array(other._polygons) : null;
         return this;
     }
@@ -8655,6 +8769,16 @@ export class CanvasTexture {
 _defineTextureState(Texture.prototype);
 _defineTextureState(DataTexture.prototype);
 _defineTextureState(CanvasTexture.prototype);
+// three.js `texture.dispose()`: the GPU copy goes now, on every renderer,
+// not after the renderer's cache retention. Drawn again, it is re-uploaded.
+for (const proto of [Texture.prototype, DataTexture.prototype, CanvasTexture.prototype]) {
+    if (Object.prototype.hasOwnProperty.call(proto, 'dispose')) continue;
+    proto.dispose = function () {
+        const id = this._w?.textureId;
+        if (typeof id === 'number') _forEachRenderer((r) => r.releaseTextureId?.(id));
+        this.dispatchEvent?.({ type: 'dispose' });
+    };
+}
 // A CanvasTexture's `needsUpdate` re-reads its canvas first, as three.js
 // re-uploads it.
 Object.defineProperty(CanvasTexture.prototype, 'needsUpdate', {
@@ -13361,6 +13485,26 @@ function _syncClipPlane(renderer, o) {
     m.graph.w.setObjectClipPlane(m.handle, n.x, n.y, n.z, p.constant, true);
 }
 
+/// The live renderers (the wasm ones), so `geometry.dispose()` and
+/// `texture.dispose()` can free GPU memory on each.
+const _liveRenderers = new Set();
+function _forEachRenderer(fn) {
+    for (const w of _liveRenderers) {
+        try { fn(w); } catch (e) { console.warn('[threers] dispose:', e); }
+    }
+}
+
+/// A WebGPU canvas never hands out a WebGL2 context: a fresh copy of
+/// `canvas`, in its place in the page, for the fallback. Null for an
+/// `OffscreenCanvas` (its context came from the page and cannot be remade
+/// here) or a canvas outside the document.
+function _replaceCanvas(canvas) {
+    if (typeof HTMLCanvasElement === 'undefined' || !(canvas instanceof HTMLCanvasElement) || !canvas.parentNode) return null;
+    const fresh = canvas.cloneNode(false);
+    canvas.replaceWith(fresh);
+    return fresh;
+}
+
 export class WebGLRenderer {
     constructor() {
         throw new Error("Use 'await WebGLRenderer.create(canvas)' (async on wasm).");
@@ -13368,6 +13512,21 @@ export class WebGLRenderer {
     /// three.js `new WebGLRenderer(parameters)`, async: `create(canvas,
     /// parameters)` or `create({ canvas, antialias, … })`. `antialias`
     /// (default false, as in three.js) turns on 4× MSAA.
+    ///
+    /// The canvas may be an `OffscreenCanvas`, to render in a worker. threers
+    /// parameters:
+    /// - `backend`: `'auto'` (default: WebGPU, else WebGL2 where the build
+    ///   has it), `'webgpu'` or `'webgl2'` (the fallback on a browser that
+    ///   has WebGPU, with no need to hide `navigator.gpu`).
+    /// - `lazy`: build pipelines when first drawn, so `create` returns sooner;
+    ///   `await renderer.compileAsync(scene, camera)` while a loading state shows.
+    /// - `uploadBudget`: bytes of new geometry one render uploads (see the
+    ///   `uploadBudget` property).
+    ///
+    /// With `'auto'`, a WebGPU adapter that then fails to give a device has
+    /// already claimed the canvas for WebGPU; the canvas is replaced with a
+    /// fresh copy for WebGL2 (`renderer.domElement` is the new one), unless
+    /// `fallback: false`.
     static async create(canvasOrParameters, parameters = {}) {
         let canvas = canvasOrParameters;
         // A parameters object rather than a canvas: no size of its own.
@@ -13377,10 +13536,26 @@ export class WebGLRenderer {
         }
         parameters = parameters ?? {};
         if (!_wasmReady) await initThreers();
-        const w = await WebRenderer.new(canvas);
+        const backend = parameters.backend ?? 'auto';
+        const lazy = parameters.lazy === true;
+        const make = (c, b) => WebRenderer.newWith
+            ? WebRenderer.newWith(c, b, lazy)
+            : (lazy ? WebRenderer.newLazy(c) : WebRenderer.new(c));
+        let w;
+        try {
+            w = await make(canvas, backend);
+        } catch (e) {
+            const fresh = backend === 'auto' && parameters.fallback !== false && WebRenderer.newWith ? _replaceCanvas(canvas) : null;
+            if (!fresh) throw e;
+            console.warn('[threers] WebGPU failed, falling back to WebGL2:', e?.message ?? e);
+            canvas = fresh;
+            w = await make(canvas, 'webgl2');
+        }
         const r = Object.create(WebGLRenderer.prototype);
         r._w = w;
         r._canvas = canvas;
+        _liveRenderers.add(w);
+        if (parameters.uploadBudget != null) w.setUploadBudget?.(parameters.uploadBudget);
         // three.js `shadowMap`; autoUpdate / needsUpdate live in wasm (a
         // render with autoUpdate off redraws the maps only when needsUpdate is
         // set, and clears it).
@@ -13459,6 +13634,87 @@ export class WebGLRenderer {
         return r;
     }
     get domElement() { return this._canvas; }
+    /// threers: the backend this renderer got, `'webgpu'` or `'gl'` (WebGL2).
+    /// On `'gl'` there is no compute, so bloom, ambient occlusion and the
+    /// packed post chain switch themselves off.
+    get backend() { return this._w.backend?.() ?? 'unknown'; }
+    /// threers: whether the device runs compute passes (false on WebGL2).
+    get supportsCompute() { return this._w.supportsCompute?.() ?? false; }
+    /// threers: MSAA samples on the canvas pass, 1 (off) or 4. Set any count
+    /// above 1 for 4×; `antialias: true` at `create` sets 4.
+    get msaa() { return this._w.msaa?.() ?? (this._antialias ? 4 : 1); }
+    set msaa(samples) { this._w.setMsaa?.(Number(samples) || 1); }
+    /// threers: bytes of new geometry one render uploads, or null (the
+    /// default) for no limit. A mesh drawn for the first time past it is left
+    /// out of that frame and uploaded by a later one, so a burst of new meshes
+    /// spreads over frames instead of stalling one; the first new mesh of a
+    /// render always goes. `deferredUploads` says how many the last render
+    /// left out: keep rendering while it is above zero.
+    get uploadBudget() { return this._w.uploadBudget ?? null; }
+    set uploadBudget(bytes) {
+        const b = bytes == null || !Number.isFinite(Number(bytes)) ? undefined : Math.max(0, Number(bytes));
+        this._w.setUploadBudget?.(b);
+    }
+    get deferredUploads() { return this._w.deferredUploads ?? 0; }
+    /// threers: bytes of buffers from replaced or disposed geometry kept for
+    /// reuse by the next upload of about their size (default 64 MiB). 0 frees
+    /// them outright.
+    get bufferPoolBytes() { return this._bufferPoolBytes ?? 64 * 1024 * 1024; }
+    set bufferPoolBytes(bytes) {
+        this._bufferPoolBytes = Math.max(0, Number(bytes) || 0);
+        this._w.setBufferPoolBytes?.(this._bufferPoolBytes);
+    }
+    /// three.js `info`, as far as threers counts: what is on the GPU now.
+    get info() {
+        return {
+            memory: {
+                geometries: this._w.cachedGeometryCount?.() ?? 0,
+                // threers: GPU bytes of those geometries' vertex and index buffers
+                geometryBytes: this._w.cachedGeometryBytes?.() ?? 0,
+                textures: this._w.cachedTextureCount?.() ?? 0,
+                // threers: replaced geometry's buffers kept for reuse, and uploads they served
+                bufferPool: (([bytes, reused]) => ({ bytes, reused }))(this._w.bufferPoolStats?.() ?? [0, 0]),
+            },
+            render: { frame: this._frame ?? 0 },
+            programs: null,
+            autoReset: true,
+            reset() {},
+        };
+    }
+    /// three.js `compile(scene, camera)`: build the pipelines the scene's
+    /// materials need, custom shaders included, and upload its geometry and
+    /// textures, so the first frame that draws them does not stall. threers
+    /// does it by drawing the scene once off screen (culling off, the upload
+    /// budget lifted); nothing reaches the canvas. Returns the materials, as
+    /// three.js's does.
+    compile(scene, camera) {
+        const materials = new Set();
+        if (!scene?.isScene || !camera?._w) return materials;
+        this._prepareRender(scene, camera);
+        scene.traverse?.((o) => {
+            for (const m of Array.isArray(o.material) ? o.material : (o.material ? [o.material] : [])) materials.add(m);
+        });
+        if (this._w.compile) this._w.compile(scene._w, camera._w);
+        return materials;
+    }
+    /// three.js `compileAsync(scene, camera)`: `compile`, and on a `lazy`
+    /// renderer the built-in pipelines too, with validation's verdict awaited
+    /// (a browser cannot block on it).
+    async compileAsync(scene, camera) {
+        const warm = this._w.warmUp?.();
+        if (warm?.run) await warm.run();
+        const materials = this.compile(scene, camera);
+        await new Promise((r) => setTimeout(r, 0));
+        return materials;
+    }
+    /// three.js `dispose()`: stop the animation loop and free the renderer.
+    /// The canvas keeps its context; make a new renderer on a new canvas.
+    dispose() {
+        this.setAnimationLoop(null);
+        _liveRenderers.delete(this._w);
+        try { this._w.free?.(); } catch { /* already freed */ }
+        this._w = null;
+    }
     /// three.js `setAnimationLoop(callback)`: `callback(time, frame)` every
     /// display frame, or every headset frame while an XR session runs (the
     /// window's frames stop then). `null` stops it.
@@ -13677,8 +13933,17 @@ export class WebGLRenderer {
         }
         this._prepareRender(scene, camera);
         this._stepFur(scene._w, camera);
-        this._w.render(scene._w, camera._w);
+        if (this._captions?._w && this._w.renderWithCaptions) {
+            this._w.renderWithCaptions(scene._w, camera._w, this._captions._w, this.captionTime ?? 0);
+        } else {
+            this._w.render(scene._w, camera._w);
+        }
+        this._frame = (this._frame ?? 0) + 1;
     }
+    /// threers extension: draw `overlay`'s cue (a `CaptionOverlay`) over every
+    /// frame from now on, at `renderer.captionTime` seconds; null stops.
+    setCaptions(overlay) { this._captions = overlay ?? null; return this; }
+    getCaptions() { return this._captions ?? null; }
     /// threers: advance a scene's fur (wind, flutter, inertia) on this
     /// renderer's clock — the frame step clamped so a paused tab does not
     /// fling it.
@@ -13778,6 +14043,103 @@ export class WebGLRenderer {
     }
 }
 export const WebGPURenderer = WebGLRenderer;
+
+// ---- Captions (threers extension, `captions` feature) ----
+/// The wasm caption classes, or a clear error in a build without them.
+function _captionsWasm() {
+    const T = _optional.WebCaptionTrack, O = _optional.WebCaptionOverlay;
+    if (!T || !O) throw new Error('threers: captions are not in this build. Rebuild with the `captions` Cargo feature (VARIANT=full has it; mini does not).');
+    return { T, O };
+}
+/// `[r, g, b, a]` bytes from '#rgb', '#rrggbb', '#rrggbbaa', 0xRRGGBB or a Color.
+function _rgba8(c, alpha = 255) {
+    if (Array.isArray(c)) return [c[0] | 0, c[1] | 0, c[2] | 0, c[3] ?? alpha];
+    if (typeof c === 'string' && c.startsWith('#')) {
+        let h = c.slice(1);
+        if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+        const n = parseInt(h.slice(0, 6), 16);
+        const a = h.length >= 8 ? parseInt(h.slice(6, 8), 16) : alpha;
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
+    }
+    const hex = _clearColorHex(c) ?? 0xffffff;
+    return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255, alpha];
+}
+
+/// threers extension (not in three.js): a timed-text track, WebVTT or SRT,
+/// as `crate::captions::CaptionTrack`. Draw it with a `CaptionOverlay` and
+/// `renderer.setCaptions(overlay)`.
+export class CaptionTrack {
+    constructor(w) { this._w = w ?? new (_captionsWasm().T)(); }
+    /// WebVTT or SRT, told apart by the text.
+    static parse(text) { return new CaptionTrack(_captionsWasm().T.parse(text)); }
+    static parseSrt(text) { return new CaptionTrack(_captionsWasm().T.parseSrt(text)); }
+    static parseVtt(text) { return new CaptionTrack(_captionsWasm().T.parseVtt(text)); }
+    addCue(start, end, text) { this._w.addCue(start, end, text); return this; }
+    setLanguage(language) { this._w.setLanguage(language); return this; }
+    setLabel(label) { this._w.setLabel(label); return this; }
+    shift(seconds) { this._w.shift(seconds); return this; }
+    get length() { return this._w.length(); }
+    /// Seconds to the end of the last cue.
+    get duration() { return this._w.duration(); }
+    /// The text showing at `time` seconds ('' between cues).
+    textAt(time) { return this._w.textAt(time); }
+    toSrt() { return this._w.toSrt(); }
+    toVtt() { return this._w.toVtt(); }
+    /// An object URL of this track as WebVTT, for a `<track src>`. Revoke it when done.
+    toTrackUrl() { return URL.createObjectURL(new Blob([this.toVtt()], { type: 'text/vtt' })); }
+    dispose() { this._w?.free?.(); this._w = null; }
+}
+
+/// threers extension: draws a `CaptionTrack`'s current cue over the frame, on
+/// the GPU, before it is presented: no second canvas, no DOM text to sync.
+/// `style` is as `setStyle`'s.
+export class CaptionOverlay {
+    constructor(track, style = {}) {
+        this.track = track;
+        this._w = new (_captionsWasm().O)(track._w);
+        this.setStyle(style);
+    }
+    setTrack(track) { this.track = track; this._w.setTrack(track._w); return this; }
+    /// Scale the style with the canvas height (it is authored for 1080p).
+    setAutoScale(on) { this._w.setAutoScale(!!on); return this; }
+    /// A TrueType font, as bytes.
+    setFont(ttf) { this._w.setFont(ttf instanceof Uint8Array ? ttf : new Uint8Array(ttf)); return this; }
+    /// The frame size the overlay is laid out for (the renderer sets it to the canvas's).
+    setSize(width, height) { this._w.setSize(width, height); return this; }
+    /// Rasterise for `time` seconds if the cue changed; whether it did.
+    update(time) { return this._w.update(time); }
+    /// Whether a cue is showing after the last `update`.
+    get visible() { return this._w.isVisible(); }
+    /// The overlay's RGBA8 pixels, transparent where there is no caption.
+    rgba() { return this._w.rgba(); }
+    /// Any of: `fontSize` (px), `color`, `outlineColor` and `outlineWidth`,
+    /// `background`, `shadowColor` and `shadowOffset` ([dx, dy]), `margin`,
+    /// `padding`, `lineHeight` (× the size), `maxWidth` (fraction of the
+    /// width), `align` ('left' | 'center' | 'right'), `anchor` ('top' |
+    /// 'middle' | 'bottom'). Colours are CSS hex ('#rrggbbaa' for alpha),
+    /// numbers or `Color`s.
+    setStyle(style = {}) {
+        const w = this._w, st = this._style = { ...(this._style ?? {}), ...style };
+        if (style.fontSize !== undefined) w.setFontSize(Number(style.fontSize));
+        if (style.color !== undefined) w.setColor(..._rgba8(style.color));
+        if (style.outlineColor !== undefined || style.outlineWidth !== undefined) {
+            w.setOutline(..._rgba8(st.outlineColor ?? '#000000'), Number(st.outlineWidth ?? 2));
+        }
+        if (style.background !== undefined) w.setBackground(..._rgba8(style.background));
+        if (style.shadowColor !== undefined || style.shadowOffset !== undefined) {
+            const [dx, dy] = st.shadowOffset ?? [2, 2];
+            w.setShadow(..._rgba8(st.shadowColor ?? '#000000'), dx, dy);
+        }
+        if (style.margin !== undefined) w.setMargin(Number(style.margin));
+        if (style.padding !== undefined) w.setPadding(Number(style.padding));
+        if (style.lineHeight !== undefined) w.setLineHeight(Number(style.lineHeight));
+        if (style.maxWidth !== undefined) w.setMaxWidth(Number(style.maxWidth));
+        if (style.align !== undefined) w.setAlign(String(style.align));
+        if (style.anchor !== undefined) w.setAnchor(String(style.anchor));
+        return this;
+    }
+    dispose() { this._w?.free?.(); this._w = null; }
+}
 
 // A render target's `texture.colorSpace`, to the wasm target that decides
 // what its read-back returns, and its `samples`, to the one that decides
@@ -17376,6 +17738,14 @@ export const REVISION = '165';
 
 // Object3D (defined with the scene graph, above) dispatches three.js's events.
 Object.assign(Object3D.prototype, EventDispatcherMixin);
+/// Add three.js's event methods to `proto`, keeping any it defines itself.
+function _mixEvents(proto) {
+    for (const [k, v] of Object.entries(EventDispatcherMixin)) {
+        if (!(k in proto)) proto[k] = v;
+    }
+}
+// Geometries and textures dispatch `dispose`, as three.js's do.
+for (const C of [BufferGeometry, Texture, DataTexture, CanvasTexture]) _mixEvents(C.prototype);
 // OrbitControls (and MapControls) dispatch `start` / `change` / `end`.
 Object.assign(OrbitControls.prototype, EventDispatcherMixin);
 
@@ -17410,7 +17780,10 @@ export class Material {
         this.userData = JSON.parse(JSON.stringify(other.userData || {}));
         return this;
     }
-    dispose() {}
+    /// three.js `dispose()`: tells its listeners. The GPU state a material
+    /// makes (pipelines, bind groups) is shared by shader and dropped by the
+    /// renderer once nothing draws with it.
+    dispose() { this.dispatchEvent?.({ type: 'dispose' }); }
     setValues(v) { Object.assign(this, v); return this; }
     customProgramCacheKey() { return this.uuid; }
     // Run user's onBeforeCompile if set, with a shader-shaped object they
@@ -17431,6 +17804,7 @@ export class Material {
         this._compiledOnce = true;
     }
 }
+_mixEvents(Material.prototype);
 export class LightShadow { constructor(camera) { this.camera = camera; this.bias = 0; this.normalBias = 0; this.radius = 1; this.blurSamples = 8; this.mapSize = new Vector2(512, 512); this.map = null; this.matrix = new Matrix4(); } }
 export class LightProbe extends Light { constructor() { super(); this.sh = new SphericalHarmonics3(); } }
 
@@ -17988,7 +18362,10 @@ export class CompressedTextureLoader extends _Loader { load(url, onLoad, _onProg
 export class ImageBitmapLoader extends _Loader { setOptions(opts) { this.options = opts; return this; } load(url, onLoad, _onProgress, onError) { fetch(this.path + url).then(r => r.blob()).then(b => createImageBitmap(b, this.options)).then(onLoad).catch(onError); } }
 
 // Misc.
-export class Cache { static enabled = false; static files = {}; static add(k, v) { this.files[k] = v; } static get(k) { return this.files[k]; } static remove(k) { delete this.files[k]; } static clear() { this.files = {}; } }
+export class Cache { static add(k, v) { this.files[k] = v; } static get(k) { return this.files[k]; } static remove(k) { delete this.files[k]; } static clear() { this.files = {}; } }
+// Assigned, not static class fields: those are ES2022 (Safari 14.1).
+Cache.enabled = false;
+Cache.files = {};
 export class Fog { constructor(color = 0xffffff, near = 1, far = 1000) { this.color = new Color(color); this.near = near; this.far = far; this.isFog = true; } clone() { return new Fog(this.color.getHex(), this.near, this.far); } }
 export class FogExp2 { constructor(color = 0xffffff, density = 0.00025) { this.color = new Color(color); this.density = density; this.isFogExp2 = true; } }
 export class SphericalHarmonics3 { constructor() { this.coefficients = []; for (let i = 0; i < 9; i++) this.coefficients.push(new Vector3()); } set(coeffs) { for (let i = 0; i < 9; i++) this.coefficients[i].copy(coeffs[i]); return this; } zero() { for (const c of this.coefficients) c.set(0, 0, 0); return this; } }
@@ -19347,6 +19724,7 @@ const THREE = {
     WireframeGeometry, ShapeGeometry, ConvexGeometry, DecalGeometry, TextGeometry,
     ParametricGeometry,
     QuadGeometry, // threers extension
+    CaptionTrack, CaptionOverlay, // threers extension (`captions` feature)
     GeometryNodesGeometry, GeometryNodesSimulation, // threers extension
     MeshBuilder, meshReport, // threers extension
     // Materials

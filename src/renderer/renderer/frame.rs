@@ -206,6 +206,29 @@ impl Renderer {
         }
     }
 
+    /// three.js `renderer.compile(scene, camera)`: build every pipeline the
+    /// scene's materials need (custom shaders included) and upload its
+    /// geometry and textures now, so the first frame that draws them does not
+    /// stall. Unlike three.js it renders, once, into an offscreen target the
+    /// renderer's size, format and MSAA, so the pipelines built are the ones
+    /// the canvas uses; with frustum culling off and the upload budget lifted,
+    /// so objects out of view are ready too. Nothing reaches the canvas, and
+    /// the shadow maps' `needs_update` is left as it was.
+    pub fn compile(&mut self, scene: &mut crate::scene::Scene, camera: &dyn Camera) {
+        let (w, h) = self.depth_size;
+        let target =
+            super::super::RenderTarget::new(&self.device, w.max(1), h.max(1), self.color_format);
+        let culling = std::mem::replace(&mut self.frustum_culling, false);
+        let budget = std::mem::replace(&mut self.upload_budget, u64::MAX);
+        let deferred = self.uploads_deferred;
+        let needs_update = self.shadow_map.needs_update;
+        self.render_to_multisampled(scene, camera, &target, false);
+        self.shadow_map.needs_update = needs_update;
+        self.uploads_deferred = deferred;
+        self.upload_budget = budget;
+        self.frustum_culling = culling;
+    }
+
     /// FXAA over `target`, read from a copy of it.
     ///
     /// On the stored bytes, as three.js runs FXAA over its 8-bit canvas: an
@@ -1041,6 +1064,9 @@ impl Renderer {
         let cam_layers = camera.layers();
         let root = scene.root;
         self.instance_frame += 1;
+        self.begin_upload_budget();
+        // What counts as in view for the order of budgeted uploads.
+        let upload_frustum = Frustum::from_projection_matrix(&unjittered);
         // Meshes not drawn for a while (removed, hidden, culled away) give
         // their buffers back. Generous, as a frame of several panes renders
         // more than once.
@@ -1213,7 +1239,9 @@ impl Renderer {
                     }
                 },
                 ObjectKind::Mesh(mesh) => {
-                    self.ensure_geometry(&mesh.geometry);
+                    if !self.ensure_geometry_budgeted(&mesh.geometry, obj, &upload_frustum) {
+                        return;
+                    }
                     // Morph targets: the per-draw uniforms and the geometry's
                     // morph texture, shared by every group of the mesh.
                     let morph = crate::core::morph_uniforms(&mesh.geometry, &mesh.morph_influences)
@@ -1364,7 +1392,9 @@ impl Renderer {
                     // (WebGPU has no point size). `params.x` carries the size
                     // in device pixels (× the pixel ratio, as three.js's
                     // `size` uniform), `params.w` whether it attenuates.
-                    self.ensure_geometry(&p.geometry);
+                    if !self.ensure_geometry_budgeted(&p.geometry, obj, &upload_frustum) {
+                        return;
+                    }
                     let full = p.geometry.draw_count() as u32;
                     let Some((start, end)) = p.geometry.draw_span(None) else {
                         return;
@@ -1470,7 +1500,9 @@ impl Renderer {
                     });
                 }
                 ObjectKind::InstancedMesh(im) => {
-                    self.ensure_geometry(&im.geometry);
+                    if !self.ensure_geometry_budgeted(&im.geometry, obj, &upload_frustum) {
+                        return;
+                    }
                     if im.transforms.is_empty() {
                         return;
                     }
@@ -1586,10 +1618,12 @@ impl Renderer {
                                 let mut d = make_draw(&im.geometry, material, obj, Topology::Triangle);
                                 let world = obj.matrix_world.multiply(t);
                                 d.model = world.elements;
-                                d.normal_matrix = mat3_to_mat4_array(&Matrix3::normal_matrix(&world));
+                                d.normal_matrix =
+                                    mat3_to_mat4_array(&Matrix3::normal_matrix(&world));
                                 d.range = *range;
                                 if d.topology == Topology::TriangleAlpha
-                                    && material.transparency_mode() == crate::materials::TransparencyMode::Refract
+                                    && material.transparency_mode()
+                                        == crate::materials::TransparencyMode::Refract
                                 {
                                     d.topology = Topology::Refract;
                                     d.state = crate::materials::RenderState::DEFAULT;
@@ -1635,7 +1669,9 @@ impl Renderer {
                     }
                 }
                 ObjectKind::SkinnedMesh(sm) => {
-                    self.ensure_geometry(&sm.geometry);
+                    if !self.ensure_geometry_budgeted(&sm.geometry, obj, &upload_frustum) {
+                        return;
+                    }
                     let morph = crate::core::morph_uniforms(&sm.geometry, &sm.morph_influences)
                         .and_then(|u| Some((u, self.ensure_morph(&sm.geometry)?)));
                     let full = sm.geometry.draw_count() as u32;
@@ -1834,6 +1870,9 @@ impl Renderer {
                     }
                 })
         });
+
+        // New geometry held back by the upload budget, best first.
+        self.flush_upload_queue();
 
         // --- Frustum culling.
         //
@@ -2921,7 +2960,7 @@ impl Renderer {
         // the key of each such draw's depth-only pipeline. One whose pipeline would not build, or whose
         // layout is not settled yet (a trimmed backend's first frame), casts
         // its geometry in the passes below as before.
-        let mut custom_shadow: Vec<Option<(u64, bool, u32)>> = vec![None; draws.len()];
+        let mut custom_shadow: Vec<Option<(u64, bool, u32, bool)>> = vec![None; draws.len()];
         if draw_pass.iter().any(|&d| d) {
             for (i, d) in draws.iter().enumerate() {
                 let Topology::Custom(hash, _, false, _) = d.topology else {
@@ -2952,7 +2991,8 @@ impl Renderer {
                 }) else {
                     continue;
                 };
-                let key = (hash, lit, d.shadow_side);
+                let compact = mesh_compact(&self.geom_cache, d.key);
+                let key = (hash, lit, d.shadow_side, compact);
                 let device = &self.device;
                 let built = self.custom_shadow_pipelines.entry(key).or_insert_with(|| {
                     build_custom_shadow_pipeline(
@@ -2962,6 +3002,7 @@ impl Renderer {
                         vertex,
                         sd.instanced,
                         shadow_cull(d.shadow_side),
+                        compact,
                     )
                     .map_err(|e| {
                         log::error!(
@@ -3105,11 +3146,18 @@ impl Renderer {
                         base,
                         d.map_variant,
                     );
-                    spass.set_pipeline(&self.state_pipelines.cull_variant(
+                    let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
+                    let Some(pipe) = layout_pipeline(
+                        &mut self.state_pipelines,
                         &self.device,
-                        &base,
-                        cull,
-                    ));
+                        &self.geom_cache,
+                        d.key,
+                        false,
+                        pipe,
+                    ) else {
+                        continue;
+                    };
+                    spass.set_pipeline(&pipe);
                     spass.set_bind_group(1, bg, &[]);
                     spass.set_vertex_buffer(1, attrs.slice(..));
                 } else {
@@ -3121,11 +3169,18 @@ impl Renderer {
                         base,
                         d.map_variant,
                     );
-                    spass.set_pipeline(&self.state_pipelines.cull_variant(
+                    let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
+                    let Some(pipe) = layout_pipeline(
+                        &mut self.state_pipelines,
                         &self.device,
-                        &base,
-                        cull,
-                    ));
+                        &self.geom_cache,
+                        d.key,
+                        false,
+                        pipe,
+                    ) else {
+                        continue;
+                    };
+                    spass.set_pipeline(&pipe);
                     spass.set_bind_group(1, &self.per_mesh[i].1, &[]);
                     if instanced {
                         // Every instance, at its matrix and with its morph row.
@@ -3731,6 +3786,7 @@ impl Renderer {
             let mut last_state = crate::materials::RenderState::DEFAULT;
             let mut last_variant: Option<super::super::material_maps::MapVariant> = None;
             let mut last_side: u32 = u32::MAX;
+            let mut last_compact = false;
             // Group 3 is the scene's environment unless a material has its own.
             let mut env_bound: (Option<MaterialEnvKey>, bool) = (None, false);
             for (i, d) in draws.iter().enumerate() {
@@ -3782,6 +3838,12 @@ impl Renderer {
                 // Blended draws on an sRGB target: the encoded-blend pass.
                 if encoded_pass && d.topology.encodes() {
                     continue;
+                }
+                // a mesh in the other vertex layout needs the pipeline's twin
+                let compact = mesh_compact(&self.geom_cache, d.key);
+                if compact != last_compact {
+                    last_topology = None;
+                    last_compact = compact;
                 }
                 if last_topology != Some(d.topology)
                     || last_bias != d.polygon_offset
@@ -3899,6 +3961,16 @@ impl Renderer {
                     let pipe = match side_cull(d.topology.is_faces(), d.side) {
                         Some(cull) => self.state_pipelines.cull_variant(&self.device, &pipe, cull),
                         None => pipe,
+                    };
+                    let Some(pipe) = layout_pipeline(
+                        &mut self.state_pipelines,
+                        &self.device,
+                        &self.geom_cache,
+                        d.key,
+                        d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                        pipe,
+                    ) else {
+                        continue;
                     };
                     pass.set_pipeline(&pipe);
                     last_side = d.side;
@@ -4153,6 +4225,16 @@ impl Renderer {
                                 self.state_pipelines.cull_variant(&self.device, &pipe, cull)
                             }
                             None => pipe,
+                        };
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                            pipe,
+                        ) else {
+                            continue;
                         };
                         ep.set_pipeline(&pipe);
                         let gm = if d.topology == Topology::Sprite {
@@ -4448,6 +4530,16 @@ impl Renderer {
                             &pipe,
                             &crate::materials::RenderState::DEFAULT,
                         );
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                            pipe,
+                        ) else {
+                            continue;
+                        };
                         opass.set_pipeline(&pipe);
                         let gm = &self.geom_cache[&d.key].mesh;
                         opass.set_bind_group(1, &self.per_mesh[i].1, &[]);
@@ -4620,6 +4712,16 @@ impl Renderer {
                 let pipe = match side_cull(true, d.side) {
                     Some(cull) => self.state_pipelines.cull_variant(&self.device, &pipe, cull),
                     None => pipe,
+                };
+                let Some(pipe) = layout_pipeline(
+                    &mut self.state_pipelines,
+                    &self.device,
+                    &self.geom_cache,
+                    d.key,
+                    d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                    pipe,
+                ) else {
+                    continue;
                 };
                 rp.set_pipeline(&pipe);
                 rp.set_bind_group(2, &*self.per_mesh[i].2, &[]);
@@ -4819,6 +4921,16 @@ impl Renderer {
                             &pipe,
                             &crate::materials::RenderState::DEFAULT,
                         );
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                            pipe,
+                        ) else {
+                            continue;
+                        };
                         bp.set_pipeline(&pipe);
                         let gm = &self.geom_cache[&d.key].mesh;
                         bp.set_bind_group(1, &self.per_mesh[i].1, &[]);
@@ -4990,6 +5102,16 @@ impl Renderer {
                             &pipe,
                             &crate::materials::RenderState::DEFAULT,
                         );
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                            pipe,
+                        ) else {
+                            continue;
+                        };
                         sp.set_pipeline(&pipe);
                         let gm = &self.geom_cache[&d.key].mesh;
                         sp.set_bind_group(1, &self.per_mesh[i].1, &[]);
@@ -5107,6 +5229,16 @@ impl Renderer {
                         &pipe,
                         &crate::materials::RenderState::DEFAULT,
                     );
+                    let Some(pipe) = layout_pipeline(
+                        &mut self.state_pipelines,
+                        &self.device,
+                        &self.geom_cache,
+                        d.key,
+                        d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                        pipe,
+                    ) else {
+                        continue;
+                    };
                     gp.set_pipeline(&pipe);
                     let gm = &self.geom_cache[&d.key].mesh;
                     gp.set_bind_group(1, &self.per_mesh[i].1, &[]);
@@ -5144,6 +5276,16 @@ impl Renderer {
                         d.map_variant,
                     );
                     let pipe = self.state_pipelines.variant(&self.device, &pipe, &d.state);
+                    let Some(pipe) = layout_pipeline(
+                        &mut self.state_pipelines,
+                        &self.device,
+                        &self.geom_cache,
+                        d.key,
+                        d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                        pipe,
+                    ) else {
+                        continue;
+                    };
                     gp.set_pipeline(&pipe);
                     gp.set_bind_group(1, bg, &[]);
                     gp.set_bind_group(
@@ -5204,6 +5346,7 @@ impl Renderer {
                 });
                 op.set_bind_group(0, &self.frame_bind_group, &[]);
                 op.set_bind_group(3, &self.env_bind_group, &[]);
+                let mut last_compact = false;
                 let mut last: Option<(
                     Topology,
                     crate::materials::RenderState,
@@ -5264,6 +5407,11 @@ impl Renderer {
                         (true, Topology::InstancedAlpha) => &self.pipeline_instanced_alpha_f16,
                         _ => continue, // skinned/custom/etc not supported as overlay
                     };
+                    let compact = mesh_compact(&self.geom_cache, d.key);
+                    if compact != last_compact {
+                        last = None;
+                        last_compact = compact;
+                    }
                     if last != Some((d.topology, d.state, d.map_variant, d.side)) {
                         let pipe = variant_pipeline(
                             &mut self.state_pipelines,
@@ -5279,6 +5427,16 @@ impl Renderer {
                                 self.state_pipelines.cull_variant(&self.device, &pipe, cull)
                             }
                             None => pipe,
+                        };
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            d.topology == Topology::Sprite || d.topology.is_wide_lines(),
+                            pipe,
+                        ) else {
+                            continue;
                         };
                         op.set_pipeline(&pipe);
                         last = Some((d.topology, d.state, d.map_variant, d.side));

@@ -404,7 +404,31 @@ thread_local! {
 pub async fn open_browser_gpu(
     canvas: &web_sys::HtmlCanvasElement,
 ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), JsValue> {
-    open_browser_gpu_on(&BrowserCanvas::Html(canvas.clone())).await
+    open_browser_gpu_on(&BrowserCanvas::Html(canvas.clone()), BackendChoice::Auto).await
+}
+
+/// Which backend a renderer asks for: `WebGLRenderer.create(canvas, { backend })`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum BackendChoice {
+    /// WebGPU, else WebGL2 where the build has it.
+    Auto,
+    /// WebGPU only: fail rather than fall back.
+    WebGpu,
+    /// WebGL2 only, even where WebGPU is available. Needs a `webgl` build.
+    WebGl2,
+}
+
+impl BackendChoice {
+    fn parse(s: Option<String>) -> Result<Self, JsValue> {
+        match s.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            None | Some("") | Some("auto") => Ok(Self::Auto),
+            Some("webgpu") => Ok(Self::WebGpu),
+            Some("webgl2") | Some("webgl") | Some("gl") => Ok(Self::WebGl2),
+            Some(other) => Err(JsValue::from_str(&format!(
+                "backend: expected 'auto', 'webgpu' or 'webgl2', got '{other}'"
+            ))),
+        }
+    }
 }
 
 /// A canvas a surface can be made on: a page's, or an `OffscreenCanvas` a
@@ -435,7 +459,11 @@ impl BrowserCanvas {
 /// [`open_browser_gpu`] on either kind of canvas.
 pub(crate) async fn open_browser_gpu_on(
     canvas: &BrowserCanvas,
+    choice: BackendChoice,
 ) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), JsValue> {
+    if choice == BackendChoice::WebGl2 {
+        return open_webgl2(canvas, String::new()).await;
+    }
     // A second canvas reuses the instance that already won — but only on
     // WebGPU, where an adapter is not tied to a canvas.
     //
@@ -449,8 +477,9 @@ pub(crate) async fn open_browser_gpu_on(
         SHARED_BROWSER_BACKEND.with(|b| *b.borrow()),
         Some(wgpu::Backend::Gl)
     );
-    if let Some(instance) =
-        SHARED_BROWSER_INSTANCE.with(|i| if shareable { i.borrow().clone() } else { None })
+    if let Some(instance) = SHARED_BROWSER_INSTANCE
+        .with(|i| if shareable { i.borrow().clone() } else { None })
+        .filter(|_| choice == BackendChoice::Auto || choice == BackendChoice::WebGpu)
     {
         let surface = instance
             .create_surface(canvas.target())
@@ -470,7 +499,7 @@ pub(crate) async fn open_browser_gpu_on(
     let already = SHARED_BROWSER_BACKEND.with(|b| *b.borrow());
     let mut why = String::new();
 
-    if !matches!(already, Some(wgpu::Backend::Gl)) {
+    if choice == BackendChoice::WebGpu || !matches!(already, Some(wgpu::Backend::Gl)) {
         // wgpu 30 dropped `Default` here; the display handle is only consulted
         // by GLES/Wayland, not Vulkan, Metal or DX12.
         let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -497,35 +526,52 @@ pub(crate) async fn open_browser_gpu_on(
         }
     }
 
-    if cfg!(feature = "webgl") && !matches!(already, Some(wgpu::Backend::BrowserWebGpu)) {
-        let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
-        d.backends = wgpu::Backends::GL;
-        let instance = wgpu::Instance::new(d);
-        // GL is the other way round: a WebGL2 context *is* the canvas, so the
-        // surface has to exist before there is an adapter to ask about.
-        let surface = instance
-            .create_surface(canvas.target())
-            .map_err(|e| JsValue::from_str(&format!("{why}; webgl2 surface: {e:?}")))?;
-        match instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-        {
-            Ok(adapter) => {
-                // Deliberately not cached: see the note above about WebGL2
-                // contexts belonging to their canvas.
-                SHARED_BROWSER_BACKEND.with(|b| *b.borrow_mut() = Some(adapter.get_info().backend));
-                return Ok((instance, surface, adapter));
-            }
-            Err(e) => why = format!("{why}; webgl2: {e}"),
-        }
+    if choice == BackendChoice::Auto
+        && cfg!(feature = "webgl")
+        && !matches!(already, Some(wgpu::Backend::BrowserWebGpu))
+    {
+        let found = open_webgl2(canvas, why).await?;
+        // Remembered, so later canvases go straight to WebGL2. (A renderer
+        // that asked for WebGL2 by name leaves this alone: the next `auto`
+        // one still tries WebGPU.)
+        SHARED_BROWSER_BACKEND.with(|b| *b.borrow_mut() = Some(found.2.get_info().backend));
+        return Ok(found);
     }
 
     Err(JsValue::from_str(&format!("no adapter: {why}")))
+}
+
+/// A WebGL2 context on `canvas`, with `why` (earlier attempts) in any error.
+/// Its instance is deliberately not cached: see [`open_browser_gpu_on`] on
+/// WebGL2 contexts belonging to their canvas.
+async fn open_webgl2(
+    canvas: &BrowserCanvas,
+    why: String,
+) -> Result<(wgpu::Instance, wgpu::Surface<'static>, wgpu::Adapter), JsValue> {
+    let sep = if why.is_empty() { "" } else { "; " };
+    if !cfg!(feature = "webgl") {
+        return Err(JsValue::from_str(&format!(
+            "{why}{sep}webgl2: this build has no WebGL2 backend (build with WEBGL=1)"
+        )));
+    }
+    let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+    d.backends = wgpu::Backends::GL;
+    let instance = wgpu::Instance::new(d);
+    // GL is the other way round from WebGPU: a WebGL2 context *is* the
+    // canvas, so the surface has to exist before there is an adapter to ask.
+    let surface = instance
+        .create_surface(canvas.target())
+        .map_err(|e| JsValue::from_str(&format!("{why}{sep}webgl2 surface: {e:?}")))?;
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| JsValue::from_str(&format!("no adapter: {why}{sep}webgl2: {e}")))?;
+    Ok((instance, surface, adapter))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -719,7 +765,35 @@ impl WebRenderer {
 impl WebRenderer {
     /// Async factory. Pass an HTMLCanvasElement and the renderer attaches to it.
     pub async fn new(canvas: web_sys::HtmlCanvasElement) -> Result<WebRenderer, JsValue> {
-        Self::create(BrowserCanvas::Html(canvas), false).await
+        Self::create(BrowserCanvas::Html(canvas), false, BackendChoice::Auto).await
+    }
+
+    /// [`new`](Self::new) with the choices made explicit: `canvas` is an
+    /// `HTMLCanvasElement` or an `OffscreenCanvas` (in a worker); `backend`
+    /// is `"auto"` (WebGPU, else WebGL2 where the build has it), `"webgpu"`
+    /// or `"webgl2"`; `lazy` as [`newLazy`](Self::new_lazy).
+    ///
+    /// `"webgl2"` is how a page picks the fallback on a browser that has
+    /// WebGPU — for a test, or a device whose WebGPU misbehaves — without
+    /// hiding `navigator.gpu`.
+    #[wasm_bindgen(js_name = newWith)]
+    pub async fn new_with(
+        canvas: JsValue,
+        backend: Option<String>,
+        lazy: bool,
+    ) -> Result<WebRenderer, JsValue> {
+        use wasm_bindgen::JsCast;
+        let choice = BackendChoice::parse(backend)?;
+        let canvas = if canvas.is_instance_of::<web_sys::HtmlCanvasElement>() {
+            BrowserCanvas::Html(canvas.unchecked_into())
+        } else if canvas.is_instance_of::<web_sys::OffscreenCanvas>() {
+            BrowserCanvas::Offscreen(canvas.unchecked_into())
+        } else {
+            return Err(JsValue::from_str(
+                "WebRenderer.newWith: expected an HTMLCanvasElement or an OffscreenCanvas",
+            ));
+        };
+        Self::create(canvas, lazy, choice).await
     }
 
     /// [`new`](Self::new) with the pipelines built on first use instead of in
@@ -728,7 +802,7 @@ impl WebRenderer {
     /// shows, or the first frames stall as the browser compiles.
     #[wasm_bindgen(js_name = newLazy)]
     pub async fn new_lazy(canvas: web_sys::HtmlCanvasElement) -> Result<WebRenderer, JsValue> {
-        Self::create(BrowserCanvas::Html(canvas), true).await
+        Self::create(BrowserCanvas::Html(canvas), true, BackendChoice::Auto).await
     }
 
     /// [`new`](Self::new) on an `OffscreenCanvas` — in a Worker, from
@@ -738,7 +812,7 @@ impl WebRenderer {
     /// layout to read one from.
     #[wasm_bindgen(js_name = newOffscreen)]
     pub async fn new_offscreen(canvas: web_sys::OffscreenCanvas) -> Result<WebRenderer, JsValue> {
-        Self::create(BrowserCanvas::Offscreen(canvas), false).await
+        Self::create(BrowserCanvas::Offscreen(canvas), false, BackendChoice::Auto).await
     }
 
     /// The pipelines a lazy renderer has not built yet, as a job. Awaiting
@@ -749,7 +823,11 @@ impl WebRenderer {
         WebWarmup(self.renderer.warm_up())
     }
 
-    async fn create(canvas: BrowserCanvas, lazy: bool) -> Result<WebRenderer, JsValue> {
+    async fn create(
+        canvas: BrowserCanvas,
+        lazy: bool,
+        choice: BackendChoice,
+    ) -> Result<WebRenderer, JsValue> {
         console_error_panic_hook::set_once();
         install_console_logger();
 
@@ -760,7 +838,7 @@ impl WebRenderer {
         // to the context, and the WebGPU instance that wins is cached in
         // `SHARED_BROWSER_INSTANCE` for the next canvas. Bound rather than
         // discarded so it outlives the device creation below.
-        let (_instance, surface, adapter) = open_browser_gpu_on(&canvas).await?;
+        let (_instance, surface, adapter) = open_browser_gpu_on(&canvas, choice).await?;
         let (device, queue) = acquire_browser_gpu(&adapter).await?;
 
         let surface_caps = surface.get_capabilities(&adapter);
@@ -867,6 +945,82 @@ impl WebRenderer {
     #[wasm_bindgen(js_name = setMsaa)]
     pub fn set_msaa(&mut self, samples: u32) {
         self.renderer.set_msaa(samples);
+    }
+
+    /// The MSAA sample count `setMsaa` settled on: 1 (off) or 4.
+    pub fn msaa(&self) -> u32 {
+        self.renderer.msaa()
+    }
+
+    /// three.js `renderer.compile(scene, camera)`: build the scene's
+    /// pipelines and upload its geometry and textures now, off screen — see
+    /// [`Renderer::compile`](crate::Renderer::compile).
+    pub fn compile(&mut self, scene: &mut WebScene, camera: &WebCamera) {
+        match &camera.inner {
+            CameraInner::Perspective(c) => self.renderer.compile(&mut scene.inner, c),
+            CameraInner::Orthographic(c) => self.renderer.compile(&mut scene.inner, c),
+        }
+    }
+
+    /// Bytes of new geometry one render may upload, or `undefined` for no
+    /// limit — see [`Renderer::set_upload_budget`](crate::Renderer::set_upload_budget).
+    #[wasm_bindgen(js_name = setUploadBudget)]
+    pub fn set_upload_budget(&mut self, bytes: Option<f64>) {
+        self.renderer.set_upload_budget(
+            bytes
+                .filter(|b| b.is_finite() && *b >= 0.0)
+                .map(|b| b as u64),
+        );
+    }
+
+    #[wasm_bindgen(getter, js_name = uploadBudget)]
+    pub fn upload_budget(&self) -> Option<f64> {
+        self.renderer.upload_budget().map(|b| b as f64)
+    }
+
+    /// New meshes the last render left for a later one under the upload budget.
+    #[wasm_bindgen(getter, js_name = deferredUploads)]
+    pub fn deferred_uploads(&self) -> u32 {
+        self.renderer.deferred_uploads()
+    }
+
+    /// Hand a replaced geometry's GPU buffers to the buffer pool, for the
+    /// next upload of about its size (see `Renderer::recycle_geometry`).
+    #[wasm_bindgen(js_name = recycleGeometry)]
+    pub fn recycle_geometry(&mut self, geom: &WebGeometry) {
+        self.renderer.recycle_geometry(&geom.inner);
+    }
+
+    /// Bytes the buffer pool may keep (default 64 MiB); 0 turns it off.
+    #[wasm_bindgen(js_name = setBufferPoolBytes)]
+    pub fn set_buffer_pool_bytes(&mut self, bytes: f64) {
+        self.renderer.set_buffer_pool_bytes(bytes.max(0.0) as u64);
+    }
+
+    /// `[bytes kept, uploads served]` by the buffer pool.
+    #[wasm_bindgen(js_name = bufferPoolStats)]
+    pub fn buffer_pool_stats(&self) -> Vec<f64> {
+        let (b, n) = self.renderer.buffer_pool_stats();
+        vec![b as f64, n as f64]
+    }
+
+    /// Drop a geometry's GPU buffers now: three.js `geometry.dispose()`.
+    #[wasm_bindgen(js_name = releaseGeometry)]
+    pub fn release_geometry(&mut self, geom: &WebGeometry) {
+        self.renderer.release_geometry(&geom.inner);
+    }
+
+    /// Drop a texture's GPU copy now, by its `textureId`: three.js
+    /// `texture.dispose()`, for a `WebTexture` or a `WebDataTexture` alike.
+    #[wasm_bindgen(js_name = releaseTextureId)]
+    pub fn release_texture_id(&mut self, id: f64) {
+        self.renderer.release_texture(id as u64);
+    }
+
+    /// How many textures currently have GPU copies.
+    #[wasm_bindgen(js_name = cachedTextureCount)]
+    pub fn cached_texture_count(&self) -> usize {
+        self.renderer.cached_texture_count()
     }
 
     /// three.js `renderer.shadowMap.type`: 0 `BasicShadowMap`, 1
@@ -1578,6 +1732,9 @@ impl WebRenderer {
     /// without this there is no way to tell that from a scene that simply has
     /// no bloom in it.
     pub fn backend(&self) -> String {
+        if self.is_gl {
+            return "gl".to_string();
+        }
         SHARED_BROWSER_BACKEND
             .with(|b| *b.borrow())
             .map(|b| match b {
@@ -1600,6 +1757,12 @@ impl WebRenderer {
     /// How many geometries currently have GPU buffers. A removed mesh's goes
     /// once nothing has drawn it for the cache's retention
     /// (`Renderer::set_cache_retention`).
+    /// Bytes of GPU vertex and index buffers the cached meshes take.
+    #[wasm_bindgen(js_name = cachedGeometryBytes)]
+    pub fn cached_geometry_bytes(&self) -> f64 {
+        self.renderer.cached_geometry_bytes() as f64
+    }
+
     #[wasm_bindgen(js_name = cachedGeometryCount)]
     pub fn cached_geometry_count(&self) -> usize {
         self.renderer.cached_geometry_count()

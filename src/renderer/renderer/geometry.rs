@@ -14,6 +14,9 @@ impl Renderer {
     ///
     /// Interleaved, `GpuMesh::VERTEX_STRIDE` bytes per vertex, laid out
     /// position(3), normal(3), uv(2), colour(4), tangent(4) as `f32`.
+    /// (A geometry with [`compact_vertices`](BufferGeometry::compact_vertices)
+    /// is in `GpuMesh::COMPACT_STRIDE`'s layout instead, unless it is
+    /// `gpu_writable`, which always gets this one.)
     ///
     /// Writing it from a compute pass requires
     /// [`BufferGeometry::gpu_writable`], and the handle is only valid until the
@@ -24,6 +27,144 @@ impl Renderer {
         self.geom_cache
             .get(&geom_cache_key(geom))
             .map(|e| &e.mesh.vertex_buffer)
+    }
+
+    /// Cap the bytes of *new* geometry one render uploads. A mesh drawn for
+    /// the first time past the cap is left out of that render and uploaded by
+    /// a later one, so a burst of meshes added together (streamed map tiles, a
+    /// level's rooms) is spread over several frames instead of stalling one.
+    /// The first new mesh of a render always goes, however large, so nothing
+    /// waits for ever; a mesh already on the GPU is never held back, re-upload
+    /// or not. `None` (the default) uploads everything on first draw.
+    ///
+    /// [`deferred_uploads`](Self::deferred_uploads) says how many meshes the
+    /// last render left out: keep rendering while it is above zero.
+    pub fn set_upload_budget(&mut self, bytes: Option<u64>) {
+        self.upload_budget = bytes.unwrap_or(u64::MAX);
+    }
+
+    /// The cap [`set_upload_budget`](Self::set_upload_budget) set.
+    pub fn upload_budget(&self) -> Option<u64> {
+        (self.upload_budget != u64::MAX).then_some(self.upload_budget)
+    }
+
+    /// How many new meshes the last render left out under the upload budget.
+    pub fn deferred_uploads(&self) -> u32 {
+        self.uploads_deferred
+    }
+
+    /// Hand `geom`'s GPU buffers to the buffer pool: it has been replaced (a
+    /// three.js layer rebuilding a geometry whose arrays changed), and the next
+    /// upload of about its size will write into them instead of allocating.
+    /// Drawn again, it is uploaded again.
+    pub fn recycle_geometry(&mut self, geom: &std::sync::Arc<BufferGeometry>) {
+        let key = geom_cache_key(geom);
+        self.uv_cache.remove(&key);
+        if let Some(old) = self.geom_cache.remove(&key) {
+            old.mesh.recycle(&mut self.buffer_pool);
+        }
+    }
+
+    /// Bytes the buffer pool may keep (default 64 MiB); 0 turns it off.
+    pub fn set_buffer_pool_bytes(&mut self, bytes: u64) {
+        self.buffer_pool.set_cap(bytes);
+    }
+
+    /// `(bytes kept, uploads served)` by the buffer pool.
+    pub fn buffer_pool_stats(&self) -> (u64, u64) {
+        (self.buffer_pool.bytes(), self.buffer_pool.reused)
+    }
+
+    /// Drop `geom`'s GPU buffers now rather than after
+    /// [`cache_retention`](Self::set_cache_retention) renders: three.js's
+    /// `geometry.dispose()`. Drawn again, it is uploaded again.
+    pub fn release_geometry(&mut self, geom: &std::sync::Arc<BufferGeometry>) {
+        let key = geom_cache_key(geom);
+        self.geom_cache.remove(&key);
+        self.uv_cache.remove(&key);
+    }
+
+    /// Start a render's upload budget.
+    pub(super) fn begin_upload_budget(&mut self) {
+        self.uploads_deferred = 0;
+        self.upload_queue.clear();
+    }
+
+    /// [`ensure_geometry`](Self::ensure_geometry) under the upload budget:
+    /// false when `geom` is new to the GPU and a budget is set, in which case
+    /// the caller leaves `obj` out of this render. The geometry joins the
+    /// queue [`flush_upload_queue`](Self::flush_upload_queue) uploads, by
+    /// `obj`'s [`upload_priority`](crate::Object3D::upload_priority), then
+    /// whether its bounds meet `frustum`, then scene order.
+    pub(super) fn ensure_geometry_budgeted(
+        &mut self,
+        geom: &std::sync::Arc<BufferGeometry>,
+        obj: &crate::Object3D,
+        frustum: &Frustum,
+    ) -> bool {
+        let key = geom_cache_key(geom);
+        if self.upload_budget == u64::MAX || self.geom_cache.contains_key(&key) {
+            self.ensure_geometry(geom);
+            return true;
+        }
+        let sphere = *self
+            .upload_spheres
+            .entry(key)
+            .or_insert_with(|| local_bounding_sphere(geom));
+        let in_view =
+            sphere.is_none_or(|s| frustum.intersects_sphere(&s.apply_matrix4(&obj.matrix_world)));
+        let order = self.upload_queue.len() as u32;
+        self.upload_queue.push(UploadCandidate {
+            geom: geom.clone(),
+            priority: obj.upload_priority,
+            in_view,
+            order,
+        });
+        false
+    }
+
+    /// Upload what [`ensure_geometry_budgeted`](Self::ensure_geometry_budgeted)
+    /// queued, best first, up to the budget: the first always goes, however
+    /// large, so nothing waits for ever. The rest count as deferred. What is
+    /// uploaded here draws from the next render.
+    pub(super) fn flush_upload_queue(&mut self) {
+        let mut queue = std::mem::take(&mut self.upload_queue);
+        if queue.is_empty() {
+            self.upload_spheres.clear();
+            return;
+        }
+        queue.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then(b.in_view.cmp(&a.in_view))
+                .then(a.order.cmp(&b.order))
+        });
+        let mut spent = 0u64;
+        let mut seen = std::collections::HashSet::new();
+        let mut waiting = std::collections::HashSet::new();
+        for c in &queue {
+            let key = geom_cache_key(&c.geom);
+            // one geometry drawn by several objects is queued once per object
+            if !seen.insert(key as usize) {
+                continue;
+            }
+            let verts = c.geom.get_attribute("position").map_or(0, |p| p.count()) as u64;
+            let indices = c.geom.index.as_ref().map_or(0, |i| i.len()) as u64;
+            let bytes = verts * GpuMesh::VERTEX_STRIDE + indices * 4;
+            if spent > 0 && spent + bytes > self.upload_budget {
+                self.uploads_deferred += 1;
+                waiting.insert(key as usize);
+                continue;
+            }
+            spent += bytes.max(1);
+            self.ensure_geometry(&c.geom);
+        }
+        // Spheres only for what still waits: an address freed and reused by
+        // another geometry must not inherit one.
+        self.upload_spheres
+            .retain(|k, _| waiting.contains(&(*k as usize)));
+        queue.clear();
+        self.upload_queue = queue;
     }
 
     pub(super) fn ensure_geometry(&mut self, geom: &std::sync::Arc<BufferGeometry>) {
@@ -38,7 +179,16 @@ impl Renderer {
             None => true,
         };
         if stale {
-            let mesh = GpuMesh::upload(&self.device, geom);
+            // A changed geometry's old buffers are the likeliest fit for its new ones.
+            if let Some(old) = self.geom_cache.remove(&key) {
+                old.mesh.recycle(&mut self.buffer_pool);
+            }
+            let mesh = GpuMesh::upload_pooled(
+                &self.device,
+                Some(&self.queue),
+                &mut self.buffer_pool,
+                geom,
+            );
             let sphere = local_bounding_sphere(geom);
             self.geom_cache.insert(
                 key,
@@ -491,6 +641,7 @@ impl Renderer {
     /// Scenes that keep their geometry alive (the usual case) never need this.
     pub fn clear_geometry_cache(&mut self) {
         self.geom_cache.clear();
+        self.buffer_pool.clear();
         self.skin_attr_cache.clear();
         self.morph_cache.clear();
         self.wire_span_cache.clear();
@@ -499,6 +650,17 @@ impl Renderer {
     /// How many GPU meshes are currently cached.
     pub fn cached_geometry_count(&self) -> usize {
         self.geom_cache.len()
+    }
+
+    /// Bytes in the cached meshes' vertex and index buffers: the GPU memory
+    /// the scene's geometry takes (not counting the buffer pool).
+    pub fn cached_geometry_bytes(&self) -> u64 {
+        self.geom_cache
+            .values()
+            .map(|e| {
+                e.mesh.vertex_buffer.size() + e.mesh.index_buffer.as_ref().map_or(0, |b| b.size())
+            })
+            .sum()
     }
 
     /// Drop the GPU meshes (and UV sets) no render has drawn for

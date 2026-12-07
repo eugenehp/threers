@@ -35,6 +35,18 @@ pub struct BufferGeometry {
     /// Off by default: `STORAGE` is not free on every backend, and only a
     /// geometry that is actually driven this way should ask for it.
     pub gpu_writable: bool,
+    /// Upload this geometry in the compact vertex layout: 36 bytes a vertex
+    /// instead of 64. Positions and UVs stay `f32`; normals become `snorm16`;
+    /// vertex colours and tangents become 8 bits a channel (colours clamped to
+    /// 0..1, so an HDR vertex colour loses its range). The shaders read the
+    /// same values either way — the GPU unpacks the formats — so every
+    /// material, shader materials included, draws it unchanged.
+    ///
+    /// For large static meshes (a city's buildings, terrain), where vertex
+    /// memory is what limits the scene. Ignored with
+    /// [`gpu_writable`](Self::gpu_writable) (a compute pass writes the full
+    /// layout) and by the native Metal renderer. Off by default.
+    pub compact_vertices: bool,
     /// Optional BVH acceleration structure (three-mesh-bvh `boundsTree`).
     #[cfg(feature = "mesh-bvh")]
     pub bounds_tree: Option<Arc<crate::mesh_bvh::MeshBvh>>,

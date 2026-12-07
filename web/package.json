@@ -23,7 +23,9 @@
       "types": "./pkg/threers.d.ts",
       "default": "./pkg/threers.js"
     },
-    "./pkg/threers_bg.wasm": "./pkg/threers_bg.wasm"
+    "./pkg/threers_bg.wasm": "./pkg/threers_bg.wasm",
+    "./threers-loader.js": "./threers-loader.js",
+    "./worker-renderer.js": "./worker-renderer.js"
   },
   "files": [
     "threejs-shim.js",
@@ -31,7 +33,9 @@
     "video-export.js",
     "video-export.d.ts",
     "video-export-worker.js",
-    "pkg"
+    "pkg",
+    "threers-loader.js",
+    "worker-renderer.js"
   ],
   "peerDependencies": {
     "three": "^0.165.0"

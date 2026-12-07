@@ -852,6 +852,37 @@ struct ShadowCutPipelines {
     spot_instanced: Pipeline,
 }
 
+/// Whether the mesh cached under `key` is in the compact vertex layout.
+fn mesh_compact(
+    cache: &IdentityKeyed<*const BufferGeometry, CachedGpuMesh>,
+    key: *const BufferGeometry,
+) -> bool {
+    cache.get(&key).is_some_and(|e| e.mesh.compact)
+}
+
+/// `pipe` for the vertex layout the mesh under `key` was uploaded in: itself,
+/// or its compact twin. `None` when a compact mesh meets a pipeline with no
+/// twin; the caller skips that draw rather than bind a buffer it would misread.
+/// `own_buffer`: the draw binds a buffer of its own (a sprite's quad, wide
+/// lines' segments), always in the full layout.
+fn layout_pipeline(
+    pipes: &mut super::pipeline_state::StatePipelines,
+    device: &wgpu::Device,
+    cache: &IdentityKeyed<*const BufferGeometry, CachedGpuMesh>,
+    key: *const BufferGeometry,
+    own_buffer: bool,
+    pipe: Pipeline,
+) -> Option<Pipeline> {
+    if own_buffer || !mesh_compact(cache, key) {
+        return Some(pipe);
+    }
+    let twin = pipes.compact_variant(device, &pipe);
+    if twin.is_none() {
+        log::warn!("a compact-vertex mesh met a pipeline with no compact twin; skipped");
+    }
+    twin
+}
+
 struct CachedGpuMesh {
     version: u32,
     /// The render that last drew it (`instance_frame`). An entry nothing has
@@ -944,6 +975,14 @@ mod textures;
 /// The material's `RenderState` is not in it: that is applied over the stock
 /// pipeline as a state variant (see `pipeline_state`).
 type CustomPipelineKey = (u64, bool, bool, bool, u32);
+
+/// A new geometry waiting for an upload under the budget.
+struct UploadCandidate {
+    geom: std::sync::Arc<BufferGeometry>,
+    priority: i32,
+    in_view: bool,
+    order: u32,
+}
 
 /// A cache keyed by a geometry's address.
 ///
@@ -1295,7 +1334,8 @@ pub struct Renderer {
     /// through its own vertex stage, by (shader hash, lit layout, shadow
     /// side); `None` for one that would not build, which then casts its
     /// geometry as before.
-    custom_shadow_pipelines: HashMap<(u64, bool, u32), Option<wgpu::RenderPipeline>>,
+    /// By (shader hash, lit, side, compact vertex layout).
+    custom_shadow_pipelines: HashMap<(u64, bool, u32, bool), Option<wgpu::RenderPipeline>>,
     /// The per-pass frame copies and their bind group, and how many passes
     /// they have room for.
     custom_shadow_frames: Option<(wgpu::Buffer, wgpu::BindGroup, usize)>,
@@ -1390,6 +1430,20 @@ pub struct Renderer {
     tex_last_used: HashMap<TexCacheKey, u64>,
     /// Frames an unused texture keeps its GPU copy; `u64::MAX` keeps it.
     cache_retention: u64,
+    /// Bytes of new geometry one render may upload; `u64::MAX` is no limit
+    /// (the default). See [`set_upload_budget`](Self::set_upload_budget).
+    upload_budget: u64,
+    /// New geometry the current render found under the budget, uploaded in
+    /// priority order once the scene has been walked.
+    upload_queue: Vec<UploadCandidate>,
+    /// Buffers of replaced geometry, for the next upload of about their size.
+    buffer_pool: super::gpu_mesh::BufferPool,
+    /// Bounding spheres of geometry waiting in the queue, so a mesh that
+    /// waits several frames is not measured every one of them.
+    upload_spheres: IdentityKeyed<*const BufferGeometry, Option<Sphere>>,
+    /// New meshes the current (or last) render left for a later one, over
+    /// the budget.
+    uploads_deferred: u32,
     /// Textures [`preload_texture`](Self::preload_texture) put on the GPU, by
     /// id: never evicted, since their handles have no pixels to restore them.
     tex_pinned: std::collections::HashSet<u64>,
@@ -2354,7 +2408,10 @@ fn fit_shadow_to_view(
 /// `InstancedMesh` the instance matrix and tint in slot 1, as the built-in
 /// instanced pipeline has them, and the two custom columns in slot 2
 /// (`InstancedCustomIn`). Shared by the colour and the shadow pipelines.
-fn custom_vertex_buffers(instanced: bool) -> Vec<Option<wgpu::VertexBufferLayout<'static>>> {
+fn custom_vertex_buffers(
+    instanced: bool,
+    compact: bool,
+) -> Vec<Option<wgpu::VertexBufferLayout<'static>>> {
     const fn attr(
         offset: u64,
         shader_location: u32,
@@ -2366,7 +2423,7 @@ fn custom_vertex_buffers(instanced: bool) -> Vec<Option<wgpu::VertexBufferLayout
             format,
         }
     }
-    use wgpu::VertexFormat::{Float32x2, Float32x3, Float32x4};
+    use wgpu::VertexFormat::{Float32x2, Float32x3, Float32x4, Snorm16x4, Snorm8x4, Unorm8x4};
     const MESH: [wgpu::VertexAttribute; 5] = [
         attr(0, 0, Float32x3),
         attr(12, 1, Float32x3),
@@ -2382,10 +2439,26 @@ fn custom_vertex_buffers(instanced: bool) -> Vec<Option<wgpu::VertexBufferLayout
         attr(64, 9, Float32x4),
     ];
     const CUSTOM: [wgpu::VertexAttribute; 2] = [attr(0, 10, Float32x4), attr(16, 11, Float32x4)];
-    let base = wgpu::VertexBufferLayout {
-        array_stride: GpuMesh::VERTEX_STRIDE as wgpu::BufferAddress,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &MESH,
+    // `GpuMesh::COMPACT_STRIDE`'s layout, the same locations
+    const MESH_COMPACT: [wgpu::VertexAttribute; 5] = [
+        attr(0, 0, Float32x3),
+        attr(12, 1, Snorm16x4),
+        attr(20, 2, Float32x2),
+        attr(28, 3, Unorm8x4),
+        attr(32, 8, Snorm8x4),
+    ];
+    let base = if compact {
+        wgpu::VertexBufferLayout {
+            array_stride: GpuMesh::COMPACT_STRIDE as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MESH_COMPACT,
+        }
+    } else {
+        wgpu::VertexBufferLayout {
+            array_stride: GpuMesh::VERTEX_STRIDE as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &MESH,
+        }
     };
     if instanced {
         vec![
@@ -2419,6 +2492,7 @@ fn build_custom_shadow_pipeline(
     vertex: &str,
     instanced: bool,
     cull: Option<wgpu::Face>,
+    compact: bool,
 ) -> Result<wgpu::RenderPipeline, String> {
     let source = custom_shader_module_source(
         fragment,
@@ -2432,7 +2506,7 @@ fn build_custom_shadow_pipeline(
         label: Some("threers custom shadow shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let buffers = custom_vertex_buffers(instanced);
+    let buffers = custom_vertex_buffers(instanced, compact);
     Ok(
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("threers custom shadow pipeline"),
@@ -2500,7 +2574,7 @@ fn build_custom_pipeline(
         label: Some("threers custom shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let vertex_buffers = custom_vertex_buffers(instanced);
+    let vertex_buffers = custom_vertex_buffers(instanced, false);
     Ok(pipes.create(
         device,
         &wgpu::RenderPipelineDescriptor {

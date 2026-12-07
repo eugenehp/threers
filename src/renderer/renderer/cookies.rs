@@ -1,7 +1,9 @@
 //! The rect-area light tables and the spot lights' cookies, as the layers of
 //! the wgpu renderer's `ltc_tex` (see [`crate::renderer::cookie_layers`]).
 
-use crate::renderer::cookie_layers::{cookie_key, ltc_tables, mips, resample, CookieKey, Decoded, LTC_SIZE};
+use crate::renderer::cookie_layers::{
+    cookie_key, ltc_tables, mips, resample, CookieKey, Decoded, LTC_SIZE,
+};
 use crate::textures::Texture;
 use std::sync::Arc;
 
@@ -48,7 +50,11 @@ impl LtcCookies {
     }
 }
 
-fn build(device: &wgpu::Device, queue: &wgpu::Queue, d: &Decoded) -> (wgpu::Texture, wgpu::TextureView) {
+fn build(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    d: &Decoded,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("threers RectAreaLight LTC tables + spot cookies"),
         size: wgpu::Extent3d {

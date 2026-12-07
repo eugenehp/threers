@@ -3797,6 +3797,13 @@ impl Renderer {
             tex_last_used: HashMap::new(),
             tex_bgs_built: 0,
             cache_retention: DEFAULT_CACHE_RETENTION,
+            upload_budget: u64::MAX,
+            upload_queue: Vec::new(),
+            buffer_pool: super::super::gpu_mesh::BufferPool::new(
+                super::super::gpu_mesh::BufferPool::DEFAULT_CAP,
+            ),
+            upload_spheres: IdentityKeyed::default(),
+            uploads_deferred: 0,
             tex_pinned: std::collections::HashSet::new(),
             stream_uploads: HashMap::new(),
             stream_scratch: Vec::new(),

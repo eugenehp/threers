@@ -131,6 +131,21 @@ impl Renderer {
         self.tex_bgs_built
     }
 
+    /// Drop the GPU copy of texture `id` ([`Texture::id`]) now, and the bind
+    /// groups holding it: three.js's `texture.dispose()`. Drawn again, it is
+    /// uploaded again. A texture [`preload_texture`](Self::preload_texture)
+    /// pinned is unpinned.
+    pub fn release_texture(&mut self, id: u64) {
+        self.tex_pinned.remove(&id);
+        self.tex_last_used.retain(|k, _| k.0 != id);
+        let before = self.tex_cache.len();
+        self.tex_cache.retain(|k, _| k.0 != id);
+        if self.tex_cache.len() != before {
+            self.drop_texture_bind_groups(|t| t == id);
+        }
+        self.stream_uploads.remove(&id);
+    }
+
     /// Let go of the GPU copies of textures nothing has drawn for
     /// `cache_retention` frames, and of the bind groups holding them.
     pub(super) fn evict_unused_textures(&mut self, now: u64) {

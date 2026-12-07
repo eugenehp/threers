@@ -66,6 +66,11 @@ pub struct Object3D {
     pub receive_shadow: bool,
     /// three.js `Object3D.renderOrder` — lower values draw first within the same transparency class.
     pub render_order: i32,
+    /// Under an upload budget ([`Renderer::set_upload_budget`](crate::Renderer::set_upload_budget)),
+    /// which new meshes go first: higher first, then those in view, then
+    /// scene order. Default 0. Only the order of first uploads; drawing is
+    /// unaffected.
+    pub upload_priority: i32,
     /// Whether this object is captured into the screen-space glass buffer and so
     /// refracted/reflected by `TransparencyMode::Refract` surfaces. `false` draws
     /// it *over* the glass instead (an overlay) — e.g. annotations or connectivity
@@ -183,6 +188,7 @@ impl Object3D {
             cast_shadow: false,
             receive_shadow: false,
             render_order: 0,
+            upload_priority: 0,
             clip_plane: None,
             flicker: None,
             path_trace: None,

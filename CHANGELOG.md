@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Large scenes in the browser** (`docs/web.md`, "Large scenes"). `WebGLRenderer.create(canvas, { backend: 'auto' | 'webgpu' | 'webgl2', lazy, uploadBudget, fallback })` takes an `HTMLCanvasElement` or an `OffscreenCanvas` (`WebRenderer.newWith`). `'webgl2'` picks the fallback without hiding `navigator.gpu`. With `'auto'`, a WebGPU start that fails after claiming the canvas retries on WebGL2 on a fresh copy of the canvas. New: `renderer.backend`, `supportsCompute`, `msaa` (get and set), `info.memory`, `dispose()`. `renderer.compile(scene, camera)` and `compileAsync` build every pipeline, custom shaders included, and upload the scene's geometry and textures off screen (`Renderer::compile`). An upload budget (`renderer.uploadBudget`, `deferredUploads`; `Renderer::set_upload_budget`) spreads new meshes' uploads over frames. `geometry.dispose()` and `texture.dispose()` free GPU memory at once (`Renderer::release_geometry`, `release_texture`) and dispatch `dispose`. `BufferAttribute.onUpload` lets the page drop its arrays while the mesh keeps drawing. `initThreers` unpacks a gzipped wasm (`.gz`, or `gzip: true`). `web/scripts/check-large-scenes.mjs` tests all of it in Chrome.
+
+- **Streaming and memory** (`docs/web.md`). New meshes under an upload budget go in priority order: `Object3D::upload_priority` / `mesh.uploadPriority`, then in view, then scene order. A buffer pool reuses the GPU buffers of replaced and disposed geometry for the next upload of about their size (`Renderer::recycle_geometry`, `set_buffer_pool_bytes`; `renderer.bufferPoolBytes`, `info.memory.bufferPool`, `info.memory.geometryBytes`). `BufferGeometry::compact_vertices` / `geometry.compactVertices` uploads at 36 bytes a vertex instead of 64 and draws unchanged with every material: each pipeline gets a compact twin from its recipe (`StatePipelines::compact_variant`). A removed object's wasm scene node is freed at the next render unless the object was put back.
+- `web/scripts/build-dual.sh` and `threers-loader.js`: WebGPU-only and WebGL2 builds side by side, picked at run time, with a fallback when WebGPU fails. `worker-renderer.js`: a renderer in a worker, driven by calls from the page.
+- `CaptionTrack` and `CaptionOverlay` in the shim, with `renderer.setCaptions` and `captionTime`, as `captions.html` and the typings already expected.
+
+### Fixed
+
+- The shim did not export `CaptionTrack` or `CaptionOverlay`, so `captions.html` failed to load.
+- ES2022 syntax that stopped the shim, `webxr-demo.js` and the geometry-node editor from parsing on Safari before 15: `Cache`'s static class fields and top-level `await`.
+- `StatePipelines::cull_variant` did not record its result's recipe, so later variants of a culled pipeline were silently the culled pipeline itself.
+- `BufferAttribute` kept a second, unused wasm copy of every array and turned every array into a `Float32Array`, so a `Uint32Array` index above 2^24 was rounded. Arrays now keep their type, as in three.js, and the wasm copy is made only when the geometry is drawn.
+
 ## [0.1.3] — 2026-12-02
 
 ### Added

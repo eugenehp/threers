@@ -27,6 +27,184 @@ by the hardware instead, and never twice. Configure the canvas with
 `navigator.gpu.getPreferredCanvasFormat()` and leave colour management to
 threers. `Color` values are linear, as in three.js with colour management on.
 
+## Large scenes: backends, workers, uploads and memory
+
+These are for pages that stream a lot of geometry in and out, such as map
+tiles, city blocks or a level's rooms. Each one replaces a workaround that
+such pages otherwise write against the shim's internals.
+
+**Choosing the backend.** `WebGLRenderer.create(canvas, { backend })` takes
+`'auto'` (the default: WebGPU, else WebGL2 where the build has it),
+`'webgpu'` or `'webgl2'`. `'webgl2'` picks the fallback on a browser that has
+WebGPU, for a test or a device whose WebGPU misbehaves, without hiding
+`navigator.gpu`. It needs a `WEBGL=1` build. That build serves both backends
+from one wasm, at the size cost noted in `web/build.sh`. With `'auto'`, a
+WebGPU adapter that then fails to give a device has already claimed the canvas,
+because a canvas hands out one kind of context for its whole life. The
+renderer then replaces the canvas with a fresh copy in the page and retries on
+WebGL2. `renderer.domElement` is the new canvas. Pass `fallback: false` to get
+the error instead. `renderer.backend` is `'webgpu'` or `'gl'`, and
+`renderer.supportsCompute` says whether compute passes run there.
+
+**In a worker.** Pass an `OffscreenCanvas` from `transferControlToOffscreen()`
+to `create`, in a module worker, and the page's thread does no rendering. The
+worker has no layout, so size it with `renderer.setSize(w, h, false)`. With
+`'auto'` a worker cannot replace its canvas, so a failed WebGPU start throws.
+Start the page over with `backend: 'webgl2'`.
+
+**MSAA.** `antialias: true` sets 4×. `renderer.msaa` reads it (1 or 4) and
+sets it at any time.
+
+**First frames without stalls.** `renderer.compile(scene, camera)` builds the
+pipelines every material in the scene needs, custom `ShaderMaterial`s
+included, and uploads the scene's geometry and textures. It does this by
+drawing the scene once off screen, in the canvas's format and MSAA, with
+frustum culling off. Nothing reaches the canvas. With `create(canvas, { lazy:
+true })` the renderer returns sooner and builds even its built-in pipelines on
+first use. `await renderer.compileAsync(scene, camera)` builds them all and
+waits for validation.
+
+**Spreading uploads over frames.** A mesh's GPU buffers are made the first
+time it is drawn. Many new meshes in one frame stall that frame.
+`renderer.uploadBudget = bytes` caps the new geometry one render uploads (64
+bytes a vertex, 4 an index). A mesh past the cap is left out of that frame and
+drawn once a later render uploads it. The first new mesh of a render always
+goes, and a mesh already on the GPU is never held back. While
+`renderer.deferredUploads` is above zero, keep rendering. `null` (the default)
+uploads everything at once. `create(canvas, { uploadBudget })` sets it up
+front.
+
+```js
+renderer.uploadBudget = 8 << 20;           // about 130k vertices a frame
+function frame() {
+  renderer.render(scene, camera);
+  if (renderer.deferredUploads > 0 || moving) requestAnimationFrame(frame);
+}
+```
+
+**Freeing memory.** As in three.js, `geometry.dispose()` and
+`texture.dispose()` free the GPU copy straight away, on every renderer. Both
+dispatch `dispose`. Without them, a removed mesh's buffers are only freed after
+the renderer's cache retention (two seconds of frames). A disposed geometry
+also lets go of its wasm build when its arrays can make it again. Drawn again,
+it is uploaded again. A removed mesh's scene node is freed when the
+`Mesh` object is garbage-collected. `renderer.info.memory` counts what is on
+the GPU, and `renderer.dispose()` frees the renderer.
+
+**Keeping no page copy.** `BufferAttribute` keeps the array it is given, typed
+as given, so a `Uint32Array` index stays exact. Its wasm copy is made only when
+the geometry is drawn. To drop the page's copy of a mesh that will not change,
+use three.js's `onUpload`:
+
+```js
+function disposeArray() { this.array = null; }
+geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3).onUpload(disposeArray));
+geometry.setIndex(new THREE.BufferAttribute(idx, 1).onUpload(disposeArray));
+```
+
+The mesh keeps drawing from its wasm build, which raycasting and bounds also
+read. Give an attribute a new array (and `needsUpdate`) to change it.
+
+**Which meshes upload first.** Under a budget, `mesh.uploadPriority`
+(default 0, higher first) orders new meshes, then whether they are in view,
+then scene order. Give ground tiles a higher priority than the buildings on
+them, and no hole opens where a tile was replaced.
+
+**Reusing buffers.** When a geometry changes (`needsUpdate` on an attribute)
+or is disposed, its GPU buffers go to a pool. The next upload of about the
+same size writes into one of them instead of allocating a new one. This helps
+a mesh rebuilt every frame (moving water, traffic) and tiles streamed in as
+others stream out. The pool is capped at 64 MiB by default
+(`renderer.bufferPoolBytes`); 0 frees buffers outright.
+`renderer.info.memory.bufferPool` shows `{ bytes, reused }`, and
+`info.memory.geometryBytes` the GPU memory the scene's geometry takes.
+
+**Half the vertex memory.** `geometry.compactVertices = true` uploads a
+geometry at 36 bytes a vertex instead of 64. Positions and UVs stay 32-bit
+floats. Normals become 16-bit, and vertex colours and tangents 8-bit, so an
+HDR vertex colour is clamped to 0..1. The GPU unpacks the formats for the
+shaders, so every material draws the geometry unchanged, `ShaderMaterial`
+included, on WebGPU and WebGL2. Use it for large static meshes, where GPU
+memory is what runs out. A `gpu_writable` geometry, which a compute pass
+writes, keeps the full layout.
+
+**Removed objects.** An object taken out of a scene, and not put back by the
+next render, loses its node in the scene's wasm graph at that render. Its
+geometry's wasm copy goes when nothing else holds it. A move (`add` to another
+parent, `attach`) keeps the node.
+
+**Two builds, one loader.** WebGL2 support makes the wasm about three times
+larger (1.6 to 5.4 MiB for mini), and one wasm cannot load that backend later.
+`web/scripts/build-dual.sh OUT_DIR` builds both side by side, and
+`threers-loader.js` picks one at run time, so browsers with WebGPU never fetch
+the WebGL2 one:
+
+```js
+import { createRenderer } from './threers-loader.js';
+const { THREE, renderer } = await createRenderer(canvas, { antialias: true });
+```
+
+It falls back to the WebGL2 build when WebGPU is missing or fails to start.
+`loadThreers()` starts the download before there is a canvas.
+
+**A renderer in a worker, with calls.** `worker-renderer.js` handles the page
+side and the worker side: handing over the canvas, forwarding resizes, frame
+pacing in step with the page (the worker's own frames when the page goes
+quiet), calls that resolve with the handler's result or error, and events
+back to the page.
+
+```js
+// page
+const view = await startWorkerRenderer(canvas, new URL('./view-worker.js', import.meta.url));
+await view.call('loadTile', [id, bytes], [bytes.buffer]);
+// view-worker.js
+serveRenderer(async ({ canvas, width, height }) => {
+  await initThreers();
+  const renderer = await THREE.WebGLRenderer.create(canvas);
+  // …scene, camera…
+  return { renderer, camera, frame() { renderer.render(scene, camera); }, handlers: { loadTile(id, bytes) { /* … */ } } };
+});
+```
+
+**A gzipped wasm.** A static host that serves `threers_bg.wasm.gz` as plain
+bytes (no `Content-Encoding`) can still be used directly:
+`initThreers('/pkg/threers_bg.wasm.gz')` unpacks it as it streams in. For
+another URL, use `initThreers({ module_or_path: url, gzip: true })`.
+
+## ShaderMaterial from JavaScript
+
+`new THREE.ShaderMaterial({ fragment, vertex?, uniforms?, storage0?, storage1?,
+storage2?, side?, transparent? })` takes WGSL, not GLSL. It is compiled against
+the renderer's preamble, which is documented in full in
+`src/materials/shader_material.rs`. In short:
+
+- `fragment` defines `@fragment fn fs_main(in: VsOut) -> @location(0) vec4<f32>`.
+  `VsOut` carries `world_pos`, `world_normal`, `uv`, `view_z`, `vertex_color`,
+  `local_pos`, `uv12`, `uv3` and the rest.
+- `vertex`, optional, defines `@vertex fn vs_custom(in: VsIn,
+  @builtin(vertex_index) vi: u32) -> VsOut`. Start from `standard_vertex(in)`
+  and change what you need.
+- `uniforms` is a `Float32Array` of up to 64 floats, read as
+  `u_data.data[i]` (sixteen `vec4`s). Update it with `setUniforms(array)`.
+- `storage0..2` are float arrays, read as `s0(i)`, `s1(i)`, `s2(i)`. These
+  work on WebGPU and WebGL2 alike; on WebGL2 they are a texture underneath, so
+  do not read `u_s0` directly. `setStorage(slot, array)` replaces one, and
+  `setStorageRange(slot, offset, array)` uploads only a range.
+- `frame` holds the camera (`frame.camera_position`), lights and fog. `mesh`
+  holds the model and normal matrices.
+- `dpdx` and `dpdy` work in the fragment stage, so a mesh can leave its
+  normals out and derive flat face normals there.
+
+One material shared by many meshes is uploaded once. A setter call reaches
+every mesh drawing it. `material.validate()` checks the WGSL with no GPU and
+reports errors against your own lines.
+
+**Fitting the sun's shadow to the view.** `light.shadow.fitView = metres` is
+a threers addition. Above 0, it fits a `DirectionalLight`'s shadow camera to
+the part of the view frustum within that distance, recomputed every frame, so
+the shadow map follows the camera across a large scene. `shadow.camera.far`
+then sets how far beyond the view, toward the sun, casters are still drawn.
+
 **OpenSCAD in the browser** (after `OPENSCAD=1` build): the live playground
 [`web/openscad-playground.html`](../web/openscad-playground.html) parses `.scad` code
 to a watertight mesh and renders it with WebGPU, with STL/OBJ/OFF/3MF/GLB download.

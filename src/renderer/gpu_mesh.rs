@@ -2,9 +2,119 @@ use crate::core::BufferGeometry;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
+/// Vertex and index buffers given back by geometry that was replaced, kept for
+/// the next upload of about the same size: it writes into one instead of
+/// allocating. A mesh rebuilt every frame (moving water, traffic) or a tile
+/// streamed in for one streamed out then makes no new buffers.
+///
+/// Capped in bytes; past the cap the oldest go. A buffer is taken when it is at
+/// least the size needed and at most a quarter larger (plus a little), so
+/// reuse never wastes much.
+#[derive(Default)]
+pub struct BufferPool {
+    free: Vec<(wgpu::Buffer, wgpu::BufferUsages)>,
+    bytes: u64,
+    cap: u64,
+    /// Uploads served from the pool, for tests and stats.
+    pub reused: u64,
+}
+
+impl BufferPool {
+    /// Default cap: 64 MiB.
+    pub const DEFAULT_CAP: u64 = 64 << 20;
+
+    pub fn new(cap: u64) -> Self {
+        Self {
+            cap,
+            ..Default::default()
+        }
+    }
+
+    pub fn set_cap(&mut self, cap: u64) {
+        self.cap = cap;
+        self.trim();
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
+    pub fn clear(&mut self) {
+        self.free.clear();
+        self.bytes = 0;
+    }
+
+    /// Keep `buffer` for reuse (or drop it, with no room).
+    pub fn put(&mut self, buffer: wgpu::Buffer, usage: wgpu::BufferUsages) {
+        // Not a compute-writable one: a compute pass may still hold it.
+        if !usage.contains(wgpu::BufferUsages::COPY_DST)
+            || usage.contains(wgpu::BufferUsages::STORAGE)
+            || buffer.size() > self.cap
+        {
+            return;
+        }
+        self.bytes += buffer.size();
+        self.free.push((buffer, usage));
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        while self.bytes > self.cap && !self.free.is_empty() {
+            let (b, _) = self.free.remove(0);
+            self.bytes -= b.size();
+        }
+    }
+
+    /// A buffer of `usage` for `size` bytes, or none that fits.
+    fn take(&mut self, size: u64, usage: wgpu::BufferUsages) -> Option<wgpu::Buffer> {
+        let most = size + size / 4 + 4096;
+        let i = self
+            .free
+            .iter()
+            .enumerate()
+            .filter(|(_, (b, u))| *u == usage && b.size() >= size && b.size() <= most)
+            .min_by_key(|(_, (b, _))| b.size())
+            .map(|(i, _)| i)?;
+        let (b, _) = self.free.swap_remove(i);
+        self.bytes -= b.size();
+        self.reused += 1;
+        Some(b)
+    }
+
+    /// `contents` in a buffer of `usage`: a pooled one written over, or a new one.
+    fn buffer(
+        &mut self,
+        device: &wgpu::Device,
+        queue: Option<&wgpu::Queue>,
+        label: &str,
+        contents: &[u8],
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
+        // `write_buffer` sizes are a multiple of four; vertex floats and u32
+        // indices always are.
+        if let Some(queue) = queue
+            && contents.len() % 4 == 0
+            && let Some(b) = self.take(contents.len() as u64, usage)
+        {
+            queue.write_buffer(&b, 0, contents);
+            return b;
+        }
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents,
+            usage,
+        })
+    }
+}
+
 /// GPU-side buffers for a single geometry, cached by `Arc<BufferGeometry>` pointer identity.
 pub struct GpuMesh {
     pub vertex_buffer: wgpu::Buffer,
+    /// In the compact layout ([`COMPACT_STRIDE`](Self::COMPACT_STRIDE)),
+    /// drawn with the compact variant of each pipeline.
+    pub compact: bool,
+    /// What the vertex buffer was made for, to pool it with its kind.
+    vertex_usage: wgpu::BufferUsages,
     pub index_buffer: Option<wgpu::Buffer>,
     pub vertex_count: u32,
     pub index_count: u32,
@@ -38,6 +148,62 @@ impl GpuMesh {
     /// supplied", and the fragment shader falls back to a derivative-derived
     /// frame — so geometries without tangents behave exactly as before.
     pub const VERTEX_STRIDE: u64 = 16 * 4;
+
+    /// The compact layout ([`BufferGeometry::compact_vertices`]), 36 bytes:
+    /// position `f32×3` (0), normal `snorm16×4` (12), uv `f32×2` (20), colour
+    /// `unorm8×4` (28), tangent `snorm8×4` (32). Same shader locations as the
+    /// full layout; the GPU unpacks each to the `f32` vector the shader reads.
+    pub const COMPACT_STRIDE: u64 = 36;
+
+    /// The compact layout's attributes for the full layout's `attrs` (the same
+    /// shader locations, those present only).
+    pub fn compact_attributes(
+        attrs: &[wgpu::VertexAttribute],
+    ) -> Option<Vec<wgpu::VertexAttribute>> {
+        use wgpu::VertexFormat as F;
+        attrs
+            .iter()
+            .map(|a| {
+                let (offset, format) = match a.shader_location {
+                    0 => (0, F::Float32x3),
+                    1 => (12, F::Snorm16x4),
+                    2 => (20, F::Float32x2),
+                    3 => (28, F::Unorm8x4),
+                    8 => (32, F::Snorm8x4),
+                    _ => return None,
+                };
+                Some(wgpu::VertexAttribute {
+                    offset,
+                    format,
+                    shader_location: a.shader_location,
+                })
+            })
+            .collect()
+    }
+
+    /// `geom` in the compact layout, as bytes.
+    pub(crate) fn build_compact(geom: &BufferGeometry) -> Vec<u8> {
+        let full = Self::build_interleaved(geom);
+        let n = full.len() / 16;
+        let mut out = Vec::with_capacity(n * Self::COMPACT_STRIDE as usize);
+        let snorm16 = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
+        let snorm8 = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
+        let unorm8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        for v in full.chunks_exact(16) {
+            for f in &v[0..3] {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            for f in [v[3], v[4], v[5], 0.0] {
+                out.extend_from_slice(&snorm16(f));
+            }
+            for f in &v[6..8] {
+                out.extend_from_slice(&f.to_le_bytes());
+            }
+            out.extend(v[8..12].iter().map(|&f| unorm8(f)));
+            out.extend(v[12..16].iter().map(|&f| snorm8(f)));
+        }
+        out
+    }
 
     pub(crate) fn build_interleaved(geom: &BufferGeometry) -> Vec<f32> {
         let positions = geom
@@ -93,39 +259,74 @@ impl GpuMesh {
         interleaved
     }
 
+    /// Give this mesh's vertex and index buffers to `pool`.
+    pub fn recycle(self, pool: &mut BufferPool) {
+        let usage = self.vertex_usage;
+        pool.put(self.vertex_buffer, usage);
+        if let Some(i) = self.index_buffer {
+            pool.put(i, Self::INDEX_USAGE);
+        }
+    }
+
+    const INDEX_USAGE: wgpu::BufferUsages =
+        wgpu::BufferUsages::INDEX.union(wgpu::BufferUsages::COPY_DST);
+
     pub fn upload(device: &wgpu::Device, geom: &BufferGeometry) -> Self {
-        let interleaved = Self::build_interleaved(geom);
+        Self::upload_pooled(device, None, &mut BufferPool::default(), geom)
+    }
+
+    /// [`upload`](Self::upload), into buffers from `pool` where one fits
+    /// (written through `queue`), else new ones.
+    pub fn upload_pooled(
+        device: &wgpu::Device,
+        queue: Option<&wgpu::Queue>,
+        pool: &mut BufferPool,
+        geom: &BufferGeometry,
+    ) -> Self {
+        let compact = geom.compact_vertices && !geom.gpu_writable;
+        let interleaved: Vec<u8> = if compact {
+            Self::build_compact(geom)
+        } else {
+            bytemuck::cast_slice(&Self::build_interleaved(geom)).to_vec()
+        };
         let vert_count = geom
             .get_attribute("position")
             .map(|p| p.count())
             .unwrap_or(0);
         let colors = geom.get_attribute("color").is_some();
 
-        let mut vertex_usage = wgpu::BufferUsages::VERTEX;
+        // COPY_DST so the buffer can be written over when it is reused.
+        let mut vertex_usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
         if geom.gpu_writable {
             // Opt-in: lets a user compute pass rewrite this mesh in place. See
             // `BufferGeometry::gpu_writable`.
             vertex_usage |= wgpu::BufferUsages::STORAGE;
         }
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("threers vertex buffer"),
-            contents: bytemuck::cast_slice(&interleaved),
-            usage: vertex_usage,
-        });
+        let vertex_buffer = pool.buffer(
+            device,
+            queue,
+            "threers vertex buffer",
+            &interleaved,
+            vertex_usage,
+        );
 
         let (index_buffer, index_count) = if let Some(idx) = &geom.index {
-            let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("threers index buffer"),
-                contents: bytemuck::cast_slice(idx),
-                usage: wgpu::BufferUsages::INDEX,
-            });
+            let buf = pool.buffer(
+                device,
+                queue,
+                "threers index buffer",
+                bytemuck::cast_slice(idx),
+                Self::INDEX_USAGE,
+            );
             (Some(buf), idx.len() as u32)
         } else {
             (None, 0)
         };
 
         Self {
+            vertex_usage,
             vertex_buffer,
+            compact,
             index_buffer,
             vertex_count: vert_count as u32,
             index_count,

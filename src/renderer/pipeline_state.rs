@@ -606,6 +606,8 @@ pub(crate) struct StatePipelines {
     initial: Vec<Pipeline>,
     variants: HashMap<(Pipeline, ResolvedState), Pipeline>,
     culls: HashMap<(Pipeline, Option<wgpu::Face>), Pipeline>,
+    /// Each pipeline's twin for the compact vertex layout.
+    compacts: HashMap<Pipeline, Option<Pipeline>>,
     /// Each registered pipeline layout's bind group layouts, so a pipeline can
     /// be rebuilt with one group swapped ([`relayout`](Self::relayout)).
     layouts: HashMap<wgpu::PipelineLayout, Vec<Option<wgpu::BindGroupLayout>>>,
@@ -811,14 +813,44 @@ impl StatePipelines {
         if recipe.primitive.cull_mode == cull {
             return base.clone();
         }
-        self.culls
-            .entry((base.clone(), cull))
-            .or_insert_with(|| {
-                let mut r = recipe.clone();
-                r.primitive.cull_mode = cull;
-                self.source.build(device, r.clone(), Some(r.stock()))
-            })
-            .clone()
+        if let Some(p) = self.culls.get(&(base.clone(), cull)) {
+            return p.clone();
+        }
+        let mut r = recipe.clone();
+        r.primitive.cull_mode = cull;
+        let p = self.source.build(device, r.clone(), Some(r.stock()));
+        // recorded, so `compact_variant` applies to it too
+        self.recipes.insert(p.clone(), r);
+        self.culls.insert((base.clone(), cull), p.clone());
+        p
+    }
+
+    /// `base` for a mesh in the compact vertex layout
+    /// (`GpuMesh::COMPACT_STRIDE`): its first vertex buffer, the mesh's,
+    /// swapped for the compact one. `None` when `base` was not made here or
+    /// does not read a mesh vertex buffer: the caller skips the draw rather
+    /// than bind a buffer the pipeline would misread.
+    pub(crate) fn compact_variant(
+        &mut self,
+        device: &wgpu::Device,
+        base: &Pipeline,
+    ) -> Option<Pipeline> {
+        if let Some(p) = self.compacts.get(base) {
+            return p.clone();
+        }
+        let built = self.recipes.get(base).cloned().and_then(|mut r| {
+            let slot = r.buffers.first_mut()?.as_mut()?;
+            if slot.array_stride != super::gpu_mesh::GpuMesh::VERTEX_STRIDE {
+                return None;
+            }
+            slot.attributes = super::gpu_mesh::GpuMesh::compact_attributes(&slot.attributes)?;
+            slot.array_stride = super::gpu_mesh::GpuMesh::COMPACT_STRIDE;
+            let p = self.source.build(device, r.clone(), Some(r.stock()));
+            self.recipes.insert(p.clone(), r);
+            Some(p)
+        });
+        self.compacts.insert(base.clone(), built.clone());
+        built
     }
 }
 

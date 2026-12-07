@@ -586,6 +586,15 @@ impl WebScene {
         }
     }
 
+    /// threers `Object3D.uploadPriority`: under an upload budget, higher
+    /// goes first (see `Object3D::upload_priority`).
+    #[wasm_bindgen(js_name = setUploadPriority)]
+    pub fn set_upload_priority(&mut self, handle: &WebObjectHandle, priority: i32) {
+        if let Some(obj) = self.inner.get_mut(handle.id) {
+            obj.upload_priority = priority;
+        }
+    }
+
     /// three.js Object3D.renderOrder — lower draws first within transparency class.
     #[wasm_bindgen(js_name = setRenderOrder)]
     pub fn set_render_order(&mut self, handle: &WebObjectHandle, order: i32) {
@@ -659,6 +668,13 @@ impl WebBufferGeometry {
     pub fn set_attribute(&mut self, name: &str, attr: WebBufferAttribute) {
         Arc::make_mut(&mut self.inner).set_attribute(name, attr.inner);
     }
+    /// Upload in the compact vertex layout, 36 bytes a vertex instead of 64
+    /// (`BufferGeometry::compact_vertices`).
+    #[wasm_bindgen(js_name = setCompactVertices)]
+    pub fn set_compact_vertices(&mut self, on: bool) {
+        Arc::make_mut(&mut self.inner).compact_vertices = on;
+    }
+
     #[wasm_bindgen(js_name = setIndex)]
     pub fn set_index(&mut self, indices: Vec<u32>) {
         Arc::make_mut(&mut self.inner).set_index(indices);

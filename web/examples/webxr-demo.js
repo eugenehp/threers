@@ -6,14 +6,17 @@ import THREE, { initThreers } from '../threejs-shim.js';
 const status = document.getElementById('status');
 const err = document.getElementById('err');
 
-try {
-    await initThreers({ module_or_path: new URL('../pkg/threers_bg.wasm', import.meta.url) });
-    await main();
-} catch (e) {
-    console.error(e);
-    status.textContent = 'failed';
-    err.textContent = String(e?.stack ?? e);
-}
+// An async function rather than top-level await (ES2022, Safari 15).
+(async () => {
+    try {
+        await initThreers({ module_or_path: new URL('../pkg/threers_bg.wasm', import.meta.url) });
+        await main();
+    } catch (e) {
+        console.error(e);
+        status.textContent = 'failed';
+        err.textContent = String(e?.stack ?? e);
+    }
+})();
 
 async function main() {
     const canvas = document.getElementById('view');

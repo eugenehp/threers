@@ -46,6 +46,31 @@ export function initThreers(options?: ThreersInitOptions | string): Promise<void
 
 export interface ThreersInitOptions {
     module_or_path?: string | URL | Request | Response | Promise<Response>;
+    /** The wasm at \`module_or_path\` is gzipped (implied by a \`.gz\` URL); unpacked as it streams. */
+    gzip?: boolean;
+}
+
+/** three.js event listener shape, for \`dispose\` and friends. */
+export interface ThreersEventTarget {
+    addEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
+    removeEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
+    hasEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): boolean;
+    dispatchEvent(event: { type: string; [key: string]: unknown }): void;
+}
+
+/** threers parameters of \`WebGLRenderer.create\`, on top of three.js's. */
+export interface ThreersRendererParameters {
+    canvas?: HTMLCanvasElement | OffscreenCanvas;
+    /** Default false; true is 4× MSAA. */
+    antialias?: boolean;
+    /** \`'auto'\` (default): WebGPU, else WebGL2 where the build has it. \`'webgl2'\` needs a \`WEBGL=1\` build. */
+    backend?: 'auto' | 'webgpu' | 'webgl2';
+    /** Build pipelines on first use; \`await compileAsync\` while a loading state shows. */
+    lazy?: boolean;
+    /** Bytes of new geometry one render uploads (see \`WebGLRenderer.uploadBudget\`). */
+    uploadBudget?: number | null;
+    /** With \`'auto'\`, retry on WebGL2 on a fresh copy of the canvas when WebGPU fails. Default true. */
+    fallback?: boolean;
 }
 
 /** Marker for wasm-backed shim objects. */
@@ -135,6 +160,10 @@ export class Mesh implements ThreersHandle {
     scale: Vector3;
     visible: boolean;
     morphTargetInfluences: number[];
+    /** three.js draw order within a transparency class. */
+    renderOrder: number;
+    /** threers: under \`renderer.uploadBudget\`, higher goes first (then in view, then scene order). Default 0. */
+    uploadPriority: number;
     constructor(geometry: unknown, material: unknown);
     raycast(raycaster: Raycaster, intersects: unknown[]): void;
     updateMorphTargets(): void;
@@ -217,9 +246,29 @@ export class WebGLRenderer implements ThreersHandle {
     setAnimationLoop(callback: ((time: number, frame?: any) => void) | null): void;
     /** @deprecated use WebGLRenderer.create(canvas) */
     constructor(): never;
-    /** three.js \`new WebGLRenderer(parameters)\`; \`antialias\` (default false) turns on 4× MSAA. */
-    static create(canvas: HTMLCanvasElement, parameters?: { antialias?: boolean }): Promise<WebGLRenderer>;
-    static create(parameters: { canvas: HTMLCanvasElement; antialias?: boolean }): Promise<WebGLRenderer>;
+    /** three.js \`new WebGLRenderer(parameters)\`; \`antialias\` (default false) turns on 4× MSAA. The canvas may be an \`OffscreenCanvas\` (in a worker). */
+    static create(canvas: HTMLCanvasElement | OffscreenCanvas, parameters?: ThreersRendererParameters): Promise<WebGLRenderer>;
+    static create(parameters: ThreersRendererParameters & { canvas: HTMLCanvasElement | OffscreenCanvas }): Promise<WebGLRenderer>;
+    /** The backend this renderer got. On \`'gl'\` (WebGL2) the compute-backed effects are off. */
+    readonly backend: 'webgpu' | 'gl' | string;
+    /** Whether compute passes run (false on WebGL2). */
+    readonly supportsCompute: boolean;
+    /** MSAA samples on the canvas pass: 1 or 4. Any value above 1 sets 4. */
+    msaa: number;
+    /** Bytes of new geometry one render uploads; null (default) is no limit. Past it a new mesh waits for a later render. */
+    uploadBudget: number | null;
+    /** New meshes the last render left for a later one under \`uploadBudget\`: keep rendering while above 0. */
+    readonly deferredUploads: number;
+    /** What is on the GPU now. */
+    readonly info: { memory: { geometries: number; geometryBytes: number; textures: number; bufferPool: { bytes: number; reused: number } }; render: { frame: number }; programs: null; autoReset: boolean; reset(): void };
+    /** Bytes of buffers from replaced or disposed geometry kept for reuse (default 64 MiB); 0 frees them outright. */
+    bufferPoolBytes: number;
+    /** Build every pipeline the scene needs and upload its geometry and textures, off screen. */
+    compile(scene: Scene, camera: PerspectiveCamera | OrthographicCamera): Set<unknown>;
+    /** \`compile\`, plus a lazy renderer's built-in pipelines, with validation awaited. */
+    compileAsync(scene: Scene, camera: PerspectiveCamera | OrthographicCamera): Promise<Set<unknown>>;
+    /** Stop the animation loop and free the renderer. */
+    dispose(): void;
     /** CSS pixels; the drawing buffer becomes \`floor(size × pixelRatio)\`. Resets the viewport. */
     setSize(width: number, height: number, updateStyle?: boolean): void;
     /** Size in CSS pixels. */
@@ -988,8 +1037,12 @@ export interface Material extends ThreersHandle {
     depthTest?: boolean;
 }
 
-export interface BufferGeometry extends ThreersHandle {
+export interface BufferGeometry extends ThreersHandle, ThreersEventTarget {
     attributes: Record<string, BufferAttribute>;
+    /** Free the GPU buffers now, on every renderer (into its buffer pool), and dispatch \`dispose\`. Drawn again, it is re-uploaded. */
+    dispose(): this;
+    /** threers: upload at 36 bytes a vertex instead of 64 (normals 16-bit, colours and tangents 8-bit). Default false. */
+    compactVertices: boolean;
     index: BufferAttribute | null;
     morphAttributes: { position?: BufferAttribute[] };
     setAttribute(name: string, attr: BufferAttribute): this;
@@ -1100,10 +1153,17 @@ export class QuadView implements ThreersHandle {
 }
 
 export class BufferAttribute {
-    array: ArrayLike<number>;
+    /** Kept as given (a typed array keeps its type); null once an \`onUpload\` callback let it go. */
+    array: ArrayLike<number> | null;
     itemSize: number;
     count: number;
+    normalized: boolean;
+    version: number;
+    needsUpdate: boolean;
     constructor(array: ArrayLike<number>, itemSize: number);
+    /** Runs (with \`this\` the attribute) once the array has gone to wasm; \`function () { this.array = null; }\` drops the page's copy. */
+    onUpload(callback: (this: BufferAttribute) => void): this;
+    onUploadCallback(this: BufferAttribute): void;
 }
 
 export class AnimationClip {
@@ -1159,7 +1219,13 @@ export interface KeyframeTrack {
     getValueSize?(): number;
 }
 
-export class Texture extends ThreersHandle {
+export class Texture extends ThreersHandle implements ThreersEventTarget {
+    addEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
+    removeEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
+    hasEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): boolean;
+    dispatchEvent(event: { type: string; [key: string]: unknown }): void;
+    /** Free the GPU copy now, on every renderer, and dispatch \`dispose\`. Drawn again, it is re-uploaded. */
+    dispose(): void;
     image?: unknown;
     wrapS: number;
     wrapT: number;
@@ -1390,6 +1456,8 @@ const manualNames = new Set(
         .map((m) => m[1]),
 );
 manualNames.add('ThreersInitOptions');
+manualNames.add('ThreersEventTarget');
+manualNames.add('ThreersRendererParameters');
 manualNames.add('ThreersHandle');
 manualNames.add('ThreersColorInput');
 manualNames.add('WebGLRenderTargetOptions');
