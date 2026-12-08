@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Chrome on Apple GPUs drew under 4x MSAA up to 20× slower than without it: the shadow filters, compiled into every lit pipeline whether or not anything casts a shadow, cost a plane 18 ms a frame there (1 ms in Firefox). The renderer's pipelines are now built without them (`override THREERS_SHADOWS` in the shader) and get a twin with them the first time a frame has shadow maps. 300 spheres with no shadow casters: 23 → 60 fps in Chrome; scenes with shadows draw as before.
+- Shadow lookups no longer copy the whole 320-byte `ShadowRecord` (four cascade matrices) into the shader and pass it down by value: the filters take the record's four vectors (`ShadowFilter`) and the matrix is read where it is used. A shadowed 4x MSAA pass in Chrome on Apple GPUs: 25–40% less GPU time.
 - `Renderer::gpu_frame_ms` read 0.0 in the browser and in winit windows: the devices `wasm.rs` and `WindowRenderer` open asked for the texture features but not `TIMESTAMP_QUERY`. They now take `gpu::renderer_features(adapter)`, new and public for callers that open their own device.
 - `GpuTimer` drops a readback whose first mark comes before the previous one's last, as well as one out of order: Firefox's WebGPU on Metal now and then resolves a stale tick, which read as a negative span or one reaching back over earlier frames. `span_ms` now comes from the same accepted readback as `last_ms`.
 - Four `LearnedDenoiser` tests built films without setting the film's sample count, so `apply` returned the film untouched and the tests passed without running the network. They now run it.

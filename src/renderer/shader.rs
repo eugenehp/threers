@@ -1467,6 +1467,22 @@ struct ShadowRecord {
     vp     : array<mat4x4<f32>, 4>,
 };
 
+/// A `ShadowRecord` without its matrices: what the filters read. Copying the
+/// whole record (`let rec = frame.shadows[r]`, 320 bytes) puts it in the
+/// shader's local memory under Chrome's WGSL compiler, and passed by value
+/// through the filters it doubled a shadowed 4x MSAA pass's time on Apple
+/// GPUs; the matrix is read from the buffer where it is used.
+struct ShadowFilter {
+    info   : vec4<u32>,
+    params : vec4<f32>,
+    extra  : vec4<f32>,
+    pcss   : vec4<f32>,
+};
+
+fn shadow_record(r : i32) -> ShadowFilter {
+    return ShadowFilter(frame.shadows[r].info, frame.shadows[r].params, frame.shadows[r].extra, frame.shadows[r].pcss);
+}
+
 /// What a shadow pass draws with (renderer.rs `ShadowPassGpu`), at a
 /// dynamic offset per pass: its light's matrix — one cascade, the spot's
 /// frustum, or one face of a point light's cube — and for a point light its
@@ -2502,9 +2518,18 @@ fn light_shadow_record(color_w : f32) -> i32 {
 // seconds to compile.
 var<private> shadow_cache : array<f32, 16>;
 
+// False leaves the shadow filters out of the pipeline (`pipeline_state`'s
+// `SHADOWS_CONSTANT`): the renderer builds its own pipelines so until a frame
+// has shadow maps. Never run, the filters still cost — Chrome on Apple GPUs
+// drew a 4x MSAA plane in 18 ms with them compiled in, 1 ms without.
+override THREERS_SHADOWS : bool = true;
+
 fn compute_shadows(world_pos : vec3<f32>, world_normal : vec3<f32>) {
     for (var r = 0u; r < 16u; r = r + 1u) {
         shadow_cache[r] = 1.0;
+    }
+    if (!THREERS_SHADOWS) {
+        return;
     }
     let count = min(frame.shadow_info.x, 16u);
     for (var r = 0u; r < count; r = r + 1u) {
@@ -2593,7 +2618,7 @@ fn shadow_pcf(kind : u32, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : ve
 // fraction of the search disc blocked nearer than each, a cumulative
 // distribution of blocker depth, and its mean comes out of integrating it.
 // Then a PCF as wide as that mean blocker says.
-fn shadow_pcss(rec : ShadowRecord, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : vec3<f32>, depth : f32, world_pos : vec3<f32>) -> f32 {
+fn shadow_pcss(rec : ShadowFilter, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : vec3<f32>, depth : f32, world_pos : vec3<f32>) -> f32 {
     let kind = rec.info.x;
     let texel = rec.params.w;
     let search = max(rec.pcss.x, 2.0 * texel);
@@ -2636,7 +2661,7 @@ fn shadow_pcss(rec : ShadowRecord, layer : i32, centre : vec3<f32>, t : vec3<f32
 }
 
 // The record's filter at one lookup.
-fn shadow_filter(rec : ShadowRecord, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : vec3<f32>, depth : f32, world_pos : vec3<f32>) -> f32 {
+fn shadow_filter(rec : ShadowFilter, layer : i32, centre : vec3<f32>, t : vec3<f32>, b : vec3<f32>, depth : f32, world_pos : vec3<f32>) -> f32 {
     let kind = rec.info.x;
     let r = rec.params.z;
     switch (rec.info.w) {
@@ -2666,7 +2691,7 @@ fn shadow_at(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>) -> f32 {
     if (r < 0 || u32(r) >= frame.shadow_info.x) {
         return 1.0;
     }
-    let rec = frame.shadows[r];
+    let rec = shadow_record(r);
     let kind = rec.info.x;
     let biased = world_pos + world_normal * rec.params.y;
     let layer = i32(rec.info.y);
@@ -2698,7 +2723,7 @@ fn shadow_at(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>) -> f32 {
         }
         if (cascade >= rec.info.z) { return 1.0; }
     }
-    let p = rec.vp[cascade] * vec4<f32>(biased, 1.0);
+    let p = frame.shadows[r].vp[cascade] * vec4<f32>(biased, 1.0);
     let ndc = p.xyz / max(p.w, 0.0001);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return 1.0; }
@@ -3267,10 +3292,10 @@ fn spot_cookie(world_pos : vec3<f32>, l : SpotLight) -> vec3<f32> {
 // A shadow at any point, for the medium's march: one compare, no filter and
 // no normal offset (a point in the air has no surface to lift off).
 fn shadow_hard(r : i32, p : vec3<f32>) -> f32 {
-    if (r < 0 || u32(r) >= frame.shadow_info.x) {
+    if (!THREERS_SHADOWS || r < 0 || u32(r) >= frame.shadow_info.x) {
         return 1.0;
     }
-    let rec = frame.shadows[r];
+    let rec = shadow_record(r);
     let kind = rec.info.x;
     let layer = i32(rec.info.y);
     if (kind == 2u) {
@@ -3292,7 +3317,7 @@ fn shadow_hard(r : i32, p : vec3<f32>) -> f32 {
         }
         if (cascade >= rec.info.z) { return 1.0; }
     }
-    let q = rec.vp[cascade] * vec4<f32>(p, 1.0);
+    let q = frame.shadows[r].vp[cascade] * vec4<f32>(p, 1.0);
     let ndc = q.xyz / max(q.w, 0.0001);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {

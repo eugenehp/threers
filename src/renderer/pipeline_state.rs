@@ -97,6 +97,25 @@ pub(crate) struct ResolvedState {
     pub reversed: bool,
     /// three.js AdditiveBlending on every colour target.
     pub additive: bool,
+    /// The fragment stage's [`SHADOWS_CONSTANT`]: `None` for a pipeline
+    /// whose shader has no such override, else whether the shadow filters
+    /// are compiled in.
+    pub shadows: Option<bool>,
+}
+
+/// The `override` in `SHADER_SOURCE` that keeps the shadow filters out of a
+/// pipeline (0) or in (1, its default). Compiled in, never run, they still
+/// cost: Chrome's WebGPU on Apple GPUs took 18 ms for a 4x MSAA main pass
+/// over one plane that took 1 ms without them, Firefox 1 ms either way.
+pub(crate) const SHADOWS_CONSTANT: &str = "THREERS_SHADOWS";
+
+/// `stage`'s constants with [`SHADOWS_CONSTANT`] set to `on`.
+fn set_shadows_constant(stage: &mut OwnedStage, on: bool) {
+    let v = if on { 1.0 } else { 0.0 };
+    match stage.constants.iter_mut().find(|(k, _)| k == SHADOWS_CONSTANT) {
+        Some(slot) => slot.1 = v,
+        None => stage.constants.push((SHADOWS_CONSTANT.to_owned(), v)),
+    }
 }
 
 /// three.js `AdditiveBlending` with straight (non-premultiplied) alpha:
@@ -180,6 +199,12 @@ impl PipelineRecipe {
             additive: self.fragment.as_ref().is_some_and(|(_, targets)| {
                 targets.iter().flatten().any(|t| t.blend == Some(ADDITIVE))
             }),
+            shadows: self.fragment.as_ref().and_then(|(f, _)| {
+                f.constants
+                    .iter()
+                    .find(|(k, _)| k == SHADOWS_CONSTANT)
+                    .map(|(_, v)| *v != 0.0)
+            }),
         }
     }
 
@@ -208,6 +233,9 @@ impl PipelineRecipe {
                 t.blend = Some(ADDITIVE);
             }
         }
+        if let (Some(on), Some((f, _))) = (s.shadows, r.fragment.as_mut()) {
+            set_shadows_constant(f, on);
+        }
         r
     }
 
@@ -230,6 +258,7 @@ impl PipelineRecipe {
             color_write: stock.color_write && state.color_write,
             reversed: false,
             additive,
+            shadows: stock.shadows,
         }
     }
 
@@ -616,6 +645,12 @@ pub(crate) struct StatePipelines {
     /// Reversed depth: [`variant`](Self::variant) flips every depth compare
     /// and negates the bias, default state included.
     reversed: bool,
+    /// Modules that declare [`SHADOWS_CONSTANT`]: the initial pipelines on
+    /// them are built without the shadow filters.
+    shadow_modules: std::collections::HashSet<wgpu::ShaderModule>,
+    /// Whether this frame has shadow maps: [`variant`](Self::variant) then
+    /// gives the twin with the filters compiled in.
+    shadows: bool,
     /// How the renderer's pipelines are built; variants inherit its cache
     /// through their recipes.
     source: PipelineSource,
@@ -645,11 +680,41 @@ impl StatePipelines {
         device: &wgpu::Device,
         desc: &wgpu::RenderPipelineDescriptor,
     ) -> Pipeline {
-        let pipeline = self.source.create(device, desc);
-        self.recipes
-            .insert(pipeline.clone(), self.source.recipe(desc));
+        // Shadows off unless a frame has them (three.js's default too): a
+        // scene with none never builds the filters, one with them builds its
+        // twins on first use (`variant`).
+        let shadowless = desc
+            .fragment
+            .as_ref()
+            .is_some_and(|f| self.shadow_modules.contains(f.module));
+        let pipeline = if shadowless {
+            let mut recipe = self.source.recipe(desc);
+            if let Some((f, _)) = recipe.fragment.as_mut() {
+                set_shadows_constant(f, false);
+            }
+            let p = self.source.build(device, recipe.clone(), None);
+            self.recipes.insert(p.clone(), recipe);
+            p
+        } else {
+            let p = self.source.create(device, desc);
+            self.recipes.insert(p.clone(), self.source.recipe(desc));
+            p
+        };
         self.initial.push(pipeline.clone());
         pipeline
+    }
+
+    /// `module` declares [`SHADOWS_CONSTANT`]: pipelines made on it from now
+    /// on through [`create_initial`](Self::create_initial) leave the shadow
+    /// filters out until a frame has shadow maps.
+    pub(crate) fn mark_shadow_module(&mut self, module: &wgpu::ShaderModule) {
+        self.shadow_modules.insert(module.clone());
+    }
+
+    /// Whether the frame about to be drawn has shadow maps; see
+    /// [`variant`](Self::variant).
+    pub(crate) fn set_shadows(&mut self, on: bool) {
+        self.shadows = on;
     }
 
     /// [`variant`](Self::variant) of every initial pipeline for each of
@@ -697,7 +762,7 @@ impl StatePipelines {
         base: &Pipeline,
         state: &RenderState,
     ) -> Pipeline {
-        if state.is_default() && !self.reversed {
+        if state.is_default() && !self.reversed && !self.shadows {
             return base.clone();
         }
         let Some(recipe) = self.recipes.get(base) else {
@@ -711,6 +776,9 @@ impl StatePipelines {
         if self.reversed && recipe.depth_stencil.is_some() {
             resolved.compare = resolved.compare.map(reverse_compare);
             resolved.reversed = true;
+        }
+        if resolved.shadows.is_some() {
+            resolved.shadows = Some(self.shadows);
         }
         if resolved == recipe.stock() {
             return base.clone();

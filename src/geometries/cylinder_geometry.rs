@@ -119,6 +119,14 @@ impl CylinderGeometry {
         let (rt, rb, h) = (radius_top, radius_bottom, height);
         let (ts, tl) = (theta_start, theta_length);
         let half_h = h / 2.0;
+        // For the solid modeller (`single_precision`), a full turn closes on
+        // itself: the last column of vertices is the first, at angle 0, and not
+        // at 2π, whose sine is not exactly zero in floating point. Otherwise the
+        // seam's two columns sit a hair apart, the mesh has a slit down one
+        // side, and no boolean on it can be watertight. `new` keeps three.js's
+        // seam, bit for bit.
+        let full = single && (tl as f32 - std::f32::consts::TAU).abs() < 1e-6;
+        let around = |x: usize| if full && x == rs { 0.0 } else { x as f64 / rs as f64 };
         let mut out = JsBuffers::default();
         let mut polygons = super::polygons::CellPolygons::new();
 
@@ -131,17 +139,17 @@ impl CylinderGeometry {
             let mut row = Vec::with_capacity(rs + 1);
             for x in 0..=rs {
                 let u = x as f64 / rs as f64;
-                let theta = u * tl + ts;
+                let theta = around(x) * tl + ts;
                 let (sin, cos) = (theta.sin(), theta.cos());
                 row.push(out.vertex_count());
                 let p = if single {
                     // As the old generator: the radius and height in f32 too.
                     let (vf, rtf, rbf, hf) = (v as f32, rt as f32, rb as f32, h as f32);
-                    at(
-                        u,
-                        (vf * (rbf - rtf) + rtf) as f64,
-                        (-vf * hf + hf * 0.5) as f64,
-                    )
+                    // The end rows take the end radii exactly, as the caps do:
+                    // `v (rb − rt) + rt` need not round to `rb` at v = 1.
+                    let r = if y == hs { rbf } else { vf * (rbf - rtf) + rtf };
+                    let yy = if y == hs { -hf * 0.5 } else { -vf * hf + hf * 0.5 };
+                    at(around(x), r as f64, yy as f64)
                 } else {
                     [radius * sin, -v * h + half_h, radius * cos]
                 };
@@ -179,11 +187,13 @@ impl CylinderGeometry {
             }
             let centre_end = out.vertex_count();
             for x in 0..=rs {
-                let u = x as f64 / rs as f64;
-                let theta = u * tl + ts;
+                let theta = around(x) * tl + ts;
                 let (cos, sin) = (theta.cos(), theta.sin());
                 let p = if single {
-                    at(u, radius, ((h as f32) * 0.5 * sign as f32) as f64)
+                    // The same height as the side's end rows.
+                    let hf = h as f32;
+                    let yy = if top { hf * 0.5 } else { -hf * 0.5 };
+                    at(around(x), radius, yy as f64)
                 } else {
                     [radius * sin, half_h * sign, radius * cos]
                 };

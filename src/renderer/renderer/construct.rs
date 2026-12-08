@@ -859,6 +859,9 @@ impl Renderer {
         let record = |desc: &wgpu::RenderPipelineDescriptor| {
             state_pipes.borrow_mut().create_initial(&device, desc)
         };
+        // `SHADER_SOURCE`'s `THREERS_SHADOWS`: its pipelines start without the
+        // shadow filters (`StatePipelines::set_shadows`).
+        state_pipes.borrow_mut().mark_shadow_module(&shader);
         // The layouts whose group 2 is the material's maps, registered so a
         // pipeline on them can be rebuilt for a material shader variant
         // (`material_maps`, `StatePipelines::relayout`).
@@ -1123,6 +1126,9 @@ impl Renderer {
                 ),
             })
         });
+        if let Some(m) = &glass_shader {
+            state_pipes.borrow_mut().mark_shadow_module(m);
+        }
         let glass_module = glass_shader.as_ref().unwrap_or(&shader);
         let make_ss_glass_pipeline = |fmt: wgpu::TextureFormat, label: &str| {
             record(&wgpu::RenderPipelineDescriptor {

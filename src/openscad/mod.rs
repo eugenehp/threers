@@ -215,10 +215,22 @@ pub fn rotate_extrude(angle: f32, profile: &[[f32; 2]]) -> Solid {
 
 /// [`rotate_extrude`] with an explicit segment count (`$fn`).
 pub fn rotate_extrude_fn(angle: f32, profile: &[[f32; 2]], segments: usize) -> Solid {
-    let pts: Vec<crate::math::Vector2> = profile
+    let mut pts: Vec<crate::math::Vector2> = profile
         .iter()
         .map(|p| crate::math::Vector2::new(p[0], p[1]))
         .collect();
+    // The profile is a polygon, as OpenSCAD's is: closed. `LatheGeometry`
+    // sweeps an open polyline (three.js's lathe), so without the closing
+    // segment a ring profile leaves a band of the surface missing all the
+    // way round. A profile that starts and ends on the axis is already
+    // closed by its poles.
+    if let (Some(&first), Some(&last)) = (pts.first(), pts.last()) {
+        let on_axis = |p: crate::math::Vector2| p.x.abs() < 1e-6;
+        let same = (first.x - last.x).abs() < 1e-6 && (first.y - last.y).abs() < 1e-6;
+        if pts.len() > 2 && !same && !(on_axis(first) && on_axis(last)) {
+            pts.push(first);
+        }
+    }
     Solid::Leaf(crate::LatheGeometry::new(
         &pts,
         segments.max(3),
@@ -1147,11 +1159,62 @@ fn fold(children: Vec<Solid>, ev: &mut CsgEvaluator, op: u8) -> BufferGeometry {
     for child in it {
         let mut b = CsgBrush::new(eval_solid(child, ev));
         b.prepare_geometry();
+        let (ga, gb) = (acc.geometry.clone(), b.geometry.clone());
         let out = evaluate_shared(ev, &mut acc, &mut b, op);
-        acc = CsgBrush::new(out);
+        acc = CsgBrush::new(checked(out, &ga, &gb, op));
         acc.prepare_geometry();
     }
     acc.geometry
+}
+
+/// The float kernel's result for `a op b`, checked: if two closed operands
+/// gave a mesh that is not closed, the float kernel has left cracks (it does
+/// where the operands share or touch surfaces, as two capsules joined at a
+/// common end sphere do). Then the step is redone with the exact kernel, and
+/// failing that the cracks are healed. Closed results, the usual case, cost
+/// only the check.
+fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) -> BufferGeometry {
+    let closed = |g: &BufferGeometry| crate::exact_csg::is_closed_manifold(&crate::exact_csg::triangles(g));
+    if closed(&out) || !closed(a) || !closed(b) {
+        return out;
+    }
+    let exact_op = match op {
+        ADDITION => ExactOp::Union,
+        SUBTRACTION => ExactOp::Difference,
+        _ => ExactOp::Intersection,
+    };
+    if let BooleanOutcome::Exact(g) = exact_boolean(a, b, exact_op) {
+        return g;
+    }
+    // Degenerate contact — a plane through a ring of vertices, a rim on an
+    // edge, as a cylinder capped at a sphere's equator has — defeats both
+    // kernels. Moved by a millionth of its size, `b` is in general position,
+    // and the exact kernel resolves it. Nothing a renderer or a printer could
+    // see has changed.
+    if let Some(nudged) = nudge(b) {
+        if let BooleanOutcome::Exact(g) = exact_boolean(a, &nudged, exact_op) {
+            return g;
+        }
+    }
+    crate::exact_csg::repair_geometry(&out).unwrap_or(out)
+}
+
+/// `g` moved by a millionth of its bounding box along an irrational-looking
+/// direction: off any plane, edge or vertex it was exactly on.
+fn nudge(g: &BufferGeometry) -> Option<BufferGeometry> {
+    let (lo, hi) = geom_bounds(g)?;
+    let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max).max(1e-3);
+    let e = size * 1e-6;
+    let d = [e * 0.913, e * 0.577, e * 0.351];
+    let mut out = g.clone();
+    let pos = out.attributes.get_mut("position")?;
+    for p in pos.array.chunks_exact_mut(3) {
+        p[0] += d[0];
+        p[1] += d[1];
+        p[2] += d[2];
+    }
+    out.bump_version();
+    Some(out)
 }
 
 fn eval_exact(s: Solid) -> BufferGeometry {
@@ -1501,6 +1564,77 @@ fn rot_z(a: f32) -> Matrix4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The primitives are closed solids, and so is a boolean of them on the
+    /// default path. A cylinder used to have a slit down its seam (its last
+    /// column at sin 2π ≠ 0), which left every boolean on one unclosed.
+    #[test]
+    fn primitives_and_their_booleans_are_watertight() {
+        let tight = |g: BufferGeometry| crate::exact_csg::is_watertight(&g);
+        assert!(tight(cylinder(10.0, 5.0).to_geometry()), "cylinder");
+        assert!(tight(frustum(10.0, 5.0, 2.0, 64).to_geometry()), "frustum");
+        assert!(tight(frustum(10.0, 0.3, 7.1, 37).to_geometry()), "odd frustum");
+        assert!(tight(sphere_fn(5.0, 24).to_geometry()), "sphere");
+        assert!(tight(cylinder(10.0, 5.0).union(sphere_fn(5.0, 24).translate([0.0, 5.0, 0.0])).to_geometry()), "cylinder ∪ sphere");
+        assert!(tight(cylinder(10.0, 5.0).difference(cylinder(12.0, 3.0)).to_geometry()), "tube");
+    }
+
+    #[test]
+    #[ignore]
+    fn dbg_peg() {
+        let w = |name: &str, g: &BufferGeometry| eprintln!("{name}: watertight {}", crate::exact_csg::is_watertight(g));
+        let (h, r) = (24.0f32, 1.8f32);
+        let shaft = frustum(h - 0.5, r * 0.97, r * 0.97, 32).translate([0.0, (h - 0.5) / 2.0 + 0.5, 0.0]);
+        let dome = sphere_fn(r, 32).translate([0.0, h, 0.0]);
+        let disc = frustum(1.5, r * 2.6, r * 2.6, 32).translate([0.0, 0.75, 0.0]);
+        w("shaft", &shaft.clone().to_geometry());
+        w("dome", &dome.clone().to_geometry());
+        w("disc", &disc.clone().to_geometry());
+        w("shaft+dome", &shaft.clone().union(dome.clone()).to_geometry());
+        w("shaft+disc", &shaft.clone().union(disc.clone()).to_geometry());
+        w("all", &shaft.clone().union(dome.clone()).union(disc.clone()).to_geometry());
+        w("all exact", &shaft.union(dome).union(disc).to_geometry_exact());
+    }
+
+    /// Two capsules joined end to end at a common sphere, as a bent tube is
+    /// modelled: the default evaluation must come out closed. The float
+    /// kernel alone left cracks round the joint.
+    #[test]
+    fn a_bent_tube_is_watertight() {
+        let cap = |a: [f32; 3], b: [f32; 3], r: f32| hull(vec![sphere_fn(r, 24).translate(a), sphere_fn(r, 24).translate(b)]);
+        let bend = [470.0, 1050.0, 330.0];
+        let u = cap([450.0, 900.0, 420.0], bend, 17.0).union(cap(bend, [430.0, 1230.0, -60.0], 17.0)).to_geometry();
+        assert!(crate::exact_csg::is_closed_manifold(&crate::exact_csg::triangles(&u)), "cracked joint");
+    }
+
+    /// A ring profile (a closed polygon, not touching the axis) revolves into
+    /// a closed surface: every edge shared by two triangles.
+    #[test]
+    fn rotate_extrude_closes_the_profile() {
+        let profile: Vec<[f32; 2]> = (0..12)
+            .map(|i| {
+                let a = i as f32 / 12.0 * std::f32::consts::TAU;
+                [5.0 + a.cos(), a.sin()]
+            })
+            .collect();
+        let g = rotate_extrude_fn(std::f32::consts::TAU, &profile, 24).to_geometry();
+        let p = &g.attributes.get("position").unwrap().array;
+        let key = |i: usize| [(p[i * 3] * 1e4).round() as i64, (p[i * 3 + 1] * 1e4).round() as i64, (p[i * 3 + 2] * 1e4).round() as i64];
+        let idx: Vec<usize> = match &g.index {
+            Some(ix) => ix.iter().map(|&i| i as usize).collect(),
+            None => (0..p.len() / 3).collect(),
+        };
+        let mut edges = std::collections::HashMap::new();
+        for t in idx.chunks_exact(3) {
+            for k in 0..3 {
+                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                if a != b {
+                    *edges.entry(if a < b { (a, b) } else { (b, a) }).or_insert(0) += 1;
+                }
+            }
+        }
+        assert_eq!(edges.values().filter(|&&n| n == 1).count(), 0, "open edges");
+    }
 
     #[test]
     fn cube_leaf_has_positions() {

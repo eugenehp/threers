@@ -2179,6 +2179,9 @@ impl Renderer {
             frame_u.shadows[r] = rec;
         }
         frame_u.shadow_info = [casters.len() as u32, 0, 0, 0];
+        // The filters compiled into this frame's pipelines only when it has a
+        // shadow map to read (`pipeline_state::SHADOWS_CONSTANT`).
+        self.state_pipelines.set_shadows(!casters.is_empty());
 
         // The spot lights' cookies, into the layers after the LTC tables. A new
         // set rebuilds that texture, and with it every bind group over it.

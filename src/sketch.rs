@@ -234,6 +234,8 @@ pub struct SketchOptions {
     pub msaa: u32,
     /// See [`reversed_z`](Self::reversed_z).
     pub reversed_z: bool,
+    /// See [`tone_mapping`](Self::tone_mapping).
+    pub tone_mapping: (crate::ToneMapping, f32),
     /// Draw through this quad view instead of one full-window view. See
     /// [`quad_view`](Self::quad_view).
     pub quad_view: Option<QuadView>,
@@ -296,6 +298,17 @@ impl SketchOptions {
     /// default. The native Metal backend ignores it.
     pub fn reversed_z(mut self, on: bool) -> Self {
         self.reversed_z = on;
+        self
+    }
+
+    /// The tone-mapping curve and exposure
+    /// ([`Renderer::set_tone_mapping`](crate::Renderer::set_tone_mapping)).
+    /// Turn it on when the scene has an HDR environment
+    /// ([`Scene::environment`](crate::Scene::environment)), or everything
+    /// above 1.0 clips flat. Off by default. The native Metal backend
+    /// ignores it.
+    pub fn tone_mapping(mut self, mode: crate::ToneMapping, exposure: f32) -> Self {
+        self.tone_mapping = (mode, exposure);
         self
     }
 
@@ -447,6 +460,7 @@ impl Default for SketchOptions {
             fov: 60.0,
             msaa: 1,
             reversed_z: false,
+            tone_mapping: (crate::ToneMapping::None, 1.0),
             quad_view: None,
             quad_controls: true,
             retain_overlay: false,
@@ -584,10 +598,11 @@ where
         // `THREERS_BACKEND=metal`.
         let mut view = WindowRenderer::new(window.clone()).expect("a GPU for the window");
         view.set_msaa(options.msaa);
-        if options.reversed_z
-            && let Some(renderer) = view.renderer()
-        {
-            renderer.set_reversed_z(true);
+        if let Some(renderer) = view.renderer() {
+            if options.reversed_z {
+                renderer.set_reversed_z(true);
+            }
+            renderer.set_tone_mapping(options.tone_mapping.0, options.tone_mapping.1);
         }
         // Viewport and scissor rectangles — the quad view's panes — are logical
         // pixels, like the window size asked for; this maps them to the surface.

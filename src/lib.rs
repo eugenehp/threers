@@ -243,6 +243,9 @@ pub mod splats;
 pub mod prelude;
 pub mod renderers;
 pub mod scene;
+pub mod deformable;
+pub mod liquid;
+pub mod sculpt;
 pub mod sdf;
 #[cfg(feature = "softbody")]
 pub mod softbody;
