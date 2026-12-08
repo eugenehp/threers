@@ -108,6 +108,8 @@ fn main() {
 
         // One producer, four views, one loop drawing whichever is due.
         let (mut producer, first) = ViewProducer::on(&gpu, ViewOptions::default());
+        // The labels show each view's GPU time, not the CPU time to record it.
+        producer.set_gpu_timing(true);
         let mut frames = vec![(ViewId::PRIMARY, first)];
         for _ in 1..4 {
             frames.push(producer.add_view());

@@ -233,6 +233,8 @@ fn objects_straddling_the_frustum_edge_are_kept() {
 #[test]
 fn the_gpu_clock_reports_a_frame_time() {
     let Some(mut r) = renderer() else { return };
+    assert_eq!(r.renderer().gpu_frame_ms(), 0.0);
+    r.renderer().set_gpu_timing(true);
     let cam = shot(Vector3::new(0.0, 3.0, 20.0), Vector3::new(0.0, 0.5, 0.0));
     let mut best = f32::INFINITY;
     for _ in 0..40 {

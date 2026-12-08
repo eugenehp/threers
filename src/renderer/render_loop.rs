@@ -244,8 +244,10 @@ impl<S> RenderLoop<S> {
     /// scale of the lowest-priority view drawing above the floor (1/4) while
     /// over, and raising the highest-priority view below full resolution
     /// while comfortably under. `None` hands each view's scale back to it
-    /// (fixed, or its own [`AdaptiveScale`](super::AdaptiveScale)).
+    /// (fixed, or its own [`AdaptiveScale`](super::AdaptiveScale)). Every
+    /// view is timed on the GPU while a budget is set.
     pub fn set_gpu_budget(&mut self, ms: Option<f32>) {
+        self.producer.set_budget_timing(ms.is_some());
         self.budget = ms.map(|ms| Budget {
             ms,
             settle: 6,

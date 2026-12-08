@@ -13522,6 +13522,8 @@ export class WebGLRenderer {
     ///   `await renderer.compileAsync(scene, camera)` while a loading state shows.
     /// - `uploadBudget`: bytes of new geometry one render uploads (see the
     ///   `uploadBudget` property).
+    /// - `trackTimestamp`: as three.js's WebGPU renderer, GPU time in
+    ///   `info.render.gpuMs` and `shadowGpuMs`; off by default.
     ///
     /// With `'auto'`, a WebGPU adapter that then fails to give a device has
     /// already claimed the canvas for WebGPU; the canvas is replaced with a
@@ -13599,6 +13601,10 @@ export class WebGLRenderer {
         // three.js `antialias`: 4× MSAA on the forward pass, off by default.
         r._antialias = parameters.antialias === true;
         r._w.setMsaa?.(r._antialias ? 4 : 1);
+        // three.js `trackTimestamp`: GPU time in `info.render.gpuMs`, off by
+        // default. Each renderer timing itself holds timestamp query sets, of
+        // which Metal gives a device only about 32.
+        r._w.setGpuTiming?.(parameters.trackTimestamp === true);
         // threers extras, both off as three.js renders: geometric specular
         // antialiasing in place of `geometryRoughness`, and a transparent
         // Standard/Physical surface's alpha raised by its reflectance.
@@ -13678,8 +13684,8 @@ export class WebGLRenderer {
             render: {
                 frame: this._frame ?? 0,
                 // threers: GPU ms of the main pass and the shadow passes, on the
-                // GPU's clock, a few frames old; null without timestamp queries
-                // (WebGL2) or before the first lands
+                // GPU's clock, a few frames old; null without `trackTimestamp`,
+                // without timestamp queries (WebGL2) or before the first lands
                 ...(([gpuMs, shadowGpuMs]) => ({ gpuMs: gpuMs || null, shadowGpuMs: shadowGpuMs || null }))(this._w.gpuTimings?.() ?? [0, 0]),
             },
             programs: null,

@@ -304,6 +304,7 @@ fn main() {
         .color_format(wgpu::TextureFormat::Rgba8Unorm)
         .build()
         .expect("headless renderer (is a GPU adapter available?)");
+    renderer.renderer().set_gpu_timing(true);
     // The sun is far brighter than white and lit windows sit above it. ACES
     // rolls that off without shifting hue, so a blown highlight on glass still
     // reads as glass.

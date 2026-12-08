@@ -323,6 +323,9 @@ struct Output {
     /// This view's main-pass and shadow timers, swapped into the renderer
     /// while it draws.
     timers: (Option<GpuTimer>, Option<GpuTimer>),
+    /// Whether `timers` were asked for (they stay `None` without
+    /// `TIMESTAMP_QUERY`).
+    timed: bool,
     /// CPU milliseconds the last draw took, for when the GPU can't time it.
     cpu_ms: f32,
 }
@@ -336,6 +339,7 @@ impl Output {
             scale: 1.0,
             adaptive: None,
             timers,
+            timed: false,
             cpu_ms: 0.0,
         }
     }
@@ -365,6 +369,10 @@ pub struct ViewProducer {
     /// be on them.
     in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     max_in_flight: usize,
+    /// [`set_gpu_timing`](Self::set_gpu_timing).
+    gpu_timing: bool,
+    /// A [`RenderLoop`](super::RenderLoop) GPU budget wants every view timed.
+    budget_timing: bool,
 }
 
 /// The consumer side of a view: the newest finished frame, and what the
@@ -406,8 +414,9 @@ pub struct ViewFrame {
 pub struct ViewStats {
     /// Frames published a second, over about the last second.
     pub fps: f32,
-    /// What the last frame cost, in ms: GPU time where the adapter can time
-    /// it, else the CPU time to record it.
+    /// What the last frame cost, in ms: GPU time when the view is timed (see
+    /// [`ViewProducer::set_gpu_timing`]) and the adapter can time it, else
+    /// the CPU time to record it.
     pub frame_ms: f32,
     /// The render scale of the last frame.
     pub scale: f32,
@@ -431,7 +440,7 @@ impl ViewProducer {
         options: RendererOptions,
         gate: Option<SubmitGate>,
     ) -> (Self, ViewFrames) {
-        let mut renderer =
+        let renderer =
             Renderer::with_options(device.clone(), queue.clone(), format, 1, 1, options);
         let signal = Arc::new(Signal {
             dirty: Mutex::new(false),
@@ -441,9 +450,6 @@ impl ViewProducer {
             failure: Mutex::new(None),
             epoch: Instant::now(),
         });
-        // The first view times with the renderer's own timers.
-        let mut timers = (None, None);
-        renderer.swap_gpu_timers(&mut timers);
         let shared = Arc::new(Shared::new(signal.clone()));
         let producer = Self {
             renderer,
@@ -452,9 +458,11 @@ impl ViewProducer {
             format,
             signal,
             gate,
-            views: vec![Output::new(shared.clone(), timers)],
+            views: vec![Output::new(shared.clone(), (None, None))],
             in_flight: Default::default(),
             max_in_flight: 1,
+            gpu_timing: false,
+            budget_timing: false,
         };
         (producer, ViewFrames::new(shared))
     }
@@ -477,12 +485,56 @@ impl ViewProducer {
     /// [`ViewFrames`].
     pub fn add_view(&mut self) -> (ViewId, ViewFrames) {
         let shared = Arc::new(Shared::new(self.signal.clone()));
-        let timers = (
-            GpuTimer::new(&self.device, &self.queue),
-            GpuTimer::new(&self.device, &self.queue),
-        );
-        self.views.push(Output::new(shared.clone(), timers));
-        (ViewId(self.views.len() - 1), ViewFrames::new(shared))
+        self.views.push(Output::new(shared.clone(), (None, None)));
+        let id = ViewId(self.views.len() - 1);
+        self.sync_timers(id);
+        (id, ViewFrames::new(shared))
+    }
+
+    /// Time every view's main and shadow passes on the GPU, for
+    /// [`ViewMut::frame_ms`]. Off by default; a view with an
+    /// [`AdaptiveScale`], or under a [`RenderLoop`](super::RenderLoop) GPU
+    /// budget, is timed regardless.
+    ///
+    /// Each view's timers are two timestamp query sets, and Metal gives a
+    /// device only about 32 (see [`Renderer::set_gpu_timing`]). This, not
+    /// the renderer's own setting, is what times a producer's views.
+    pub fn set_gpu_timing(&mut self, on: bool) {
+        self.gpu_timing = on;
+        self.sync_all_timers();
+    }
+
+    pub fn gpu_timing(&self) -> bool {
+        self.gpu_timing
+    }
+
+    pub(crate) fn set_budget_timing(&mut self, on: bool) {
+        self.budget_timing = on;
+        self.sync_all_timers();
+    }
+
+    fn sync_all_timers(&mut self) {
+        for i in 0..self.views.len() {
+            self.sync_timers(ViewId(i));
+        }
+    }
+
+    /// Makes or drops `id`'s timers to match whether it should be timed.
+    fn sync_timers(&mut self, id: ViewId) {
+        let o = &mut self.views[id.0];
+        let want = self.gpu_timing || self.budget_timing || o.adaptive.is_some();
+        if want == o.timed {
+            return;
+        }
+        o.timed = want;
+        o.timers = if want {
+            (
+                GpuTimer::new(&self.device, &self.queue),
+                GpuTimer::new(&self.device, &self.queue),
+            )
+        } else {
+            (None, None)
+        };
     }
 
     /// The views whose [`ViewFrames`] is still alive, in the order they were
@@ -774,16 +826,27 @@ impl ViewMut<'_> {
     /// Chooses the render scale each frame to keep this view's frames within
     /// a budget (see [`AdaptiveScale`]), or `None` to keep the scale where it
     /// is.
+    ///
+    /// The view's passes are timed on the GPU while this is set, which is
+    /// what the budget is measured against where the adapter can.
     pub fn set_adaptive_scale(&mut self, adaptive: Option<AdaptiveScale>) {
         self.output_mut().adaptive = adaptive;
+        self.producer.sync_timers(self.id);
     }
 
     /// What this view's last frames cost in milliseconds: GPU time in the
-    /// main and shadow passes where the adapter can time them (a few frames
-    /// old), and otherwise the CPU time of the last draw, which leaves out
-    /// the GPU's work.
+    /// main and shadow passes when the view is timed (see
+    /// [`ViewProducer::set_gpu_timing`]) and the adapter can time them (a few
+    /// frames old), and otherwise the CPU time of the last draw, which leaves
+    /// out the GPU's work.
     pub fn frame_ms(&self) -> f32 {
         self.output().cost_ms()
+    }
+
+    /// Whether [`frame_ms`](Self::frame_ms) is GPU time: the view is timed
+    /// and the device has `TIMESTAMP_QUERY`.
+    pub fn is_gpu_timed(&self) -> bool {
+        self.output().timers.0.is_some()
     }
 
     /// Draws `scene` from `camera` and publishes the frame. Returns `false`,

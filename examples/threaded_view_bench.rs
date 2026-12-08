@@ -119,6 +119,7 @@ fn run(gpu: &GpuContext, mode: Mode, knots: usize, seconds: f32) -> Stats {
         None,
     );
     producer.renderer().set_msaa(4);
+    producer.set_gpu_timing(true);
     if mode == Mode::Adaptive {
         producer.set_adaptive_scale(Some(AdaptiveScale::new(ADAPTIVE_BUDGET_MS)));
     }

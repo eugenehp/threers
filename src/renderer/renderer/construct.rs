@@ -3805,6 +3805,7 @@ impl Renderer {
             geom_cache: IdentityKeyed::default(),
             frustum_culling: true,
             cull_stats: (0, 0),
+            gpu_timing: false,
             timer: None,
             shadow_timer: None,
             shadow_map: Default::default(),
@@ -3920,8 +3921,6 @@ impl Renderer {
         //
         // Defaults are installed here so the feature works out of the box; the
         // setters still override them.
-        renderer.timer = GpuTimer::new(&renderer.device, &renderer.queue);
-        renderer.shadow_timer = GpuTimer::new(&renderer.device, &renderer.queue);
         renderer.set_ssao_kernel(&default_ssao_kernel());
         renderer.set_ssao_noise(&default_ssao_noise());
         renderer

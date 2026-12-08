@@ -483,6 +483,7 @@ fn measure_shared_shadow_maps() {
     cam.position = Vector3::new(5.0, 4.0, 6.0);
     cam.look_at(Vector3::ZERO);
     let device = hr.renderer().device_arc();
+    hr.renderer().set_gpu_timing(true);
     for share in [false, true, false, true] {
         q.share_shadows = share;
         let mut shadow = Vec::new();

@@ -92,7 +92,9 @@ fn main() {
         let mut pass = UiPass::new(&gpu.device);
 
         // The render thread: what one frame draws, and nothing else.
-        let (producer, frames) = ViewProducer::on(&gpu, ViewOptions::default());
+        let (mut producer, frames) = ViewProducer::on(&gpu, ViewOptions::default());
+        // "ms a frame" is GPU time, in fixed mode as well as adaptive.
+        producer.set_gpu_timing(true);
         let render = RenderThread::spawn(RenderLoop::new(producer, world(), |w: &mut World, view| {
             let (yaw, pitch) = (w.yaw, w.pitch);
             w.camera.position = Vector3::new(

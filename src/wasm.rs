@@ -1768,9 +1768,18 @@ impl WebRenderer {
         self.renderer.cached_geometry_count()
     }
 
+    /// Measure GPU time for [`gpu_timings`](Self::gpu_timings) — see
+    /// [`Renderer::set_gpu_timing`](crate::Renderer::set_gpu_timing). Off by
+    /// default.
+    #[wasm_bindgen(js_name = setGpuTiming)]
+    pub fn set_gpu_timing(&mut self, on: bool) {
+        self.renderer.set_gpu_timing(on);
+    }
+
     /// `[main pass, shadow passes]`, GPU ms on the GPU's own clock
-    /// (`Renderer::gpu_frame_ms`, `gpu_shadow_ms`): a few frames old, 0 until
-    /// one lands and always on WebGL2, which has no timestamp queries. What a
+    /// (`Renderer::gpu_frame_ms`, `gpu_shadow_ms`): a few frames old, 0 with
+    /// [`setGpuTiming`](Self::set_gpu_timing) off, until one lands, and always
+    /// on WebGL2, which has no timestamp queries. What a
     /// page times itself — submit to `onSubmittedWorkDone` — is the browser's
     /// delivery as much as the GPU's work: a frame (~17 ms) in Firefox,
     /// whatever the GPU did.

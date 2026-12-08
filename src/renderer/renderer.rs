@@ -1379,7 +1379,11 @@ pub struct Renderer {
     /// — this is the only way to see that it is working, and the only way a
     /// test can tell a correct frustum from one that never rejects anything.
     cull_stats: (usize, usize),
-    /// GPU time for the main pass, when the adapter can measure it.
+    /// [`set_gpu_timing`](Self::set_gpu_timing): whether `timer` and
+    /// `shadow_timer` are wanted. Off by default.
+    gpu_timing: bool,
+    /// GPU time for the main pass, when timing is on and the adapter can
+    /// measure it.
     timer: Option<GpuTimer>,
     /// GPU time from the first shadow pass to the last, when one ran.
     shadow_timer: Option<GpuTimer>,
@@ -3323,9 +3327,35 @@ impl Renderer {
         self.specular_antialiasing
     }
 
+    /// Measure GPU time for [`gpu_frame_ms`](Self::gpu_frame_ms) and
+    /// [`gpu_shadow_ms`](Self::gpu_shadow_ms). Off by default.
+    ///
+    /// Each timer is a timestamp query set, and Metal gives a device only
+    /// about 32 of them: with both timers on every renderer, the 17th live
+    /// renderer on a device lost it. Turning timing off frees the sets.
+    /// Without `TIMESTAMP_QUERY` on the device this does nothing.
+    pub fn set_gpu_timing(&mut self, on: bool) {
+        if on == self.gpu_timing {
+            return;
+        }
+        self.gpu_timing = on;
+        if on {
+            self.timer = GpuTimer::new(&self.device, &self.queue);
+            self.shadow_timer = GpuTimer::new(&self.device, &self.queue);
+        } else {
+            self.timer = None;
+            self.shadow_timer = None;
+        }
+    }
+
+    pub fn gpu_timing(&self) -> bool {
+        self.gpu_timing
+    }
+
     /// GPU milliseconds in the main pass, from the most recently completed
-    /// readback — a few frames old, and 0.0 when the adapter has no timestamp
-    /// support or none has landed yet.
+    /// readback — a few frames old, and 0.0 when [timing is
+    /// off](Self::set_gpu_timing), the adapter has no timestamp support or
+    /// none has landed yet.
     ///
     /// This is the number to trust when comparing renderer changes. Wall-clock
     /// time round `render` measures CPU submission and whatever else the
@@ -3346,7 +3376,7 @@ impl Renderer {
     /// GPU milliseconds from the start of the first shadow pass to the end of
     /// the last, from the most recent completed readback of a render that drew
     /// them — like [`gpu_frame_ms`](Self::gpu_frame_ms), a few renders old,
-    /// and 0.0 without timestamp support.
+    /// and 0.0 with timing off or without timestamp support.
     pub fn gpu_shadow_ms(&self) -> f32 {
         self.shadow_timer
             .as_ref()

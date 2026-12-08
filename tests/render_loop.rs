@@ -2,7 +2,8 @@
 //! thread that runs it: each view draws its own scene at its own size and
 //! rate, on demand or continuously, not at all while hidden; the UI's commands
 //! reach the render thread; a panic there is reported, not frozen; a shared
-//! GPU budget takes resolution from the least important view first.
+//! GPU budget takes resolution from the least important view first, and times
+//! the views only while it is set.
 //!
 //! Skipped when no GPU adapter is available.
 
@@ -218,6 +219,24 @@ fn a_shared_budget_takes_resolution_from_the_least_important_view_first() {
     assert_eq!(scales(&mut l), (1.0, 1.0), "{seen:?}");
     let whole_at = seen.iter().position(|s| s.0 == 1.0).expect("main back to whole");
     assert!(seen[..=whole_at].iter().all(|s| s.1 == 0.25), "side grew first: {seen:?}");
+}
+
+/// The budget is GPU time, so it times every view while set — and only then:
+/// each view's timers are query sets, of which Metal has about 32.
+#[test]
+fn a_shared_budget_times_its_views_while_set() {
+    let Some(gpu) = gpu() else { return };
+    let measurable = gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let (mut l, _main) = counting_loop(&gpu);
+    let (side_id, _side) = l.add_view();
+    let timed = |l: &mut RenderLoop<Vec<u32>>| {
+        [ViewId::PRIMARY, side_id].map(|id| l.producer().view(id).is_gpu_timed())
+    };
+    assert_eq!(timed(&mut l), [false, false]);
+    l.set_gpu_budget(Some(8.0));
+    assert_eq!(timed(&mut l), [measurable, measurable]);
+    l.set_gpu_budget(None);
+    assert_eq!(timed(&mut l), [false, false]);
 }
 
 #[test]
