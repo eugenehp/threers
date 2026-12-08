@@ -9,9 +9,18 @@ API, so existing three.js code runs with an import change.
 [![docs.rs](https://docs.rs/threers/badge.svg)](https://docs.rs/threers)
 · **0.1.0** · [Changelog](CHANGELOG.md) · MIT
 
+- [Quick start](#quick-start)
+- [What's in it](#whats-in-it)
+- [Cargo features and crates](#cargo-features-and-crates)
+- [Examples](#examples)
+- [Browser demos](#browser-demos)
+- [Documentation](#documentation)
+
 ## Quick start
 
-**Rust**: `cargo add threers`, then render a frame to a PNG with no window:
+### Rust
+
+`cargo add threers`, then render a frame to a PNG with no window:
 
 ```rust
 use threers::prelude::*;
@@ -38,7 +47,9 @@ fn main() {
 }
 ```
 
-**Browser**: `npm i @threers/threers`, and keep writing three.js:
+### Browser
+
+`npm i @threers/threers`, and keep writing three.js:
 
 ```js
 import THREE, { initThreers } from '@threers/threers';
@@ -60,60 +71,100 @@ renderer.render(scene, camera);
 
 The shader does its own tone mapping and output encoding, because Chrome's
 WebGPU canvas is `bgra8unorm` rather than sRGB. Use the canvas's preferred
-format and leave colour to threers ([Web](docs/web.md)). Python and Node
-bindings: [docs/bindings.md](docs/bindings.md).
+format and leave colour to threers ([Web](docs/web.md)).
+
+### Python and Node
+
+See [docs/bindings.md](docs/bindings.md).
 
 ## What's in it
 
-The core is unconditional: scene graph, geometry, PBR materials, lights and
+The core is always on: scene graph, geometry, PBR materials, lights and
 shadows, custom WGSL, post-processing, controls, animation, and loaders for
-glTF, OBJ, STL, PLY, FBX, Collada, HDR and EXR. Each of the following is a
-self-contained subsystem, behind a Cargo feature where it says so.
+glTF, OBJ, STL, PLY, FBX, Collada, HDR and EXR. Everything below is a
+self-contained subsystem. Where one needs a Cargo feature, the feature is in
+brackets.
+
+### Rendering
 
 | | |
 |---|---|
 | [Materials](docs/materials.md) | Clearcoat, transmission, dispersion, anisotropy, sheen, iridescence; HDR pipeline, IBL, area lights; [bounced light](docs/materials.md#bounced-light) from path-traced probes |
-| [Fur and hair](docs/materials.md#fur) | Shell fur and strand hair, on static or skinned meshes: wind, drag and inertia, shadows, MSAA per strand, a hand that strokes them; `THREE.Fur` and `THREE.Hair` in the shim, demo in `web/examples/fur.html` |
-| [Particles, snow and sand](docs/particles.md) | Emitters with drag, turbulence and buoyancy; snow and sand that pile up at their angle of repose, drift and form dunes; lit, shadowed, black-body fire and smoke; GPU weather; dune seas shaded after Journey's sand; `THREE.Particles`, `THREE.SandBed` and `THREE.DesertSky` in the shim, demos in `web/examples/particles.html` and `dunes.html` |
-| [Gaussian splats](docs/splats.md) (`splats`) | Captured scenes as millions of splats, drawn with the scene on WebGPU, WebGL2 and Metal: the reference trainer's PLY, compressed PLY, Niantic's `.spz` and `.splat`; projection and colour checked against the reference rasteriser; a SIMD radix sort; `scene.addSplats` in the browser, viewer in `web/splats.html` |
-| [Soft bodies](docs/softbody.md) | Gummy creatures that tear and grow back: XPBD on tetrahedral lattices, built from SDF shapes, parts glued on, chains, goo; on the CPU (bit for bit the JavaScript original) or as WebGPU compute; `THREE.SoftBody` in the shim, demo in `web/examples/jelly.html` |
-| [Time smear](docs/time-smear.md) | Echoes in time over a rendered or decoded clip: moving things ghost at Gray-coded frames before and after themselves, still ones come back byte for byte; streams into the video exporters, any renderer (wgpu, Metal); `THREE.TimeSmear` in the shim, demo in `web/examples/time-smear.html` |
-| [Interactive effects](docs/fx.md) · [SDF](docs/sdf.md) | Glossy liquids that react to the pointer on buttons and any shape (`Venom`, `Gloss`), as components, effects and a stage you can add to; exact 2D/3D signed distance fields with smooth operators, ray marching and meshing, the same in WGSL |
-| [Colour](docs/colors.md) | Colour spaces (OkLCh, CIELAB, HSV, …), every CSS Color 4 string, ColorBrewer and Tableau schemes, d3-style log, quantile and threshold scales |
-| [Marks](docs/marks.md) | Data layers for maps, from points, paths and polygons to labels, heatmaps and tiles. `f64` precision, GPU filtering and picking, `MapView` and globe controls |
-| [Headless](docs/headless-render.md) | Offscreen rendering to RGBA, with no window or display; choosing the GPU, and testing on NVIDIA under Linux |
-| [Embedding](docs/embedding.md) | Viewports on an app's own windows (Tauri, Wry, tao, winit, raw handles), lazy pipelines warmed on worker threads, and a pipeline cache kept between runs |
-| [Deploying](docs/deploying.md) | A static site for Vercel, GitHub Pages, Netlify or Cloudflare: hashed wasm, preloading, caching headers, sizes |
-| [Web](docs/web.md) · [WebGL2](docs/webgl.md) (`webgl`) | WebAssembly on WebGPU, or WebGL2 where WebGPU is missing |
 | [Path tracing](docs/path-tracing.md) (`raytrace`) | Global illumination, refraction and depth of field, smoke, fire and clouds (OpenVDB), on CPU and GPU, with denoising |
-| [Fluid](docs/fluid.md) (`fluid`, `metal-fluid`) | 2D and 3D fluids as render passes, so they run on WebGL2 too; both on Metal alone too, without wgpu |
+| [Fur and hair](docs/materials.md#fur) | Shell fur and strand hair on static or skinned meshes: wind, drag and inertia, shadows, MSAA per strand, a hand that strokes them. `THREE.Fur`, `THREE.Hair` |
+| [Gaussian splats](docs/splats.md) (`splats`) | Captured scenes as millions of splats, drawn with the scene on WebGPU, WebGL2 and Metal. Reads the reference trainer's PLY, compressed PLY, Niantic's `.spz` and `.splat`; projection and colour checked against the reference rasteriser; SIMD radix sort. `scene.addSplats` |
 | [Planets](docs/planets.md) (`planet`) | Atmospheres, starfields, Earth from NASA imagery |
+| [Interactive effects](docs/fx.md) | Glossy liquids that react to the pointer on buttons and any shape (`Venom`, `Gloss`), as components, effects and a stage you can add to |
+| [Time smear](docs/time-smear.md) | Echoes in time over a rendered or decoded clip: moving things ghost at Gray-coded frames before and after themselves, still ones come back byte for byte; streams into the video exporters, on wgpu or Metal. `THREE.TimeSmear` |
+
+### Simulation
+
+| | |
+|---|---|
+| [Particles, snow and sand](docs/particles.md) | Emitters with drag, turbulence and buoyancy; snow and sand that pile up at their angle of repose, drift and form dunes; lit, shadowed, black-body fire and smoke; GPU weather; dune seas shaded after Journey's sand. `THREE.Particles`, `THREE.SandBed`, `THREE.DesertSky` |
+| [Soft bodies](docs/softbody.md) | Gummy creatures that tear and grow back: XPBD on tetrahedral lattices built from SDF shapes, parts glued on, chains, goo; on the CPU (bit for bit the JavaScript original) or as WebGPU compute. `THREE.SoftBody` |
+| [Fluid](docs/fluid.md) (`fluid`, `metal-fluid`) | 2D and 3D fluids as render passes, so they run on WebGL2 too, and on Metal alone without wgpu |
+| [Physics](docs/physics.md) | Rigid bodies in `threers-physics` |
+| [Finite and boundary elements](docs/fem.md) | `threers-fem`: a tetrahedral mesher for any closed geometry; stress, natural frequencies and heat by FEM; capacitance and acoustic radiation and scattering by BEM; from Rust, the browser, Python and Node |
+
+### Geometry and CAD
+
+| | |
+|---|---|
+| [Geometry nodes](docs/geometry_nodes.md) | Blender-style procedural geometry, about 215 nodes: attributes and lazy fields, texture graphs, particles, bevels, SDF modelling, terrain erosion, PCG point tools, attribute wrangle, MoGraph cloners and effectors, deformers, fracturing, sparse and ray-marched volumes, Bézier/NURBS curves, text, UV unwrapping, baking, node groups, Repeat/For Each/Simulation zones; node trees as JSON, also from JavaScript |
+| [SDF](docs/sdf.md) | Exact 2D/3D signed distance fields with smooth operators, ray marching and meshing, the same in WGSL |
 | [Mesh BVH and CSG](docs/mesh-bvh-csg.md) (`mesh-bvh`, `bvh-csg`) | Accelerated raycasts, and booleans with three-bvh-csg parity |
 | [OpenSCAD](docs/openscad.md) (`openscad`) | `.scad` front end, `Solid` DSL, watertight exact-CSG kernel |
 | [NURBS, B-rep, STEP](docs/brep-nurbs-plan.md) (`nurbs`, `brep`, `step`) | Exact curved surfaces, analytic booleans, ISO 10303-21 |
-| [Geometry nodes](docs/geometry_nodes.md) | Blender-style procedural geometry: a geometry set with attributes, lazy fields, about 215 nodes including texture graphs, particles, bevels, SDF modelling, terrain erosion, PCG point tools, an attribute wrangle, MoGraph cloners and effectors, deformers, falloffs, formulas, fracturing, sparse and ray-marched volumes, Bézier/NURBS curves with handle types, text, UV unwrapping, baking, textures, sampling and raycasts, node groups, and Repeat, For Each and Simulation zones, and node trees as JSON (also from JavaScript) |
-| [Lattices](docs/lattices.md) · [Kirigami](docs/kirigami.md) | 44 lattice generators — TPMS, struts, textiles, infill, foams on random, crystal, relaxed and two-size seeds, grown grains, and scale-rich networks grown ligament by ligament in any polygon — with physical properties, print checks and simplification; foldable sheets |
+| [Lattices](docs/lattices.md) | 44 generators: TPMS, struts, textiles, infill, foams on random, crystal, relaxed and two-size seeds, grown grains, scale-rich networks grown ligament by ligament in any polygon; physical properties, print checks and simplification |
+| [Kirigami](docs/kirigami.md) | Foldable sheets |
+
+### Data, colour and maps
+
+| | |
+|---|---|
+| [Colour](docs/colors.md) | Colour spaces (OkLCh, CIELAB, HSV, …), every CSS Color 4 string, ColorBrewer and Tableau schemes, d3-style log, quantile and threshold scales |
+| [Marks](docs/marks.md) | Data layers for maps, from points, paths and polygons to labels, heatmaps and tiles; `f64` precision, GPU filtering and picking, `MapView` and globe controls |
+| [RLX](docs/rlx.md) (`rlx`, `rlx-geo`) | Tensors and learned grading |
+
+### Media and interchange
+
+| | |
+|---|---|
 | [USD](docs/usd.md) (`usd`) · [glTF](docs/gltf.md) · [Draco](docs/draco.md) · [KTX2](docs/ktx2.md) · [Alembic](docs/alembic.md) | Interchange, read and written where the format allows |
-| [Video](docs/codecs.md) ([`threers-video`](crates/threers-video); `native-codec`, `native-decode`, `gif`, `nvidia`, `vaapi`) · [Captions](docs/captions.md) · [SVG](docs/svg.md) | Video playing on meshes at up to 8K, colour converted on the GPU, with its soundtrack ([`VideoPlayer`](docs/codecs.md#video-on-a-mesh)); GIF, APNG, WebM, H.264 and HEVC encoders, H.264/HEVC/VP9/AV1 and AAC/MP3/Opus/Vorbis/FLAC decoders in pure Rust (also standalone as [`threers-codec`](crates/threers-codec)), hardware through VideoToolbox (macOS), NVENC/NVDEC (NVIDIA) and VAAPI (AMD, Intel); SRT/WebVTT; vector output |
+| [Video](docs/codecs.md) ([`threers-video`](crates/threers-video); `native-codec`, `native-decode`, `gif`, `nvidia`, `vaapi`) | Video on meshes at up to 8K, colour converted on the GPU, with its soundtrack ([`VideoPlayer`](docs/codecs.md#video-on-a-mesh)). Pure-Rust GIF, APNG, WebM, H.264 and HEVC encoders and H.264/HEVC/VP9/AV1 and AAC/MP3/Opus/Vorbis/FLAC decoders (standalone as [`threers-codec`](crates/threers-codec)); hardware through VideoToolbox (macOS), NVENC/NVDEC (NVIDIA) and VAAPI (AMD, Intel) |
+| [Captions](docs/captions.md) · [SVG](docs/svg.md) | SRT/WebVTT; vector output |
+
+### Platforms and apps
+
+| | |
+|---|---|
+| [Web](docs/web.md) · [WebGL2](docs/webgl.md) (`webgl`) | WebAssembly on WebGPU, or WebGL2 where WebGPU is missing |
+| [Headless](docs/headless-render.md) | Offscreen rendering to RGBA with no window or display; choosing the GPU; testing on NVIDIA under Linux |
+| [Embedding](docs/embedding.md) | Viewports on an app's own windows (Tauri, Wry, tao, winit, raw handles), lazy pipelines warmed on worker threads, a pipeline cache kept between runs |
+| [Deploying](docs/deploying.md) | A static site for Vercel, GitHub Pages, Netlify or Cloudflare: hashed wasm, preloading, caching headers, sizes |
 | [Metal and visionOS](docs/apple-platforms.md) (`metal`, `visionos`) | A second renderer on Metal, and the CompositorServices loop |
-| [XR](docs/xr.md) (`xr`, `xr-visionos`) | Headsets: any scene per eye, a UI on a panel, controllers, hands and look-and-pinch, on WebXR and natively on Apple Vision Pro; a new Vision Pro app with `scripts/new-visionos-app.sh` |
-| [RLX](docs/rlx.md) (`rlx`, `rlx-geo`) · [Physics](docs/physics.md) | Tensors and learned grading; rigid bodies in `threers-physics` |
-| [Finite and boundary elements](docs/fem.md) | `threers-fem`: a tetrahedral mesher for any closed geometry; stress, natural frequencies and heat by FEM; capacitance and acoustic radiation and scattering by BEM; from Rust, the browser, Python and Node, demo in `web/fem/` |
-| [Games](docs/ecs.md) · [tutorial](docs/ecs-tutorial.md) | `threers-ecs`: entities, components and systems over the scene graph, parallel systems, input, sound, physics and cars, dev tools, rewind and replays; runs in a window (wgpu or Metal), a browser or a Tauri app |
+| [XR](docs/xr.md) (`xr`, `xr-visionos`) | Headsets: any scene per eye, a UI on a panel, controllers, hands and look-and-pinch, on WebXR and natively on Apple Vision Pro; new Vision Pro apps from `scripts/new-visionos-app.sh` |
+| [Games](docs/ecs.md) · [tutorial](docs/ecs-tutorial.md) | `threers-ecs`: entities, components and systems over the scene graph, parallel systems, input, sound, physics and cars, dev tools, rewind and replays; in a window (wgpu or Metal), a browser or a Tauri app |
+
+## Cargo features and crates
+
+The core builds on its own. With `default-features = false` you get math, the
+scene graph, geometry, materials and loaders, with no GPU stack. `render` adds
+the renderer.
 
 Bundles turn on related features together: `cad`, `media`, `gi`, `apple`,
 `full` (native) and `wasm-full` (browser). The full table is in the
-[crate docs](https://docs.rs/threers). Long form: [docs/features.md](docs/features.md).
+[crate docs](https://docs.rs/threers), and the long form in
+[docs/features.md](docs/features.md).
 
-The core builds on its own: `default-features = false` is math, the scene
-graph, geometry, materials and loaders, with no GPU stack, and `render` adds
-the renderer. The pieces that stand alone are crates of their own —
-[`threers-math`](crates/threers-math), [`threers-captions`](crates/threers-captions),
-[`threers-audio`](crates/threers-audio), [`threers-codec`](crates/threers-codec),
-[`threers-splat-sort`](crates/threers-splat-sort) and [`threers-ui`](crates/threers-ui) underneath, [`threers-video`](crates/threers-video), `threers-physics` and
-`threers-animation` on top, and [`threers-swipe`](crates/threers-swipe) beside `threers-ui`:
-gesture typing for its on-screen keyboard (opt-in, the `swipe` feature),
-trained here on FUTO's MIT swipe corpus, English weights included.
+The pieces that stand alone are crates of their own:
+
+| Layer | Crates |
+|---|---|
+| Underneath | [`threers-math`](crates/threers-math), [`threers-captions`](crates/threers-captions), [`threers-audio`](crates/threers-audio), [`threers-codec`](crates/threers-codec), [`threers-splat-sort`](crates/threers-splat-sort), [`threers-ui`](crates/threers-ui) |
+| On top | [`threers-video`](crates/threers-video), `threers-physics`, `threers-animation`, `threers-ecs`, `threers-fem` |
+| Beside `threers-ui` | [`threers-swipe`](crates/threers-swipe): gesture typing for the on-screen keyboard (opt-in, the `swipe` feature), trained on FUTO's MIT swipe corpus, English weights included |
 
 ## Examples
 
@@ -123,88 +174,148 @@ trained here on FUTO's MIT swipe corpus, English weights included.
 <a href="docs/lattices.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_foams.jpg" width="820" alt="Voronoi foams on six seed layouts, open, closed and wet"></a>
 <br><sub>Voronoi foams on random, Kelvin, Weaire–Phelan, C15, relaxed and two-size seeds — open, closed and wet (<code>lattice_foams</code>; see <a href="docs/lattices.md">docs/lattices.md</a>).</sub>
 
-101 examples render a picture; each is in [docs/examples.md](docs/examples.md)
-with the command that makes it. They all run headless, so they work the same
-on a laptop and in CI.
+101 examples render a picture. Each one is listed in
+[docs/examples.md](docs/examples.md) with the command that makes it. They all
+run headless, so they work the same on a laptop and in CI.
+
+### Path tracing
 
 | | | | |
 |---|---|---|---|
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/backend_parity.jpg" width="200" alt="backend_parity"></a><br><sub><code>backend_parity</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/camera_effects.jpg" width="200" alt="camera_effects"></a><br><sub><code>camera_effects</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/campfire.jpg" width="200" alt="campfire"></a><br><sub><code>campfire</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/captions_render.jpg" width="200" alt="captions_render"></a><br><sub><code>captions_render</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/cuboct.jpg" width="200" alt="cuboct"></a><br><sub><code>cuboct</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/dart_frog.jpg" width="200" alt="dart_frog"></a><br><sub><code>dart_frog</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/data_charts.jpg" width="200" alt="data_charts"></a><br><sub><code>data_charts</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/denoise_ab.jpg" width="200" alt="denoise_ab"></a><br><sub><code>denoise_ab</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/denoise_compare.jpg" width="200" alt="denoise_compare"></a><br><sub><code>denoise_compare</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/dunes.jpg" width="200" alt="dunes"></a><br><sub><code>dunes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/earth_sun_flare.jpg" width="200" alt="earth_sun_flare"></a><br><sub><code>earth_sun_flare</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fluid3d.jpg" width="200" alt="fluid3d"></a><br><sub><code>fluid3d</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fluid_render.jpg" width="200" alt="fluid_render"></a><br><sub><code>fluid_render</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur.jpg" width="200" alt="fur"></a><br><sub><code>fur</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_closeup.jpg" width="200" alt="fur_closeup"></a><br><sub><code>fur_closeup</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_motion.jpg" width="200" alt="fur_motion"></a><br><sub><code>fur_motion</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_stroke.jpg" width="200" alt="fur_stroke"></a><br><sub><code>fur_stroke</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes.jpg" width="200" alt="geometry_nodes"></a><br><sub><code>geometry_nodes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_baked.jpg" width="200" alt="geometry_nodes_baked"></a><br><sub><code>geometry_nodes_baked</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_gallery.jpg" width="200" alt="geometry_nodes_gallery"></a><br><sub><code>geometry_nodes_gallery</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_houdini.jpg" width="200" alt="geometry_nodes_houdini"></a><br><sub><code>geometry_nodes_houdini</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_interact.jpg" width="200" alt="geometry_nodes_interact"></a><br><sub><code>geometry_nodes_interact</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_mograph.jpg" width="200" alt="geometry_nodes_mograph"></a><br><sub><code>geometry_nodes_mograph</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_studio.jpg" width="200" alt="geometry_nodes_studio"></a><br><sub><code>geometry_nodes_studio</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_textures.jpg" width="200" alt="geometry_nodes_textures"></a><br><sub><code>geometry_nodes_textures</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_vfx.jpg" width="200" alt="geometry_nodes_vfx"></a><br><sub><code>geometry_nodes_vfx</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_volume_sorting.jpg" width="200" alt="geometry_nodes_volume_sorting"></a><br><sub><code>geometry_nodes_volume_sorting</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_volumes.jpg" width="200" alt="geometry_nodes_volumes"></a><br><sub><code>geometry_nodes_volumes</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_zones.jpg" width="200" alt="geometry_nodes_zones"></a><br><sub><code>geometry_nodes_zones</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/glass_modes.jpg" width="200" alt="glass_modes"></a><br><sub><code>glass_modes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/god_rays.jpg" width="200" alt="god_rays"></a><br><sub><code>god_rays</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/hair.jpg" width="200" alt="hair"></a><br><sub><code>hair</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/hdri_lighting.jpg" width="200" alt="hdri_lighting"></a><br><sub><code>hdri_lighting</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ik_servo_demo.jpg" width="200" alt="ik_servo_demo"></a><br><sub><code>ik_servo_demo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/jade_render.jpg" width="200" alt="jade_render"></a><br><sub><code>jade_render</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/kirigami.jpg" width="200" alt="kirigami"></a><br><sub><code>kirigami</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice.jpg" width="200" alt="lattice"></a><br><sub><code>lattice</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_engineering.jpg" width="200" alt="lattice_engineering"></a><br><sub><code>lattice_engineering</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_foams.jpg" width="200" alt="lattice_foams"></a><br><sub><code>lattice_foams</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_print.jpg" width="200" alt="lattice_print"></a><br><sub><code>lattice_print</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_scale_rich.jpg" width="200" alt="lattice_scale_rich"></a><br><sub><code>lattice_scale_rich</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_shapes.jpg" width="200" alt="lattice_shapes"></a><br><sub><code>lattice_shapes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_textiles.jpg" width="200" alt="lattice_textiles"></a><br><sub><code>lattice_textiles</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lens_and_looks.jpg" width="200" alt="lens_and_looks"></a><br><sub><code>lens_and_looks</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lighting_and_style.jpg" width="200" alt="lighting_and_style"></a><br><sub><code>lighting_and_style</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/looks_and_weather.jpg" width="200" alt="looks_and_weather"></a><br><sub><code>looks_and_weather</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/map_demo.jpg" width="200" alt="map_demo"></a><br><sub><code>map_demo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/marks_map.jpg" width="200" alt="marks_map"></a><br><sub><code>marks_map</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/material_chart.jpg" width="200" alt="material_chart"></a><br><sub><code>material_chart</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/metal_headless.jpg" width="200" alt="metal_headless"></a><br><sub><code>metal_headless</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/metal_stereo.jpg" width="200" alt="metal_stereo"></a><br><sub><code>metal_stereo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/nema17.jpg" width="200" alt="nema17"></a><br><sub><code>nema17</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/neon_logo.jpg" width="200" alt="neon_logo"></a><br><sub><code>neon_logo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ocean_water.jpg" width="200" alt="ocean_water"></a><br><sub><code>ocean_water</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/openscad_gallery.jpg" width="200" alt="openscad_gallery"></a><br><sub><code>openscad_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/openscad_render.jpg" width="200" alt="openscad_render"></a><br><sub><code>openscad_render</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/dart_frog.jpg" width="200" alt="dart_frog"></a><br><sub><code>dart_frog</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/product_shot.jpg" width="200" alt="product_shot"></a><br><sub><code>product_shot</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/raspberry.jpg" width="200" alt="raspberry"></a><br><sub><code>raspberry</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/jade_render.jpg" width="200" alt="jade_render"></a><br><sub><code>jade_render</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/path_trace.jpg" width="200" alt="path_trace"></a><br><sub><code>path_trace</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/path_trace_gpu.jpg" width="200" alt="path_trace_gpu"></a><br><sub><code>path_trace_gpu</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/viewport_path_trace.jpg" width="200" alt="viewport_path_trace"></a><br><sub><code>viewport_path_trace</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/progressive_denoise.jpg" width="200" alt="progressive_denoise"></a><br><sub><code>progressive_denoise</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/denoise_compare.jpg" width="200" alt="denoise_compare"></a><br><sub><code>denoise_compare</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/denoise_ab.jpg" width="200" alt="denoise_ab"></a><br><sub><code>denoise_ab</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/hdri_lighting.jpg" width="200" alt="hdri_lighting"></a><br><sub><code>hdri_lighting</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/glass_modes.jpg" width="200" alt="glass_modes"></a><br><sub><code>glass_modes</code></sub> |
+
+### Materials, lighting and post-processing
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/material_chart.jpg" width="200" alt="material_chart"></a><br><sub><code>material_chart</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/neon_logo.jpg" width="200" alt="neon_logo"></a><br><sub><code>neon_logo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/spacecraft_render.jpg" width="200" alt="spacecraft_render"></a><br><sub><code>spacecraft_render</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/retrofuturism.jpg" width="200" alt="retrofuturism"></a><br><sub><code>retrofuturism</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/shadow_types.jpg" width="200" alt="shadow_types"></a><br><sub><code>shadow_types</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/god_rays.jpg" width="200" alt="god_rays"></a><br><sub><code>god_rays</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/postfx_chain.jpg" width="200" alt="postfx_chain"></a><br><sub><code>postfx_chain</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/camera_effects.jpg" width="200" alt="camera_effects"></a><br><sub><code>camera_effects</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lighting_and_style.jpg" width="200" alt="lighting_and_style"></a><br><sub><code>lighting_and_style</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lens_and_looks.jpg" width="200" alt="lens_and_looks"></a><br><sub><code>lens_and_looks</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/looks_and_weather.jpg" width="200" alt="looks_and_weather"></a><br><sub><code>looks_and_weather</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/skinned_animation.jpg" width="200" alt="skinned_animation"></a><br><sub><code>skinned_animation</code></sub> |
+
+### Renderers and views
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/backend_parity.jpg" width="200" alt="backend_parity"></a><br><sub><code>backend_parity</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/metal_headless.jpg" width="200" alt="metal_headless"></a><br><sub><code>metal_headless</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/metal_stereo.jpg" width="200" alt="metal_stereo"></a><br><sub><code>metal_stereo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/quad_view.jpg" width="200" alt="quad_view"></a><br><sub><code>quad_view</code></sub> |
+
+### Fur, particles and simulation
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur.jpg" width="200" alt="fur"></a><br><sub><code>fur</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_closeup.jpg" width="200" alt="fur_closeup"></a><br><sub><code>fur_closeup</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_motion.jpg" width="200" alt="fur_motion"></a><br><sub><code>fur_motion</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fur_stroke.jpg" width="200" alt="fur_stroke"></a><br><sub><code>fur_stroke</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/hair.jpg" width="200" alt="hair"></a><br><sub><code>hair</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/particles.jpg" width="200" alt="particles"></a><br><sub><code>particles</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/campfire.jpg" width="200" alt="campfire"></a><br><sub><code>campfire</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/snow.jpg" width="200" alt="snow"></a><br><sub><code>snow</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/sand.jpg" width="200" alt="sand"></a><br><sub><code>sand</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/dunes.jpg" width="200" alt="dunes"></a><br><sub><code>dunes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ocean_water.jpg" width="200" alt="ocean_water"></a><br><sub><code>ocean_water</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fluid_render.jpg" width="200" alt="fluid_render"></a><br><sub><code>fluid_render</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/fluid3d.jpg" width="200" alt="fluid3d"></a><br><sub><code>fluid3d</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/tower_collapse.jpg" width="200" alt="tower_collapse"></a><br><sub><code>tower_collapse</code></sub> |  |  |
+
+### Gaussian splats
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats.jpg" width="200" alt="splats"></a><br><sub><code>splats</code></sub> | <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats_lizard.jpg" width="200" alt="Gaussian splats: a horned lizard statue"></a><br><sub><code>splats</code> · hornedlizard.spz</sub> | <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats_raccoon.jpg" width="200" alt="Gaussian splats: raccoons carved in a stump"></a><br><sub><code>splats</code> · racoonfamily.spz</sub> |  |
+
+The two splat captures are Niantic's `.spz` samples (MIT, from
+[nianticlabs/spz](https://github.com/nianticlabs/spz)); load your own with
+`--features splats`, see [docs/splats.md](docs/splats.md).
+
+### Planets
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/realistic_earth.jpg" width="200" alt="realistic_earth"></a><br><sub><code>realistic_earth</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/earth_sun_flare.jpg" width="200" alt="earth_sun_flare"></a><br><sub><code>earth_sun_flare</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/pole_probe.jpg" width="200" alt="pole_probe"></a><br><sub><code>pole_probe</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/starfield_probe.jpg" width="200" alt="starfield_probe"></a><br><sub><code>starfield_probe</code></sub> |
+
+### Geometry nodes
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes.jpg" width="200" alt="geometry_nodes"></a><br><sub><code>geometry_nodes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_gallery.jpg" width="200" alt="geometry_nodes_gallery"></a><br><sub><code>geometry_nodes_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_textures.jpg" width="200" alt="geometry_nodes_textures"></a><br><sub><code>geometry_nodes_textures</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_zones.jpg" width="200" alt="geometry_nodes_zones"></a><br><sub><code>geometry_nodes_zones</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_volumes.jpg" width="200" alt="geometry_nodes_volumes"></a><br><sub><code>geometry_nodes_volumes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_baked.jpg" width="200" alt="geometry_nodes_baked"></a><br><sub><code>geometry_nodes_baked</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_interact.jpg" width="200" alt="geometry_nodes_interact"></a><br><sub><code>geometry_nodes_interact</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_volume_sorting.jpg" width="200" alt="geometry_nodes_volume_sorting"></a><br><sub><code>geometry_nodes_volume_sorting</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_vfx.jpg" width="200" alt="geometry_nodes_vfx"></a><br><sub><code>geometry_nodes_vfx</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_houdini.jpg" width="200" alt="geometry_nodes_houdini"></a><br><sub><code>geometry_nodes_houdini</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_mograph.jpg" width="200" alt="geometry_nodes_mograph"></a><br><sub><code>geometry_nodes_mograph</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/geometry_nodes_studio.jpg" width="200" alt="geometry_nodes_studio"></a><br><sub><code>geometry_nodes_studio</code></sub> |
+
+### Lattices, origami and kirigami
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice.jpg" width="200" alt="lattice"></a><br><sub><code>lattice</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_shapes.jpg" width="200" alt="lattice_shapes"></a><br><sub><code>lattice_shapes</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_foams.jpg" width="200" alt="lattice_foams"></a><br><sub><code>lattice_foams</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_scale_rich.jpg" width="200" alt="lattice_scale_rich"></a><br><sub><code>lattice_scale_rich</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_textiles.jpg" width="200" alt="lattice_textiles"></a><br><sub><code>lattice_textiles</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_engineering.jpg" width="200" alt="lattice_engineering"></a><br><sub><code>lattice_engineering</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/lattice_print.jpg" width="200" alt="lattice_print"></a><br><sub><code>lattice_print</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/cuboct.jpg" width="200" alt="cuboct"></a><br><sub><code>cuboct</code></sub> |
 | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/origami.jpg" width="200" alt="origami"></a><br><sub><code>origami</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/origami_gallery.jpg" width="200" alt="origami_gallery"></a><br><sub><code>origami_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/origami_miura.jpg" width="200" alt="origami_miura"></a><br><sub><code>origami_miura</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/origami_twist.jpg" width="200" alt="origami_twist"></a><br><sub><code>origami_twist</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/particles.jpg" width="200" alt="particles"></a><br><sub><code>particles</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/path_trace.jpg" width="200" alt="path_trace"></a><br><sub><code>path_trace</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/path_trace_gpu.jpg" width="200" alt="path_trace_gpu"></a><br><sub><code>path_trace_gpu</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/pole_probe.jpg" width="200" alt="pole_probe"></a><br><sub><code>pole_probe</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/postfx_chain.jpg" width="200" alt="postfx_chain"></a><br><sub><code>postfx_chain</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/printer_assembly.jpg" width="200" alt="printer_assembly"></a><br><sub><code>printer_assembly</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/product_shot.jpg" width="200" alt="product_shot"></a><br><sub><code>product_shot</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/progressive_denoise.jpg" width="200" alt="progressive_denoise"></a><br><sub><code>progressive_denoise</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/quad_view.jpg" width="200" alt="quad_view"></a><br><sub><code>quad_view</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/raspberry.jpg" width="200" alt="raspberry"></a><br><sub><code>raspberry</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/realistic_earth.jpg" width="200" alt="realistic_earth"></a><br><sub><code>realistic_earth</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/retrofuturism.jpg" width="200" alt="retrofuturism"></a><br><sub><code>retrofuturism</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_conv_postfx.jpg" width="200" alt="rlx_conv_postfx"></a><br><sub><code>rlx_conv_postfx</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_fit_grade.jpg" width="200" alt="rlx_fit_grade"></a><br><sub><code>rlx_fit_grade</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_frame_filter.jpg" width="200" alt="rlx_frame_filter"></a><br><sub><code>rlx_frame_filter</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_erosion.jpg" width="200" alt="rlx_geo_erosion"></a><br><sub><code>rlx_geo_erosion</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_materials.jpg" width="200" alt="rlx_geo_materials"></a><br><sub><code>rlx_geo_materials</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_refine.jpg" width="200" alt="rlx_geo_refine"></a><br><sub><code>rlx_geo_refine</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_terrain.jpg" width="200" alt="rlx_geo_terrain"></a><br><sub><code>rlx_geo_terrain</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_mesh_smooth.jpg" width="200" alt="rlx_mesh_smooth"></a><br><sub><code>rlx_mesh_smooth</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_palette.jpg" width="200" alt="rlx_palette"></a><br><sub><code>rlx_palette</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/sand.jpg" width="200" alt="sand"></a><br><sub><code>sand</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/scad_profile.jpg" width="200" alt="scad_profile"></a><br><sub><code>scad_profile</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/shadow_types.jpg" width="200" alt="shadow_types"></a><br><sub><code>shadow_types</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/simcity_render.jpg" width="200" alt="simcity_render"></a><br><sub><code>simcity_render</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/skinned_animation.jpg" width="200" alt="skinned_animation"></a><br><sub><code>skinned_animation</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/snow.jpg" width="200" alt="snow"></a><br><sub><code>snow</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/spacecraft_render.jpg" width="200" alt="spacecraft_render"></a><br><sub><code>spacecraft_render</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/starfield_probe.jpg" width="200" alt="starfield_probe"></a><br><sub><code>starfield_probe</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/svg_gallery.jpg" width="200" alt="svg_gallery"></a><br><sub><code>svg_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/tower_collapse.jpg" width="200" alt="tower_collapse"></a><br><sub><code>tower_collapse</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ui_panel.jpg" width="200" alt="ui_panel"></a><br><sub><code>ui_panel</code></sub> |
-| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/usd_stage.jpg" width="200" alt="usd_stage"></a><br><sub><code>usd_stage</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/venom_button.jpg" width="200" alt="venom_button"></a><br><sub><code>venom_button</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/venom_gallery.jpg" width="200" alt="venom_gallery"></a><br><sub><code>venom_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/viewport_path_trace.jpg" width="200" alt="viewport_path_trace"></a><br><sub><code>viewport_path_trace</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/kirigami.jpg" width="200" alt="kirigami"></a><br><sub><code>kirigami</code></sub> |  |  |  |
+
+### CAD, interchange and vector
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/openscad_render.jpg" width="200" alt="openscad_render"></a><br><sub><code>openscad_render</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/openscad_gallery.jpg" width="200" alt="openscad_gallery"></a><br><sub><code>openscad_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/scad_profile.jpg" width="200" alt="scad_profile"></a><br><sub><code>scad_profile</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/nema17.jpg" width="200" alt="nema17"></a><br><sub><code>nema17</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/printer_assembly.jpg" width="200" alt="printer_assembly"></a><br><sub><code>printer_assembly</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ik_servo_demo.jpg" width="200" alt="ik_servo_demo"></a><br><sub><code>ik_servo_demo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/usd_stage.jpg" width="200" alt="usd_stage"></a><br><sub><code>usd_stage</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/svg_gallery.jpg" width="200" alt="svg_gallery"></a><br><sub><code>svg_gallery</code></sub> |
 | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/volume_slices.jpg" width="200" alt="volume_slices"></a><br><sub><code>volume_slices</code></sub> |  |  |  |
-| <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats.jpg" width="200" alt="splats"></a><br><sub><code>splats</code></sub> | <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats_lizard.jpg" width="200" alt="Gaussian splats: a horned lizard statue"></a><br><sub><code>splats</code> · hornedlizard.spz</sub> |  |  |
-| <a href="docs/splats.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/splats_raccoon.jpg" width="200" alt="Gaussian splats: raccoons carved in a stump"></a><br><sub><code>splats</code> · racoonfamily.spz</sub> | <a href="crates/threers-swipe"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/swipe_typing.gif" width="200" alt="Gesture typing on the on-screen keyboard: Hello how are you today, each word drawn across the keys"></a><br><sub><code>swipe-demo</code> · gesture typing</sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/whiteboard.jpg" width="200" alt="A hand-drawn-style whiteboard: a flowchart of sketchy shapes with hatched fills, arrows and labels"></a><br><sub><code>whiteboard</code></sub> |  |
 
-Interactive ones open a window, for example `cargo run --release --example
-map_demo --features captions`, `--example marks_map` or `--example venom_button`. The rest of
-[`examples/`](examples/) export video or print numbers.
+### Data and maps
 
-Gesture typing runs in the browser: `SERVE=1 web/swipe-demo/build.sh`, then
-open `http://localhost:8787/swipe-demo/` and draw words across the keys
-([`threers-swipe`](crates/threers-swipe), the opt-in `swipe` feature of the
-keyboard; the GIF above is that page, swiped by
-[`scripts/swipe-demo-gif.mjs`](scripts/swipe-demo-gif.mjs)).
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/data_charts.jpg" width="200" alt="data_charts"></a><br><sub><code>data_charts</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/map_demo.jpg" width="200" alt="map_demo"></a><br><sub><code>map_demo</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/marks_map.jpg" width="200" alt="marks_map"></a><br><sub><code>marks_map</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/simcity_render.jpg" width="200" alt="simcity_render"></a><br><sub><code>simcity_render</code></sub> |
 
-The whiteboard draws shapes, arrows, pencil strokes and labels that look made
-by hand, every wobble from a seed the element keeps; arrows stay attached to
-the shapes they point at, and a PNG export carries the board so it opens again.
-`cargo run --release --example whiteboard` opens it in a window, and
-`SERVE=1 web/whiteboard/build.sh` serves the same code compiled to wasm at
-`http://localhost:8787/whiteboard/`, drawn on a 2D canvas with no WebGPU
-needed. `cargo test --test whiteboard` and
-[`scripts/whiteboard-browser-test.py`](scripts/whiteboard-browser-test.py)
-drive both with input.
+### Learned processing (RLX)
 
-Gaussian splats (`--features splats`) load the trainer's PLY, compressed PLY,
-`.spz` and `.splat`, and [`web/splats.html`](web/splats.html) views them in the
-browser; the two captures above are Niantic's `.spz` samples (MIT, from
-[nianticlabs/spz](https://github.com/nianticlabs/spz)). See
-[docs/splats.md](docs/splats.md).
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_conv_postfx.jpg" width="200" alt="rlx_conv_postfx"></a><br><sub><code>rlx_conv_postfx</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_fit_grade.jpg" width="200" alt="rlx_fit_grade"></a><br><sub><code>rlx_fit_grade</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_frame_filter.jpg" width="200" alt="rlx_frame_filter"></a><br><sub><code>rlx_frame_filter</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_palette.jpg" width="200" alt="rlx_palette"></a><br><sub><code>rlx_palette</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_mesh_smooth.jpg" width="200" alt="rlx_mesh_smooth"></a><br><sub><code>rlx_mesh_smooth</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_terrain.jpg" width="200" alt="rlx_geo_terrain"></a><br><sub><code>rlx_geo_terrain</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_refine.jpg" width="200" alt="rlx_geo_refine"></a><br><sub><code>rlx_geo_refine</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_erosion.jpg" width="200" alt="rlx_geo_erosion"></a><br><sub><code>rlx_geo_erosion</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/rlx_geo_materials.jpg" width="200" alt="rlx_geo_materials"></a><br><sub><code>rlx_geo_materials</code></sub> |  |  |  |
 
-In the browser, [`web/examples/jelly.html`](web/examples/jelly.html) is a set of
-gummy creatures you can pull apart: tentacles, arms, tails and ears tear off,
-twitch on the table and grow back. Each is a few `THREE.SDF` fields meshed by
-surface nets in wasm, on an XPBD soft body (`THREE.SoftBody`), drawn as
-refracting gel. See [docs/softbody.md](docs/softbody.md).
+### UI and interactive effects
+
+| | | | |
+|---|---|---|---|
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/ui_panel.jpg" width="200" alt="ui_panel"></a><br><sub><code>ui_panel</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/venom_button.jpg" width="200" alt="venom_button"></a><br><sub><code>venom_button</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/venom_gallery.jpg" width="200" alt="venom_gallery"></a><br><sub><code>venom_gallery</code></sub> | <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/captions_render.jpg" width="200" alt="captions_render"></a><br><sub><code>captions_render</code></sub> |
+| <a href="docs/examples.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/whiteboard.jpg" width="200" alt="A hand-drawn-style whiteboard: a flowchart of sketchy shapes with hatched fills, arrows and labels"></a><br><sub><code>whiteboard</code></sub> | <a href="crates/threers-swipe"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/swipe_typing.gif" width="200" alt="Gesture typing on the on-screen keyboard: Hello how are you today, each word drawn across the keys"></a><br><sub><code>swipe-demo</code> · gesture typing</sub> |  |  |
+
+Interactive examples open a window:
+
+```sh
+cargo run --release --example map_demo --features captions
+cargo run --release --example marks_map
+cargo run --release --example venom_button
+cargo run --release --example whiteboard
+```
+
+The rest of [`examples/`](examples/) export video or print numbers.
+
+## Browser demos
+
+| Demo | Run | What it shows |
+|---|---|---|
+| Gummy creatures | [`web/examples/jelly.html`](web/examples/jelly.html) | Creatures you can pull apart: tentacles, arms, tails and ears tear off, twitch on the table and grow back. Each is a few `THREE.SDF` fields meshed by surface nets in wasm, on an XPBD soft body (`THREE.SoftBody`), drawn as refracting gel ([docs/softbody.md](docs/softbody.md)) |
+| Fur | `web/examples/fur.html` | `THREE.Fur` and `THREE.Hair` |
+| Particles and dunes | `web/examples/particles.html`, `web/examples/dunes.html` | `THREE.Particles`, `THREE.SandBed`, `THREE.DesertSky` |
+| Time smear | `web/examples/time-smear.html` | `THREE.TimeSmear` |
+| Gaussian splats | [`web/splats.html`](web/splats.html) | A splat viewer for PLY, compressed PLY, `.spz` and `.splat` |
+| Finite elements | `web/fem/` | `threers-fem` in the browser |
+| Gesture typing | `SERVE=1 web/swipe-demo/build.sh`, then `http://localhost:8787/swipe-demo/` | Draw words across the on-screen keyboard ([`threers-swipe`](crates/threers-swipe)); the GIF above is this page, swiped by [`scripts/swipe-demo-gif.mjs`](scripts/swipe-demo-gif.mjs) |
+| Whiteboard | `SERVE=1 web/whiteboard/build.sh`, then `http://localhost:8787/whiteboard/` | The `whiteboard` example compiled to wasm, on a 2D canvas with no WebGPU needed |
 
 | | | | |
 |---|---|---|---|
 | <a href="docs/web.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/gummy_jellyfish.jpg" width="200" alt="gummy jellyfish"></a><br><sub><code>?creature=jellyfish</code></sub> | <a href="docs/web.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/gummy_octopus.jpg" width="200" alt="gummy octopus"></a><br><sub><code>?creature=octopus</code></sub> | <a href="docs/web.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/gummy_gecko.jpg" width="200" alt="gummy gecko"></a><br><sub><code>?creature=gecko</code></sub> | <a href="docs/web.md"><img src="https://raw.githubusercontent.com/eugenehp/threers/main/docs/images/gummy_bear.jpg" width="200" alt="gummy bear"></a><br><sub><code>?creature=bear</code></sub> |
 
+The whiteboard draws shapes, arrows, pencil strokes and labels that look made
+by hand, every wobble from a seed the element keeps. Arrows stay attached to
+the shapes they point at, and a PNG export carries the board so it opens
+again. `cargo test --test whiteboard` and
+[`scripts/whiteboard-browser-test.py`](scripts/whiteboard-browser-test.py)
+drive the native and browser versions with input.
+
 ## Documentation
 
 Start with [getting started](docs/getting-started.md). Every guide is in
-[`docs/`](docs/), and each one stands alone:
-[architecture](docs/architecture.md) · [controls](docs/controls.md) ·
-[interactive effects](docs/fx.md) · [signed distance fields](docs/sdf.md) ·
-[soft bodies](docs/softbody.md) · [Gaussian splats](docs/splats.md) ·
-[time smear](docs/time-smear.md) ·
-[animation](docs/animation.md) · [camera animation](docs/camera-animation.md) ·
-[scroll video](docs/scroll-video.md) · [on-screen keyboard](docs/virtual-keyboard.md) ·
-[parity with three.js](docs/parity.md) ·
-[releasing](docs/releasing.md).
+[`docs/`](docs/) and stands alone. Besides the ones linked above:
+
+- **Overview:** [architecture](docs/architecture.md) · [parity with three.js](docs/parity.md) · [features](docs/features.md)
+- **Interaction:** [controls](docs/controls.md) · [on-screen keyboard](docs/virtual-keyboard.md)
+- **Animation:** [animation](docs/animation.md) · [camera animation](docs/camera-animation.md) · [scroll video](docs/scroll-video.md)
+- **Assets:** [texture formats](docs/texture-formats.md) · [codec benchmark](docs/codec-benchmark.md)
+- **Project:** [releasing](docs/releasing.md)
 
 ## License
 

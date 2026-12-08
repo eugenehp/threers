@@ -186,8 +186,11 @@ impl OrbitControls {
             // three.js: each frame applies `damping` of the residual and keeps
             // the rest, so a gesture's total motion (Σ d·(1−d)^k = 1) equals the
             // input — applying the whole residual would multiply it by 1/d.
-            let d = self.damping.clamp(0.0, 1.0);
-            let damp = 1.0 - d;
+            // `damping` is per 60 Hz frame; scaled by dt so a long frame takes
+            // its share of the motion and a short one less — per frame, uneven
+            // frame times (a slow frame, 120 Hz) showed as a stuttering drag.
+            let damp = (1.0 - self.damping.clamp(0.0, 1.0)).powf(dt * 60.0);
+            let d = 1.0 - damp;
             self.spherical.theta += self.spherical_delta.0 * d;
             self.spherical.phi += self.spherical_delta.1 * d;
             self.spherical_delta.0 *= damp;
