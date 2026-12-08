@@ -428,8 +428,8 @@ impl Overlay {
         }
     }
 
-    /// Draws shapes and shadows only into the pixels `x0..x1 × y0..y1` (all
-    /// of them again with `None`), as if the canvas ended there: each pixel
+    /// Draws shapes, shadows and text only into the pixels `x0..x1 × y0..y1`
+    /// (all of them again with `None`), as if the canvas ended there: each pixel
     /// is worked out by itself, so those inside come out as they would
     /// have. For painting one rectangle of a larger picture: a box that
     /// reaches it is filled there, not whole.
@@ -1611,6 +1611,37 @@ impl Overlay {
         align: crate::captions::CaptionAlign,
     ) -> bool {
         use crate::captions::CaptionAlign;
+        // inside a window: none of it outside (text is drawn by its own
+        // painter, so what falls outside is put back as it was)
+        let kept = match self.window {
+            Some((wx0, wy0, wx1, wy1)) => {
+                let (tw, th) = self.measure_text(text);
+                let left = match align {
+                    CaptionAlign::Left => x,
+                    CaptionAlign::Right => x - tw,
+                    CaptionAlign::Center => x - tw * 0.5,
+                };
+                // a little round the box: glyphs overhang their advance
+                let m = th.max(4.0);
+                let (bx0, by0) = ((left - m).floor().max(0.0) as u32, (y - m).floor().max(0.0) as u32);
+                let (bx1, by1) = (((left + tw + m).ceil().max(0.0) as u32).min(self.width), ((y + th * 2.0 + m).ceil().max(0.0) as u32).min(self.height));
+                if bx1 <= wx0 || bx0 >= wx1 || by1 <= wy0 || by0 >= wy1 {
+                    return false;
+                }
+                if bx0 >= wx0 && by0 >= wy0 && bx1 <= wx1 && by1 <= wy1 {
+                    None
+                } else {
+                    let mut saved = Vec::with_capacity(((bx1 - bx0) * (by1 - by0) * 4) as usize);
+                    for row in by0..by1 {
+                        let a = ((row * self.width + bx0) * 4) as usize;
+                        let b = ((row * self.width + bx1) * 4) as usize;
+                        saved.extend_from_slice(&self.pixels[a..b]);
+                    }
+                    Some((bx0, by0, bx1, by1, saved, (wx0, wy0, wx1, wy1)))
+                }
+            }
+            None => None,
+        };
         let style = self.text_style();
         let (w, h) = (self.width, self.height);
         self.apply_text_style();
@@ -1628,6 +1659,20 @@ impl Overlay {
         // the anchor and slides the block up off the bottom edge, so the rows a
         // string lands on are not `y..y + measured height`.
         let rows = painter.last_rows();
+        if let Some((bx0, by0, bx1, by1, saved, (wx0, wy0, wx1, wy1))) = kept {
+            let span = (bx1 - bx0) as usize * 4;
+            for row in by0..by1 {
+                let inside_row = row >= wy0 && row < wy1;
+                for col in bx0..bx1 {
+                    if inside_row && col >= wx0 && col < wx1 {
+                        continue;
+                    }
+                    let at = ((row * self.width + col) * 4) as usize;
+                    let from = (row - by0) as usize * span + (col - bx0) as usize * 4;
+                    self.pixels[at..at + 4].copy_from_slice(&saved[from..from + 4]);
+                }
+            }
+        }
         self.touched |= drawn;
         if let Some((y0, y1)) = rows {
             self.mark_rows(y0, y1);
@@ -2133,6 +2178,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[cfg(feature = "captions")]
+    #[test]
+    fn text_stops_at_the_window() {
+        let mut o = Overlay::new(240, 60);
+        o.text_size(18.0);
+        o.fill(Color::WHITE);
+        o.set_window(Some((0, 0, 60, 60)));
+        assert!(o.text(4.0, 10.0, "A long line of text"));
+        o.set_window(None);
+        let px = o.pixels();
+        let lit = |x0: u32, x1: u32| (0..60u32).any(|y| (x0..x1).any(|x| px[((y * 240 + x) * 4 + 3) as usize] > 0));
+        assert!(lit(0, 60), "nothing drawn inside");
+        assert!(!lit(60, 240), "drawn past the window");
+        // wholly outside: nothing at all
+        o.set_window(Some((0, 0, 60, 60)));
+        assert!(!o.text(120.0, 10.0, "Far away"));
+    }
 
     #[cfg(feature = "captions")]
     #[test]

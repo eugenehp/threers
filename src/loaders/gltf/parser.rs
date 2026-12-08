@@ -435,6 +435,10 @@ const PLUGIN_EXTENSIONS: &[&str] = &[
 /// Known when the file lists them in `extensionsUsed`.
 const USED_EXTENSIONS: &[&str] = &[
     "KHR_materials_unlit",
+    // Archived by Khronos and dropped by three.js (r147), but still what
+    // many Sketchfab exports require: read as metal-roughness (see
+    // `get_material`).
+    "KHR_materials_pbrSpecularGlossiness",
     "KHR_draco_mesh_compression",
     "KHR_texture_transform",
     "KHR_mesh_quantization",
@@ -2181,9 +2185,29 @@ impl GltfParser {
             .ok_or_else(|| GltfError::msg(format!("material {i} does not exist")))?;
         let exts = doc::get(&def, "extensions");
         let has = |name: &str| exts.and_then(|e| doc::get(e, name)).is_some();
-        let pbr = doc::get(&def, "pbrMetallicRoughness")
-            .cloned()
-            .unwrap_or(Value::Null);
+        // `KHR_materials_pbrSpecularGlossiness`: diffuse becomes base colour,
+        // and glossiness roughness (1 − g), on a dielectric. The specular
+        // colour and the specular-glossiness texture have no place in
+        // metal-roughness and are dropped: the materials this extension
+        // describes in practice (skin, cloth, plastics) look right as
+        // dielectrics, and a glossy map's alpha is not a roughness map's green.
+        let spec_gloss = exts.and_then(|e| doc::get(e, "KHR_materials_pbrSpecularGlossiness")).cloned();
+        let pbr = match &spec_gloss {
+            Some(sg) => {
+                let mut pairs = std::collections::HashMap::new();
+                if let Some(f) = doc::get(sg, "diffuseFactor").cloned() {
+                    pairs.insert("baseColorFactor".to_string(), f);
+                }
+                if let Some(t) = doc::get(sg, "diffuseTexture").cloned() {
+                    pairs.insert("baseColorTexture".to_string(), t);
+                }
+                pairs.insert("metallicFactor".to_string(), Value::Number(0.0));
+                let gloss = doc::num(sg, "glossinessFactor").unwrap_or(1.0);
+                pairs.insert("roughnessFactor".to_string(), Value::Number((1.0 - gloss).clamp(0.0, 1.0)));
+                Value::Object(pairs)
+            }
+            None => doc::get(&def, "pbrMetallicRoughness").cloned().unwrap_or(Value::Null),
+        };
         let mut m;
         let mut textured = false;
         if has("KHR_materials_unlit") {
@@ -3473,6 +3497,9 @@ fn collect_material_textures(def: &Value, out: &mut Vec<usize>) {
     let pbr = doc::get(def, "pbrMetallicRoughness");
     let unlit = doc::extension(def, "KHR_materials_unlit").is_some();
     push(pbr.and_then(|p| doc::get(p, "baseColorTexture")));
+    // `KHR_materials_pbrSpecularGlossiness`'s diffuse texture is its base
+    // colour (see `get_material`).
+    push(doc::extension(def, "KHR_materials_pbrSpecularGlossiness").and_then(|e| doc::get(e, "diffuseTexture")));
     if unlit {
         return;
     }

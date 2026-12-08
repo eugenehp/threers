@@ -242,6 +242,33 @@ impl Deformable {
         self.drag = None;
     }
 
+    /// Whether any of its lattice lies within `reach` of `p` (a cheap test
+    /// on the grid: the cubes round `p` that have nodes), to tell whether an
+    /// instrument is anywhere near it.
+    pub fn occupied_near(&self, p: Vector3, reach: f32) -> bool {
+        let g = (p - self.origin) * (1.0 / self.cell);
+        let r = (reach / self.cell).ceil() as i64 + 1;
+        let (ci, cj, ck) = (g.x.round() as i64, g.y.round() as i64, g.z.round() as i64);
+        for k in (ck - r).max(0)..=(ck + r).min(self.dims[2] as i64 - 1) {
+            for j in (cj - r).max(0)..=(cj + r).min(self.dims[1] as i64 - 1) {
+                for i in (ci - r).max(0)..=(ci + r).min(self.dims[0] as i64 - 1) {
+                    if self.node_at[(k as usize * self.dims[1] + j as usize) * self.dims[0] + i as usize] != u32::MAX {
+                        let q = self.origin + Vector3::new(i as f32, j as f32, k as f32) * self.cell;
+                        if q.distance_to(p) <= reach + self.cell {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// The fastest node's speed: near zero once it has settled.
+    pub fn max_speed(&self) -> f32 {
+        self.v.iter().map(|v| v.length()).fold(0.0, f32::max)
+    }
+
     /// How far it has moved: the largest node displacement from rest.
     pub fn max_displacement(&self) -> f32 {
         (0..self.x.len()).map(|i| self.x[i].distance_to(self.rest[i])).fold(0.0, f32::max)
@@ -510,6 +537,24 @@ mod tests {
             b.step(1.0 / 60.0, &[], None);
         }
         assert!(b.max_displacement() < 0.3);
+    }
+
+    #[test]
+    fn it_knows_what_is_near_it_and_when_it_has_settled() {
+        let mut b = block();
+        assert!(b.occupied_near(v(0.0, 0.0, 12.0), 3.0));
+        assert!(!b.occupied_near(v(0.0, 0.0, 40.0), 3.0));
+        b.pin_where(|p| p.z < -9.5);
+        let corner = b.nearest(v(10.0, 10.0, 10.0)).unwrap();
+        b.drag(corner, v(13.0, 13.0, 12.0));
+        b.step(1.0 / 60.0, &[], None);
+        b.release();
+        assert!(b.max_speed() > 1.0);
+        b.anchor = 0.1;
+        for _ in 0..300 {
+            b.step(1.0 / 60.0, &[], None);
+        }
+        assert!(b.max_speed() < 0.5, "{}", b.max_speed());
     }
 
     #[test]

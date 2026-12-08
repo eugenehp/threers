@@ -162,6 +162,12 @@ pub struct RigidBody {
 
     /// Where a kinematic body has been told to be by the end of the next step.
     kinematic_target: Option<Isometry>,
+    /// Whether the kinematic body's velocity is the one that took it to its
+    /// last target: once there, it stops (see `drive_to_kinematic_target`).
+    target_driven: bool,
+    /// The fastest a kinematic body goes to its target (m/s, rad/s); zero
+    /// for no limit.
+    kinematic_speed: (f32, f32),
 }
 
 impl Default for RigidBody {
@@ -195,6 +201,8 @@ impl Default for RigidBody {
             sleep_timer: 0.0,
             previous_position: Isometry::IDENTITY,
             kinematic_target: None,
+            target_driven: false,
+            kinematic_speed: (0.0, 0.0),
         }
     }
 }
@@ -277,9 +285,28 @@ impl RigidBody {
         self.sleep_timer = 0.0;
     }
 
+    /// Cap how fast a kinematic body moves to its target: `linear` m/s,
+    /// `angular` rad/s, zero for no cap. A target further than a step at
+    /// that pace is kept, and reached over as many steps as it takes — the
+    /// way an actuator follows a command that jumps, rather than in one step
+    /// at whatever speed that needs.
+    pub fn set_kinematic_speed_limit(&mut self, linear: f32, angular: f32) {
+        self.kinematic_speed = (linear.max(0.0), angular.max(0.0));
+    }
+
+    /// The cap set by [`set_kinematic_speed_limit`](Self::set_kinematic_speed_limit).
+    pub fn kinematic_speed_limit(&self) -> (f32, f32) {
+        self.kinematic_speed
+    }
+
     /// The pose this body was last told to reach, if any.
     pub fn kinematic_target(&self) -> Option<Isometry> {
         self.kinematic_target
+    }
+
+    /// Whether this kinematic body is moving only to reach its last target.
+    pub fn is_target_driven(&self) -> bool {
+        self.target_driven
     }
 
     /// Turn a kinematic target into the velocity that reaches it in `dt`.
@@ -291,8 +318,19 @@ impl RigidBody {
             return;
         }
         let Some(target) = self.kinematic_target.take() else {
+            // Arrived, and told nowhere new: it stays. Its velocity was only
+            // ever the one that reached the target; kept, it would carry the
+            // body on past it every step until told otherwise — a body given
+            // one target a frame and stepped several times a frame ran off.
+            // A body moved by setting its velocity directly keeps moving.
+            if self.target_driven {
+                self.linear_velocity = Vector3::ZERO;
+                self.angular_velocity = Vector3::ZERO;
+                self.target_driven = false;
+            }
             return;
         };
+        self.target_driven = true;
 
         self.linear_velocity = (target.translation - self.position.translation) * (1.0 / dt);
 
@@ -310,6 +348,24 @@ impl RigidBody {
         } else {
             Vector3::ZERO
         };
+
+        // Too far to reach this step at the capped pace: go at the cap, and
+        // keep the target for the steps after.
+        let (linear, angular) = self.kinematic_speed;
+        let mut short = false;
+        let v = self.linear_velocity.length();
+        if linear > 0.0 && v > linear {
+            self.linear_velocity = self.linear_velocity * (linear / v);
+            short = true;
+        }
+        let w = self.angular_velocity.length();
+        if angular > 0.0 && w > angular {
+            self.angular_velocity = self.angular_velocity * (angular / w);
+            short = true;
+        }
+        if short {
+            self.kinematic_target = Some(target);
+        }
     }
 
     /// Put a captured state back, derived quantities included.
@@ -329,6 +385,7 @@ impl RigidBody {
         sleeping: bool,
         rest_time: f32,
         kinematic_target: Option<Isometry>,
+        target_driven: bool,
         enabled: bool,
     ) {
         self.position = position;
@@ -339,6 +396,7 @@ impl RigidBody {
         self.sleeping = sleeping;
         self.sleep_timer = rest_time;
         self.kinematic_target = kinematic_target;
+        self.target_driven = target_driven;
         self.enabled = enabled;
         // Forces are per-step and were already consumed by the step that this
         // state was captured before; carrying them over would apply them twice.
@@ -1029,6 +1087,12 @@ impl RigidBodyBuilder {
 
     pub fn gravity_scale(mut self, s: f32) -> Self {
         self.body.gravity_scale = s;
+        self
+    }
+
+    /// See [`RigidBody::set_kinematic_speed_limit`].
+    pub fn kinematic_speed_limit(mut self, linear: f32, angular: f32) -> Self {
+        self.body.set_kinematic_speed_limit(linear, angular);
         self
     }
 

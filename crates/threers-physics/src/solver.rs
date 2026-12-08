@@ -2012,7 +2012,14 @@ impl Solver {
             return accumulated;
         }
         let params = SoftParams::new(servo.softness, dt, config);
-        let bias = servo_bias(params.bias_rate, coordinate - servo.target, servo.max_speed);
+        // The shortest turn to the target. The angle is read from a
+        // quaternion, whose sign the bodies' rotations may flip without
+        // turning: the same pose then reads a turn apart, and at a half turn
+        // a servo would see an error of a whole revolution and fight itself.
+        let tau = std::f32::consts::TAU;
+        let error = coordinate - servo.target;
+        let error = error - tau * (error / tau).round();
+        let bias = servo_bias(params.bias_rate, error, servo.max_speed);
         let relative = (self.bodies[ib].angular - self.bodies[ia].angular).dot(axis);
         let lambda =
             -(relative + bias) / inv_mass * params.mass_scale - accumulated * params.impulse_scale;

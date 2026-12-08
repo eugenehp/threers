@@ -34,6 +34,7 @@ pub struct BodySnapshot {
     pub sleeping: bool,
     pub rest_time: f32,
     pub kinematic_target: Option<Isometry>,
+    pub target_driven: bool,
     pub enabled: bool,
 }
 
@@ -123,6 +124,7 @@ impl World {
                 sleeping: b.is_sleeping(),
                 rest_time: b.rest_time(),
                 kinematic_target: b.kinematic_target(),
+                target_driven: b.is_target_driven(),
                 enabled: b.enabled,
             }));
         }
@@ -192,6 +194,7 @@ impl World {
                         state.sleeping,
                         state.rest_time,
                         state.kinematic_target,
+                        state.target_driven,
                         state.enabled,
                     );
                 }

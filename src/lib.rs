@@ -246,6 +246,8 @@ pub mod scene;
 pub mod deformable;
 pub mod liquid;
 pub mod sculpt;
+#[cfg(feature = "captions")]
+pub mod stage;
 pub mod sdf;
 #[cfg(feature = "softbody")]
 pub mod softbody;

@@ -170,6 +170,43 @@ impl Shape {
         Self::convex_hull(&pts)
     }
 
+    /// Convex hull of a point cloud, from only its furthest point in each
+    /// of `directions` directions spread evenly over the sphere (a Fibonacci
+    /// lattice).
+    ///
+    /// A hull straight from a detailed mesh keeps every point on its
+    /// surface: a rounded box's corners alone bring hundreds, and contacts
+    /// against a hull cost with its faces — enough to make a scene of a few
+    /// dozen such colliders take tens of milliseconds a step. The extreme
+    /// points in a hundred-odd directions make a hull within a few
+    /// millimetres of the whole one for a part of tens of centimetres, at a
+    /// fraction of the faces. `None` as for [`Shape::convex_hull`].
+    pub fn convex_hull_simplified(points: &[Vector3], directions: usize) -> Option<Self> {
+        let n = directions.max(4);
+        let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
+        let mut keep: Vec<Vector3> = (0..n)
+            .filter_map(|k| {
+                let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+                let r = (1.0 - y * y).max(0.0).sqrt();
+                let d = Vector3::new(r * (golden * k as f32).cos(), y, r * (golden * k as f32).sin());
+                points.iter().copied().max_by(|a, b| a.dot(d).total_cmp(&b.dot(d)))
+            })
+            .collect();
+        keep.sort_by(|a, b| (a.x, a.y, a.z).partial_cmp(&(b.x, b.y, b.z)).unwrap_or(std::cmp::Ordering::Equal));
+        keep.dedup_by(|a, b| a.distance_to(*b) < 1e-7);
+        Self::convex_hull(&keep)
+    }
+
+    /// [`Shape::convex_hull_simplified`] of whatever you are drawing.
+    pub fn convex_hull_from_geometry_simplified(geometry: &BufferGeometry, directions: usize) -> Option<Self> {
+        let pos = geometry.get_attribute("position")?;
+        if pos.item_size < 3 {
+            return None;
+        }
+        let pts: Vec<Vector3> = pos.array.chunks_exact(pos.item_size).map(|c| Vector3::new(c[0], c[1], c[2])).collect();
+        Self::convex_hull_simplified(&pts, directions)
+    }
+
     pub fn trimesh(vertices: Vec<Vector3>, indices: Vec<[u32; 3]>) -> Option<Self> {
         TriMesh::new(vertices, indices).map(|m| Self::TriMesh(Arc::new(m)))
     }

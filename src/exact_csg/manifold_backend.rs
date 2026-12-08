@@ -65,6 +65,29 @@ fn to_mesh(g: &BufferGeometry) -> Option<MeshGL64> {
     })
 }
 
+/// `m` with no edge shorter than a geometry's `f32` positions can keep
+/// apart.
+///
+/// Manifold computes in `f64` and is manifold by its indices, but a crossing
+/// near an existing vertex can leave an edge a micrometre long: a column
+/// through a disc made `[-14.444828, 50, 21.61821]` and `[-14.444827, 50,
+/// 21.61821]`. Written out as `f32` positions, such pairs merge or split
+/// depending on rounding, and the mesh is no longer closed by its positions
+/// (`is_closed_manifold`, and every renderer and exporter downstream), so it
+/// was rejected and the boolean failed through every kernel. Raising the
+/// tolerance makes Manifold collapse those edges itself, keeping the result
+/// manifold. The tolerance is a millionth of the part's size, far below any
+/// feature and well above `f32` rounding there.
+fn settle(m: Manifold) -> Manifold {
+    let b = m.bounding_box();
+    let size = (b.max.x - b.min.x).max(b.max.y - b.min.y).max(b.max.z - b.min.z);
+    if !size.is_finite() || size <= 0.0 {
+        return m;
+    }
+    let settled = m.set_tolerance(size * 1e-6);
+    if settled.status() == manifold_rust::types::Error::NoError { settled } else { m }
+}
+
 /// Convert a Manifold result back to a geometry.
 ///
 /// Expanded to an unindexed triangle soup, matching what the arrangement kernel
@@ -147,7 +170,7 @@ pub fn boolean(a: &BufferGeometry, b: &BufferGeometry, op: Op) -> Option<BufferG
     if out.status() != manifold_rust::types::Error::NoError {
         return None;
     }
-    let g = from_manifold(&out);
+    let g = from_manifold(&settle(out));
 
     // Verify the result rather than trust it. Manifold guarantees manifoldness
     // by construction and this gate has never fired on the corpus — but a

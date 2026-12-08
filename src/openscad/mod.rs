@@ -469,11 +469,23 @@ impl Solid {
     }
 
     /// Evaluate to a `BufferGeometry` with a fresh evaluator.
+    ///
+    /// The result is checked: if it is not watertight — a crack the float
+    /// kernel left that the per-step checks could not close — the whole tree
+    /// is evaluated again on the exact path ([`Self::to_geometry_exact`]) and
+    /// that is returned if it is watertight. Models that come out closed, the
+    /// usual case, pay only for the check.
     pub fn to_geometry(self) -> BufferGeometry {
-        run_csg(move || {
+        let tree = self.clone();
+        let g = run_csg(move || {
             let mut ev = CsgEvaluator::new();
             self.evaluate(&mut ev)
-        })
+        });
+        if crate::exact_csg::is_watertight(&g) || g.get_attribute("position").is_none_or(|p| p.array.is_empty()) {
+            return g;
+        }
+        let exact = run_csg(move || eval_exact(tree));
+        if crate::exact_csg::is_watertight(&exact) { exact } else { g }
     }
 
     /// Evaluate to a `BufferGeometry`, reusing an existing evaluator.
@@ -1135,7 +1147,11 @@ fn eval_solid(s: Solid, ev: &mut CsgEvaluator) -> BufferGeometry {
         Solid::Leaf(g) => g,
         Solid::Transform { matrix, child } => {
             let mut g = eval_solid(*child, ev);
+            let before = g.get_attribute("position").map(|p| p.array.clone());
             bake_matrix(&mut g, &matrix);
+            if let Some(before) = before {
+                drop_collapsed(&mut g, &before);
+            }
             g
         }
         Solid::Union(xs) => union_checked(xs.into_iter().map(|x| eval_solid(x, ev)).collect(), ev),
@@ -1143,6 +1159,65 @@ fn eval_solid(s: Solid, ev: &mut CsgEvaluator) -> BufferGeometry {
         Solid::Intersection(xs) => fold(xs, ev, INTERSECTION),
         // Color is an appearance attribute — invisible to the kernel.
         Solid::Colored { child, .. } => eval_solid(*child, ev),
+    }
+}
+
+/// Drop the triangles a transform collapsed: two corners distinct in
+/// `before` (the positions untransformed) and the same point now.
+///
+/// A transform is baked onto an evaluated mesh in `f32`. Moved away from
+/// the origin, coordinates round to coarser steps, and two vertices a few
+/// hundredths of a micrometre apart — the ends of a boolean's sliver edge —
+/// can land on one point. The sliver triangles between them become
+/// degenerate, their edges no longer pair, and a closed mesh is closed no
+/// more: a stool, watertight where it was built, was not 640 mm away. The
+/// rounding has collapsed that edge already; dropping its triangles is the
+/// rest of the edge collapse, and leaves every other edge paired as before.
+/// Triangles that were already degenerate are left alone.
+fn drop_collapsed(g: &mut BufferGeometry, before: &[f32]) {
+    let Some(pos) = g.get_attribute("position") else { return };
+    let now = &pos.array;
+    if now.len() != before.len() {
+        return;
+    }
+    let same = |p: &[f32], i: usize, j: usize| p[i * 3..i * 3 + 3] == p[j * 3..j * 3 + 3];
+    let collapsed = |t: [usize; 3]| {
+        [(0, 1), (1, 2), (2, 0)].into_iter().any(|(a, b)| same(now, t[a], t[b]) && !same(before, t[a], t[b]))
+    };
+    match &g.index {
+        Some(ix) => {
+            let ix: Vec<u32> = ix.clone();
+            let kept: Vec<u32> = ix
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| !collapsed([t[0] as usize, t[1] as usize, t[2] as usize]))
+                .flatten()
+                .copied()
+                .collect();
+            if kept.len() != ix.len() {
+                g.set_index(kept);
+            }
+        }
+        None => {
+            let n = now.len() / 3;
+            let keep: Vec<bool> = (0..n / 3).map(|t| !collapsed([t * 3, t * 3 + 1, t * 3 + 2])).collect();
+            if keep.iter().all(|&k| k) {
+                return;
+            }
+            let names: Vec<String> = g.attributes.keys().cloned().collect();
+            for name in names {
+                if let Some(a) = g.attributes.get_mut(&name) {
+                    let w = a.item_size as usize;
+                    if a.array.len() != n * w {
+                        continue;
+                    }
+                    let old = std::mem::take(&mut a.array);
+                    a.array = old.chunks(3 * w).zip(&keep).filter(|p| *p.1).flat_map(|p| p.0.iter().copied()).collect();
+                }
+            }
+            g.bump_version();
+        }
     }
 }
 
@@ -1172,11 +1247,31 @@ fn fold(children: Vec<Solid>, ev: &mut CsgEvaluator, op: u8) -> BufferGeometry {
 /// and the rest are reduced in a balanced tree, each step on two small meshes
 /// rather than one growing accumulator whose defects compound. Each boolean
 /// is [`checked`].
+///
+/// Union does not depend on order, but the kernels' success does: a step the
+/// exact kernel declines in one grouping it may resolve in another. So if the
+/// balanced tree leaves a mesh that is not watertight, the parts are joined
+/// again one at a time, each step checked, and the watertight result kept.
 fn union_checked(mut parts: Vec<BufferGeometry>, ev: &mut CsgEvaluator) -> BufferGeometry {
     parts.retain(|g| g.get_attribute("position").is_some_and(|p| !p.array.is_empty()));
     if parts.is_empty() {
         return BufferGeometry::new();
     }
+    let tight = crate::exact_csg::is_watertight;
+    let balanced = union_tree(parts.clone(), ev);
+    if parts.len() < 3 || tight(&balanced) || !parts.iter().all(tight) {
+        return balanced;
+    }
+    let mut it = parts.into_iter();
+    let mut acc = it.next().unwrap_or_default();
+    for p in it {
+        acc = union_tree(vec![acc, p], ev);
+    }
+    if tight(&acc) { acc } else { balanced }
+}
+
+/// The balanced union tree of [`union_checked`].
+fn union_tree(mut parts: Vec<BufferGeometry>, ev: &mut CsgEvaluator) -> BufferGeometry {
     while parts.len() > 1 {
         let mut next = Vec::with_capacity(parts.len().div_ceil(2));
         let mut it = parts.into_iter();
@@ -1224,6 +1319,14 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
         SUBTRACTION => ExactOp::Difference,
         _ => ExactOp::Intersection,
     };
+    // With the `manifold` feature, the Manifold kernel first: manifold by
+    // construction, it takes the cases the arrangement declines.
+    #[cfg(feature = "manifold")]
+    if let Some(g) = crate::exact_csg::manifold_backend::boolean(a, b, exact_op)
+        && closed(&g)
+    {
+        return g;
+    }
     if let BooleanOutcome::Exact(g) = exact_boolean(a, b, exact_op) {
         return g;
     }
@@ -1241,10 +1344,10 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
     // tolerance), `b` is in general position,
     // and the exact kernel resolves it. Nothing a renderer or a printer could
     // see has changed.
-    if let Some(nudged) = nudge(b) {
-        if let BooleanOutcome::Exact(g) = exact_boolean(a, &nudged, exact_op) {
-            return g;
-        }
+    if let Some(nudged) = nudge(b)
+        && let BooleanOutcome::Exact(g) = exact_boolean(a, &nudged, exact_op)
+    {
+        return g;
     }
     crate::exact_csg::repair_geometry(&out).unwrap_or(out)
 }
@@ -1258,7 +1361,7 @@ fn nudge(g: &BufferGeometry) -> Option<BufferGeometry> {
     let d = [e * 0.913, e * 0.577, e * 0.351];
     let mut out = g.clone();
     let pos = out.attributes.get_mut("position")?;
-    for p in pos.array.chunks_exact_mut(3) {
+    for p in pos.array.as_chunks_mut::<3>().0 {
         p[0] += d[0];
         p[1] += d[1];
         p[2] += d[2];

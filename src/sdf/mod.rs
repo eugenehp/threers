@@ -272,7 +272,94 @@ pub struct RayHit {
     pub steps: u32,
 }
 
-/// A 3D signed distance field. Implemented for every `Fn(Vector3) -> f32`.
+/// The field sampled on the surface-nets grid over `min..max` at `cell`, in
+/// the narrow band round the surface only.
+///
+/// The grid is walked in blocks of `NB`³ points. Each block's centre is
+/// evaluated first: if the surface is further from it than the block reaches
+/// (plus two cells, more than a surface cell's corners lie from the surface), every point in it
+/// is on that side, and it is filled with that distance less the block's
+/// reach without evaluating them. That holds for any field that changes no
+/// faster than [`LIPSCHITZ`] times distance: exact distances, their unions,
+/// smooth or not, and threers' approximate ellipsoids up to an axis ratio of
+/// two. The mesh is the one dense sampling gives: away from the surface only
+/// the sign matters. A body is mostly
+/// inside or outside, so most of a fine grid is skipped.
+fn sample_narrow_band<F: Fn(Vector3) -> f32 + ?Sized>(f: &F, cell: f32, min: Vector3, max: Vector3) -> Vec<f32> {
+    let grid = NarrowBand::new(cell, min, max);
+    (0..grid.slabs()).flat_map(|kb| grid.slab(f, kb)).collect()
+}
+
+/// [`sample_narrow_band`] with the slabs on every core.
+#[cfg(feature = "parallel")]
+fn sample_narrow_band_par<F: Fn(Vector3) -> f32 + Sync + ?Sized>(f: &F, cell: f32, min: Vector3, max: Vector3) -> Vec<f32> {
+    use rayon::prelude::*;
+    let grid = NarrowBand::new(cell, min, max);
+    let slabs: Vec<Vec<f32>> = (0..grid.slabs()).into_par_iter().map(|kb| grid.slab(f, kb)).collect();
+    slabs.concat()
+}
+
+/// The grid of [`sample_narrow_band`], walked in blocks of `NB`³ points.
+struct NarrowBand {
+    g: f32,
+    min: Vector3,
+    n: [usize; 3],
+}
+
+/// How much faster than true distance a field may change for
+/// [`sample_narrow_band`] to skip a block safely: 1 for an exact distance,
+/// up to the axis ratio for threers' approximate ellipsoid. Fields steeper
+/// than this should be sampled densely.
+const LIPSCHITZ: f32 = 2.0;
+
+impl NarrowBand {
+    const NB: usize = 8;
+
+    fn new(cell: f32, min: Vector3, max: Vector3) -> Self {
+        let g = cell.max(1e-6);
+        let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
+        Self { g, min, n: [n(min.x, max.x), n(min.y, max.y), n(min.z, max.z)] }
+    }
+
+    fn slabs(&self) -> usize {
+        self.n[2].div_ceil(Self::NB)
+    }
+
+    fn at(&self, i: usize, j: usize, k: usize) -> Vector3 {
+        self.min + Vector3::new(i as f32, j as f32, k as f32) * self.g
+    }
+
+    /// Slab `kb` of blocks: z points `kb·NB..`, all of x and y, in grid order.
+    fn slab<F: Fn(Vector3) -> f32 + ?Sized>(&self, f: &F, kb: usize) -> Vec<f32> {
+        let (nb, g) = (Self::NB, self.g);
+        let [nx, ny, nz] = self.n;
+        let (k0, k1) = (kb * nb, ((kb + 1) * nb).min(nz));
+        let mut out = vec![0.0f32; nx * ny * (k1 - k0)];
+        for jb in 0..ny.div_ceil(nb) {
+            for ib in 0..nx.div_ceil(nb) {
+                let (i0, i1) = (ib * nb, ((ib + 1) * nb).min(nx));
+                let (j0, j1) = (jb * nb, ((jb + 1) * nb).min(ny));
+                let (lo, hi) = (self.at(i0, j0, k0), self.at(i1 - 1, j1 - 1, k1 - 1));
+                // A field may change up to `LIPSCHITZ` times faster than
+                // distance (approximate ellipsoids do, by up to their axis
+                // ratio), so the block's reach counts that many times over.
+                let reach = ((hi - lo).length() * 0.5 + g * 2.0) * LIPSCHITZ;
+                let d = f((lo + hi) * 0.5);
+                let skip = d.abs() > reach;
+                for k in k0..k1 {
+                    for j in j0..j1 {
+                        for i in i0..i1 {
+                            out[(k - k0) * nx * ny + j * nx + i] =
+                                if skip { d.signum() * (d.abs() - reach + 2.0 * g) } else { f(self.at(i, j, k)) };
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 pub trait Sdf3 {
     fn distance(&self, p: Vector3) -> f32;
 
@@ -359,19 +446,7 @@ pub trait Sdf3 {
     /// vertex, and every triangle is wound counter-clockwise seen from
     /// outside. Like `to_geometry`, anything outside the box is cut off.
     fn to_surface_nets(&self, cell: f32, min: Vector3, max: Vector3) -> SurfaceNets {
-        let g = cell.max(1e-6);
-        let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
-        let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
-        let at =
-            |i: usize, j: usize, k: usize| min + Vector3::new(i as f32, j as f32, k as f32) * g;
-        let mut field = vec![0.0f32; nx * ny * nz];
-        for (slab, k) in field.chunks_mut(nx * ny).zip(0..) {
-            for j in 0..ny {
-                for i in 0..nx {
-                    slab[j * nx + i] = self.distance(at(i, j, k));
-                }
-            }
-        }
+        let field = sample_narrow_band(&|p| self.distance(p), cell, min, max);
         self.surface_nets_of(field, cell, min, max)
     }
 
@@ -384,18 +459,7 @@ pub trait Sdf3 {
     {
         #[cfg(feature = "parallel")]
         {
-            use rayon::prelude::*;
-            let g = cell.max(1e-6);
-            let n = |lo: f32, hi: f32| (((hi - lo) / g).ceil() as usize + 1).max(2);
-            let (nx, ny, nz) = (n(min.x, max.x), n(min.y, max.y), n(min.z, max.z));
-            let mut field = vec![0.0f32; nx * ny * nz];
-            field.par_chunks_mut(nx * ny).enumerate().for_each(|(k, slab)| {
-                for j in 0..ny {
-                    for i in 0..nx {
-                        slab[j * nx + i] = self.distance(min + Vector3::new(i as f32, j as f32, k as f32) * g);
-                    }
-                }
-            });
+            let field = sample_narrow_band_par(&|p| self.distance(p), cell, min, max);
             self.surface_nets_of(field, cell, min, max)
         }
         #[cfg(not(feature = "parallel"))]
@@ -583,6 +647,46 @@ impl<F: Fn(Vector3) -> f32> Sdf3 for F {
 
 #[cfg(test)]
 mod tests {
+    /// Sampling only the narrow band round the surface gives the same mesh as
+    /// sampling every point, for a field with smooth unions (a bound, not an
+    /// exact distance) and with far fewer evaluations.
+    #[test]
+    fn narrow_band_meshes_like_dense_sampling() {
+        use std::cell::Cell;
+        let calls = Cell::new(0usize);
+        let field = |p: Vector3| {
+            calls.set(calls.get() + 1);
+            let a = d3::sphere(p - Vector3::new(0.0, 0.3, 0.0), 0.35);
+            let b = d3::capsule(p, Vector3::new(-0.6, 0.0, 0.0), Vector3::new(0.6, -0.1, 0.0), 0.12);
+            let c = d3::ellipsoid(p - Vector3::new(0.2, -0.3, 0.1), Vector3::new(0.3, 0.15, 0.2));
+            smooth_union(smooth_union(a, b, 0.15), c, 0.1)
+        };
+        let (cell, lo, hi) = (0.01, Vector3::new(-0.9, -0.7, -0.6), Vector3::new(0.9, 0.9, 0.6));
+        let grid = NarrowBand::new(cell, lo, hi);
+        let [nx, ny, nz] = grid.n;
+        let mut dense = vec![0.0f32; nx * ny * nz];
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    dense[k * nx * ny + j * nx + i] = field(grid.at(i, j, k));
+                }
+            }
+        }
+        calls.set(0);
+        let band = sample_narrow_band(&field, cell, lo, hi);
+        let sampled = calls.get();
+        // Every sign agrees, and so does every value a surface cell's corner
+        // can have (within √3 cells of the surface).
+        for (d, b) in dense.iter().zip(&band) {
+            assert_eq!(d.signum(), b.signum());
+            if d.abs() < cell * 1.75 {
+                assert_eq!(d, b);
+            }
+        }
+        assert_eq!(field.surface_nets_of(dense, cell, lo, hi).position, field.surface_nets_of(band, cell, lo, hi).position);
+        assert!(sampled * 3 < nx * ny * nz, "sampled {sampled} of {}", nx * ny * nz);
+    }
+
     use super::*;
 
     #[test]

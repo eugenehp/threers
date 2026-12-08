@@ -786,3 +786,39 @@ fn a_texture_cap_halves_big_images() {
     let (w, h, _) = parser::shrink_rgba(5, 3, vec![9; 5 * 3 * 4], 2);
     assert_eq!((w, h), (2, 1));
 }
+
+/// `KHR_materials_pbrSpecularGlossiness`, required, as Sketchfab exports
+/// rigged characters: it loads, its diffuse texture is requested and becomes
+/// the base colour map, and glossiness becomes roughness on a dielectric.
+#[test]
+fn specular_glossiness_reads_as_metal_roughness() {
+    const SG_GLTF: &str = r#"{"asset":{"version":"2.0"},
+        "extensionsUsed":["KHR_materials_pbrSpecularGlossiness"],
+        "extensionsRequired":["KHR_materials_pbrSpecularGlossiness"],
+        "scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"scrubs","mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0}]}],
+        "materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":{
+            "diffuseFactor":[0.5,0.8,1.0,1.0],"diffuseTexture":{"index":0},
+            "glossinessFactor":0.25,"specularFactor":[0.05,0.05,0.05]}}}],
+        "textures":[{"source":0}],
+        "images":[{"uri":"diffuse.png"}],
+        "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}]}"#;
+    let doc = Document::from_bytes(SG_GLTF.as_bytes()).unwrap();
+    let mut parser = GltfParser::new(doc, GltfOptions { refuse_unknown_required: true, ..Default::default() })
+        .expect("a required spec-gloss extension is supported");
+    let mut images = GltfImages::new();
+    images.insert(0, (1, 1, vec![200, 100, 50, 255]));
+    supply_images(&mut parser, &images).unwrap();
+    let mut arena = ObjectArena::new();
+    parser.parse(&mut arena).unwrap();
+    let id = parser.objects[find(&parser, "scrubs")].id;
+    let ObjectKind::Mesh(m) = &arena.get(id).unwrap().kind else { panic!("not a mesh") };
+    let Material::Standard(s) = &*m.material else { panic!("expected a standard material") };
+    assert!(s.map.is_some(), "the diffuse texture is the base colour map");
+    assert!((s.color.g - 0.8).abs() < 1e-6, "{:?}", s.color);
+    assert!((s.roughness - 0.75).abs() < 1e-6 && s.metalness == 0.0);
+}
