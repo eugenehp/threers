@@ -93,6 +93,8 @@ pub struct Deformable {
     pub damping: f32,
     pub substeps: usize,
     drag: Option<(u32, Vector3)>,
+    /// Where the anchors pull each node, when not to rest ([`set_goals`](Self::set_goals)).
+    goals: Option<Vec<Vector3>>,
 }
 
 impl Deformable {
@@ -166,6 +168,7 @@ impl Deformable {
             damping: 0.2,
             substeps: 8,
             drag: None,
+            goals: None,
         }
     }
 
@@ -213,6 +216,20 @@ impl Deformable {
     }
     pub fn release(&mut self) {
         self.drag = None;
+    }
+
+    /// Moves where the anchors pull: each node toward `goals[i]` instead of
+    /// its rest position (tissue settling into a new shape — sagging, say —
+    /// while its edges and volumes still keep their rest sizes). One goal a
+    /// node.
+    pub fn set_goals(&mut self, goals: Vec<Vector3>) {
+        assert_eq!(goals.len(), self.rest.len(), "a goal a node");
+        self.goals = Some(goals);
+    }
+
+    /// The anchors pull to rest again.
+    pub fn clear_goals(&mut self) {
+        self.goals = None;
     }
 
     /// Back at rest, still.
@@ -268,7 +285,8 @@ impl Deformable {
             if self.anchor > 0.0 {
                 for i in 0..self.x.len() {
                     if self.inv_mass[i] > 0.0 {
-                        self.x[i] = self.x[i].lerp(self.rest[i], self.anchor);
+                        let goal = self.goals.as_ref().map_or(self.rest[i], |g| g[i]);
+                        self.x[i] = self.x[i].lerp(goal, self.anchor);
                     }
                 }
             }
@@ -468,6 +486,30 @@ mod tests {
             b.step(1.0 / 60.0, &[], None);
         }
         assert!(b.max_displacement() < 0.5, "{}", b.max_displacement());
+    }
+
+    #[test]
+    fn moved_goals_draw_it_into_a_new_shape() {
+        let mut b = block();
+        b.edge_compliance = 1e-6;
+        b.anchor = 0.05;
+        // the top half settles 2 mm down, the bottom stays
+        let goals = (0..b.node_count()).map(|i| {
+            let r = b.rest_position(i);
+            r - v(0.0, 0.0, 2.0 * ((r.z + 10.0) / 20.0).clamp(0.0, 1.0))
+        }).collect();
+        b.set_goals(goals);
+        for _ in 0..120 {
+            b.step(1.0 / 60.0, &[], None);
+        }
+        let top = b.nearest(v(0.0, 0.0, 8.0)).unwrap();
+        let moved = b.rest_position(top).z - b.position(top).z;
+        assert!(moved > 1.0 && moved < 2.5, "{moved}");
+        b.clear_goals();
+        for _ in 0..120 {
+            b.step(1.0 / 60.0, &[], None);
+        }
+        assert!(b.max_displacement() < 0.3);
     }
 
     #[test]

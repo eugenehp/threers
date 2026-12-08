@@ -1138,7 +1138,7 @@ fn eval_solid(s: Solid, ev: &mut CsgEvaluator) -> BufferGeometry {
             bake_matrix(&mut g, &matrix);
             g
         }
-        Solid::Union(xs) => fold(xs, ev, ADDITION),
+        Solid::Union(xs) => union_checked(xs.into_iter().map(|x| eval_solid(x, ev)).collect(), ev),
         Solid::Difference(xs) => fold(xs, ev, SUBTRACTION),
         Solid::Intersection(xs) => fold(xs, ev, INTERSECTION),
         // Color is an appearance attribute — invisible to the kernel.
@@ -1167,6 +1167,45 @@ fn fold(children: Vec<Solid>, ev: &mut CsgEvaluator, op: u8) -> BufferGeometry {
     acc.geometry
 }
 
+/// Union on the default path, shaped as [`union_geometries`] is for the
+/// exact one: operands that cannot touch are concatenated without a boolean,
+/// and the rest are reduced in a balanced tree, each step on two small meshes
+/// rather than one growing accumulator whose defects compound. Each boolean
+/// is [`checked`].
+fn union_checked(mut parts: Vec<BufferGeometry>, ev: &mut CsgEvaluator) -> BufferGeometry {
+    parts.retain(|g| g.get_attribute("position").is_some_and(|p| !p.array.is_empty()));
+    if parts.is_empty() {
+        return BufferGeometry::new();
+    }
+    while parts.len() > 1 {
+        let mut next = Vec::with_capacity(parts.len().div_ceil(2));
+        let mut it = parts.into_iter();
+        while let Some(a) = it.next() {
+            match it.next() {
+                None => next.push(a),
+                Some(b) => {
+                    let disjoint = match (geom_bounds(&a), geom_bounds(&b)) {
+                        (Some(ba), Some(bb)) => !bounds_overlap(ba, bb),
+                        _ => false,
+                    };
+                    next.push(if disjoint {
+                        concat_geometry(&a, &b)
+                    } else {
+                        let mut ba = CsgBrush::new(a.clone());
+                        ba.prepare_geometry();
+                        let mut bb = CsgBrush::new(b.clone());
+                        bb.prepare_geometry();
+                        let out = evaluate_shared(ev, &mut ba, &mut bb, ADDITION);
+                        checked(out, &a, &b, ADDITION)
+                    });
+                }
+            }
+        }
+        parts = next;
+    }
+    parts.pop().unwrap_or_default()
+}
+
 /// The float kernel's result for `a op b`, checked: if two closed operands
 /// gave a mesh that is not closed, the float kernel has left cracks (it does
 /// where the operands share or touch surfaces, as two capsules joined at a
@@ -1174,7 +1213,9 @@ fn fold(children: Vec<Solid>, ev: &mut CsgEvaluator, op: u8) -> BufferGeometry {
 /// failing that the cracks are healed. Closed results, the usual case, cost
 /// only the check.
 fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) -> BufferGeometry {
-    let closed = |g: &BufferGeometry| crate::exact_csg::is_closed_manifold(&crate::exact_csg::triangles(g));
+    // Closed as `is_watertight` judges it: welded, T-junctions healed —
+    // operands that are themselves float results carry those.
+    let closed = crate::exact_csg::is_watertight;
     if closed(&out) || !closed(a) || !closed(b) {
         return out;
     }
@@ -1186,9 +1227,18 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
     if let BooleanOutcome::Exact(g) = exact_boolean(a, b, exact_op) {
         return g;
     }
+    // Operands that are themselves float results can carry T-junctions,
+    // which the watertight check heals but the exact kernel will not take:
+    // healed, they go through.
+    let (ha, hb) = (crate::exact_csg::repair_geometry(a), crate::exact_csg::repair_geometry(b));
+    let (a, b) = (ha.as_ref().unwrap_or(a), hb.as_ref().unwrap_or(b));
+    if let BooleanOutcome::Exact(g) = exact_boolean(a, b, exact_op) {
+        return g;
+    }
     // Degenerate contact — a plane through a ring of vertices, a rim on an
     // edge, as a cylinder capped at a sphere's equator has — defeats both
-    // kernels. Moved by a millionth of its size, `b` is in general position,
+    // kernels. Moved by a ten-thousandth of its size (above the kernels' snapping
+    // tolerance), `b` is in general position,
     // and the exact kernel resolves it. Nothing a renderer or a printer could
     // see has changed.
     if let Some(nudged) = nudge(b) {
@@ -1199,12 +1249,12 @@ fn checked(out: BufferGeometry, a: &BufferGeometry, b: &BufferGeometry, op: u8) 
     crate::exact_csg::repair_geometry(&out).unwrap_or(out)
 }
 
-/// `g` moved by a millionth of its bounding box along an irrational-looking
+/// `g` moved by a ten-thousandth of its bounding box along an irrational-looking
 /// direction: off any plane, edge or vertex it was exactly on.
 fn nudge(g: &BufferGeometry) -> Option<BufferGeometry> {
     let (lo, hi) = geom_bounds(g)?;
     let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f32, f32::max).max(1e-3);
-    let e = size * 1e-6;
+    let e = size * 1e-4;
     let d = [e * 0.913, e * 0.577, e * 0.351];
     let mut out = g.clone();
     let pos = out.attributes.get_mut("position")?;
@@ -1579,21 +1629,15 @@ mod tests {
         assert!(tight(cylinder(10.0, 5.0).difference(cylinder(12.0, 3.0)).to_geometry()), "tube");
     }
 
+    /// A cylinder capped exactly at a sphere's centre puts its cap through
+    /// the sphere's ring of equator vertices: degenerate for both kernels.
+    /// The nudge in `checked` resolves it.
     #[test]
-    #[ignore]
-    fn dbg_peg() {
-        let w = |name: &str, g: &BufferGeometry| eprintln!("{name}: watertight {}", crate::exact_csg::is_watertight(g));
+    fn a_shaft_capped_at_a_balls_equator_is_watertight() {
         let (h, r) = (24.0f32, 1.8f32);
-        let shaft = frustum(h - 0.5, r * 0.97, r * 0.97, 32).translate([0.0, (h - 0.5) / 2.0 + 0.5, 0.0]);
-        let dome = sphere_fn(r, 32).translate([0.0, h, 0.0]);
-        let disc = frustum(1.5, r * 2.6, r * 2.6, 32).translate([0.0, 0.75, 0.0]);
-        w("shaft", &shaft.clone().to_geometry());
-        w("dome", &dome.clone().to_geometry());
-        w("disc", &disc.clone().to_geometry());
-        w("shaft+dome", &shaft.clone().union(dome.clone()).to_geometry());
-        w("shaft+disc", &shaft.clone().union(disc.clone()).to_geometry());
-        w("all", &shaft.clone().union(dome.clone()).union(disc.clone()).to_geometry());
-        w("all exact", &shaft.union(dome).union(disc).to_geometry_exact());
+        let shaft = frustum(h, r * 0.97, r * 0.97, 32).translate([0.0, h / 2.0, 0.0]);
+        let ball = sphere_fn(r, 32).translate([0.0, h, 0.0]);
+        assert!(crate::exact_csg::is_watertight(&shaft.union(ball).to_geometry()));
     }
 
     /// Two capsules joined end to end at a common sphere, as a bent tube is

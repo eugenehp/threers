@@ -78,6 +78,9 @@ pub struct Liquid {
     pub max_particles: usize,
     /// Velocities kept a second (1 none lost; less settles it sooner).
     pub damping: f32,
+    /// Of the speed along a surface it touches, the part lost each substep
+    /// (0 slick, 1 it sticks): how a liquid clings to what it wets.
+    pub friction: f32,
     pub emitters: Vec<Emitter>,
     x: Vec<Vector3>,
     v: Vec<Vector3>,
@@ -93,7 +96,7 @@ const EPS: f32 = 1e-6;
 impl Liquid {
     pub fn new(radius: f32, gravity: Vector3) -> Self {
         let h = 4.0 * radius;
-        let mut l = Self { radius, h, gravity, viscosity: 0.02, iterations: 3, max_particles: 20_000, damping: 0.6, emitters: Vec::new(), x: Vec::new(), v: Vec::new(), age: Vec::new(), rest: 1.0, relax: 1e-6, seed: 0x9e37_79b9 };
+        let mut l = Self { radius, h, gravity, viscosity: 0.02, iterations: 3, max_particles: 20_000, damping: 0.6, friction: 0.0, emitters: Vec::new(), x: Vec::new(), v: Vec::new(), age: Vec::new(), rest: 1.0, relax: 1e-6, seed: 0x9e37_79b9 };
         // the density of a particle among neighbours at the rest spacing
         let d = 2.0 * radius;
         let n = (h / d).ceil() as i32;
@@ -238,8 +241,12 @@ impl Liquid {
             self.v[i] = (self.v[i] + self.gravity * dt) * keep;
             self.x[i] + self.v[i] * dt
         }).collect();
-        for q in &mut p {
+        // what collisions moved each particle: a contact stops it, it must
+        // not launch it, so this is taken off the velocity at the end
+        let mut pushed = vec![Vector3::new(0.0, 0.0, 0.0); n];
+        for (i, q) in p.iter_mut().enumerate() {
             if let Some(out) = collide(*q) {
+                pushed[i] = pushed[i] + (out - *q);
                 *q = out;
             }
         }
@@ -298,11 +305,30 @@ impl Liquid {
             for i in 0..n {
                 p[i] = p[i] + dp[i];
                 if let Some(out) = collide(p[i]) {
+                    pushed[i] = pushed[i] + (out - p[i]);
                     p[i] = out;
                 }
             }
         }
-        let mut v: Vec<Vector3> = (0..n).map(|i| (p[i] - self.x[i]) * (1.0 / dt)).collect();
+        let mut v: Vec<Vector3> = (0..n).map(|i| {
+            let moved = p[i] - self.x[i];
+            // inelastic: whatever of the move a collision made, and any
+            // motion still into the surface, is not kept as speed
+            let push = pushed[i];
+            let l = push.length();
+            if l < 1e-9 {
+                return moved * (1.0 / dt);
+            }
+            let n = push * (1.0 / l);
+            let mut u = (moved - push) * (1.0 / dt);
+            let into = u.dot(n);
+            if into < 0.0 {
+                u = u - n * into;
+            }
+            // and along the surface it clings
+            let normal = n * u.dot(n);
+            normal + (u - normal) * (1.0 - self.friction)
+        }).collect();
         // XSPH: each particle's velocity drawn toward its neighbours'
         if self.viscosity > 0.0 {
             let w0 = self.poly6(0.0);
@@ -344,7 +370,13 @@ impl Liquid {
 
     /// The liquid's surface over a grid (where it is half full).
     pub fn mesh(&self, origin: Vector3, cell: f32, dims: [usize; 3]) -> NetMesh {
-        surface_nets(&self.density_field(origin, cell, dims), dims, origin, cell, 0.5)
+        self.mesh_at(origin, cell, dims, 0.5)
+    }
+
+    /// The surface where the liquid is `level` full (lower shows thin films
+    /// and trickles, one particle deep, that the half-full surface misses).
+    pub fn mesh_at(&self, origin: Vector3, cell: f32, dims: [usize; 3], level: f32) -> NetMesh {
+        surface_nets(&self.density_field(origin, cell, dims), dims, origin, cell, level)
     }
 }
 
@@ -387,6 +419,41 @@ mod tests {
             packed += near;
         }
         assert!((packed as f32 / n as f32) < 3.0, "particles crowd: {}", packed as f32 / n as f32);
+    }
+
+    #[test]
+    fn landing_inside_a_solid_does_not_launch_it() {
+        // a slab the liquid is poured into: pushed out of it, it rests on it
+        let slab = |p: Vector3| (p.z < 5.0).then_some(v(p.x, p.y, 5.0));
+        let mut w = Liquid::new(0.5, v(0.0, 0.0, -9810.0));
+        w.pour(v(0.0, 0.0, 3.0), v(0.0, 0.0, 0.0), 125.0);
+        for _ in 0..30 {
+            w.step(1.0 / 60.0, &slab);
+        }
+        let top = w.positions().iter().map(|p| p.z).fold(f32::MIN, f32::max);
+        assert!(top < 15.0, "thrown up to {top}");
+        assert!(w.positions().iter().all(|p| p.z >= 5.0 - 1e-3));
+    }
+
+    #[test]
+    fn on_a_slope_a_clinging_liquid_creeps_where_a_slick_one_runs() {
+        // a 30° ramp falling toward +x
+        let (sin, cos) = (30f32.to_radians().sin(), 30f32.to_radians().cos());
+        let ramp = move |p: Vector3| {
+            let d = p.x * sin + p.z * cos; // height above the ramp
+            (d < 0.0).then(|| p - v(sin, 0.0, cos) * d)
+        };
+        let run = |friction: f32| {
+            let mut w = Liquid::new(0.5, v(0.0, 0.0, -9810.0));
+            w.friction = friction;
+            w.pour(v(0.0, 0.0, 3.0), v(0.0, 0.0, 0.0), 64.0);
+            for _ in 0..30 {
+                w.step(1.0 / 60.0, &ramp);
+            }
+            w.positions().iter().map(|p| p.x).sum::<f32>() / w.count() as f32
+        };
+        let (slick, sticky) = (run(0.0), run(0.6));
+        assert!(slick > 3.0 * sticky.max(1.0), "slick {slick}, sticky {sticky}");
     }
 
     #[test]
