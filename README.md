@@ -7,7 +7,7 @@ API, so existing three.js code runs with an import change.
 
 [![crates.io](https://img.shields.io/crates/v/threers.svg)](https://crates.io/crates/threers)
 [![docs.rs](https://docs.rs/threers/badge.svg)](https://docs.rs/threers)
-· **0.1.0** · [Changelog](CHANGELOG.md) · MIT
+· **0.1.4** · [Changelog](CHANGELOG.md) · MIT AND Apache-2.0
 
 - [Quick start](#quick-start)
 - [What's in it](#whats-in-it)
@@ -96,6 +96,72 @@ brackets.
 | [Planets](docs/planets.md) (`planet`) | Atmospheres, starfields, Earth from NASA imagery |
 | [Interactive effects](docs/fx.md) | Glossy liquids that react to the pointer on buttons and any shape (`Venom`, `Gloss`), as components, effects and a stage you can add to |
 | [Time smear](docs/time-smear.md) | Echoes in time over a rendered or decoded clip: moving things ghost at Gray-coded frames before and after themselves, still ones come back byte for byte; streams into the video exporters, on wgpu or Metal. `THREE.TimeSmear` |
+
+### Anti-aliasing
+
+One call picks a level: `HeadlessRenderer::builder().antialias(Antialias::High)`,
+then `render_antialiased` each frame. Underneath are 25 methods (post filters,
+MSAA 4× and 8× with optional per-sample shading, supersampling, accumulation,
+three.js's SSAA and TAA passes, temporal AA, SMAA T2x, temporal upscaling, and
+MetalFX on Apple), all measured by
+[`examples/aa_gallery.rs`](examples/aa_gallery.rs). It renders one scene with
+each method and opens a page to compare them, with a shared zoom, a cost-against-error chart and a sortable table:
+
+```sh
+cargo run --release --example aa_gallery --features metalfx
+```
+
+Apple M4 Pro, 2026-12-11. **Cost** is ms a frame at 1920×1080 on 2,000
+shadow-casting boxes, readback included. **Error** is the mean absolute
+difference from a reference (SSAA 4× + MSAA 4× + 64 jittered samples) in 8-bit
+steps, averaged over four 256×256 scenes: a tilted box (edges), one-texel
+checks running away (texture), sub-pixel wires (thin), and a box sliding across
+the frame (moving). Lower is better on both. In **bold**: the methods
+nothing else beats on both speed and quality.
+
+| Method | Kind | ms a frame | Error | Edges | Texture | Thin | Moving |
+|---|---|--:|--:|--:|--:|--:|--:|
+| **MetalFX spatial ½** | upscaling | 8.4 | 6.52 | 0.94 | 4.47 | 20.08 | 0.60 |
+| MSAA 8× (ran as 4×) | MSAA | 8.6 | 8.16 | 0.44 | 21.40 | 10.52 | 0.27 |
+| **MSAA 4× + CMAA2** | MSAA | 8.7 | 4.96 | 0.21 | 13.86 | 5.63 | 0.13 |
+| MetalFX temporal ½ | upscaling | 10.2 | 5.70 | 0.69 | 4.25 | 17.13 | 0.75 |
+| MSAA 4× | MSAA | 11.2 | 8.16 | 0.44 | 21.40 | 10.52 | 0.27 |
+| **SSAA 2×** | supersampling | 11.4 | 2.65 | 0.11 | 5.97 | 4.47 | 0.07 |
+| Off | none | 11.8 | 10.86 | 0.97 | 21.42 | 20.46 | 0.60 |
+| CMAA2 | post filter | 12.8 | 7.91 | 0.30 | 13.85 | 17.31 | 0.19 |
+| FXAA | post filter | 13.0 | 6.66 | 0.74 | 10.10 | 15.33 | 0.46 |
+| MSAA 4× per-sample shading | MSAA | 17.8 | 4.38 | 0.44 | 6.29 | 10.52 | 0.27 |
+| **SSAA 3×** | supersampling | 20.8 | 1.60 | 0.07 | 4.11 | 2.16 | 0.04 |
+| SMAA | post filter | 22.2 | 9.11 | 0.64 | 16.16 | 19.23 | 0.40 |
+| three.js TAA | three.js pass | 22.3 | 12.10 | 0.34 | 3.85 | 7.00 | 37.19 |
+| MSAA 4× + SMAA | MSAA | 22.6 | 6.61 | 0.40 | 16.15 | 9.66 | 0.24 |
+| **High** | supersampling | 25.1 | 1.25 | 0.04 | 4.07 | 0.90 | 0.02 |
+| MSAA 4× + accumulate 8 | accumulation | 30.0 | 2.11 | 0.10 | 5.28 | 3.01 | 0.06 |
+| Accumulate 8 | accumulation | 32.2 | 3.47 | 0.35 | 5.32 | 7.97 | 0.22 |
+| Temporal | temporal | 32.8 | 5.56 | 0.53 | 7.24 | 14.16 | 0.31 |
+| Temporal upscale ½ | upscaling | 33.9 | 5.72 | 0.37 | 4.02 | 17.79 | 0.71 |
+| High + SMAA | supersampling | 35.7 | 1.63 | 0.04 | 4.10 | 2.37 | 0.02 |
+| three.js SSAA level 2 | three.js pass | 36.0 | 4.38 | 0.43 | 6.30 | 10.52 | 0.27 |
+| SMAA T2x | temporal | 47.4 | 6.56 | 0.49 | 10.39 | 15.02 | 0.35 |
+| **Best** | accumulation | 81.2 | 0.81 | 0.09 | 1.69 | 1.40 | 0.06 |
+| Best, Blackman-Harris | accumulation | 85.0 | 1.11 | 0.14 | 2.09 | 2.13 | 0.09 |
+| three.js SSAA level 4 | three.js pass | 115.6 | 2.69 | 0.30 | 3.51 | 6.76 | 0.19 |
+
+- **Choosing a level:** `Fast` (MSAA 4×) for geometry edges at almost no cost;
+  add CMAA2 (`post_aa(PostAa::Cmaa2)`) to take 39% off what MSAA leaves, at no cost this run could measure. `High` is SSAA
+  3× + MSAA 4× and is the best single-frame choice. `Best` adds 16 jittered
+  samples for stills.
+- **Fine texture needs shading samples:** MSAA leaves the checks at 21.4;
+  per-sample shading (`sample_shading(true)`) takes them to 6.3 in one draw.
+- **Temporal methods are judged on motion:** three.js's TAA is good on a still
+  view (texture 3.85) and the worst here once things move (37.2). Temporal AA,
+  SMAA T2x and the upscalers follow motion, at 0.3–0.8.
+- MSAA 8× ran as 4× on this Mac: wgpu's Metal backend has no 8 samples for this
+  format. On a Radeon 780M (Vulkan) it takes the box edge from 0.90 to 0.76.
+- The cost scene is large on purpose. There, drawing the scene dominates, so
+  methods that resolve samples within one draw stay close to `Off`, and
+  methods that draw it again cost a frame per sample. Details and more
+  measurements: [headless rendering](docs/headless-render.md).
 
 ### Simulation
 
@@ -319,4 +385,6 @@ Start with [getting started](docs/getting-started.md). Every guide is in
 
 ## License
 
-MIT
+MIT, except `src/postprocessing/cmaa2/`, a port of Intel's CMAA2 under the
+Apache License 2.0 (its `LICENSE-APACHE`; see [`NOTICE`](NOTICE)). Together:
+`MIT AND Apache-2.0`.

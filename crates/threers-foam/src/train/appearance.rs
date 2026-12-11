@@ -876,12 +876,12 @@ impl<'a> AppearanceTrainer<'a> {
             (d_st * st, d_g_total, d_alb, lambda)
         };
         #[cfg(feature = "parallel")]
-        let per: Vec<(f64, f64, Vec<(u32, f64)>, Vec<f64>)> = {
+        let per: Vec<_> = {
             use rayon::prelude::*;
             (0..3).into_par_iter().map(channel).collect()
         };
         #[cfg(not(feature = "parallel"))]
-        let per: Vec<(f64, f64, Vec<(u32, f64)>, Vec<f64>)> = (0..3).map(channel).collect();
+        let per: Vec<_> = (0..3).map(channel).collect();
         let mut d_albedo_cell = vec![[0.0f64; 3]; j.foam.len()];
         let mut d_g_total = 0.0;
         for (ch, (dst, dg, da, lambda)) in per.into_iter().enumerate() {

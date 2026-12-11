@@ -967,6 +967,7 @@ mod cookies;
 mod frame;
 mod geometry;
 mod postfx;
+mod replay;
 mod targets;
 mod textures;
 
@@ -1031,6 +1032,15 @@ pub struct RendererOptions {
     /// [`PipelineCache`](crate::renderer::PipelineCache). Needs
     /// `Features::PIPELINE_CACHE` (Vulkan); `None` elsewhere.
     pub pipeline_cache: Option<wgpu::PipelineCache>,
+    /// The sample count MSAA draws with, fixed at construction: 4 (`None`,
+    /// the default, and the only count WebGPU allows) or 8 where the device
+    /// supports it for the colour format and `Depth32Float` — which the
+    /// caller checks (`HeadlessRenderer` does), the device having been
+    /// created with `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`.
+    pub msaa_samples: Option<u32>,
+    /// Shade every MSAA sample rather than every pixel (see
+    /// [`sample_shading`](Self::sample_shading)). Native only.
+    pub sample_shading: bool,
 }
 
 impl RendererOptions {
@@ -1049,6 +1059,22 @@ impl RendererOptions {
         cache: impl crate::renderer::pipeline_cache::IntoPipelineCache,
     ) -> Self {
         self.pipeline_cache = cache.into_pipeline_cache();
+        self
+    }
+
+    /// Run the main shader once per MSAA sample, its inputs interpolated at
+    /// each sample: textures and lighting resolved as supersampling resolves
+    /// them, at MSAA's draw cost and up to its sample count in shading. The
+    /// material-variant pipelines (maps outside the shared layout) still
+    /// shade per pixel. Native only.
+    pub fn sample_shading(mut self, on: bool) -> Self {
+        self.sample_shading = on;
+        self
+    }
+
+    /// MSAA at `samples` (4 or 8) — see [`msaa_samples`](Self::msaa_samples).
+    pub fn msaa_samples(mut self, samples: u32) -> Self {
+        self.msaa_samples = Some(samples);
         self
     }
 }
@@ -1142,6 +1168,10 @@ pub struct Renderer {
     pipeline_wide_line_msaa: Pipeline,
     /// MSAA sample count for the surface pass: 1 = off, else `MSAA_SAMPLES`.
     msaa: u32,
+    /// The count `msaa` selects when on: `MSAA_SAMPLES` (4), or 8 when built
+    /// so (`RendererOptions::msaa_samples`). Every multisampled pipeline and
+    /// target is made with it.
+    msaa_samples: u32,
     /// See [`set_specular_antialiasing`](Self::set_specular_antialiasing).
     specular_antialiasing: bool,
     tone_mapping: ToneMapping,
@@ -1686,6 +1716,15 @@ pub struct Renderer {
     /// For a caller doing its own accumulation — it needs the jitter without
     /// the temporal pass that normally comes with it.
     jitter_override: Option<(f32, f32)>,
+    /// Record the next frame's main pass for replay (`replay.rs`).
+    replay_record: bool,
+    /// The recorded frame an accumulation run replays with new jitter.
+    replay: Option<replay::ReplayFrame>,
+    /// [`Renderer::set_frozen`]: the scene is promised not to change, so a
+    /// recorded frame is replayed from each new camera.
+    frozen: bool,
+    /// Frames drawn from a frozen recording (see `frames_replayed`).
+    frames_replayed: u64,
     /// Views of the colour and depth the temporal pass reads, and its two bind
     /// groups — one per history parity — kept across samples.
     ///
@@ -1886,7 +1925,7 @@ fn fs(@builtin(position) p: vec4<f32>) -> @builtin(frag_depth) f32 {
 
 /// Hardware MSAA sample count used when antialiasing is enabled for the
 /// direct-to-surface opaque forward pass. 4× is universally supported.
-const MSAA_SAMPLES: u32 = 4;
+pub(crate) const MSAA_SAMPLES: u32 = 4;
 
 /// One step of a cheap word mix (FxHash's): for fingerprints over trusted
 /// data, run every frame, where SipHash's resistance to chosen input buys
@@ -3206,7 +3245,7 @@ impl Renderer {
     /// Render-to-texture, shadows, and scenes using glass/OIT/refraction stay
     /// single-sampled (they transparently fall back).
     pub fn set_msaa(&mut self, samples: u32) {
-        let s = if samples > 1 { MSAA_SAMPLES } else { 1 };
+        let s = if samples > 1 { self.msaa_samples } else { 1 };
         // Targets are only ever allocated with `MSAA_SAMPLES`, and every reader checks that the last
         // frame drew multisampled, so they are kept across a toggle: turning MSAA back on (for a still
         // frame after interaction, say) reuses them instead of allocating ~4x the framebuffer again.

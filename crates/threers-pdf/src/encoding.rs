@@ -57,10 +57,10 @@ pub fn unicode(name: &str) -> Option<u32> {
     if let Some(h) = name.strip_prefix("uni") {
         return hexval(&h[..h.len().min(4)]);
     }
-    if let Some(h) = name.strip_prefix('u') {
-        if let Some(v) = hexval(h) {
-            return Some(v);
-        }
+    if let Some(h) = name.strip_prefix('u')
+        && let Some(v) = hexval(h)
+    {
+        return Some(v);
     }
     // (`g65`, `cid65`, `a65`, `G41`: no saying)
     None
@@ -70,10 +70,10 @@ pub fn unicode(name: &str) -> Option<u32> {
 /// `f_f_i`, `uni00660069`, a name's parts).
 pub fn text(name: &str) -> Option<String> {
     let base = name.split('.').next().unwrap_or(name);
-    if let Some(h) = base.strip_prefix("uni") {
-        if h.len() > 4 && h.len() % 4 == 0 && h.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return (0..h.len()).step_by(4).map(|i| u32::from_str_radix(&h[i..i + 4], 16).ok().and_then(char::from_u32)).collect();
-        }
+    if let Some(h) = base.strip_prefix("uni")
+        && h.len() > 4 && h.len() % 4 == 0 && h.bytes().all(|c| c.is_ascii_hexdigit())
+    {
+        return (0..h.len()).step_by(4).map(|i| u32::from_str_radix(&h[i..i + 4], 16).ok().and_then(char::from_u32)).collect();
     }
     if base.contains('_') {
         let parts: Option<String> = base.split('_').map(|p| unicode(p).and_then(char::from_u32)).collect();

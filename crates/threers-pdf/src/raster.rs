@@ -261,7 +261,7 @@ fn even_odd_fill(polys: &[Vec<(f64, f64)>], b: Bounds, w: usize, h: usize) -> Ve
                 }
             }
             xs.sort_by(f64::total_cmp);
-            for pair in xs.chunks_exact(2) {
+            for pair in xs.as_chunks::<2>().0 {
                 span(&mut cov, pair[0].clamp(0.0, w as f64), pair[1].clamp(0.0, w as f64), 1.0 / SUB as f32);
             }
         }
@@ -688,11 +688,11 @@ pub fn clip_by_mask(clip: &Clip, m: &Mask) -> Clip {
 /// A clip narrowed by more polygons.
 pub fn clip_with(clip: &Clip, polys: &[Vec<(f64, f64)>], even_odd: bool) -> Clip {
     // an axis-aligned rectangle, on whole pixels near enough: the bounds alone
-    if polys.len() == 1 && clip.mask.is_none() {
-        if let Some(r) = rectangle(&polys[0]) {
-            let b = Bounds { x0: r.0.round() as i32, y0: r.1.round() as i32, x1: r.2.round() as i32, y1: r.3.round() as i32 };
-            return Clip { bounds: clip.bounds.intersect(&b), mask: None };
-        }
+    if polys.len() == 1 && clip.mask.is_none()
+        && let Some(r) = rectangle(&polys[0])
+    {
+        let b = Bounds { x0: r.0.round() as i32, y0: r.1.round() as i32, x1: r.2.round() as i32, y1: r.3.round() as i32 };
+        return Clip { bounds: clip.bounds.intersect(&b), mask: None };
     }
     let m = coverage(polys, even_odd, clip.bounds);
     let mut alpha = m.alpha;

@@ -46,9 +46,9 @@ impl Foam {
         // Compact away merged points.
         let mut cell_of = vec![NONE; n];
         let mut sites = Vec::new();
-        for i in 0..n {
+        for (i, cell) in cell_of.iter_mut().enumerate() {
             if d.remap()[i] == i as u32 {
-                cell_of[i] = sites.len() as u32;
+                *cell = sites.len() as u32;
                 sites.push(d.vertex(i as u32));
             }
         }

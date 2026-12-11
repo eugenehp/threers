@@ -168,6 +168,8 @@ mod overlay;
 mod pool;
 #[cfg(metal_backend)]
 mod postfx;
+#[cfg(all(metal_backend, feature = "metalfx"))]
+mod metalfx;
 #[cfg(metal_backend)]
 mod renderer;
 #[cfg(metal_backend)]
@@ -198,6 +200,8 @@ pub use device::{MetalDevice, MetalError};
 pub(crate) use device::compile_library;
 #[cfg(metal_backend)]
 pub use headless::{MetalHeadlessBuilder, MetalHeadlessConfig, MetalHeadlessRenderer};
+#[cfg(metal_backend)]
+pub use postfx::MetalUpscale;
 #[cfg(metal_backend)]
 pub use pool::{
     MetalJob, MetalJobError, MetalRenderPool, MetalRenderPoolConfig, MetalWorker, MetalWorkerQos,

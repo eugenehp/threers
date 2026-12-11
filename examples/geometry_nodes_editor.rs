@@ -31,10 +31,7 @@ use threers::ui::{OverlayPainter, Ui};
 const EDITOR: f32 = 0.62;
 
 fn standard(hex: u32, roughness: f32) -> Arc<Material> {
-    let mut m = StandardMaterial::default();
-    m.color = Color::from_hex(hex);
-    m.roughness = roughness;
-    Arc::new(m.into())
+    Arc::new(StandardMaterial { color: Color::from_hex(hex), roughness, ..Default::default() }.into())
 }
 
 /// The scene the tree is applied to: lights, and the object.
@@ -167,10 +164,10 @@ fn main() {
                     _ => {}
                 }
             }
-            if editor.take_changed() {
-                if let Err(e) = editor.modifier.apply(f.scene, id) {
-                    eprintln!("{e}");
-                }
+            if editor.take_changed()
+                && let Err(e) = editor.modifier.apply(f.scene, id)
+            {
+                eprintln!("{e}");
             }
             *f.camera = camera(f.width as f32, f.height as f32, turn);
             draw(&editor, f.overlay, sf);

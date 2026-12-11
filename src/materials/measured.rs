@@ -42,11 +42,11 @@ impl MeasuredBrdf {
         }
         const SCALE: [f64; 3] = [1.0 / 1500.0, 1.15 / 1500.0, 1.66 / 1500.0];
         let mut table = Vec::with_capacity(n * 3);
-        for c in 0..3 {
+        for (c, scale) in SCALE.iter().enumerate() {
             for i in 0..n {
                 let at = 12 + (c * n + i) * 8;
                 let v = f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-                table.push((v * SCALE[c]).max(0.0) as f32);
+                table.push((v * scale).max(0.0) as f32);
             }
         }
         Ok(Self { table })

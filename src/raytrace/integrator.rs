@@ -1394,7 +1394,7 @@ impl<'a> Integrator<'a> {
         if let Some(l) = lanes {
             // Back to RGB through the matching functions.
             let rgb = |v: Vector3| super::bsdf::lanes_to_rgb(v, l);
-            radiance.total = rgb(radiance.total);
+            radiance.total = super::bsdf::lanes_to_rgb(radiance.total, l);
             radiance.parts = radiance.parts.map(rgb);
             radiance.groups = radiance.groups.map(rgb);
         }

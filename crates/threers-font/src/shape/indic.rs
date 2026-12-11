@@ -935,22 +935,22 @@ fn final_reordering(script: Indic, reph_pos: RephPos, info: &mut [Info]) {
     }
 
     // a pre-base-reordering consonant made by `pref`: before the base
-    if base + 1 < end {
-        if let Some(i) = (base + 1..end).find(|&i| info[i].fmask & F_PREF != 0) {
-            if info[i].ligated && !info[i].multiplied {
-                let mut new_pos = base;
-                if !matches!(script, Indic::Mlym | Indic::Taml) {
-                    while new_pos > start && !matches!(info[new_pos - 1].cat, M | H) {
-                        new_pos -= 1;
-                    }
-                }
-                if new_pos > start && is_halant(&info[new_pos - 1]) && new_pos < end && is_joiner(info[new_pos].cat) {
-                    new_pos += 1;
-                }
-                merge(info, new_pos, i + 1);
-                info[new_pos..=i].rotate_right(1);
+    if base + 1 < end
+        && let Some(i) = (base + 1..end).find(|&i| info[i].fmask & F_PREF != 0)
+        && info[i].ligated
+        && !info[i].multiplied
+    {
+        let mut new_pos = base;
+        if !matches!(script, Indic::Mlym | Indic::Taml) {
+            while new_pos > start && !matches!(info[new_pos - 1].cat, M | H) {
+                new_pos -= 1;
             }
         }
+        if new_pos > start && is_halant(&info[new_pos - 1]) && new_pos < end && is_joiner(info[new_pos].cat) {
+            new_pos += 1;
+        }
+        merge(info, new_pos, i + 1);
+        info[new_pos..=i].rotate_right(1);
     }
 }
 

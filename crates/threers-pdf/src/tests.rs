@@ -135,7 +135,7 @@ fn text_in_a_font_not_embedded_is_drawn() {
     let font = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
     let doc = Pdf::open(pdf(&[b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>", page, &stream("", b"BT /F1 40 Tf 10 15 Td (HIH) Tj ET"), font])).unwrap();
     let p = doc.render(0, 1.0).unwrap();
-    let dark = p.rgba.chunks_exact(4).filter(|c| c[0] < 128).count();
+    let dark = p.rgba.as_chunks::<4>().0.iter().filter(|c| c[0] < 128).count();
     // (where the system has no such face, nothing's drawn: not a failure here)
     if super::font::Font::load(&doc.doc, &crate::object::Dict(vec![("BaseFont".into(), crate::object::Obj::Name("Helvetica".into()))])).matrix[0] != 0.001 {
         assert!(dark > 300, "{dark} dark pixels");
@@ -201,7 +201,7 @@ fn a_password_opens_it_the_users_or_the_owners() {
             let doc = Pdf::open_with_password(f.to_vec(), pw).unwrap_or_else(|e| panic!("file {i} with {pw}: {e}"));
             let p = doc.render(1, 0.5).unwrap();
             // its second slide's blue circle, drawn: decrypted right
-            assert!(p.rgba.chunks_exact(4).any(|c| c[2] > 200 && c[0] < 160), "file {i} with {pw}");
+            assert!(p.rgba.as_chunks::<4>().0.iter().any(|c| c[2] > 200 && c[0] < 160), "file {i} with {pw}");
         }
     }
 }

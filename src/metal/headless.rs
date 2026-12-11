@@ -39,6 +39,9 @@ pub struct MetalHeadlessConfig {
     /// the GPU before readback (defaults: 1, 1 = native).
     pub supersample: u32,
     pub render_scale: u32,
+    /// How a frame drawn below the output size (`render_scale` above 1) is
+    /// scaled up: bilinear by default, or MetalFX with the `metalfx` feature.
+    pub upscale: super::MetalUpscale,
 }
 
 impl Default for MetalHeadlessConfig {
@@ -50,6 +53,7 @@ impl Default for MetalHeadlessConfig {
             color_format: pixel_format::RGBA8_UNORM_SRGB,
             supersample: 1,
             render_scale: 1,
+            upscale: super::MetalUpscale::Bilinear,
         }
     }
 }
@@ -92,6 +96,14 @@ impl MetalHeadlessBuilder {
         self
     }
 
+    /// How [`render_scale`](Self::render_scale) scales the frame back up —
+    /// [`MetalUpscale::MetalFx`](super::MetalUpscale) with the `metalfx`
+    /// feature.
+    pub fn upscale(mut self, mode: super::MetalUpscale) -> Self {
+        self.config.upscale = mode;
+        self
+    }
+
     /// Acquire the GPU, compile the shaders and allocate the target.
     pub fn build(self) -> Result<MetalHeadlessRenderer, MetalError> {
         MetalHeadlessRenderer::new(self.config)
@@ -131,6 +143,12 @@ pub struct MetalHeadlessRenderer {
     ssao_cfg: Option<SsaoSettings>,
     bloom_cfg: Option<(f32, f32, f32)>,
     last_stats: MetalRenderStats,
+    /// [`MetalUpscale::MetalFxTemporal`](super::MetalUpscale): where in the
+    /// jitter sequence, and last frame's unjittered view-projection.
+    #[cfg(feature = "metalfx")]
+    temporal_index: u32,
+    #[cfg(feature = "metalfx")]
+    temporal_prev: Option<[f32; 16]>,
     /// Staging buffers recycled across frames.
     staging_pool: Vec<Owned>,
     /// Previous frame's readback, returned on the next call.
@@ -194,6 +212,10 @@ impl MetalHeadlessRenderer {
             ssao_cfg: None,
             bloom_cfg: None,
             last_stats: MetalRenderStats::default(),
+            #[cfg(feature = "metalfx")]
+            temporal_index: 0,
+            #[cfg(feature = "metalfx")]
+            temporal_prev: None,
             staging_pool: Vec::new(),
             pending: None,
             staging_bytes: 0,
@@ -324,7 +346,7 @@ impl MetalHeadlessRenderer {
             (rw, rh)
         };
         if (dw, dh) != (ew, eh) {
-            postfx.ensure_upscale(&self.device, dw, dh, ew, eh, format)?;
+            postfx.ensure_upscale(&self.device, dw, dh, ew, eh, format, self.config.upscale)?;
         }
         // MSAA depth is a `texture2d_ms` and will not bind to the pass's
         // `depth2d`, so AO is skipped rather than wrong when MSAA is on.
@@ -642,10 +664,80 @@ impl MetalHeadlessRenderer {
         camera: &dyn Camera,
         out: &mut Vec<u8>,
     ) -> Result<(), MetalError> {
+        #[cfg(feature = "metalfx")]
+        if self.config.upscale == super::MetalUpscale::MetalFxTemporal
+            && self.config.render_scale > 1
+            && self.config.supersample <= 1
+            && self.config.sample_count <= 1
+        {
+            self.render_temporal(scene, camera)?;
+            return self.run_postfx_and_readback(out);
+        }
         self.last_stats = self
             .renderer
             .render(scene, camera, &self.target.attachments())?;
         self.run_postfx_and_readback(out)
+    }
+
+    /// One frame for [`MetalUpscale::MetalFxTemporal`](super::MetalUpscale):
+    /// drawn with the projection a sub-pixel off (a Halton (2, 3) sequence of
+    /// eight), its inputs left for the post chain's temporal scaler.
+    #[cfg(feature = "metalfx")]
+    fn render_temporal(&mut self, scene: &mut Scene, camera: &dyn Camera) -> Result<(), MetalError> {
+        let (rw, rh) = self.target.size();
+        self.temporal_index = (self.temporal_index + 1) % 8;
+        let halton = |mut i: u32, b: u32| {
+            let (mut f, mut r) = (1.0f32, 0.0f32);
+            while i > 0 {
+                f /= b as f32;
+                r += f * (i % b) as f32;
+                i /= b;
+            }
+            r
+        };
+        // Render pixels, `+y` down.
+        let jitter = (halton(self.temporal_index + 1, 2) - 0.5, halton(self.temporal_index + 1, 3) - 0.5);
+        let mut view = super::RenderView::from_camera(camera);
+        let unjittered = view.projection_matrix.multiply(&view.view_matrix);
+        let e = &mut view.projection_matrix.elements;
+        let (jx, jy) = (jitter.0 * 2.0 / rw as f32, -jitter.1 * 2.0 / rh as f32);
+        if e[11].abs() > 0.5 {
+            e[8] += jx;
+            e[9] += jy;
+        } else {
+            e[12] -= jx;
+            e[13] -= jy;
+        }
+        // MetalFX reads this frame's depth, which the main pass otherwise
+        // leaves unstored: sampled, it was NaN, and so was every motion
+        // vector made from it.
+        let stored = self.renderer.store_depth();
+        self.renderer.set_store_depth(true);
+        let drawn = self.renderer.render_views(scene, &[view], &self.target.attachments());
+        self.renderer.set_store_depth(stored);
+        self.last_stats = drawn?;
+        let frame = super::postfx::TemporalFrame {
+            depth: self.target.depth_texture(),
+            // MetalFX wants the offset that undoes the one drawn with —
+            // measured: the sign drawn with doubled the error against a
+            // supersampled frame, either axis alone flipped near-doubled it
+            // (`tests/metalfx_upscale.rs`).
+            jitter: (-jitter.0, -jitter.1),
+            inv_vp: unjittered.invert().elements,
+            prev_vp: self.temporal_prev.unwrap_or(unjittered.elements),
+            reset: self.temporal_prev.is_none(),
+            // The motion texture is in pixels, now to then; flipped, it
+            // doubled the error while orbiting.
+            motion_scale: 1.0,
+        };
+        self.temporal_prev = Some(unjittered.elements);
+        if self.postfx.is_none() {
+            self.postfx = Some(super::PostFxChain::new(&self.device)?);
+        }
+        if let Some(p) = self.postfx.as_mut() {
+            p.set_temporal_frame(Some(frame));
+        }
+        Ok(())
     }
 
     /// Draw one frame and its post-processing (SSAO, bloom, a resolve —
@@ -789,6 +881,23 @@ impl MetalHeadlessRenderer {
     /// The underlying renderer, for cache control.
     pub fn renderer_mut(&mut self) -> &mut MetalRenderer {
         &mut self.renderer
+    }
+
+    /// Start [`MetalUpscale::MetalFxTemporal`](super::MetalUpscale)'s history
+    /// over — at a cut.
+    #[cfg(feature = "metalfx")]
+    pub fn reset_temporal(&mut self) {
+        self.temporal_prev = None;
+    }
+
+    /// Whether frames are scaled up by MetalFX: asked for with
+    /// [`MetalHeadlessBuilder::upscale`], and accepted by the device. `false`
+    /// before the first frame, and whenever there is nothing to scale.
+    pub fn upscales_with_metalfx(&self) -> bool {
+        self.postfx
+            .as_ref()
+            .and_then(|p| p.upscaler())
+            .is_some_and(|u| u.is_metalfx())
     }
 
     /// The offscreen target.

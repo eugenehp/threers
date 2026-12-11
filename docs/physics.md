@@ -9,8 +9,8 @@ Rigid-body physics lives in the companion crate
 
 ```toml
 [dependencies]
-threers = "0.1.3"
-threers-physics = "0.1.3"
+threers = "0.1.4"
+threers-physics = "0.1.4"
 ```
 
 ```rust

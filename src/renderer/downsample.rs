@@ -317,9 +317,12 @@ impl Downsampler {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
+            // COPY_DST so a post filter (`PostAaFilter`) can write its
+            // result back over the resolved frame.
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &extra_formats,
         });
 

@@ -190,12 +190,12 @@ impl NodeEditor {
         }
 
         // What the socket under the pointer gives.
-        if let Hit::Output(id, k) = self.hit(self.pointer) {
-            if let Some(text) = self.summary(&id, k) {
-                let at = screen(self.pointer);
-                let tip = panel(ui, root, (at[0] + 14.0, at[1] + 10.0, 260.0, 22.0), hex(0x0f0f12), 4.0);
-                label(ui, tip, (6.0, 3.0, 248.0), 11.0, TEXT, TextAlign::Start, &text);
-            }
+        if let Hit::Output(id, k) = self.hit(self.pointer)
+            && let Some(text) = self.summary(&id, k)
+        {
+            let at = screen(self.pointer);
+            let tip = panel(ui, root, (at[0] + 14.0, at[1] + 10.0, 260.0, 22.0), hex(0x0f0f12), 4.0);
+            label(ui, tip, (6.0, 3.0, 248.0), 11.0, TEXT, TextAlign::Start, &text);
         }
 
         // Where we are: the tree, or a group in it.

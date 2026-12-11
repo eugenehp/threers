@@ -1346,6 +1346,11 @@ impl MetalRenderer {
         self.store_depth = on;
     }
 
+    /// Whether [`set_store_depth`](Self::set_store_depth) is on.
+    pub fn store_depth(&self) -> bool {
+        self.store_depth
+    }
+
     /// Keep every attachment of the frame for a pass that draws over it
     /// afterwards — the colour multisampled as well as resolved, and the
     /// depth. Off by default, like [`set_store_depth`](Self::set_store_depth).
@@ -2069,7 +2074,8 @@ mod tests {
             std::mem::size_of::<FrameUniforms>(),
             // Per view: view_proj, view, camera_pos. Then 6 float4s of frame
             // state, the shadow pass's matrices and point light, the light
-            // arrays, the rect-area lights, and each light's shadow.
+            // arrays, the rect-area lights, each light's shadow, and the
+            // participating medium.
             MAX_VIEWS * (64 + 64 + 16)
                 + 16 * 6
                 + MAX_DIR_LIGHTS * 32
@@ -2079,6 +2085,7 @@ mod tests {
                 + 16 + MAX_RECT_LIGHTS * 64 // rect_counts, rects
                 + 16 // shadow_info
                 + MAX_SHADOW_RECORDS * (4 * 16 + 4 * 64) // shadow records
+                + 4 * 16 // medium, medium_albedo, medium_min, medium_max
         );
         assert_eq!(std::mem::size_of::<ShadowPassGpu>(), 64 + 16);
         // The frame goes in a buffer (it is past `setVertexBytes`'s 4 KB);

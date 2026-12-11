@@ -1,8 +1,8 @@
 {
   "name": "@threers/threers",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Drop-in three.js-shaped renderer (Rust/wgpu) — ESM for browsers, Node, and Deno (mini + full wasm variants)",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "type": "module",
   "main": "./dist/mini/threejs-shim.js",
   "module": "./dist/mini/threejs-shim.js",
@@ -63,7 +63,8 @@
     "dist",
     "examples",
     "README.md",
-    "LICENSE*"
+    "LICENSE*",
+    "NOTICE"
   ],
   "sideEffects": [
     "./dist/mini/threejs-shim.js",

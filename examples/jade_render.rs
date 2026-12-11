@@ -33,9 +33,7 @@ fn main() {
     let t = Instant::now();
     let sites = sample_sites(jade_shapes::soap, jade_shapes::SOAP_LO, jade_shapes::SOAP_HI, 30_000, 60_000, 0.05, 3);
     let mut j = from_sdf(jade_shapes::soap, &sites, Medium { sigma_t: [6.0, 12.0, 30.0], g: 0.2, eta: 1.4 });
-    for c in &mut j.surface.base_color {
-        *c = [0.85, 0.7, 0.45];
-    }
+    j.surface.base_color.fill([0.85, 0.7, 0.45]);
     j.surface.rough_logits.iter_mut().for_each(|l| *l = [2.0, 0.0, 0.0, 0.0]);
     j.diffuse_share = 0.1;
     println!("foam {} cells, {} inside, {} walls, built in {:.1?}", j.foam.len(), j.num_inside(), j.walls.len(), t.elapsed());

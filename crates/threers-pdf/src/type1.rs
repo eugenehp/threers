@@ -120,10 +120,10 @@ impl Type1 {
                     Tok::End => break,
                     Tok::Word(b"def") | Tok::Word(b"readonly") if prev.iter().any(|p| matches!(p, Tok::Word(b"put"))) => break,
                     Tok::Word(b"put") => {
-                        if let [.., Tok::Word(b"dup"), Tok::Int(c), Tok::Name(n)] = prev.as_slice() {
-                            if (0..256).contains(c) {
-                                self.encoding.insert(*c as u8, n.clone());
-                            }
+                        if let [.., Tok::Word(b"dup"), Tok::Int(c), Tok::Name(n)] = prev.as_slice()
+                            && (0..256).contains(c)
+                        {
+                            self.encoding.insert(*c as u8, n.clone());
                         }
                     }
                     _ => {}
@@ -345,12 +345,12 @@ impl Machine<'_> {
                                     self.flex = Some(Vec::new());
                                 }
                                 0 => {
-                                    if let Some(f) = self.flex.take() {
-                                        if f.len() >= 7 {
-                                            self.path.segs.push(Seg::Cubic(f[1].0, f[1].1, f[2].0, f[2].1, f[3].0, f[3].1));
-                                            self.path.segs.push(Seg::Cubic(f[4].0, f[4].1, f[5].0, f[5].1, f[6].0, f[6].1));
-                                            (self.x, self.y) = f[6];
-                                        }
+                                    if let Some(f) = self.flex.take()
+                                        && f.len() >= 7
+                                    {
+                                        self.path.segs.push(Seg::Cubic(f[1].0, f[1].1, f[2].0, f[2].1, f[3].0, f[3].1));
+                                        self.path.segs.push(Seg::Cubic(f[4].0, f[4].1, f[5].0, f[5].1, f[6].0, f[6].1));
+                                        (self.x, self.y) = f[6];
                                     }
                                     self.ps = vec![self.y, self.x];
                                 }

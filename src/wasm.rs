@@ -952,6 +952,25 @@ impl WebRenderer {
         self.renderer.msaa()
     }
 
+    /// One antialiasing setting for the canvas, as `Window::set_antialias`
+    /// takes it natively: `'off'`, `'fast'` (4× MSAA), or `'high'` (4× MSAA
+    /// with temporal AA, which settles shading over frames while the view
+    /// holds still). A canvas draws straight to its surface, so there is no
+    /// supersampling or still-frame averaging to offer. Anything else is
+    /// refused with `false`.
+    #[wasm_bindgen(js_name = setAntialias)]
+    pub fn set_antialias(&mut self, level: &str) -> bool {
+        let (msaa, temporal) = match level {
+            "off" => (1, false),
+            "fast" => (4, false),
+            "high" => (4, true),
+            _ => return false,
+        };
+        self.renderer.set_msaa(msaa);
+        self.renderer.set_taa(temporal);
+        true
+    }
+
     /// three.js `renderer.compile(scene, camera)`: build the scene's
     /// pipelines and upload its geometry and textures now, off screen — see
     /// [`Renderer::compile`](crate::Renderer::compile).

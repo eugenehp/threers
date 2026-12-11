@@ -240,6 +240,9 @@ pub struct PostFxPipelines {
     bloom_blur: Owned,
     downsample: Owned,
     upscale: Owned,
+    /// Camera motion from depth, for MetalFX's temporal scaler.
+    #[cfg(feature = "metalfx")]
+    motion: Owned,
     composite: Owned,
     /// HDR variants. An HDR chain keeps every intermediate in float, so the
     /// passes that write those intermediates need pipelines declared against
@@ -310,6 +313,8 @@ impl PostFxPipelines {
                 "fs_upscale",
                 pixel_format::RGBA8_UNORM_SRGB,
             )?,
+            #[cfg(feature = "metalfx")]
+            motion: fullscreen_pipeline(device, "fs_camera_motion", pixel_format::RG16_FLOAT)?,
             composite: fullscreen_pipeline(
                 device,
                 "fs_bloom_composite",
@@ -599,12 +604,69 @@ impl MetalDownsampler {
     }
 }
 
-/// Bilinear upscale from a smaller texture to a larger render target.
+/// How a frame drawn below its output size is scaled up
+/// ([`MetalHeadlessConfig::render_scale`](super::MetalHeadlessConfig)).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MetalUpscale {
+    /// A bilinear stretch.
+    #[default]
+    Bilinear,
+    /// Apple's `MTLFXSpatialScaler` (the `metalfx` feature), which rebuilds
+    /// edges and detail from the frame. Where MetalFX refuses the device or
+    /// the format, the bilinear stretch, with a note on stderr.
+    #[cfg(feature = "metalfx")]
+    MetalFx,
+    /// Apple's `MTLFXTemporalScaler`: each frame drawn a different sub-pixel
+    /// off, rebuilt with its depth and the camera's motion into a history at
+    /// the output size — detail a single frame never drew. Motion comes from
+    /// depth, so it is the camera's alone: for scenes where only the camera
+    /// moves. Needs MSAA off and no supersampling; otherwise, or where
+    /// MetalFX refuses, the spatial scaler.
+    #[cfg(feature = "metalfx")]
+    MetalFxTemporal,
+}
+
+/// What [`MetalUpscale::MetalFxTemporal`] needs from the frame, set by the
+/// renderer before the post chain is encoded.
+#[cfg(feature = "metalfx")]
+#[derive(Clone, Copy)]
+pub(crate) struct TemporalFrame {
+    pub depth: Id,
+    /// The projection's offset this frame, in render pixels (`+y` down).
+    pub jitter: (f32, f32),
+    /// This frame's unjittered view-projection, inverted.
+    pub inv_vp: [f32; 16],
+    /// Last frame's unjittered view-projection.
+    pub prev_vp: [f32; 16],
+    pub reset: bool,
+    /// MetalFX's motion vector scale (the motion texture is in pixels).
+    pub motion_scale: f32,
+}
+
+#[cfg(feature = "metalfx")]
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct MotionParams {
+    inv_vp: [f32; 16],
+    prev_vp: [f32; 16],
+    size: [f32; 2],
+    _pad: [f32; 2],
+}
+
+/// Upscale from a smaller texture to a larger render target: bilinear, or
+/// MetalFX's spatial scaler.
 pub struct MetalUpscaler {
     texture: Owned,
     pub(crate) src_size: (u32, u32),
     pub(crate) dst_size: (u32, u32),
     params: Owned,
+    pub(crate) mode: MetalUpscale,
+    /// The MetalFX scaler, when `mode` asks for it and MetalFX took it.
+    #[cfg(feature = "metalfx")]
+    fx: Option<super::metalfx::SpatialScaler>,
+    /// The temporal scaler and the motion texture it reads.
+    #[cfg(feature = "metalfx")]
+    fx_temporal: Option<(super::metalfx::TemporalScaler, Owned, Owned)>,
 }
 
 impl MetalUpscaler {
@@ -616,15 +678,79 @@ impl MetalUpscaler {
         dst_h: u32,
         color_format: NSUInteger,
     ) -> Result<Self, MetalError> {
+        Self::with_mode(device, src_w, src_h, dst_w, dst_h, color_format, MetalUpscale::Bilinear)
+    }
+
+    /// [`new`](Self::new) with the scaler chosen.
+    pub fn with_mode(
+        device: &MetalDevice,
+        src_w: u32,
+        src_h: u32,
+        dst_w: u32,
+        dst_h: u32,
+        color_format: NSUInteger,
+        mode: MetalUpscale,
+    ) -> Result<Self, MetalError> {
         if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
             return Err(MetalError::Unsupported("upscale sizes must be non-zero".into()));
         }
+        #[cfg(feature = "metalfx")]
+        let fx_temporal = match mode {
+            MetalUpscale::MetalFxTemporal => super::metalfx::TemporalScaler::new(
+                device.device_id(),
+                (src_w, src_h),
+                (dst_w, dst_h),
+                color_format,
+                pixel_format::DEPTH32_FLOAT,
+                pixel_format::RG16_FLOAT,
+            )
+            .and_then(|t| {
+                let motion = new_texture_2d(
+                    device,
+                    src_w,
+                    src_h,
+                    pixel_format::RG16_FLOAT,
+                    texture_usage::RENDER_TARGET | texture_usage::SHADER_READ,
+                    storage_mode::PRIVATE,
+                    1,
+                    1,
+                )
+                .ok()?;
+                let params = param_buffer(device, <MotionParams as bytemuck::Zeroable>::zeroed()).ok()?;
+                Some((t, motion, params))
+            }),
+            _ => None,
+        };
+        #[cfg(feature = "metalfx")]
+        let fx = match mode {
+            MetalUpscale::MetalFx | MetalUpscale::MetalFxTemporal if fx_temporal.is_none() => {
+                let fx = super::metalfx::SpatialScaler::new(
+                    device.device_id(),
+                    (src_w, src_h),
+                    (dst_w, dst_h),
+                    color_format,
+                );
+                if fx.is_none() {
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| {
+                        eprintln!("threers: MetalFX declined this device or format; upscaling bilinearly");
+                    });
+                }
+                fx
+            }
+            _ => None,
+        };
+        #[cfg(feature = "metalfx")]
+        let fx_usage = fx.as_ref().map_or(0, |f| f.output_usage())
+            | fx_temporal.as_ref().map_or(0, |(t, _, _)| t.output_usage());
+        #[cfg(not(feature = "metalfx"))]
+        let fx_usage = 0;
         let texture = new_texture_2d(
             device,
             dst_w,
             dst_h,
             color_format,
-            texture_usage::RENDER_TARGET | texture_usage::SHADER_READ,
+            texture_usage::RENDER_TARGET | texture_usage::SHADER_READ | fx_usage,
             storage_mode::PRIVATE,
             1,
             1,
@@ -640,7 +766,24 @@ impl MetalUpscaler {
                     dst_size: [dst_w as f32, dst_h as f32],
                 },
             )?,
+            mode,
+            #[cfg(feature = "metalfx")]
+            fx,
+            #[cfg(feature = "metalfx")]
+            fx_temporal,
         })
+    }
+
+    /// Whether frames go through MetalFX (asked for, and accepted).
+    pub fn is_metalfx(&self) -> bool {
+        #[cfg(feature = "metalfx")]
+        {
+            self.fx.is_some() || self.fx_temporal.is_some()
+        }
+        #[cfg(not(feature = "metalfx"))]
+        {
+            false
+        }
     }
 
     pub fn texture(&self) -> Id {
@@ -663,6 +806,57 @@ impl MetalUpscaler {
         src: Id,
         color_format: NSUInteger,
     ) -> Result<(), MetalError> {
+        self.encode_frame(pipelines, cmd, src, color_format, None)
+    }
+
+    /// [`encode`](Self::encode), with what the temporal scaler needs from
+    /// this frame; without it, or without the temporal scaler, the spatial
+    /// or bilinear path.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    pub(crate) fn encode_frame(
+        &self,
+        pipelines: &PostFxPipelines,
+        cmd: Id,
+        src: Id,
+        color_format: NSUInteger,
+        #[cfg(feature = "metalfx")] frame: Option<TemporalFrame>,
+        #[cfg(not(feature = "metalfx"))] frame: Option<()>,
+    ) -> Result<(), MetalError> {
+        #[cfg(not(feature = "metalfx"))]
+        let _ = frame;
+        #[cfg(feature = "metalfx")]
+        if let (Some((scaler, motion, params)), Some(f)) = (&self.fx_temporal, frame) {
+            let value = MotionParams {
+                inv_vp: f.inv_vp,
+                prev_vp: f.prev_vp,
+                size: [self.src_size.0 as f32, self.src_size.1 as f32],
+                _pad: [0.0; 2],
+            };
+            // A shared buffer of `MotionParams`' size, this upscaler's own; the
+            // frame before has been waited on (headless readback) before the
+            // next frame writes it.
+            unsafe {
+                let ptr: *mut std::ffi::c_void = msg0(params.id(), sel!("contents"));
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(
+                        bytemuck::bytes_of(&value).as_ptr(),
+                        ptr as *mut u8,
+                        std::mem::size_of::<MotionParams>(),
+                    );
+                }
+            }
+            encode_fullscreen(cmd, pipelines.motion.id(), motion.id(), pixel_format::RG16_FLOAT, |enc| unsafe {
+                let _: () = msg2(enc, sel!("setFragmentTexture:atIndex:"), f.depth, 1usize);
+                let _: () = msg3(enc, sel!("setFragmentBuffer:offset:atIndex:"), params.id(), 0usize, 0usize);
+            })?;
+            scaler.encode(cmd, src, f.depth, motion.id(), self.texture.id(), f.jitter, f.motion_scale, f.reset);
+            return Ok(());
+        }
+        #[cfg(feature = "metalfx")]
+        if let Some(fx) = &self.fx {
+            fx.encode(cmd, src, self.texture.id());
+            return Ok(());
+        }
         encode_fullscreen(
             cmd,
             pipelines.upscale.id(),
@@ -690,6 +884,9 @@ pub struct PostFxChain {
     bloom: Option<MetalBloom>,
     downsample: Option<MetalDownsampler>,
     upscale: Option<MetalUpscaler>,
+    /// This frame's inputs for the temporal scaler, set by the renderer.
+    #[cfg(feature = "metalfx")]
+    temporal_frame: Option<TemporalFrame>,
     ssao: Option<MetalSsao>,
     scratch: Option<Owned>,
     /// LDR destination for the tone map, and its parameters.
@@ -719,6 +916,8 @@ impl PostFxChain {
             bloom: None,
             downsample: None,
             upscale: None,
+            #[cfg(feature = "metalfx")]
+            temporal_frame: None,
             ssao: None,
             scratch: None,
             tonemapped: None,
@@ -897,6 +1096,7 @@ impl PostFxChain {
         dst_w: u32,
         dst_h: u32,
         format: NSUInteger,
+        mode: MetalUpscale,
     ) -> Result<(), MetalError> {
         if (src_w, src_h) == (dst_w, dst_h) {
             self.upscale = None;
@@ -905,14 +1105,25 @@ impl PostFxChain {
         let rebuild = self
             .upscale
             .as_ref()
-            .map(|u| u.src_size != (src_w, src_h) || u.dst_size != (dst_w, dst_h))
+            .map(|u| u.src_size != (src_w, src_h) || u.dst_size != (dst_w, dst_h) || u.mode != mode)
             .unwrap_or(true);
         if rebuild {
-            self.upscale = Some(MetalUpscaler::new(
-                device, src_w, src_h, dst_w, dst_h, format,
+            self.upscale = Some(MetalUpscaler::with_mode(
+                device, src_w, src_h, dst_w, dst_h, format, mode,
             )?);
         }
         Ok(())
+    }
+
+    /// The upscale pass, when the chain has one.
+    pub fn upscaler(&self) -> Option<&MetalUpscaler> {
+        self.upscale.as_ref()
+    }
+
+    /// What the temporal scaler needs from the frame about to be encoded.
+    #[cfg(feature = "metalfx")]
+    pub(crate) fn set_temporal_frame(&mut self, frame: Option<TemporalFrame>) {
+        self.temporal_frame = frame;
     }
 
     /// Encode postfx onto `cmd` without committing. Returns the colour texture
@@ -1151,7 +1362,11 @@ impl PostFxChain {
         }
 
         if let Some(up) = self.upscale.as_ref() {
-            up.encode(&self.pipelines, cmd, current, cur_format)?;
+            #[cfg(feature = "metalfx")]
+            let frame = self.temporal_frame;
+            #[cfg(not(feature = "metalfx"))]
+            let frame = None;
+            up.encode_frame(&self.pipelines, cmd, current, cur_format, frame)?;
             current = up.texture();
         }
 

@@ -24,5 +24,5 @@ default = []
 openscad = ["threers/openscad", "threers-physics/openscad"]
 
 [dependencies]
-threers = { path = "../..", version = "0.1.3" }
-threers-physics = { path = "../threers-physics", version = "0.1.3", features = ["mechanism"] }
+threers = { path = "../..", version = "0.1.4" }
+threers-physics = { path = "../threers-physics", version = "0.1.4", features = ["mechanism"] }

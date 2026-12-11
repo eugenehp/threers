@@ -24,7 +24,7 @@ fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
     for row in rgba.chunks_exact(w as usize * 4) {
         raw.push(0);
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0 {
             raw.extend_from_slice(&p[..3]);
         }
     }

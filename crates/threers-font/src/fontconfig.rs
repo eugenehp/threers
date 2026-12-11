@@ -1457,7 +1457,7 @@ mod scan_tests {
         if !dir.exists() {
             return;
         }
-        let found = scan(&[dir.clone()]);
+        let found = scan(std::slice::from_ref(&dir));
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
         files.sort();
         let one_by_one: Vec<FontEntry> = files.iter().flat_map(|f| scan_file(f)).collect();

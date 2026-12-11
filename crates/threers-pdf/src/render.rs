@@ -434,7 +434,7 @@ impl<'a> Renderer<'a> {
         let mut off = match backdrop {
             Some(c) => {
                 let mut p = Pixmap::new(w, h);
-                for px in p.data.chunks_exact_mut(4) {
+                for px in p.data.as_chunks_mut::<4>().0 {
                     px[..3].copy_from_slice(&c);
                 }
                 p
@@ -451,7 +451,7 @@ impl<'a> Renderer<'a> {
         }
         let alpha = off
             .data
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|p| if luminosity { ((p[0] as u32 * 77 + p[1] as u32 * 151 + p[2] as u32 * 28) >> 8) as u8 } else { p[3] })
             .collect();
         Some(Mask { bounds: b, alpha })
@@ -519,17 +519,17 @@ impl<'a> Renderer<'a> {
             // (vertical: the glyph hung from its middle)
             let trm = if vertical { raster::mul(&[1.0, 0.0, 0.0, 1.0, -w0 / 2.0 * size * th / (size * th).max(1e-9), -0.88], &trm) } else { trm };
             if self.text.is_some() {
-                if self.hidden.is_none() {
-                    if let Some(t) = font.unicode(raw, code) {
-                        // its box: its advance across, the font's ascent to descent
-                        let m = raster::mul(&trm, &self.st.ctm);
-                        let w = if w0 > 0.0 { w0 } else { 0.5 };
-                        let pts = [(0.0, font.descent), (w, font.descent), (w, font.ascent), (0.0, font.ascent)].map(|(x, y)| raster::apply(&m, x, y));
-                        let b = |f: fn(f64, f64) -> f64, k: usize| pts.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(if f(0.0, 1.0) == 0.0 { f64::MAX } else { f64::MIN }, f) as f32;
-                        let rect = [b(f64::min, 0), b(f64::min, 1), b(f64::max, 0), b(f64::max, 1)];
-                        if let Some(out) = self.text.as_mut() {
-                            out.push(TextChar { text: t, rect });
-                        }
+                if self.hidden.is_none()
+                    && let Some(t) = font.unicode(raw, code)
+                {
+                    // its box: its advance across, the font's ascent to descent
+                    let m = raster::mul(&trm, &self.st.ctm);
+                    let w = if w0 > 0.0 { w0 } else { 0.5 };
+                    let pts = [(0.0, font.descent), (w, font.descent), (w, font.ascent), (0.0, font.ascent)].map(|(x, y)| raster::apply(&m, x, y));
+                    let b = |f: fn(f64, f64) -> f64, k: usize| pts.iter().map(|p| if k == 0 { p.0 } else { p.1 }).fold(if f(0.0, 1.0) == 0.0 { f64::MAX } else { f64::MIN }, f) as f32;
+                    let rect = [b(f64::min, 0), b(f64::min, 1), b(f64::max, 0), b(f64::max, 1)];
+                    if let Some(out) = self.text.as_mut() {
+                        out.push(TextChar { text: t, rect });
                     }
                 }
             } else if self.st.mode != 3 && self.st.mode != 7 && self.hidden.is_none() {
@@ -604,10 +604,10 @@ impl<'a> Renderer<'a> {
         let r = if let Obj::Ref(r) = o { Some(r) } else { None };
         let Obj::Stream(s) = self.doc.resolve(&o) else { return };
         // (in a layer that's off)
-        if let Some(Obj::Ref(oc)) = s.dict.get("OC") {
-            if self.oc_off(*oc) {
-                return;
-            }
+        if let Some(Obj::Ref(oc)) = s.dict.get("OC")
+            && self.oc_off(*oc)
+        {
+            return;
         }
         match s.dict.name("Subtype") {
             Some("Image") => {
@@ -1044,10 +1044,10 @@ impl<'a> Renderer<'a> {
                 }
             }
             b"CS" | b"cs" => {
-                if self.forced.is_none() {
-                    if let Some(o) = a.first() {
-                        self.set_space(op == b"CS", o, res);
-                    }
+                if self.forced.is_none()
+                    && let Some(o) = a.first()
+                {
+                    self.set_space(op == b"CS", o, res);
                 }
             }
             b"SC" | b"SCN" | b"sc" | b"scn" => {

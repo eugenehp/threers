@@ -109,7 +109,7 @@ pub use crate::textures::{
 
 /// Offscreen rendering, and the PNG round trip that usually follows it.
 #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
-pub use crate::renderer::headless::{HeadlessBuilder, HeadlessConfig, HeadlessRenderer};
+pub use crate::renderer::headless::{Antialias, HeadlessBuilder, HeadlessConfig, HeadlessRenderer};
 cfg_apple! {
     #[cfg(feature = "render")]
     pub use crate::renderer::layer::{LayerGpu, LayerRenderer};

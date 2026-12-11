@@ -1004,12 +1004,12 @@ impl<K: Clone> Stage<K> {
             self.drag = Some((y0, h0, y, last - y));
             return true;
         }
-        if let Some((y0, s0, moving)) = self.pressed_body {
-            if moving || (y - y0).abs() > 6.0 * self.scale {
-                self.pressed_body = Some((y0, s0, true));
-                self.scroll = (s0 + (y0 - y)).clamp(0.0, self.max_scroll());
-                return true;
-            }
+        if let Some((y0, s0, moving)) = self.pressed_body
+            && (moving || (y - y0).abs() > 6.0 * self.scale)
+        {
+            self.pressed_body = Some((y0, s0, true));
+            self.scroll = (s0 + (y0 - y)).clamp(0.0, self.max_scroll());
+            return true;
         }
         false
     }

@@ -218,12 +218,12 @@ mod tests {
     fn a_square_with_a_hole_is_covered_round_it() {
         let outer = vec![(2.0, 2.0), (18.0, 2.0), (18.0, 18.0), (2.0, 18.0)];
         let inner = vec![(6.0, 6.0), (6.0, 14.0), (14.0, 14.0), (14.0, 6.0)];
-        let m = Mask::of(&vec![outer, inner], 0.0, 0.0);
+        let m = Mask::of(&[outer, inner], 0.0, 0.0);
         let at = |x: i32, y: i32| m.alpha[((y - m.top) as usize) * m.width + (x - m.left) as usize];
         assert_eq!(at(3, 3), 255);
         assert_eq!(at(10, 10), 0);
         // an edge half across a pixel: half covered
-        let half = Mask::of(&vec![vec![(0.5, 0.0), (4.0, 0.0), (4.0, 4.0), (0.5, 4.0)]], 0.0, 0.0);
+        let half = Mask::of(&[vec![(0.5, 0.0), (4.0, 0.0), (4.0, 4.0), (0.5, 4.0)]], 0.0, 0.0);
         assert_eq!(half.alpha[(1 - half.top) as usize * half.width + (0 - half.left) as usize], 128);
     }
 }
@@ -260,7 +260,7 @@ mod past_the_edge {
         let diamond = vec![(1.3, 6.0), (20.0, 0.4), (38.7, 6.0), (20.0, 11.6)];
         let cover = |ox: f32, w: usize| {
             let mut acc = Vec::new();
-            accumulate(&[diamond.clone()], ox, 0.0, w, h, &mut acc);
+            accumulate(std::slice::from_ref(&diamond), ox, 0.0, w, h, &mut acc);
             (0..h)
                 .map(|row| {
                     let mut sum = 0.0f32;

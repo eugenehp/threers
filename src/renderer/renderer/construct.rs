@@ -59,11 +59,25 @@ impl Renderer {
         height: u32,
         options: RendererOptions,
     ) -> Self {
+        let msaa_samples = match options.msaa_samples {
+            Some(8) => 8,
+            _ => MSAA_SAMPLES,
+        };
         let pipeline_source =
             super::super::pipeline_state::PipelineSource::new(options.lazy, options.pipeline_cache);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers shader"),
-            source: wgpu::ShaderSource::Wgsl(super::super::shader::legacy_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl({
+                let src = super::super::shader::for_msaa_samples(
+                    super::super::shader::legacy_shader_source(),
+                    msaa_samples,
+                );
+                if options.sample_shading && !cfg!(target_arch = "wasm32") {
+                    super::super::shader::for_sample_shading(&src).into()
+                } else {
+                    src.into_owned().into()
+                }
+            }),
         });
 
         let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
@@ -1075,19 +1089,19 @@ impl Renderer {
         let pipeline_glass_depth_msaa = make_glass_pipeline(
             color_format,
             GLASS_DEPTH,
-            MSAA_SAMPLES,
+            msaa_samples,
             "threers glass depth msaa pipeline",
         );
         let pipeline_glass_color_msaa = make_glass_pipeline(
             color_format,
             GLASS_LIGHT,
-            MSAA_SAMPLES,
+            msaa_samples,
             "threers glass color msaa pipeline",
         );
         let pipeline_glass_tint_msaa = make_glass_pipeline(
             color_format,
             GLASS_TINT,
-            MSAA_SAMPLES,
+            msaa_samples,
             "threers glass tint msaa pipeline",
         );
         // And for the encoded-blend pass into the multisampled `Unorm` view.
@@ -1097,19 +1111,19 @@ impl Renderer {
                 make_glass_pipeline(
                     unorm,
                     GLASS_DEPTH,
-                    MSAA_SAMPLES,
+                    msaa_samples,
                     "threers glass depth encoded msaa pipeline",
                 ),
                 make_glass_pipeline(
                     unorm,
                     GLASS_LIGHT,
-                    MSAA_SAMPLES,
+                    msaa_samples,
                     "threers glass color encoded msaa pipeline",
                 ),
                 make_glass_pipeline(
                     unorm,
                     GLASS_TINT,
-                    MSAA_SAMPLES,
+                    msaa_samples,
                     "threers glass tint encoded msaa pipeline",
                 ),
             ]
@@ -1501,7 +1515,7 @@ impl Renderer {
         let pipeline_oit = make_oit_set(1, "threers oit accum pipeline");
         // Multisampled, against the multisampled opaque depth, resolved
         // before the composite: a frame with OIT glass keeps its MSAA.
-        let pipeline_oit_msaa = make_oit_set(MSAA_SAMPLES, "threers oit accum msaa pipeline");
+        let pipeline_oit_msaa = make_oit_set(msaa_samples, "threers oit accum msaa pipeline");
         // Resolve pass: composite accum/revealage over the opaque image.
         let oit_resolve_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers oit resolve bgl"),
@@ -1617,13 +1631,13 @@ impl Renderer {
             make_resolve(
                 color_format,
                 0,
-                MSAA_SAMPLES,
+                msaa_samples,
                 "threers oit resolve tint msaa pipeline",
             ),
             make_resolve(
                 color_format,
                 1,
-                MSAA_SAMPLES,
+                msaa_samples,
                 "threers oit resolve light msaa pipeline",
             ),
         ];
@@ -1911,7 +1925,7 @@ impl Renderer {
             make_wide_line_pipeline(color_format, true, 1, "threers wide line alpha pipeline");
 
         // --- Hardware-MSAA variants of the opaque forward pipelines (surface
-        // path only). Identical to the ones above but with `count = MSAA_SAMPLES`;
+        // path only). Identical to the ones above but with `count = msaa_samples`;
         // used when antialiasing is enabled and the scene has no glass/OIT/refract
         // /instanced/skinned/custom draws (those fall back to the 1× path). ---
         let make_pipeline_ms = |fmt: wgpu::TextureFormat,
@@ -1945,7 +1959,7 @@ impl Renderer {
                 primitive: primitive(topology, cull),
                 depth_stencil: Some(depth_stencil(!alpha, wgpu::CompareFunction::LessEqual)),
                 multisample: wgpu::MultisampleState {
-                    count: MSAA_SAMPLES,
+                    count: msaa_samples,
                     ..Default::default()
                 },
                 multiview_mask: None,
@@ -1975,7 +1989,7 @@ impl Renderer {
                 primitive: primitive(wgpu::PrimitiveTopology::TriangleList, None),
                 depth_stencil: Some(depth_stencil(false, wgpu::CompareFunction::LessEqual)),
                 multisample: wgpu::MultisampleState {
-                    count: MSAA_SAMPLES,
+                    count: msaa_samples,
                     ..Default::default()
                 },
                 multiview_mask: None,
@@ -2013,9 +2027,9 @@ impl Renderer {
             "threers line msaa",
         );
         let pipeline_point_msaa =
-            make_point_pipeline(color_format, false, MSAA_SAMPLES, "threers point msaa");
+            make_point_pipeline(color_format, false, msaa_samples, "threers point msaa");
         let pipeline_wide_line_msaa =
-            make_wide_line_pipeline(color_format, false, MSAA_SAMPLES, "threers wide line msaa");
+            make_wide_line_pipeline(color_format, false, msaa_samples, "threers wide line msaa");
         let pipeline_tri_sky_msaa = make_sky_pipeline_ms(color_format, "threers tri sky msaa");
 
         let pipeline_tri_f16 = make_pipeline(
@@ -2245,7 +2259,7 @@ impl Renderer {
             color_format,
             tris,
             back,
-            MSAA_SAMPLES,
+            msaa_samples,
             "threers skinned msaa pipeline",
         );
         let pipeline_instanced_msaa = make_mesh_pipeline_samples(
@@ -2253,7 +2267,7 @@ impl Renderer {
             color_format,
             tris,
             back,
-            MSAA_SAMPLES,
+            msaa_samples,
             "threers instanced msaa pipeline",
         );
         let pipeline_skinned = make_mesh_pipeline(
@@ -3662,6 +3676,10 @@ impl Renderer {
             taa_blit: true,
             taa_hist_format: None,
             jitter_override: None,
+            replay_record: false,
+            replay: None,
+            frozen: false,
+            frames_replayed: 0,
             taa_bind_cache: None,
             taa_prev_view_proj: [0.0; 16],
             mb_inv_vp: [0.0; 16],
@@ -3696,6 +3714,7 @@ impl Renderer {
             pipeline_point_msaa,
             pipeline_wide_line_msaa,
             msaa: 1,
+            msaa_samples,
             // Off by default: enabling tone mapping would silently re-grade
             // every existing scene and the parity renders along with them.
             tone_mapping: ToneMapping::None,

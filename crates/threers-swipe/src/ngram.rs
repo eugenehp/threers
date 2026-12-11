@@ -773,7 +773,7 @@ impl NgramModel {
         word(&mut out, self.words.len() as u32);
         word(&mut out, words.len() as u32);
         out.extend_from_slice(words.as_bytes());
-        while out.len() % 4 != 0 {
+        while !out.len().is_multiple_of(4) {
             out.push(0);
         }
         // Where each word ends in the text (the newlines between them kept,
@@ -841,7 +841,7 @@ impl NgramModel {
     fn read_mapped(b: &[u8], map: Option<&std::sync::Arc<Mapping>>) -> Option<Self> {
         let ints = |at: usize, len: usize| match map {
             Some(map) => Ints::Mapped { map: map.clone(), at, len },
-            None => Ints::Held(b[at..at + len * 4].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect()),
+            None => Ints::Held(b[at..at + len * 4].as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c)).collect()),
         };
         let mut at = MAPPED_MAGIC.len();
         let word = |at: &mut usize| -> Option<u32> {
@@ -866,7 +866,7 @@ impl NgramModel {
             let n = u32::from_le_bytes(b.get(*at..*at + 4)?.try_into().ok()?) as usize;
             let start = *at + 4;
             let end = start.checked_add(n.checked_mul(4)?)?;
-            (end <= b.len() && start % 4 == 0).then_some(())?;
+            (end <= b.len() && start.is_multiple_of(4)).then_some(())?;
             *at = end;
             Some(ints(start, n))
         };
@@ -896,13 +896,13 @@ impl NgramModel {
         };
         let mut m = Self::empty(order, discount, Vec::new());
         m.words = words;
-        for k in 0..order {
+        for (k, level) in m.levels.iter_mut().enumerate() {
             let contexts = array(&mut at)?;
             let starts = array(&mut at)?;
             let totals = array(&mut at)?;
             let n = starts.len().checked_sub(1)?;
             (contexts.len() == n * k && totals.len() == n).then_some(())?;
-            m.levels[k] = Level { contexts, starts, totals };
+            *level = Level { contexts, starts, totals };
         }
         m.next = array(&mut at)?;
         m.counts = array(&mut at)?;

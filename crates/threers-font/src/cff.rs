@@ -724,8 +724,8 @@ impl CffFont {
                             let mut g = 1u16;
                             for k in 0..ranges {
                                 let (first, left) = (r.u8(i + 1 + 2 * k).unwrap_or(0) as usize, r.u8(i + 2 + 2 * k).unwrap_or(0) as usize);
-                                for c in first..=(first + left).min(255) {
-                                    encoding[c] = g;
+                                for code in &mut encoding[first..=(first + left).min(255)] {
+                                    *code = g;
                                     g += 1;
                                 }
                             }

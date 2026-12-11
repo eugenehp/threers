@@ -1,8 +1,8 @@
 {
   "name": "threers-node",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Native Node.js bindings for threers (napi-rs) — headless wgpu, math, animation, physics, finite and boundary elements",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "main": "index.js",
   "types": "index.d.ts",
   "napi": {
@@ -19,7 +19,9 @@
   "files": [
     "index.js",
     "index.d.ts",
-    "README.md"
+    "README.md",
+    "LICENSE*",
+    "NOTICE"
   ],
   "scripts": {
     "artifacts": "napi artifacts",
@@ -31,11 +33,11 @@
     "version": "napi version"
   },
   "optionalDependencies": {
-    "@threers/node-darwin-arm64": "0.1.3",
-    "@threers/node-darwin-x64": "0.1.3",
-    "@threers/node-linux-arm64-gnu": "0.1.3",
-    "@threers/node-linux-x64-gnu": "0.1.3",
-    "@threers/node-win32-x64-msvc": "0.1.3"
+    "@threers/node-darwin-arm64": "0.1.4",
+    "@threers/node-darwin-x64": "0.1.4",
+    "@threers/node-linux-arm64-gnu": "0.1.4",
+    "@threers/node-linux-x64-gnu": "0.1.4",
+    "@threers/node-win32-x64-msvc": "0.1.4"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.10.12"

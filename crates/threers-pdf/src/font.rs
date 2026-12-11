@@ -77,10 +77,10 @@ impl CMap {
                     ops.clear();
                 }
                 Tok::Word(b"usecmap") => {
-                    if let Some(Tok::Name(n)) = ops.last() {
-                        if n.starts_with("Identity") {
-                            m.identity = true;
-                        }
+                    if let Some(Tok::Name(n)) = ops.last()
+                        && n.starts_with("Identity")
+                    {
+                        m.identity = true;
                     }
                     ops.clear();
                 }
@@ -257,7 +257,7 @@ fn name_table_full(face: &Face) -> String {
             continue;
         }
         let s = if platform == 3 || platform == 0 {
-            String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>())
+            String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>())
         } else {
             b.iter().map(|&c| c as char).collect()
         };
@@ -313,7 +313,9 @@ fn family_of(base: &str) -> String {
 /// A face of the system's like the one named: its own family where the
 /// system has it, else one of the class (sans, serif, mono…).
 fn system_face(base: &str, class: &'static str, bold: bool, italic: bool) -> Option<Arc<Face>> {
-    static FACES: OnceLock<Mutex<HashMap<(String, bool, bool), Option<Arc<Face>>>>> = OnceLock::new();
+    // by name, bold and italic
+    type Faces = Mutex<HashMap<(String, bool, bool), Option<Arc<Face>>>>;
+    static FACES: OnceLock<Faces> = OnceLock::new();
     let faces = FACES.get_or_init(|| Mutex::new(HashMap::new()));
     let family = family_of(base);
     let key = (format!("{family}/{class}"), bold, italic);
@@ -630,7 +632,7 @@ impl Font {
             }
         }
         let to_gid = match doc.get(&desc, "CIDToGIDMap") {
-            Obj::Stream(s) => Some(doc.stream_bytes(&s).chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect()),
+            Obj::Stream(s) => Some(doc.stream_bytes(&s).as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect()),
             _ => None,
         };
         let dw = doc.get(&desc, "DW").as_f64().unwrap_or(1000.0) * 0.001;
@@ -688,10 +690,10 @@ impl Font {
         let private = |t: &str| !t.is_empty() && t.chars().all(|c| (0xE000..0xF900).contains(&(c as u32)));
         if let Some(t) = self.to_unicode.get(&raw) {
             // (a private character, as some put a ligature: its glyph's name says more)
-            if private(t) {
-                if let Some(n) = self.name_text(raw, code) {
-                    return Some(n);
-                }
+            if private(t)
+                && let Some(n) = self.name_text(raw, code)
+            {
+                return Some(n);
             }
             return Some(t.clone());
         }
@@ -717,10 +719,10 @@ impl Font {
     /// The text a code's glyph's name says: the encoding's name, else the
     /// font program's (TrueType's `post`, CFF's charset).
     fn name_text(&self, raw: u32, code: u32) -> Option<String> {
-        if let Kind::Simple { names, .. } = &self.kind {
-            if let Some(t) = names.get(raw as usize).cloned().flatten().and_then(|n| crate::encoding::text(&n)) {
-                return Some(t);
-            }
+        if let Kind::Simple { names, .. } = &self.kind
+            && let Some(t) = names.get(raw as usize).cloned().flatten().and_then(|n| crate::encoding::text(&n))
+        {
+            return Some(t);
         }
         let gid = self.gid(code);
         let name = match &self.program {
@@ -846,17 +848,17 @@ fn embedded(doc: &Document, fd: &Dict) -> (Program, Matrix) {
         let size = Size::char_size(&face, 0, face.units_per_em as i64 * 64, 72, 72);
         Some((Program::TrueType(Arc::new(face), size), m))
     };
-    if let Obj::Stream(s) = doc.get(fd, "FontFile2") {
-        if let Some(p) = tt(doc.stream_bytes(&s)) {
-            return p;
-        }
+    if let Obj::Stream(s) = doc.get(fd, "FontFile2")
+        && let Some(p) = tt(doc.stream_bytes(&s))
+    {
+        return p;
     }
     if let Obj::Stream(s) = doc.get(fd, "FontFile3") {
         let data = doc.stream_bytes(&s);
-        if data.starts_with(b"OTTO") || data.starts_with(&[0, 1, 0, 0]) || data.starts_with(b"true") {
-            if let Some(p) = tt(data.clone()) {
-                return p;
-            }
+        if (data.starts_with(b"OTTO") || data.starts_with(&[0, 1, 0, 0]) || data.starts_with(b"true"))
+            && let Some(p) = tt(data.clone())
+        {
+            return p;
         }
         if let Some(f) = CffFont::new(data) {
             let m = f.matrix;

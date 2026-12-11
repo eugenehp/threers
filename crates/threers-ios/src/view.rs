@@ -54,7 +54,9 @@ pub enum Mode {
     Ar = 1,
 }
 
-thread_local!(static MARKS: std::cell::RefCell<(Option<Instant>, Vec<(&'static str, f64, u32)>)> = Default::default());
+/// The frame's start, and each mark: its name, ms in, and a count.
+type Marks = (Option<Instant>, Vec<(&'static str, f64, u32)>);
+thread_local!(static MARKS: std::cell::RefCell<Marks> = Default::default());
 
 /// THREERS_PERF's stages: the time since the last mark, summed under `name`.
 fn mark(name: &'static str) {
@@ -717,8 +719,7 @@ impl<A: App> View<A> {
         let (w, h) = self.surface.size();
         let ndc = threers::math::Vector2::new(2.0 * at.0 / w as f32 - 1.0, 1.0 - 2.0 * at.1 / h as f32);
         self.scene.update_world();
-        let mut ray = threers::Raycaster::default();
-        ray.first_hit_only = true;
+        let mut ray = threers::Raycaster { first_hit_only: true, ..Default::default() };
         // (the camera's picture is shifted off a docked sidebar: undone for
         // the ray, its offset left out)
         let mut cam = self.camera.clone();
@@ -1346,6 +1347,19 @@ pub unsafe fn matrix(p: *const f32) -> Option<[f32; 16]> {
     (!p.is_null()).then(|| unsafe { std::ptr::read_unaligned(p.cast::<[f32; 16]>()) })
 }
 
+#[doc(hidden)]
+/// # Safety
+/// `v` null or from `create`; `len` null or writable.
+pub unsafe fn controls<A: App>(v: *mut c_void, len: *mut usize) -> *const u8 {
+    let Some(json) = (unsafe { view::<A>(v) }).and_then(|v| v.controls()) else {
+        return std::ptr::null();
+    };
+    if !len.is_null() {
+        unsafe { *len = json.len() };
+    }
+    json.as_ptr()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1366,17 +1380,4 @@ mod tests {
         assert!(depth(-0.1).abs() < 1e-5, "the near plane at 0");
         assert!((depth(-50.0) - 1.0).abs() < 1e-5, "the far plane at 1");
     }
-}
-
-#[doc(hidden)]
-/// # Safety
-/// `v` null or from `create`; `len` null or writable.
-pub unsafe fn controls<A: App>(v: *mut c_void, len: *mut usize) -> *const u8 {
-    let Some(json) = (unsafe { view::<A>(v) }).and_then(|v| v.controls()) else {
-        return std::ptr::null();
-    };
-    if !len.is_null() {
-        unsafe { *len = json.len() };
-    }
-    json.as_ptr()
 }

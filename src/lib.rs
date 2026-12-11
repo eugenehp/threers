@@ -517,7 +517,8 @@ pub use postprocessing::{
 };
 #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
 pub use renderer::headless::{
-    GpuVendor, HeadlessBuilder, HeadlessConfig, HeadlessRenderer, MappedFrame,
+    Antialias, GpuVendor, HeadlessBuilder, PixelFilter, HeadlessConfig, HeadlessRenderer, MappedFrame,
+    DEFAULT_ANTIALIAS_MEMORY,
 };
 /// The `wgpu` this crate was built against, re-exported.
 ///

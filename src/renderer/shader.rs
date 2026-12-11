@@ -5951,6 +5951,65 @@ fn legacy_prelude() -> String {
 
 /// The main shader with the legacy material-map layout — what every built-in
 /// pipeline and every custom shader material compiles against.
+/// The main shader for a renderer whose MSAA draws with `samples`: as
+/// written for 4, or with `fs_wide_lines_msaa`'s coverage test over the
+/// standard 8x sample positions (Metal, Vulkan and Direct3D share them) for
+/// 8. Panics if the 4x text it replaces is not there, so an edit to that
+/// shader cannot quietly leave 8x testing four samples of eight.
+pub(crate) fn for_msaa_samples(source: &str, samples: u32) -> std::borrow::Cow<'_, str> {
+    if samples != 8 {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    // Located by token, not by layout: the assembled source is not laid out
+    // as `shader.rs` is.
+    let start = source.find("fn fs_wide_lines_msaa").expect("fs_wide_lines_msaa is in the main shader");
+    let end = start + source[start..].find("\n}").expect("fs_wide_lines_msaa ends");
+    let body = &source[start..end];
+    let table = body.find("array<vec2<f32>, 4>(").expect("fs_wide_lines_msaa's 4x sample table");
+    let table_end = table + body[table..].find(");").expect("the table closes") + 2;
+    assert_eq!(body.matches("< 4u").count(), 1, "fs_wide_lines_msaa's loop over four samples");
+    let eight = "array<vec2<f32>, 8>(vec2<f32>(0.0625, -0.1875), vec2<f32>(-0.0625, 0.1875), \
+        vec2<f32>(0.3125, 0.0625), vec2<f32>(-0.1875, -0.3125), vec2<f32>(-0.3125, 0.3125), \
+        vec2<f32>(-0.4375, -0.0625), vec2<f32>(0.1875, 0.4375), vec2<f32>(0.4375, -0.4375));";
+    let body = format!("{}{}{}", &body[..table], eight, &body[table_end..]).replace("< 4u", "< 8u");
+    std::borrow::Cow::Owned(format!("{}{}{}", &source[..start], body, &source[end..]))
+}
+
+/// The main shader shading every MSAA sample: each of `VsOut`'s inputs
+/// interpolated at the sample's position (`@interpolate(perspective,
+/// sample)`), which runs the fragment shader once a sample — textures and
+/// lighting resolved like supersampling's, at MSAA's draw cost. Native only:
+/// GLSL ES has no per-sample qualifier.
+pub(crate) fn for_sample_shading(source: &str) -> String {
+    let start = source.find("struct VsOut").expect("VsOut is in the main shader");
+    let end = start + source[start..].find('}').expect("VsOut closes");
+    let body = source[start..end].replace("@location(", "@interpolate(perspective, sample) @location(");
+    format!("{}{}{}", &source[..start], body, &source[end..])
+}
+
+#[cfg(test)]
+mod msaa_sample_tests {
+    #[test]
+    fn sample_shading_interpolates_every_input_per_sample() {
+        let src = super::for_sample_shading(super::legacy_shader_source());
+        let start = src.find("struct VsOut").unwrap();
+        let body = &src[start..start + src[start..].find('}').unwrap()];
+        assert_eq!(body.matches("@location(").count(), body.matches("@interpolate(perspective, sample)").count());
+        naga::front::wgsl::parse_str(&src).expect("the per-sample shader parses");
+    }
+
+    #[test]
+    fn the_8x_shader_tests_eight_samples() {
+        let src = super::legacy_shader_source();
+        let eight = super::for_msaa_samples(src, 8);
+        let start = eight.find("fn fs_wide_lines_msaa").unwrap();
+        let body = &eight[start..start + eight[start..].find("\n}").unwrap()];
+        assert!(body.contains("array<vec2<f32>, 8>(") && body.contains("< 8u"));
+        naga::front::wgsl::parse_str(&eight).expect("the 8x shader parses");
+        assert!(matches!(super::for_msaa_samples(src, 4), std::borrow::Cow::Borrowed(_)));
+    }
+}
+
 pub fn legacy_shader_source() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| source_with(&legacy_prelude(), ""))
@@ -6204,3 +6263,17 @@ fn fs_main(@builtin(position) pos : vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#
 );
+
+#[cfg(test)]
+mod msaa_samples_tests {
+    #[test]
+    fn the_8x_variant_tests_eight_samples() {
+        let l = super::legacy_shader_source();
+        let i = l.find("let offsets = array<vec2<f32>, 4>(").expect("table");
+        eprintln!("{:?}", &l[i..i + 300]);
+        let src = super::for_msaa_samples(super::legacy_shader_source(), 8);
+        assert!(src.contains("array<vec2<f32>, 8>("));
+        assert!(src.contains("for (var i = 0u; i < 8u; i = i + 1u) {"));
+        assert_eq!(super::for_msaa_samples(super::legacy_shader_source(), 4), super::legacy_shader_source());
+    }
+}

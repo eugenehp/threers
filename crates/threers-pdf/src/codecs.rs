@@ -114,7 +114,7 @@ pub fn jpx(data: &[u8]) -> Result<(usize, usize, usize, bool, Vec<u8>), String> 
     let mut ctx = hayro_jpeg2000::DecoderContext::default();
     let decoded = img.decode(&mut ctx).map_err(|e| format!("JPEG 2000: {e:?}"))?;
     let px = decoded.data_u8();
-    let n = if w * h > 0 { px.len() / (w * h) } else { 0 };
+    let n = px.len().checked_div(w * h).unwrap_or(0);
     if n == 0 {
         return Err("JPEG 2000: empty".into());
     }

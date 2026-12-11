@@ -189,8 +189,11 @@ fn cmd_neural(_: &Args) -> Result<(), String> {
 /// of files), and with more than one, all of them mixed: `--mix` a weight
 /// each (`0.3,0.3,0.4`), or with two one number `w` for `w : 1 − w`, equal
 /// shares without it.
-fn models(args: &Args) -> Result<Vec<(String, Rc<dyn WordModel>)>, String> {
-    let mut out: Vec<(String, Rc<dyn WordModel>)> = vec![];
+/// A model and its name.
+type Named = (String, Rc<dyn WordModel>);
+
+fn models(args: &Args) -> Result<Vec<Named>, String> {
+    let mut out: Vec<Named> = vec![];
     #[cfg_attr(not(any(feature = "ngram", feature = "rlx")), allow(unused_variables))]
     let stem = |p: &str| {
         std::path::Path::new(p)
@@ -359,6 +362,7 @@ fn cmd_eval(args: &Args) -> Result<(), String> {
     let learn: f32 = args.num("learn", 0.0)?;
     // Each model, and with --learn each again with a user model learning
     // the text as it goes (a word scored, then learnt).
+    #[allow(clippy::type_complexity)]
     let mut models: Vec<(String, Rc<dyn WordModel>, Option<Rc<Learning>>)> =
         models(args)?.into_iter().map(|(n, m)| (n, m, None)).collect();
     if learn > 0.0 {
@@ -368,8 +372,8 @@ fn cmd_eval(args: &Args) -> Result<(), String> {
         }
     }
     println!(
-        "{:<12} {:>10} {:>7} {:>9} {:>9} {:>11}  {}",
-        "model", "perplexity", "unknown", "next top1", "next top3", "1 letter t3", "words"
+        "{:<12} {:>10} {:>7} {:>9} {:>9} {:>11}  words",
+        "model", "perplexity", "unknown", "next top1", "next top3", "1 letter t3"
     );
     for (name, m, learner) in &models {
         let start = Instant::now();

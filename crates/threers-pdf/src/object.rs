@@ -231,12 +231,12 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                     self.pos += 1;
-                    if c == b'#' {
-                        if let (Some(h), Some(l)) = (b.get(self.pos).copied().and_then(hex), b.get(self.pos + 1).copied().and_then(hex)) {
-                            name.push(h << 4 | l);
-                            self.pos += 2;
-                            continue;
-                        }
+                    if c == b'#'
+                        && let (Some(h), Some(l)) = (b.get(self.pos).copied().and_then(hex), b.get(self.pos + 1).copied().and_then(hex))
+                    {
+                        name.push(h << 4 | l);
+                        self.pos += 2;
+                        continue;
                     }
                     name.push(c);
                 }
@@ -367,10 +367,10 @@ impl<'a> Parser<'a> {
             Tok::Int(i) => {
                 if self.refs && i >= 0 {
                     let save = self.lex.pos;
-                    if let Tok::Int(g) = self.lex.next() {
-                        if g >= 0 && self.lex.next() == Tok::Word(b"R") {
-                            return Some(Obj::Ref(Ref(i as u32, g as u16)));
-                        }
+                    if let Tok::Int(g) = self.lex.next()
+                        && g >= 0 && self.lex.next() == Tok::Word(b"R")
+                    {
+                        return Some(Obj::Ref(Ref(i as u32, g as u16)));
                     }
                     self.lex.pos = save;
                 }
@@ -467,15 +467,13 @@ pub fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     let first = needle[0];
     let mut i = 0;
     while i + needle.len() <= hay.len() {
-        match hay[i..hay.len() - needle.len() + 1].iter().position(|&c| c == first) {
-            Some(k) => {
-                i += k;
-                if &hay[i..i + needle.len()] == needle {
-                    return Some(i);
-                }
-                i += 1;
+        {
+            let k = hay[i..hay.len() - needle.len() + 1].iter().position(|&c| c == first)?;
+            i += k;
+            if &hay[i..i + needle.len()] == needle {
+                return Some(i);
             }
-            None => return None,
+            i += 1;
         }
     }
     None

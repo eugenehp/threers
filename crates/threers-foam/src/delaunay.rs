@@ -357,8 +357,7 @@ mod tests {
         for (t, tet) in d.live_tets() {
             let v = tet.v.map(|i| d.ipts[i as usize]);
             assert_eq!(orient(v[0], v[1], v[2], v[3]), 1, "tet {t} not positive");
-            for i in 0..4 {
-                let nb = tet.n[i];
+            for &nb in &tet.n {
                 if nb == NONE {
                     continue;
                 }

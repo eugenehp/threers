@@ -1007,19 +1007,19 @@ impl NodeEditor {
         let [w, h] = self.viewport;
         if x >= w - PANEL_WIDTH {
             let row = ((y - PANEL_TITLE) / PANEL_ROW).floor();
-            if row >= 0.0 {
-                if let Some((name, _)) = self.parameters().get(row as usize) {
-                    let name = name.clone();
-                    self.edit_parameter(&name);
-                }
+            if row >= 0.0
+                && let Some((name, _)) = self.parameters().get(row as usize)
+            {
+                let name = name.clone();
+                self.edit_parameter(&name);
             }
             return true;
         }
         if self.viewer.is_some() && y >= h - SHEET_HEIGHT {
-            if y < h - SHEET_HEIGHT + SHEET_TAB[1] {
-                if let Some(&d) = SHEET_DOMAINS.get((x / SHEET_TAB[0]) as usize) {
-                    self.sheet_domain = d;
-                }
+            if y < h - SHEET_HEIGHT + SHEET_TAB[1]
+                && let Some(&d) = SHEET_DOMAINS.get((x / SHEET_TAB[0]) as usize)
+            {
+                self.sheet_domain = d;
             }
             return true;
         }

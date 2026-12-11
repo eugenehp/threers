@@ -43,6 +43,8 @@ pub struct TemporalUpscalePass {
     index: u32,
     previous: Option<[f32; 16]>,
     velocity: VelocityPrepass,
+    /// The cleared velocity `staticScene` reads.
+    still: Option<Target>,
     low: Option<Target>,
     history: [Option<Target>; 2],
     which: usize,
@@ -60,10 +62,12 @@ impl TemporalUpscalePass {
                 ("scale", Float(scale)),
                 ("feedback", Float(0.1)),
                 ("gamma", Float(1.25)),
+                ("staticScene", Bool(false)),
             ]),
             index: 0,
             previous: None,
             velocity: VelocityPrepass::default(),
+            still: None,
             low: None,
             history: [None, None],
             which: 0,
@@ -125,14 +129,26 @@ impl Pass for TemporalUpscalePass {
                 ..SceneDraw::default()
             },
         );
-        let velocity = self.velocity.render(
-            ctx,
-            self.scene,
-            self.camera,
-            lw,
-            lh,
-            &last_vp.unwrap_or(view_proj.elements),
-        );
+        // `staticScene`: nothing but the camera moves, so the motion is the
+        // camera's, which the resolve reprojects from depth wherever the
+        // velocity's alpha is 0 — a cleared target, and this frame's own
+        // depth, in place of a second draw of the whole scene.
+        let (velocity, motion_depth) = if self.props.b("staticScene") {
+            self.velocity.reset();
+            let v = ctx.target(&mut self.still, lw, lh);
+            ctx.clear(Dest::Target(&v), Color::BLACK, 0.0);
+            (v, low.clone())
+        } else {
+            let v = self.velocity.render(
+                ctx,
+                self.scene,
+                self.camera,
+                lw,
+                lh,
+                &last_vp.unwrap_or(view_proj.elements),
+            );
+            (v.clone(), v)
+        };
         let read_hist = ctx.target(&mut self.history[self.which], w, h);
         let write_hist = ctx.target(&mut self.history[1 - self.which], w, h);
         let mut cam = ctx.postfx_camera(self.camera);
@@ -145,7 +161,7 @@ impl Pass for TemporalUpscalePass {
                 .depth(&read_hist)
                 .linear_aux()
                 .normal(&velocity)
-                .hw_depth(&velocity)
+                .hw_depth(&motion_depth)
                 .camera(cam)
                 .p2([
                     self.props.f("feedback").clamp(0.01, 1.0),

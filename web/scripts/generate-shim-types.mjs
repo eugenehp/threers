@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Generate web/threejs-shim.d.ts from web/threejs-shim.js exports + THREE namespace.
- * Run: node web/scripts/generate-shim-types.mjs
+ * Run: node web/scripts/generate-shim-types.mjs           (write)
+ *      node web/scripts/generate-shim-types.mjs --check   (fail if stale)
  */
 import fs from 'fs';
 import path from 'path';
@@ -245,7 +246,7 @@ export class WebGLRenderer implements ThreersHandle {
     /** \`callback(time, frame)\` each display frame, or each headset frame while presenting; null stops it. */
     setAnimationLoop(callback: ((time: number, frame?: any) => void) | null): void;
     /** @deprecated use WebGLRenderer.create(canvas) */
-    constructor(): never;
+    private constructor();
     /** three.js \`new WebGLRenderer(parameters)\`; \`antialias\` (default false) turns on 4× MSAA. The canvas may be an \`OffscreenCanvas\` (in a worker). */
     static create(canvas: HTMLCanvasElement | OffscreenCanvas, parameters?: ThreersRendererParameters): Promise<WebGLRenderer>;
     static create(parameters: ThreersRendererParameters & { canvas: HTMLCanvasElement | OffscreenCanvas }): Promise<WebGLRenderer>;
@@ -255,12 +256,14 @@ export class WebGLRenderer implements ThreersHandle {
     readonly supportsCompute: boolean;
     /** MSAA samples on the canvas pass: 1 or 4. Any value above 1 sets 4. */
     msaa: number;
+    /** threers: one antialiasing setting — \`'off'\`, \`'fast'\` (4× MSAA) or \`'high'\` (4× MSAA and temporal AA); changeable at any time. */
+    antialiasLevel: 'off' | 'fast' | 'high';
     /** Bytes of new geometry one render uploads; null (default) is no limit. Past it a new mesh waits for a later render. */
     uploadBudget: number | null;
     /** New meshes the last render left for a later one under \`uploadBudget\`: keep rendering while above 0. */
     readonly deferredUploads: number;
     /** What is on the GPU now. */
-    readonly info: { memory: { geometries: number; geometryBytes: number; textures: number; bufferPool: { bytes: number; reused: number } }; render: { frame: number }; programs: null; autoReset: boolean; reset(): void };
+    readonly info: { memory: { geometries: number; geometryBytes: number; textures: number; bufferPool: { bytes: number; reused: number } }; render: { frame: number; /** GPU ms of the main pass, on the GPU's clock, a few frames old; null on WebGL2 or before the first lands. */ gpuMs: number | null; /** The same for the shadow passes (null when none drew). */ shadowGpuMs: number | null }; programs: null; autoReset: boolean; reset(): void };
     /** Bytes of buffers from replaced or disposed geometry kept for reuse (default 64 MiB); 0 frees them outright. */
     bufferPoolBytes: number;
     /** Build every pipeline the scene needs and upload its geometry and textures, off screen. */
@@ -853,6 +856,12 @@ export class ShaderPass implements Pass {
     ): void;
 }
 
+/** three.js \`FXAAPass()\` (r172): \`ShaderPass(FXAAShader)\` whose \`resolution\` follows \`setSize\`. */
+export class FXAAPass extends ShaderPass {
+    constructor();
+    setSize(width: number, height: number): void;
+}
+
 export class GlitchPass implements Pass {
     enabled: boolean;
     needsSwap: boolean;
@@ -1074,6 +1083,9 @@ export interface BufferGeometry extends ThreersHandle, ThreersEventTarget {
 }
 
 /** threers extension: a quad from four corners in winding order, meshed as a bilinear patch. */
+// Merged into the class below: it has every BufferGeometry member, at run
+// time from the shim, so declare them rather than list them twice.
+export interface QuadGeometry extends BufferGeometry {}
 export class QuadGeometry implements BufferGeometry {
     _w?: unknown;
     attributes: Record<string, BufferAttribute>;
@@ -1219,7 +1231,8 @@ export interface KeyframeTrack {
     getValueSize?(): number;
 }
 
-export class Texture extends ThreersHandle implements ThreersEventTarget {
+export class Texture implements ThreersHandle, ThreersEventTarget {
+    _w?: unknown;
     addEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
     removeEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): void;
     hasEventListener(type: string, listener: (event: { type: string; target: unknown }) => void): boolean;
@@ -1311,6 +1324,55 @@ export class HemisphereLight {
 }
 
 // ---- Video export (native-codec) ----
+// Re-exporting does not bring a name into scope; these do, for the
+// signatures below that use them.
+import {
+    VideoFormat,
+    BrowserVideoFormat,
+    VideoExporter,
+    VideoExportResult,
+    VideoExportError,
+    VideoExportErrorCode,
+    VideoExportEvent,
+    VideoExportProgressEvent,
+    VideoEncodeWorker,
+    isVideoExportAvailable,
+    assertVideoExportAvailable,
+    parseVideoFormat,
+    formatVideoProgress,
+    emitProgress,
+    formatBytes,
+    alignVideoSize,
+    alignVideoSizeForMp4,
+    videoMimeType,
+    videoFilename,
+    encodeVideoFrames,
+    encodeVideoFramesInWorker,
+    downloadVideoBytes,
+    encodeAndDownloadVideoFrames,
+    encodeGifRgba,
+    encodeApngRgba,
+    encodeWebmRgba,
+    encodeMp4Rgba,
+    getSharedEncodeWorker,
+    transferFrameBuffer,
+} from './video-export.js';
+import type {
+    VideoFormatName,
+    BrowserVideoFormatName,
+    VideoEncodeOptions,
+    VideoExportOptions,
+    VideoDownloadOptions,
+    VideoExportProgress,
+    VideoExportPhase,
+    VideoFormatPresetOptions,
+    VideoEncodeWorkerOptions,
+    VideoEncodeStreamOptions,
+    VideoExportStartDetail,
+    VideoExportCompleteDetail,
+    VideoExportErrorDetail,
+} from './video-export.js';
+
 export {
     VideoFormat,
     BrowserVideoFormat,
@@ -1533,6 +1595,21 @@ const constStubs = exports
     .map((e) => `export const ${e.name}: any;\n`)
     .join('\n');
 
+// Names the hand-written block declares only as types (an interface, a type
+// alias) that the shim exports as values — a class or a const. \`THREE.X\`
+// and \`new X()\` need the value side too: an interface merges with a const of
+// the same name, and an alias of a class takes that class's constructor.
+const typeOnly = new Map();
+for (const m of MANUAL.matchAll(/^export interface (\w+)/gm)) typeOnly.set(m[1], null);
+for (const m of MANUAL.matchAll(/^export type (\w+)\s*=\s*(\w+);/gm)) typeOnly.set(m[1], m[2]);
+for (const m of MANUAL.matchAll(/^export (?:declare )?(?:class|const|function) (\w+)/gm)) typeOnly.delete(m[1]);
+const valueTwins = [...typeOnly]
+    .filter(([name]) => exportNames.has(name))
+    .map(([name, alias]) => alias
+        ? `export declare const ${name}: typeof ${alias};`
+        : `export declare const ${name}: { new (...args: any[]): ${name}; prototype: ${name}; [key: string]: any };`)
+    .join('\n');
+
 const namespaceEntries = [...new Set([...threeKeys, ...exportNames])].sort().map((key) => {
     if (exportNames.has(key) || manualNames.has(key)) {
         return `    ${key}: typeof ${key};`;
@@ -1560,12 +1637,23 @@ const header = `/**
  * types when porting existing three.js code:
  *   npm install three @types/three
  */
-/// <reference types="three" />
 
 export * from './pkg/threers.js';
 
 `;
 
-const out = [header, MANUAL.trim(), stubs, funcStubs, constStubs, namespaceType].filter(Boolean).join('\n\n');
-fs.writeFileSync(outPath, out);
-console.log(`==> wrote ${outPath} (${exports.length} exports, ${threeKeys.length} THREE keys)`);
+const out = [header, MANUAL.trim(), valueTwins, stubs, funcStubs, constStubs, namespaceType].filter(Boolean).join('\n\n');
+// `--check`: fail if the file on disk is not what this would write — it
+// is generated and gitignored, so a hand edit or a stale copy is otherwise
+// invisible until a consumer's type-check breaks.
+if (process.argv.includes('--check')) {
+    const onDisk = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : null;
+    if (onDisk !== out) {
+        console.error(`${outPath} is not what the generator writes; run node web/scripts/generate-shim-types.mjs`);
+        process.exit(1);
+    }
+    console.log(`==> ${outPath} is current`);
+} else {
+    fs.writeFileSync(outPath, out);
+    console.log(`==> wrote ${outPath} (${exports.length} exports, ${threeKeys.length} THREE keys)`);
+}

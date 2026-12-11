@@ -5,6 +5,7 @@
 #![cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
 
 use threers::ui::binding;
+use std::f32::consts::FRAC_1_SQRT_2;
 use threers::ui::environment::{Token, Tokens};
 use threers::ui::input::{Event, Input};
 use threers::ui::native;
@@ -81,6 +82,11 @@ impl App for A {
     }
 }
 
+/// The shell's C entry points queue presses in one process-wide list
+/// (`threers_ios_press_on`: a native shell drives one app), so two tests
+/// running at once take each other's presses. They take turns.
+static SHELL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Shell(Volume<A>);
 
 impl Shell {
@@ -107,6 +113,7 @@ impl Shell {
 
 #[test]
 fn the_uis_keyboard_types_on_a_piece() {
+    let _turn = SHELL.lock().unwrap_or_else(|e| e.into_inner());
     for (glass, tokens, grounds) in [
         (Glass::liquid(20.0), Tokens::glass(), [Tokens::GLASS_GROUND, [0.0, 0.0, 0.0, 1.0]]),
         (Glass::liquid_tinted(20.0, 0.95, 0.9, 0.7), Tokens::pale_glass(), [Tokens::PALE_GLASS_GROUND, [1.0; 4]]),
@@ -157,6 +164,7 @@ fn the_uis_keyboard_types_on_a_piece() {
 /// then away, types the word.
 #[test]
 fn the_keyboard_types_by_dwelling() {
+    let _turn = SHELL.lock().unwrap_or_else(|e| e.into_inner());
     let mut sh = Shell(Volume::new());
     sh.0.app().dwell = 0.15;
     sh.frame();
@@ -181,7 +189,7 @@ fn the_keyboard_types_by_dwelling() {
         sh.frame();
         sh.frame();
         // and away, to the ceiling
-        threers_ios::threers_ios_head(0.0, 1.5, 0.0, 0.7071, 0.0, 0.0, 0.7071);
+        threers_ios::threers_ios_head(0.0, 1.5, 0.0, FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2);
         sh.frame();
     };
     dwell_on(&mut sh, "Message");

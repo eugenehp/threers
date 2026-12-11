@@ -418,6 +418,50 @@ impl WindowRenderer {
         }
     }
 
+    /// [`Renderer::set_frozen`] on the wgpu backend: promise the scene will
+    /// not change, and draw each frame from a recording of the first with
+    /// only the camera new — for orbiting a large static model. The native
+    /// Metal backend draws every frame in full.
+    pub fn set_frozen(&mut self, on: bool) {
+        match &mut self.backend {
+            #[cfg(winit_window)]
+            Backend::Wgpu(w) => w.renderer.set_frozen(on),
+            #[cfg(metal_backend)]
+            Backend::Metal(_) => {
+                let _ = on;
+            }
+        }
+    }
+
+    /// One antialiasing setting, as the headless renderer takes it
+    /// ([`Antialias`](crate::renderer::Antialias)), for a live window.
+    ///
+    /// A window draws straight to its surface, so it cannot supersample or
+    /// average still frames; the levels map onto what a live frame can do:
+    /// `Off` nothing, `Fast` 4× MSAA, and every level above (`High`, `Best`,
+    /// the temporal and three.js ones) 4× MSAA with the renderer's temporal
+    /// AA, which resolves shading over frames while the view holds still.
+    /// `Custom` takes its `msaa` and turns temporal AA on when it asks for
+    /// more than one sample. The native Metal backend has no temporal pass
+    /// and takes the MSAA alone.
+    pub fn set_antialias(&mut self, level: crate::renderer::Antialias) {
+        use crate::renderer::Antialias;
+        let temporal = match level {
+            Antialias::Off | Antialias::Fast => false,
+            Antialias::Custom { samples, .. } => samples > 1,
+            _ => true,
+        };
+        self.set_msaa(level.msaa());
+        match &mut self.backend {
+            #[cfg(winit_window)]
+            Backend::Wgpu(w) => w.renderer.set_taa(temporal),
+            #[cfg(metal_backend)]
+            Backend::Metal(_) => {
+                let _ = temporal;
+            }
+        }
+    }
+
     /// MSAA sample count: 1 (off) or 4.
     pub fn set_msaa(&mut self, samples: u32) {
         let samples = if samples <= 1 { 1 } else { 4 };

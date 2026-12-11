@@ -149,10 +149,10 @@ impl GeometryNodesModifier {
         }
         let out = self.tree.evaluate_given_cached(&given, &[], &mut self.cache)?;
         let fingerprint = out.fingerprint();
-        if let Some(a) = &self.applied {
-            if fingerprint.is_some() && a.fingerprint == fingerprint {
-                return Ok(false);
-            }
+        if let Some(a) = &self.applied
+            && fingerprint.is_some() && a.fingerprint == fingerprint
+        {
+            return Ok(false);
         }
         self.write(scene, id, &out, fingerprint);
         Ok(true)

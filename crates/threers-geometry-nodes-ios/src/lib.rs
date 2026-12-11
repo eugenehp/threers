@@ -31,10 +31,7 @@ const EDITOR: f32 = 0.62;
 const DOUBLE: (f64, f32) = (0.35, 24.0);
 
 fn standard(hex: u32, roughness: f32) -> Arc<Material> {
-    let mut m = StandardMaterial::default();
-    m.color = Color::from_hex(hex);
-    m.roughness = roughness;
-    Arc::new(m.into())
+    Arc::new(StandardMaterial { color: Color::from_hex(hex), roughness, ..Default::default() }.into())
 }
 
 pub struct NodesApp {
@@ -70,10 +67,10 @@ impl App for NodesApp {
     }
 
     fn update(&mut self, scene: &mut Scene, _frame: &threers_ios::threers::xr::Frame) {
-        if self.editor.take_changed() {
-            if let Err(e) = self.editor.modifier.apply(scene, self.object) {
-                eprintln!("{e}");
-            }
+        if self.editor.take_changed()
+            && let Err(e) = self.editor.modifier.apply(scene, self.object)
+        {
+            eprintln!("{e}");
         }
     }
 

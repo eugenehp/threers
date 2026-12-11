@@ -7,6 +7,7 @@ mod bloom;
 mod common;
 mod depth_fx;
 mod effects;
+pub(crate) use effects::smaa_tables;
 mod god_rays;
 mod ink;
 mod lighting;

@@ -647,7 +647,7 @@ impl<'a> Shaper<'a> {
                 let c = coverage(r, st + u(st + 2) as usize, glyph)?;
                 // format 2 picks the rule set by the first glyph's class, and matches classes
                 let (classes, sets_at, set_index) = if format == 1 {
-                    ([0usize; 3], if chain { st + 6 } else { st + 6 }, c)
+                    ([0usize; 3], st + 6, c)
                 } else if chain {
                     let defs = [st + u(st + 4) as usize, st + u(st + 6) as usize, st + u(st + 8) as usize];
                     (defs, st + 12, class_of(r, defs[1], glyph) as usize)
@@ -1295,7 +1295,9 @@ impl<'a> Shaper<'a> {
         mark_set: Option<u16>,
         em: &dyn Fn(i32) -> i32,
     ) -> bool {
-        let attach = || -> Option<(usize, (i32, i32), (i32, i32))> {
+        // the mark's base, and the two anchors
+        type Attach = (usize, (i32, i32), (i32, i32));
+        let attach = || -> Option<Attach> {
             if buf[i].class != MARK && kind != 6 {
                 return None;
             }
@@ -1564,7 +1566,7 @@ fn placement_class(c: u32, class: u8) -> u8 {
         class
     };
     match class {
-        22 | 15 | 16 | 17 | 23 | 18 | 19 | 20 | 21 | 24 | 25 => 220,
+        15..=25 => 220,
         13 => 214,
         10 => 232,
         11 | 14 => 228,
@@ -2613,7 +2615,7 @@ fn aat_buffer(shaper: &Shaper, face: &Face, text: &str) -> Option<Vec<Info>> {
 }
 
 fn is_thai(c: u32) -> bool {
-    matches!(c, 0xE01..=0xE7F | 0xE80..=0xEFF)
+    matches!(c, 0xE01..=0xEFF)
 }
 
 /// A Thai or Lao mark: in the cluster of the letter it is on.

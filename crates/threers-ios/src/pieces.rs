@@ -439,7 +439,7 @@ mod tests {
     use threers::Scene;
 
     #[derive(Default)]
-    struct N(u32, String);
+    struct N(u32);
 
     struct Set {
         pieces: PieceSet<N>,

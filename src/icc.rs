@@ -181,7 +181,7 @@ impl IccProfile {
         Ok(Self { channels, a2b, b2a, gamut })
     }
 
-    fn table<'a>(tables: &'a [Option<Lut>; 3], intent: Intent) -> &'a Lut {
+    fn table(tables: &[Option<Lut>; 3], intent: Intent) -> &Lut {
         let i = match intent {
             Intent::Perceptual => 0,
             Intent::RelativeColorimetric => 1,
@@ -259,7 +259,7 @@ pub fn linear_srgb_from_lab(lab: [f32; 3]) -> [f32; 3] {
     let inv = |t: f32| if t * t * t > 216.0 / 24389.0 { t * t * t } else { (116.0 * t - 16.0) / (24389.0 / 27.0) };
     let (x, y, z) = (inv(fx) * D50[0], inv(fy) * D50[1], inv(fz) * D50[2]);
     [
-        3.133_856_1 * x - 1.616_866_7 * y - 0.490_614_6 * z,
+        3.133_856 * x - 1.616_866_7 * y - 0.490_614_6 * z,
         -0.978_768_4 * x + 1.916_141_5 * y + 0.033_454 * z,
         0.071_945_3 * x - 0.228_991_4 * y + 1.405_242_7 * z,
     ]

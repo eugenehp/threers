@@ -15,7 +15,7 @@ categories = ["graphics", "multimedia::images", "parser-implementations"]
 bench = false
 
 [dependencies]
-threers-font = { path = "../threers-font", version = "0.1.3" }
+threers-font = { path = "../threers-font", version = "0.1.4" }
 miniz_oxide = "0.9"
 zune-jpeg = "0.5"
 hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std", "simd"] }

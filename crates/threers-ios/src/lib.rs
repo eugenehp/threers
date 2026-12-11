@@ -256,7 +256,9 @@ pub extern "C" fn threers_ios_head(x: f32, y: f32, z: f32, qx: f32, qy: f32, qz:
 
 /// Where each piece in the room stands as the shell shows it (taken and
 /// moved by its bar, turned to face you), by id, and when it said.
-static POSES: Mutex<Vec<(u32, threers::math::Vector3, threers::math::Quaternion, f32, std::time::Instant)>> = Mutex::new(Vec::new());
+static POSES: Mutex<Vec<Pose>> = Mutex::new(Vec::new());
+/// A pose: id, position, rotation, scale, and when it was said.
+type Pose = (u32, threers::math::Vector3, threers::math::Quaternion, f32, std::time::Instant);
 
 /// The shell: piece `id` stands at `x, y, z` turned by `q` and shown
 /// `scale` times its size, in the room's coordinates as it is shown now

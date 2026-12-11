@@ -1208,7 +1208,7 @@ fn drop_collapsed(g: &mut BufferGeometry, before: &[f32]) {
             let names: Vec<String> = g.attributes.keys().cloned().collect();
             for name in names {
                 if let Some(a) = g.attributes.get_mut(&name) {
-                    let w = a.item_size as usize;
+                    let w = a.item_size;
                     if a.array.len() != n * w {
                         continue;
                     }
@@ -1772,7 +1772,7 @@ mod tests {
             None => (0..p.len() / 3).collect(),
         };
         let mut edges = std::collections::HashMap::new();
-        for t in idx.chunks_exact(3) {
+        for t in idx.as_chunks::<3>().0 {
             for k in 0..3 {
                 let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
                 if a != b {

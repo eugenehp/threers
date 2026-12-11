@@ -124,7 +124,7 @@ impl Pdf {
         let t = self.doc.get(&info, "Title");
         let b = t.as_str()?;
         let s = if b.starts_with(&[0xFE, 0xFF]) {
-            String::from_utf16_lossy(&b[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>())
+            String::from_utf16_lossy(&b[2..].as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect::<Vec<_>>())
         } else {
             b.iter().map(|&c| c as char).collect()
         };

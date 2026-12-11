@@ -158,7 +158,7 @@ pub(crate) fn dib(info: &[u8], bits: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
             [r.u8(at + 2), r.u8(at + 1), r.u8(at), 255]
         })
         .collect();
-    let stride = ((width as usize * count as usize + 31) / 32) * 4;
+    let stride = (width as usize * count as usize).div_ceil(32) * 4;
     if bits.len() < stride * (height as usize - 1) {
         return None;
     }

@@ -208,7 +208,7 @@ mod tests {
         let fr = for_language("fr-CA").unwrap();
         assert_eq!(fr.split("ordinateur"), ["or", "di", "na", "teur"]);
         let ru = for_language("ru").unwrap();
-        assert_eq!(ru.split("программирование").len() > 3, true);
+        assert!(ru.split("программирование").len() > 3);
         let es = for_language("es-MX").unwrap();
         assert_eq!(es.split("universidad"), ["uni", "ver", "si", "dad"]);
         for t in languages() {

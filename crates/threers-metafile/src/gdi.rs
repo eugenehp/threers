@@ -272,7 +272,7 @@ impl Gdi {
         if !to || self.path.as_ref().is_none_or(|p| p.is_empty()) {
             segs.push(Seg::Move(start.0, start.1));
         }
-        for c in rest.chunks_exact(3) {
+        for c in rest.as_chunks::<3>().0 {
             segs.push(Seg::Cubic(c[0].0, c[0].1, c[1].0, c[1].1, c[2].0, c[2].1));
         }
         if let Some(&p) = pts.last() {

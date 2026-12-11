@@ -31,6 +31,8 @@ mod context;
 pub mod params;
 mod pass;
 mod passes;
+mod cmaa2;
+mod post_aa;
 pub mod random;
 mod target;
 mod upload;
@@ -41,6 +43,7 @@ pub use context::{kinds, Dest, Fx, PassContext, SceneDraw, Screen, Visibility};
 pub use params::{ParamInfo, ParamKind, ParamValue};
 pub use pass::{MaskRole, Pass, PassState, PassThreading};
 pub use passes::*;
+pub use post_aa::{PostAa, PostAaFilter};
 pub use target::{ensure as ensure_target, release as release_target, Target, INTERMEDIATE_FORMAT};
 pub use upload::{cube_atlas, texels, texture_target};
 

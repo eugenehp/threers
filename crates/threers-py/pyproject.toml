@@ -4,10 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "threers"
-version = "0.1.3"
+version = "0.1.4"
 description = "Drop-in three.js-shaped 3D toolkit for Python — headless wgpu render, math, animation, physics, finite and boundary elements"
 readme = "README.md"
-license = { text = "MIT" }
+license = { text = "MIT AND Apache-2.0" }
 requires-python = ">=3.9"
 authors = [{ name = "Eugene Hauptmann" }]
 keywords = ["three.js", "wgpu", "graphics", "physics", "animation"]

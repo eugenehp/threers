@@ -394,6 +394,9 @@ fn removed_ids_go_stale_and_their_slots_are_reused() {
 #[test]
 #[should_panic(expected = "is not in this Ui")]
 fn a_stale_id_is_refused() {
+    // A mistake panics only in debug builds unless asked; ask, so a release
+    // run checks the refusal too. Global, but no other test here makes one.
+    threers_ui::mistake::set_panics(Some(true));
     let mut ui = Ui::new();
     let root = ui.root();
     let a = ui.add_box(root, Style::default());

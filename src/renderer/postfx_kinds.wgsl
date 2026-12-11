@@ -2267,6 +2267,15 @@ fn fx_taa_rgb(c: vec3<f32>) -> vec3<f32> {
 // or changed does not ghost, and blended in with weights that fall with
 // brightness so a firefly does not flicker. params2: this frame's weight,
 // gamma, first frame.
+// A [0, 1] depth to distance from the camera, with the frame's near and
+// far planes (`ssao0.xy`); perspective only, which is what the temporal
+// passes draw with.
+fn fx_taa_linear_depth(z: f32) -> f32 {
+    let n = u.ssao0.x;
+    let f = u.ssao0.y;
+    return n * f / max(f - z * (f - n), 1e-6);
+}
+
 fn fx_taa_resolve(uv: vec2<f32>) -> vec4<f32> {
     let t = vec2<f32>(1.0) / vec2<f32>(textureDimensions(input_tex, 0));
     let cur = fx_tex(uv);
@@ -2293,6 +2302,26 @@ fn fx_taa_resolve(uv: vec2<f32>) -> vec4<f32> {
     let prev_uv = uv - fx_mb_raw_velocity(at);
     if (any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0))) {
         return fx_raw(cur);
+    }
+    // params2.w: disocclusion. Where the motion is the camera's (no mesh
+    // velocity at `at`), the surface here now should have been at
+    // `prev_uv`'s depth last frame; last frame's depth (in `noise_tex`)
+    // nearer than that means something hid it then, and the history at
+    // `prev_uv` is of that other surface — which the colour clip keeps
+    // whenever the two colours are alike. Drop it.
+    if (u.params2.w > 0.5 && fx_normal_tex(at).a < 0.5) {
+        let p = gl_uv(at);
+        let world = u.inv_proj * vec4<f32>(p * 2.0 - vec2<f32>(1.0), fx_hw_depth(at), 1.0);
+        let then = u.proj * vec4<f32>(world.xyz / world.w, 1.0);
+        if (then.w > 0.0) {
+            let expected = fx_taa_linear_depth(then.z / then.w);
+            let found = fx_taa_linear_depth(fx_noise_depth(prev_uv));
+            // A few percent of the distance, and a little for depth's own
+            // quantisation: nearer than that was something else.
+            if (found < expected * 0.97 - 1e-3) {
+                return fx_raw(cur);
+            }
+        }
     }
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));

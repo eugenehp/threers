@@ -150,6 +150,262 @@ fn request_headless_adapter(
     Ok(adapter)
 }
 
+/// How much a [`HeadlessRenderer`] does about jagged edges, as one setting.
+///
+/// The levels are ordered by how many times they draw the scene, because on a
+/// large scene that is the whole cost. A frame of 20,000 meshes at 1920×1080
+/// is bound by per-object work, not pixels — on an M4 Pro it measured 95 ms
+/// plain, 92 ms with MSAA, 112 ms with MSAA and 2× supersampling, and 1.2 s
+/// for 16 accumulated samples. Anything that resolves more samples within a
+/// single draw is close to free there; anything that draws again costs a whole
+/// frame per sample.
+///
+/// Set it with [`HeadlessBuilder::antialias`] and render with
+/// [`HeadlessRenderer::render_antialiased`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Antialias {
+    /// Nothing: one sample a pixel.
+    #[default]
+    Off,
+    /// 4× MSAA: geometry edges only, in one draw.
+    Fast,
+    /// 4× MSAA at 3× supersampling when the frame fits
+    /// [`antialias_memory`](HeadlessConfig::antialias_memory) (1080p and
+    /// 1440p by default), else 2×: 36 or 16 coverage samples a pixel, still
+    /// in one draw. What to use for nearly everything, and for anything
+    /// large. [`HeadlessRenderer::render_size`] says which it got.
+    High,
+    /// [`High`](Self::High) with eight jittered samples averaged on top, which
+    /// also settles shading aliasing — speculars, fine textures, thin lines
+    /// that fall between samples. Eight draws of the scene: for stills of
+    /// small and medium scenes.
+    Best,
+    /// Each part chosen: the supersample factor (1 = off), the MSAA count
+    /// (above 1 means 4×, the one count the renderer builds), and the
+    /// jittered draws averaged into a frame (1 = one ordinary draw).
+    Custom {
+        supersample: u32,
+        msaa: u32,
+        samples: u32,
+    },
+    /// three.js `SSAARenderPass`: `2^level` draws of the scene (level 0–5,
+    /// 1 to 32) offset by three.js's jitter table and averaged, through the
+    /// post-processing composer. The same idea as [`Custom`](Self::Custom)'s
+    /// `samples`, with three.js's pattern and weights — and without its
+    /// replay, so every sample draws the whole scene.
+    Ssaa { level: u32 },
+    /// three.js `TAARenderPass` with `accumulate`: each
+    /// [`render_antialiased`](HeadlessRenderer::render_antialiased) adds
+    /// jittered samples to a running average, up to 32, while nothing moves.
+    /// For a still view rendered repeatedly; anything moving smears until
+    /// [`reset_temporal`](HeadlessRenderer::reset_temporal).
+    Taa,
+    /// Temporal antialiasing for animation (`TemporalAaPass`, three.js's
+    /// `TRAANode` in spirit): one jittered draw a frame, blended into a
+    /// history that follows what moved by a velocity prepass of every mesh,
+    /// clipped to the colours around each pixel so nothing ghosts. Call
+    /// [`render_antialiased`](HeadlessRenderer::render_antialiased) once a
+    /// frame, in order; [`reset_temporal`](HeadlessRenderer::reset_temporal)
+    /// at a cut.
+    Temporal,
+    /// Temporal upscaling (`TemporalUpscalePass`, after FSR 2): each frame
+    /// drawn at `scale` of the output size (0.5 is a quarter of the pixels),
+    /// a different sub-pixel off each time, and rebuilt into a full-size
+    /// history that follows motion. A still view settles to near full-size
+    /// detail — within 4% of the full-size frame at 0.5, against 79% worse
+    /// for a bilinear stretch (`examples/aa_upscale.rs`). Call once a frame,
+    /// in order; [`reset_temporal`](HeadlessRenderer::reset_temporal) at a
+    /// cut.
+    TemporalUpscale { scale: f32 },
+    /// SMAA T2x: SMAA 1x on each frame, two sub-pixel positions a quarter
+    /// pixel apart along a diagonal, each frame blended half and half with
+    /// the history that follows motion (`TemporalAaPass` with `smaa`,
+    /// `jitterCount` 2, `feedback` 0.5). Call once a frame, in order.
+    SmaaT2x,
+}
+
+impl Antialias {
+    /// Supersample factor this level renders at — for [`High`](Self::High)
+    /// the floor; the renderer raises it to 3 where memory allows.
+    pub fn supersample(self) -> u32 {
+        match self {
+            Antialias::Off | Antialias::Fast => 1,
+            Antialias::High | Antialias::Best => 2,
+            Antialias::Custom { supersample, .. } => supersample.max(1),
+            Antialias::Ssaa { .. }
+            | Antialias::Taa
+            | Antialias::Temporal
+            | Antialias::TemporalUpscale { .. }
+            | Antialias::SmaaT2x => 1,
+        }
+    }
+    /// MSAA sample count this level renders with.
+    pub fn msaa(self) -> u32 {
+        match self {
+            Antialias::Off
+            | Antialias::Ssaa { .. }
+            | Antialias::Taa
+            | Antialias::Temporal
+            | Antialias::TemporalUpscale { .. }
+            | Antialias::SmaaT2x => 1,
+            Antialias::Custom { msaa, .. } if msaa <= 1 => 1,
+            Antialias::Custom { msaa, .. } if msaa >= 8 => 8,
+            _ => 4,
+        }
+    }
+    /// Jittered draws averaged into one frame (1 = a single ordinary draw).
+    pub fn samples(self) -> u32 {
+        match self {
+            Antialias::Best => 8,
+            Antialias::Custom { samples, .. } => samples.max(1),
+            Antialias::Ssaa { level } => 1 << level.min(5),
+            _ => 1,
+        }
+    }
+}
+
+impl Antialias {
+    /// The composer that draws this level, for the levels that are
+    /// post-processing passes; `None` for the rest.
+    fn composer(self, width: u32, height: u32) -> Option<crate::postprocessing::EffectComposer> {
+        use crate::postprocessing::{SsaaRenderPass, TaaRenderPass, TemporalAaPass};
+        let pass: Box<dyn crate::postprocessing::Pass> = match self {
+            Antialias::Ssaa { level } => {
+                let mut p = SsaaRenderPass::new(0, 0);
+                p.sample_level = level.min(5);
+                Box::new(p)
+            }
+            Antialias::Taa => {
+                let mut p = TaaRenderPass::new(0, 0);
+                p.accumulate = true;
+                Box::new(p)
+            }
+            Antialias::Temporal => Box::new(TemporalAaPass::new(0, 0)),
+            Antialias::SmaaT2x => {
+                use crate::postprocessing::{ParamValue, Pass as _};
+                let mut p = TemporalAaPass::new(0, 0);
+                p.set("smaa", ParamValue::Bool(true));
+                p.set("jitterCount", ParamValue::Float(2.0));
+                p.set("feedback", ParamValue::Float(0.5));
+                Box::new(p)
+            }
+            Antialias::TemporalUpscale { scale } => {
+                Box::new(crate::postprocessing::TemporalUpscalePass::new(0, 0, scale.clamp(0.25, 1.0)))
+            }
+            _ => return None,
+        };
+        let mut c = crate::postprocessing::EffectComposer::with_size(width, height);
+        c.add_boxed(pass);
+        // The chain carries linear light, as three.js's does; OutputPass
+        // tone-maps and encodes it for the screen, as the plain frame is.
+        c.add_pass(crate::postprocessing::OutputPass::new());
+        Some(c)
+    }
+}
+
+/// How the samples [`HeadlessRenderer::render_accumulated`] averages are
+/// spread over a pixel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum PixelFilter {
+    /// Evenly over the pixel's own square (of render pixels, before any
+    /// supersample resolve): the sharpest, and the default.
+    #[default]
+    Box,
+    /// A Blackman-Harris window `width` output pixels across (Cycles uses
+    /// 1.5), importance-sampled: the offsets follow the window, each sample
+    /// weighs the same. Softer than [`Box`](Self::Box), with less of the
+    /// shimmer a box leaves on detail moving across pixels.
+    BlackmanHarris { width: f32 },
+}
+
+/// The 1-D Blackman-Harris window's inverse CDF on `[-0.5, 0.5]`: `u` in
+/// `(0, 1)` to an offset, so stratified `u` give samples distributed as the
+/// window. Bisection on the closed-form integral; 24 steps reach `f32`.
+fn blackman_harris_offset(u: f32) -> f32 {
+    const A: [f64; 4] = [0.35875, 0.48829, 0.14128, 0.01168];
+    use std::f64::consts::PI;
+    // The window over x in [0, 1] (centred on 0.5) and its integral.
+    let cdf = |x: f64| {
+        A[0] * x - A[1] * (2.0 * PI * x).sin() / (2.0 * PI) + A[2] * (4.0 * PI * x).sin() / (4.0 * PI)
+            - A[3] * (6.0 * PI * x).sin() / (6.0 * PI)
+    };
+    let total = cdf(1.0);
+    let target = (u as f64).clamp(0.0, 1.0) * total;
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if cdf(mid) < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (0.5 * (lo + hi) - 0.5) as f32
+}
+
+/// GPU memory a supersampled, 4× multisampled frame holds per render pixel:
+/// the multisampled colour and depth, the resolved colour, the target's depth
+/// and the renderer's own. Measured as process footprint on an M4 Pro: 38–40
+/// bytes a pixel from 1080p at 2× to 4K at 3×.
+const MSAA_BYTES_PER_RENDER_PIXEL: u64 = 40;
+
+/// Default for [`HeadlessConfig::antialias_memory`].
+pub const DEFAULT_ANTIALIAS_MEMORY: u64 = 2 << 30;
+
+/// The supersample factor [`Antialias::High`] renders at: 3 when that frame
+/// fits both the device's largest texture and
+/// [`antialias_memory`](HeadlessConfig::antialias_memory), else 2.
+fn auto_supersample(config: &HeadlessConfig, max_dimension: u32) -> u32 {
+    let (w, h) = (config.width.max(1) as u64, config.height.max(1) as u64);
+    let fits = |ss: u64| {
+        w * ss <= max_dimension as u64
+            && h * ss <= max_dimension as u64
+            && w * h * ss * ss * MSAA_BYTES_PER_RENDER_PIXEL <= config.antialias_memory
+    };
+    if fits(3) {
+        3
+    } else {
+        2
+    }
+}
+
+/// Whether the GPU can hold a `width × height` 4× multisampled frame, with
+/// room to spare: its multisampled colour and depth, the single-sampled
+/// colour and depth they resolve into, and a half-float target's worth of
+/// headroom — about 48 bytes a pixel against the frame's 40 — allocated and
+/// dropped inside an out-of-memory error scope.
+///
+/// The headroom is not caution for its own sake. Probing the multisampled
+/// pair alone passed on a Radeon 780M with 1.5 GB free, and the frame then
+/// failed its next allocation.
+fn frame_fits(device: &wgpu::Device, width: u32, height: u32, format: wgpu::TextureFormat) -> bool {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let make = |format, sample_count| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("threers headless memory probe"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+    };
+    let msaa = super::renderer::MSAA_SAMPLES;
+    let depth = wgpu::TextureFormat::Depth32Float;
+    let probe = [
+        make(format, msaa),
+        make(depth, msaa),
+        make(format, 1),
+        make(depth, 1),
+        make(wgpu::TextureFormat::Rgba16Float, 1),
+    ];
+    let fits = pollster::block_on(scope.pop()).is_none();
+    drop(probe);
+    fits
+}
+
 /// Configuration for a [`HeadlessRenderer`]. Prefer [`HeadlessRenderer::builder`].
 #[derive(Clone, Debug)]
 pub struct HeadlessConfig {
@@ -159,6 +415,21 @@ pub struct HeadlessConfig {
     pub height: u32,
     /// Supersample factor — the scene renders at `size × supersample`. `1` = off.
     pub supersample: u32,
+    /// Let the renderer raise [`supersample`](Self::supersample) to 3 when
+    /// that frame fits [`antialias_memory`](Self::antialias_memory) and the
+    /// device's texture limit. Set by `antialias(Antialias::High)`; cleared by
+    /// an explicit [`HeadlessBuilder::supersample`].
+    pub supersample_auto: bool,
+    /// The most GPU memory, in bytes, the automatic supersample factor may
+    /// spend on the frame (default [`DEFAULT_ANTIALIAS_MEMORY`], 2 GiB): 1080p
+    /// and 1440p at 3× fit, 4K stays at 2×.
+    pub antialias_memory: u64,
+    /// MSAA's sample count when it is on: 4 (the default) or 8, where the
+    /// adapter supports 8 for the colour format and depth — otherwise 4,
+    /// said on stderr. Native only: WebGPU allows 1 and 4.
+    pub msaa_samples: u32,
+    /// Shade every MSAA sample — see [`RendererOptions::sample_shading`](super::RendererOptions::sample_shading).
+    pub sample_shading: bool,
     /// Reconstruction filter the supersample resolve uses. The default halves
     /// the sampling error of the plain block average; see
     /// [`DownsampleFilter`](crate::renderer::DownsampleFilter).
@@ -171,6 +442,17 @@ pub struct HeadlessConfig {
     /// Enable temporal anti-aliasing (accumulate jittered frames; see
     /// [`Renderer::set_taa`]).
     pub taa: bool,
+    /// The anti-aliasing level [`render_antialiased`](HeadlessRenderer::render_antialiased)
+    /// uses. Its MSAA is switched on at build; its supersample factor is
+    /// written into [`supersample`](Self::supersample) by
+    /// [`HeadlessBuilder::antialias`], so set that directly if you build the
+    /// config by hand.
+    pub antialias: Antialias,
+    /// A morphological filter [`render_antialiased`](HeadlessRenderer::render_antialiased)
+    /// runs over the finished frame, after any supersample resolve.
+    pub post_aa: crate::postprocessing::PostAa,
+    /// How accumulated samples are spread over a pixel — see [`PixelFilter`].
+    pub pixel_filter: PixelFilter,
     /// Adapter selection preference.
     pub power_preference: wgpu::PowerPreference,
     /// When set, pick a discrete adapter from this vendor (Vulkan on Linux).
@@ -191,10 +473,17 @@ impl Default for HeadlessConfig {
             width: 1024,
             height: 1024,
             supersample: 1,
+            supersample_auto: false,
+            antialias_memory: DEFAULT_ANTIALIAS_MEMORY,
+            msaa_samples: 4,
+            sample_shading: false,
             downsample_filter: crate::renderer::DownsampleFilter::default(),
             color_format: wgpu::TextureFormat::Rgba8UnormSrgb,
             high_resolution: true,
             taa: false,
+            antialias: Antialias::Off,
+            post_aa: crate::postprocessing::PostAa::None,
+            pixel_filter: PixelFilter::Box,
             power_preference: wgpu::PowerPreference::HighPerformance,
             gpu_vendor: GpuVendor::Any,
             backend: super::RenderBackend::Auto,
@@ -220,6 +509,7 @@ impl HeadlessBuilder {
     /// resolution). `1` disables it.
     pub fn supersample(mut self, factor: u32) -> Self {
         self.config.supersample = factor.max(1);
+        self.config.supersample_auto = false;
         self
     }
     /// Reconstruction filter for the supersample resolve (default
@@ -241,6 +531,64 @@ impl HeadlessBuilder {
     /// Raise texture-size limits to the adapter max (default `true`; needed for 4K).
     pub fn high_resolution(mut self, enabled: bool) -> Self {
         self.config.high_resolution = enabled;
+        self
+    }
+    /// Pick the anti-aliasing for every frame in one call — see [`Antialias`].
+    ///
+    /// Sets the supersample factor and the MSAA count, so a later
+    /// [`supersample`](Self::supersample) overrides the first of them. Render
+    /// with [`render_antialiased`](HeadlessRenderer::render_antialiased),
+    /// which also does the level's accumulation and reads back at
+    /// [`size`](Self::size).
+    ///
+    /// ```no_run
+    /// # use threers::{Antialias, HeadlessRenderer, Scene, PerspectiveCamera};
+    /// let mut hr = HeadlessRenderer::builder()
+    ///     .size(1920, 1080)
+    ///     .antialias(Antialias::High)
+    ///     .build()
+    ///     .unwrap();
+    /// # let mut scene = Scene::new();
+    /// # let cam = PerspectiveCamera::new(50.0, 16.0 / 9.0, 0.1, 100.0);
+    /// let rgba = hr.render_antialiased(&mut scene, &cam); // 1920×1080
+    /// # let _ = rgba;
+    /// ```
+    pub fn antialias(mut self, level: Antialias) -> Self {
+        self.config.antialias = level;
+        self.config.supersample = level.supersample();
+        self.config.supersample_auto = level == Antialias::High;
+        self
+    }
+    /// MSAA at 8 samples rather than 4 where the adapter supports it — see
+    /// [`HeadlessConfig::msaa_samples`]. `Antialias::Custom { msaa: 8, .. }`
+    /// asks for it too.
+    pub fn msaa_samples(mut self, samples: u32) -> Self {
+        self.config.msaa_samples = samples;
+        self
+    }
+    /// Shade every MSAA sample rather than every pixel — see
+    /// [`RendererOptions::sample_shading`](super::RendererOptions::sample_shading).
+    pub fn sample_shading(mut self, on: bool) -> Self {
+        self.config.sample_shading = on;
+        self
+    }
+    /// The GPU memory [`Antialias::High`] may spend on choosing 3×
+    /// supersampling over 2× — see [`HeadlessConfig::antialias_memory`].
+    pub fn antialias_memory(mut self, bytes: u64) -> Self {
+        self.config.antialias_memory = bytes;
+        self
+    }
+    /// Run FXAA or SMAA over each frame [`render_antialiased`](HeadlessRenderer::render_antialiased)
+    /// returns, at the output size, after the [`antialias`](Self::antialias)
+    /// level's own sampling. A few full-screen passes; no extra scene draw.
+    pub fn post_aa(mut self, method: crate::postprocessing::PostAa) -> Self {
+        self.config.post_aa = method;
+        self
+    }
+    /// How [`render_accumulated`](HeadlessRenderer::render_accumulated)
+    /// spreads its samples over a pixel (default [`PixelFilter::Box`]).
+    pub fn pixel_filter(mut self, filter: PixelFilter) -> Self {
+        self.config.pixel_filter = filter;
         self
     }
     /// Enable temporal anti-aliasing.
@@ -337,6 +685,15 @@ pub struct HeadlessRenderer {
     accum_ready: bool,
     /// Set by [`HeadlessRenderer::render_accumulated_unjittered`].
     unjittered: bool,
+    /// Scratch targets for [`HeadlessConfig::post_aa`], built on first use.
+    post_aa_filter: Option<crate::postprocessing::PostAaFilter>,
+    /// The composer an [`Antialias`] level drawn by post-processing passes
+    /// keeps between frames — the temporal levels' history lives in it.
+    aa_composer: Option<crate::postprocessing::EffectComposer>,
+    /// See [`HeadlessRenderer::set_accumulation_replay`].
+    accum_replay: bool,
+    /// See [`HeadlessRenderer::accumulation_replayed`].
+    last_accum_replayed: bool,
     /// GPU alpha-strip, built on first use and only when a caller asks for RGB.
     rgb_pack: Option<crate::renderer::rgb_pack::RgbPack>,
     /// Bloom, when a caller has asked for it. Runs just before the pack, on the
@@ -407,12 +764,9 @@ impl HeadlessRenderer {
     }
 
     /// Construct from a [`HeadlessConfig`] (acquires the GPU; blocks).
-    pub fn new(config: HeadlessConfig) -> Result<Self, String> {
+    pub fn new(mut config: HeadlessConfig) -> Result<Self, String> {
         let width = config.width.max(1);
         let height = config.height.max(1);
-        let ss = config.supersample.max(1);
-        let render_width = width.saturating_mul(ss).max(1);
-        let render_height = height.saturating_mul(ss).max(1);
 
         // `InstanceDescriptor` has no `Default` in wgpu 30 — a display handle is
         // something you either have or deliberately do not, and headless is the
@@ -456,9 +810,29 @@ impl HeadlessRenderer {
             // adapter reports, like the compression formats above, so asking
             // still cannot fail device creation.
             | wgpu::Features::TIMESTAMP_QUERY;
+        if config.supersample_auto {
+            config.supersample = auto_supersample(&config, limits.max_texture_dimension_2d);
+        }
+        // 8x MSAA where asked and the adapter draws the colour format and
+        // `Depth32Float` at 8 samples; counts past WebGPU's 1 and 4 need the
+        // adapter-specific format features on the device. Otherwise 4x.
+        let wants8 = config.msaa_samples >= 8 || config.antialias.msaa() >= 8;
+        let can8 = adapter.features().contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES)
+            && [config.color_format, wgpu::TextureFormat::Depth32Float]
+                .iter()
+                .all(|f| adapter.get_texture_format_features(*f).flags.sample_count_supported(8));
+        if wants8 && !can8 {
+            eprintln!("threers: 8x MSAA is not supported by this adapter for {:?}; using 4x", config.color_format);
+        }
+        let msaa8 = wants8 && can8;
+        let msaa8_feature = if msaa8 {
+            wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("threers headless device"),
-            required_features: adapter.features() & compression,
+            required_features: adapter.features() & (compression | msaa8_feature),
             required_limits: limits,
             ..Default::default()
         }))
@@ -466,13 +840,32 @@ impl HeadlessRenderer {
 
         let device = Arc::new(device);
         let queue = Arc::new(queue);
-        let make = if config.lazy { Renderer::new_lazy } else { Renderer::new };
-        let mut renderer = make(
+        // The estimate says 3× fits; ask the GPU. A frame that does not fit
+        // fails its first allocation with an out-of-memory error, which wgpu
+        // turns into a panic mid-render — on a Radeon 780M with 2 GB free,
+        // 4K at 3×. Taking 2× here instead costs nothing when it does fit.
+        if config.supersample_auto
+            && config.supersample > 2
+            && !frame_fits(&device, width * config.supersample, height * config.supersample, config.color_format)
+        {
+            config.supersample = 2;
+        }
+        let ss = config.supersample.max(1);
+        let render_width = width.saturating_mul(ss).max(1);
+        let render_height = height.saturating_mul(ss).max(1);
+        let mut options = super::RendererOptions::default()
+            .lazy(config.lazy)
+            .sample_shading(config.sample_shading);
+        if msaa8 {
+            options = options.msaa_samples(8);
+        }
+        let mut renderer = Renderer::with_options(
             device.clone(),
             queue.clone(),
             config.color_format,
             render_width,
             render_height,
+            options,
         );
         renderer.set_taa(config.taa);
         // Viewport and scissor rectangles are given in output pixels; the
@@ -482,7 +875,7 @@ impl HeadlessRenderer {
         // The headless image is the picture: tone-mapped like a canvas.
         target.set_presents(true);
 
-        Ok(Self {
+        let mut hr = Self {
             metal: metal_path_for(
                 config.backend,
                 config.color_format,
@@ -521,7 +914,15 @@ impl HeadlessRenderer {
             accum_generation: 0,
             accum_ready: false,
             unjittered: false,
-        })
+            post_aa_filter: None,
+            aa_composer: None,
+            accum_replay: true,
+            last_accum_replayed: false,
+        };
+        if hr.config.antialias.msaa() > 1 {
+            hr.set_msaa(hr.config.antialias.msaa());
+        }
+        Ok(hr)
     }
 
     /// The wrapped [`Renderer`] (for post-fx, TAA, render-target registration…).
@@ -762,16 +1163,43 @@ impl HeadlessRenderer {
         // asked for is the jitter — and because the sample count is known here
         // and is not known inside a streaming temporal pass, it can be the
         // stratified set rather than Halton. See [`stratified_jitter`].
-        let offsets = stratified_jitter(samples);
+        let ss = self.config.supersample.max(1) as f32;
+        let offsets: Vec<(f32, f32)> = match self.config.pixel_filter {
+            PixelFilter::Box => stratified_jitter(samples),
+            PixelFilter::BlackmanHarris { width } => stratified_jitter(samples)
+                .into_iter()
+                .map(|(x, y)| {
+                    // Output pixels to render pixels: the jitter is applied in
+                    // the target the scene draws into.
+                    let w = width * ss;
+                    (blackman_harris_offset(x + 0.5) * w, blackman_harris_offset(y + 0.5) * w)
+                })
+                .collect(),
+        };
         let was_taa = self.renderer.taa();
         self.renderer.set_taa(false);
+        // Every sample after the first replays the first one's recorded main
+        // pass with only the jitter changed, when the frame allows it — see
+        // `Renderer::replay_jittered`. On a large scene that skips nearly all
+        // of a sample's cost: the scene walk, the draw list, the uploads and
+        // the encoding of every draw.
+        self.last_accum_replayed = false;
         for i in 0..samples {
-            self.renderer.set_jitter_override(Some(if self.unjittered {
+            let jitter = if self.unjittered {
                 (0.0, 0.0)
             } else {
                 offsets[i as usize]
-            }));
-            self.render(scene, camera);
+            };
+            self.renderer.set_jitter_override(Some(jitter));
+            let replayed = i > 0 && self.renderer.replay_jittered(jitter);
+            if replayed {
+                self.last_accum_replayed = true;
+            } else {
+                if i == 0 && self.accum_replay {
+                    self.renderer.begin_replay_recording();
+                }
+                self.render(scene, camera);
+            }
             let mut enc = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -791,9 +1219,30 @@ impl HeadlessRenderer {
             }
             self.queue.submit(Some(enc.finish()));
         }
+        self.renderer.end_replay();
         self.renderer.set_jitter_override(None);
         self.renderer.set_taa(was_taa);
         self.accum_ready = self.resolve.is_some();
+    }
+
+    /// [`Renderer::set_frozen`]: promise the scene will not change, and draw
+    /// each frame from a recording of the first with only the camera new.
+    pub fn set_frozen(&mut self, on: bool) {
+        self.renderer.set_frozen(on);
+    }
+
+    /// Whether `render_accumulated` may replay its first sample's recorded
+    /// draws for the rest (default on). Off draws every sample in full; the
+    /// picture is the same either way, which is what turning it off checks.
+    #[doc(hidden)]
+    pub fn set_accumulation_replay(&mut self, on: bool) {
+        self.accum_replay = on;
+    }
+
+    /// Whether the last `render_accumulated` replayed any of its samples.
+    #[doc(hidden)]
+    pub fn accumulation_replayed(&self) -> bool {
+        self.last_accum_replayed
     }
 
     /// Fill the offscreen target with `color` — the scissor rectangle when the
@@ -994,6 +1443,110 @@ impl HeadlessRenderer {
         );
         composer.render_to_target(&mut self.renderer, scene, camera, t.clone());
         super::readback::texture_bytes(&self.device, &self.queue, &t.render_target().color_texture)
+    }
+
+    /// Render with the [`antialias`](HeadlessBuilder::antialias) level and
+    /// read back RGBA8 at the output [`size`](HeadlessBuilder::size).
+    ///
+    /// The one call for a finished frame: it accumulates when the level asks
+    /// for it and averages the supersample down on the GPU, so the same code
+    /// is right at every level.
+    pub fn render_antialiased(&mut self, scene: &mut Scene, camera: &dyn Camera) -> Vec<u8> {
+        let (w, h) = (self.config.width.max(1), self.config.height.max(1));
+        if self.aa_composer.is_none() {
+            self.aa_composer = self.config.antialias.composer(w, h);
+        }
+        if let Some(mut composer) = self.aa_composer.take() {
+            // A frozen scene (`set_frozen`) moves only by its camera, so the
+            // temporal levels take their motion from depth rather than
+            // drawing the scene a second time for it.
+            let frozen = self.renderer.frozen();
+            if let Some(p) = composer.passes_mut().first_mut() {
+                p.set("staticScene", crate::postprocessing::ParamValue::Bool(frozen));
+            }
+            let px = self.compose(&mut composer, scene, camera);
+            self.aa_composer = Some(composer);
+            return self.post_filter_bytes(px, w, h);
+        }
+        let post = self.config.post_aa;
+        if post != crate::postprocessing::PostAa::None {
+            self.leave_metal("post antialiasing (FXAA/SMAA)");
+        }
+        self.render_accumulated(scene, camera, self.config.antialias.samples());
+        if post != crate::postprocessing::PostAa::None {
+            self.apply_post_aa(post);
+        }
+        self.read_rgba_resolved()
+    }
+
+    /// Start the temporal levels' history over ([`Antialias::Taa`],
+    /// [`Antialias::Temporal`]) — at a cut, so the next frame does not blend
+    /// with the last shot.
+    pub fn reset_temporal(&mut self) {
+        self.aa_composer = None;
+    }
+
+    /// `post_aa` over a frame the composer read back: the composer draws into
+    /// its own target, which the filter cannot reach, so upload and filter.
+    fn post_filter_bytes(&mut self, px: Vec<u8>, w: u32, h: u32) -> Vec<u8> {
+        let method = self.config.post_aa;
+        if method == crate::postprocessing::PostAa::None {
+            return px;
+        }
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("threers post aa upload"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            tex.as_image_copy(),
+            &px,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            tex.size(),
+        );
+        let mut filter = self.post_aa_filter.take().unwrap_or_default();
+        filter.apply(&mut self.renderer, method, &tex);
+        self.post_aa_filter = Some(filter);
+        super::readback::texture_bytes(&self.device, &self.queue, &tex)
+    }
+
+    /// Filter the frame `read_rgba_resolved` is about to return: the resolve
+    /// target when there is one, the render target otherwise.
+    fn apply_post_aa(&mut self, method: crate::postprocessing::PostAa) {
+        if self.has_post() {
+            // The bloom/AO/grade pack reads the render target and resolves it
+            // itself, so a filter applied here would never reach the frame.
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                eprintln!("threers: post_aa is not applied with bloom, SSAO, depth of field, film or shutter set");
+            });
+            return;
+        }
+        let resolved = self.run_resolve().is_some();
+        let texture = match (resolved, self.resolve.as_ref()) {
+            (true, Some(ds)) => ds.texture().clone(),
+            _ => self.target.color_texture.clone(),
+        };
+        let mut filter = self.post_aa_filter.take().unwrap_or_default();
+        filter.apply(&mut self.renderer, method, &texture);
+        self.post_aa_filter = Some(filter);
+        // The resolve target now holds the finished frame; running the
+        // resolve again on readback would overwrite it.
+        if resolved {
+            self.accum_ready = true;
+        }
     }
 
     /// Render, then read the target back as tightly-packed RGBA8 (row-major,
@@ -2206,5 +2759,24 @@ mod readback_format_tests {
         // Out of range on either side is clamped, not wrapped.
         assert_eq!(encode_srgb_byte(-1.0), 0);
         assert_eq!(encode_srgb_byte(4.0), 255);
+    }
+
+    #[test]
+    fn blackman_harris_offsets_follow_the_window() {
+        assert!(super::blackman_harris_offset(0.5).abs() < 1e-6, "the median is the centre");
+        let mut last = -1.0;
+        for k in 1..100 {
+            let u = k as f32 / 100.0;
+            let x = super::blackman_harris_offset(u);
+            assert!((-0.5..=0.5).contains(&x));
+            assert!(x > last, "monotonic at {u}");
+            last = x;
+            let mirror = super::blackman_harris_offset(1.0 - u);
+            assert!((x + mirror).abs() < 1e-5, "symmetric at {u}");
+        }
+        // Peaked: half the mass lies within the central fifth or so, where a
+        // box would put a fifth of it.
+        let q = super::blackman_harris_offset(0.75);
+        assert!(q > 0.05 && q < 0.12, "upper quartile at {q}");
     }
 }

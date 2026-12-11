@@ -1788,12 +1788,12 @@ mod tests {
     /// images are there, none left to the GPU.
     #[test]
     fn a_surfaces_images_are_in_its_pixels() {
-        for which in 0..SURFACES.len() {
+        for (which, surface) in SURFACES.iter().enumerate() {
             let mut v = Volume::<Picture>::new();
             let px = v.ui(which, 240, 160, 2.0).expect("painted").to_vec();
             let at = |x: usize, y: usize| &px[(y * 240 + x) * 4..][..4];
-            assert_eq!(at(60, 60), [200, 40, 20, 255], "{:?}: opaque", SURFACES[which]);
-            assert!(at(160, 60)[3] > 100, "{:?}: see-through", SURFACES[which]);
+            assert_eq!(at(60, 60), [200, 40, 20, 255], "{surface:?}: opaque");
+            assert!(at(160, 60)[3] > 100, "{surface:?}: see-through");
             assert_eq!(at(220, 140)[3], 0, "{:?}", SURFACES[which]);
         }
     }

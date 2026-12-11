@@ -31,6 +31,19 @@ jobs:
       - run: cargo check -p threers-codec --all-targets
       - run: cargo check -p threers-codec --all-targets --features parallel
       - run: cargo check --all-targets
+      # A test file whose inner `cfg` wants more than its `[[test]]` entry
+      # requires runs zero tests and passes; this names any.
+      - name: Test targets require what their files need
+        run: |
+          for d in . crates/*/; do
+            if [ -d "$d/tests" ]; then python3 scripts/check-test-manifest.py "$d" || exit 1; fi
+          done
+      - name: Packages carry the licence files the source has
+        run: |
+          for d in crates/threers-js crates/threers-node crates/threers-py crates/threers-node/npm/*; do
+            cmp LICENSE "$d/LICENSE" && cmp NOTICE "$d/NOTICE" \
+              && cmp src/postprocessing/cmaa2/LICENSE-APACHE "$d/LICENSE-APACHE" || exit 1
+          done
       - run: cargo check --target wasm32-unknown-unknown --features webgl
       # The core without its subsystems: no GPU, no codecs, no other threers
       # crate but the math. A feature that leans on something it does not
@@ -166,6 +179,7 @@ jobs:
           libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libx11-dev
           mesa-vulkan-drivers xvfb ffmpeg
       - run: cargo test -p threers-physics --release
+      - run: cargo test -p threers-physics --release --features mechanism
       - run: xvfb-run -a scripts/test-no-skips.py -p threers-ecs --release --features physics,window,gamepad,audio,parallel,ui
       - name: Replays are exact
         run: cargo test -p threers-ecs --release --features physics,window,audio --test race -- recorded rewinding
@@ -194,6 +208,14 @@ jobs:
         run: |
           cargo build --release --lib --target wasm32-unknown-unknown
           wasm-bindgen target/wasm32-unknown-unknown/release/threers.wasm --target web --out-dir js-pkg
+      # The shim's typings are generated and not committed: generate them
+      # against this wasm build and type-check what a consumer would get.
+      - name: Shim typings type-check
+        run: |
+          wasm-bindgen target/wasm32-unknown-unknown/release/threers.wasm --target web --out-dir web/pkg
+          cd web && npm ci --ignore-scripts
+          node scripts/generate-shim-types.mjs
+          npx tsc --noEmit --strict threejs-shim.d.ts video-export.d.ts
       - name: JS tests
         working-directory: crates/threers-js
         run: THREERS_PKG_DIR=${{ github.workspace }}/js-pkg node --test test/*.mjs

@@ -1,0 +1,17 @@
+threers
+Copyright (c) 2026 Eugene Hauptmann — MIT License (see LICENSE)
+
+This product includes third-party code under other licenses:
+
+- CMAA2 (Conservative Morphological Anti-Aliasing 2.3)
+  Copyright (c) 2018, Intel Corporation
+  Licensed under the Apache License, Version 2.0
+  https://github.com/GameTechDev/CMAA2
+  Ported from HLSL to WGSL in src/postprocessing/cmaa2/cmaa2.wgsl, which
+  states the changes made. The license text is LICENSE-APACHE, beside
+  this file in packages and at src/postprocessing/cmaa2/LICENSE-APACHE in
+  the source.
+
+  The port includes R11G11B10 colour packing from Microsoft's MiniEngine
+  (PixelPacking_R11G11B10.hlsli), Copyright (c) Microsoft, MIT License,
+  as carried by the CMAA2 source.

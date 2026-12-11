@@ -28,9 +28,7 @@ fn main() {
     let (w, h) = (240u32, 180u32);
     let sites = sample_sites(jade_shapes::soap, jade_shapes::SOAP_LO, jade_shapes::SOAP_HI, 30_000, 60_000, 0.05, 3);
     let mut j = from_sdf(jade_shapes::soap, &sites, Medium { sigma_t: [6.0 * m, 12.0 * m, 30.0 * m], g: 0.0, eta: 1.4 });
-    for c in &mut j.surface.base_color {
-        *c = [0.85, 0.7, 0.45];
-    }
+    j.surface.base_color.fill([0.85, 0.7, 0.45]);
     j.surface.rough_logits.iter_mut().for_each(|l| *l = [-4.0, 4.0, -4.0, -4.0]); // roughness 0.2
     let ex = j.export_mesh_smoothed(20);
 
@@ -77,7 +75,7 @@ fn main() {
 
     // Mean linear radiance over the soap's body, both renderers.
     let (mut a, mut b, mut n) = ([0f64; 3], [0f64; 3], 0);
-    for y in (h as usize * 1 / 2)..(h as usize * 5 / 6) {
+    for y in ((h as usize) / 2)..(h as usize * 5 / 6) {
         for x in (w as usize / 4)..(w as usize * 3 / 4) {
             let i = y * w as usize + x;
             for k in 0..3 {

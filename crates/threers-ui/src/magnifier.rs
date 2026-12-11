@@ -17,13 +17,13 @@
 //!
 //! ```
 //! use threers_ui::magnifier::Magnifier;
-//! use threers_ui::{style, Ui};
+//! use threers_ui::{style, FixedWidthText, Ui};
 //!
 //! let mut ui = Ui::new();
 //! let root = ui.root();
 //! let lens = ui.add_box(root, style! { position: absolute; left: 10px; top: 10px; width: 120px; height: 40px; border-radius: 20px; });
 //! ui.set_magnifier(lens, Some(Magnifier { source: root, focus: (200.0, 300.0), zoom: 2.0 }));
-//! ui.layout(800.0, 600.0);
+//! ui.layout(800.0, 600.0, &mut FixedWidthText(7.0));
 //! // 60 × 20 of the page round (200, 300), shown at twice the size.
 //! let shown = ui.magnified_area(lens).unwrap();
 //! assert_eq!((shown.x, shown.y, shown.width, shown.height), (170.0, 290.0, 60.0, 20.0));

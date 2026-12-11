@@ -93,7 +93,7 @@ impl BufferPool {
         // `write_buffer` sizes are a multiple of four; vertex floats and u32
         // indices always are.
         if let Some(queue) = queue
-            && contents.len() % 4 == 0
+            && contents.len().is_multiple_of(4)
             && let Some(b) = self.take(contents.len() as u64, usage)
         {
             queue.write_buffer(&b, 0, contents);
@@ -189,7 +189,7 @@ impl GpuMesh {
         let snorm16 = |v: f32| ((v.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes();
         let snorm8 = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8;
         let unorm8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        for v in full.chunks_exact(16) {
+        for v in full.as_chunks::<16>().0 {
             for f in &v[0..3] {
                 out.extend_from_slice(&f.to_le_bytes());
             }

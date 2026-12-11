@@ -291,7 +291,21 @@ fn the_kits_components_work_as_pieces() {
     let rails = |h: &Shell, name: &str, label: &str| -> Vec<Vec<f32>> {
         let j = h.ctl(name, label).json;
         let all = j.split("\"rails\":[").nth(1).unwrap();
-        let all = &all[..all.find("]}").map_or(0, |i| i + 1)];
+        // Up to the bracket closing the rails array, whatever field follows
+        // it (`dial` does now, a number or null, never `]}`).
+        let mut depth = 1;
+        let end = all
+            .char_indices()
+            .find(|&(_, ch)| {
+                depth += match ch {
+                    '[' => 1,
+                    ']' => -1,
+                    _ => 0,
+                };
+                depth == 0
+            })
+            .map_or(0, |(i, _)| i);
+        let all = &all[..end];
         all.split("],[").map(|b| b.trim_matches(|c| c == '[' || c == ']').split(',').filter(|v| !v.is_empty()).map(|v| v.parse().unwrap()).collect()).filter(|b: &Vec<f32>| !b.is_empty()).collect()
     };
     let r = rails(&h, "slider", "Level");

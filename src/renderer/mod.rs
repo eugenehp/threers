@@ -186,7 +186,7 @@ pub(crate) fn clear_value(
 pub use downsample::{DownsampleFilter, Downsampler};
 pub use gpu_texture::GpuCubeTexture;
 #[cfg(not(target_arch = "wasm32"))]
-pub use headless::{HeadlessBuilder, HeadlessConfig, HeadlessRenderer};
+pub use headless::{Antialias, HeadlessBuilder, PixelFilter, HeadlessConfig, HeadlessRenderer};
 cfg_apple! {
     pub use layer::{LayerGpu, LayerRenderer};
 }

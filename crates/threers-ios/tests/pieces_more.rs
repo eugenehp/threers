@@ -3,6 +3,7 @@
 //! its controls on the piece.
 #![cfg(any(target_os = "macos", target_os = "ios", target_os = "visionos"))]
 
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::rc::Rc;
 
 use threers::ui::binding;
@@ -169,6 +170,7 @@ fn themes() -> [(&'static str, Tokens, [[f32; 4]; 3]); 2] {
     [("glass", Tokens::glass(), DARK), ("pale", Tokens::pale_glass(), PALE)]
 }
 
+#[allow(clippy::type_complexity)]
 fn settings() -> Vec<(&'static str, fn(&mut Ui))> {
     vec![
         ("plain", |_| {}),
@@ -440,7 +442,7 @@ fn a_press_leaves_no_hover() {
         }
     }
     let mut v: Volume<A> = Volume::new();
-    let mut draw = |v: &mut Volume<A>| {
+    let draw = |v: &mut Volume<A>| {
         v.frame();
         v.ui(PIECES, 120, 60, 1.0).map(<[u8]>::to_vec)
     };
@@ -652,9 +654,9 @@ fn the_head_presses_by_dwelling() {
         }
     }
     let mut v: Volume<A> = Volume::new();
-    let mut frame = |v: &mut Volume<A>, look: bool| {
+    let frame = |v: &mut Volume<A>, look: bool| {
         // straight ahead from 1 m in front of it, or up at the ceiling
-        let q = if look { [0.0, 0.0, 0.0, 1.0] } else { [0.7071, 0.0, 0.0, 0.7071] };
+        let q = if look { [0.0, 0.0, 0.0, 1.0] } else { [FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2] };
         threers_ios::threers_ios_head(0.0, 1.5, 0.0, q[0], q[1], q[2], q[3]);
         v.frame();
         let (w, h) = (v.pieces()[2] as u32, v.pieces()[3] as u32);

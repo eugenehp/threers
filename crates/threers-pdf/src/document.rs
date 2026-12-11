@@ -15,6 +15,9 @@ enum Entry {
     In(u32, u32),
 }
 
+/// An object stream's objects, by number.
+type ObjStm = Arc<Vec<(u32, Obj)>>;
+
 /// A page: its dictionary with what it inherits filled in.
 #[derive(Clone, Debug)]
 pub struct PageInfo {
@@ -30,7 +33,7 @@ pub struct Document {
     pub trailer: Dict,
     cache: Mutex<HashMap<u32, Obj>>,
     /// Object streams' objects, read once.
-    objstm: Mutex<HashMap<u32, Arc<Vec<(u32, Obj)>>>>,
+    objstm: Mutex<HashMap<u32, ObjStm>>,
     pub pages: Vec<PageInfo>,
     pub(crate) fonts: Mutex<HashMap<Ref, Arc<crate::font::Font>>>,
     /// Images read, for every page and thread.
@@ -292,10 +295,10 @@ impl Document {
         while let Some(k) = find(&data[from..], b"trailer") {
             let at = from + k + 7;
             from = at;
-            if let Some(Obj::Dict(d)) = Parser::new(&data, at, true).object() {
-                if d.has("Root") {
-                    trailer = d;
-                }
+            if let Some(Obj::Dict(d)) = Parser::new(&data, at, true).object()
+                && d.has("Root")
+            {
+                trailer = d;
             }
         }
         self.data = data;
@@ -500,11 +503,11 @@ impl Document {
         nums.sort();
         let mut out = Vec::new();
         for n in nums {
-            if let Obj::Dict(d) = self.object(n) {
-                if d.name("Type") == Some("Page") {
-                    let mut seen = Vec::new();
-                    self.walk(&Obj::Ref(Ref(n, 0)), (None, None, None, None), &mut out, &mut seen, 0);
-                }
+            if let Obj::Dict(d) = self.object(n)
+                && d.name("Type") == Some("Page")
+            {
+                let mut seen = Vec::new();
+                self.walk(&Obj::Ref(Ref(n, 0)), (None, None, None, None), &mut out, &mut seen, 0);
             }
         }
         out

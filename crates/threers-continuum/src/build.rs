@@ -273,8 +273,8 @@ impl Continuum {
             self.bodies[0],
             radial - Vector3::new(0.0, half_at(0), 0.0),
         ));
-        for i in 0..=last {
-            points.push(TendonPoint::new(self.bodies[i], radial));
+        for &body in &self.bodies[..=last] {
+            points.push(TendonPoint::new(body, radial));
         }
         points.push(TendonPoint::new(
             self.bodies[last],

@@ -310,6 +310,8 @@ mod tests {
 
     #[test]
     fn edits_lines_as_an_editor_does() {
+        // ⌘A below: the Mac's shortcuts, whatever this runs on
+        crate::text_shortcuts::set_platform(crate::text_shortcuts::Platform::Mac);
         let none = KeyModifiers::default();
         let mut t = TextArea::new("{\n  \"a\": 1,\n  \"bb\": 2\n}");
         assert_eq!(t.line_col(t.index_of(2, 9)), (2, 9));

@@ -233,7 +233,7 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
         msg.push(0);
     }
     msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_le_bytes());
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let m: [u32; 16] = std::array::from_fn(|i| u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]));
         let [mut a, mut b, mut c, mut d] = h;
         for i in 0..64 {
@@ -275,7 +275,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         msg.push(0);
     }
     msg.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
@@ -331,7 +331,7 @@ pub fn sha512(data: &[u8], short: bool) -> Vec<u8> {
         msg.push(0);
     }
     msg.extend_from_slice(&((data.len() as u128) * 8).to_be_bytes());
-    for chunk in msg.chunks_exact(128) {
+    for chunk in msg.as_chunks::<128>().0 {
         let mut w = [0u64; 80];
         for i in 0..16 {
             w[i] = u64::from_be_bytes(chunk[8 * i..8 * i + 8].try_into().unwrap());
@@ -405,7 +405,7 @@ fn gmul(mut a: u8, mut b: u8) -> u8 {
 fn expand(key: &[u8], sbox: &[u8; 256]) -> Vec<[u8; 16]> {
     let nk = key.len() / 4;
     let nr = nk + 6;
-    let mut w: Vec<[u8; 4]> = key.chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
+    let mut w: Vec<[u8; 4]> = key.as_chunks::<4>().0.iter().map(|c| [c[0], c[1], c[2], c[3]]).collect();
     let mut rcon = 1u8;
     for i in nk..4 * (nr + 1) {
         let mut t = w[i - 1];
@@ -418,7 +418,7 @@ fn expand(key: &[u8], sbox: &[u8; 256]) -> Vec<[u8; 16]> {
         let prev = w[i - nk];
         w.push([prev[0] ^ t[0], prev[1] ^ t[1], prev[2] ^ t[2], prev[3] ^ t[3]]);
     }
-    w.chunks_exact(4).map(|c| std::array::from_fn(|i| c[i / 4][i % 4])).collect()
+    w.as_chunks::<4>().0.iter().map(|c| std::array::from_fn(|i| c[i / 4][i % 4])).collect()
 }
 
 fn encrypt_block(b: &mut [u8; 16], rk: &[[u8; 16]], sbox: &[u8; 256]) {
@@ -426,6 +426,8 @@ fn encrypt_block(b: &mut [u8; 16], rk: &[[u8; 16]], sbox: &[u8; 256]) {
     for i in 0..16 {
         b[i] ^= rk[0][i];
     }
+    // the rounds as FIPS 197 numbers them, `rk[r]` each
+    #[allow(clippy::needless_range_loop)]
     for r in 1..=nr {
         for x in b.iter_mut() {
             *x = sbox[*x as usize];
@@ -490,8 +492,8 @@ pub fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8], unpad: bool) -> Optio
     let rk = expand(key, &sbox);
     let mut prev: [u8; 16] = iv[..16].try_into().ok()?;
     let mut out = Vec::with_capacity(data.len());
-    for c in data.chunks_exact(16) {
-        let mut b: [u8; 16] = c.try_into().ok()?;
+    for c in data.as_chunks::<16>().0 {
+        let mut b: [u8; 16] = *c;
         decrypt_block(&mut b, &rk, &inv);
         for i in 0..16 {
             b[i] ^= prev[i];
@@ -499,12 +501,11 @@ pub fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8], unpad: bool) -> Optio
         prev.copy_from_slice(c);
         out.extend_from_slice(&b);
     }
-    if unpad {
-        if let Some(&n) = out.last() {
-            if (1..=16).contains(&n) && out.len() >= n as usize {
-                out.truncate(out.len() - n as usize);
-            }
-        }
+    if unpad
+        && let Some(&n) = out.last()
+        && (1..=16).contains(&n) && out.len() >= n as usize
+    {
+        out.truncate(out.len() - n as usize);
     }
     Some(out)
 }
@@ -515,7 +516,7 @@ fn aes_cbc_encrypt_raw(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
     let rk = expand(key, &sbox);
     let mut prev: [u8; 16] = iv[..16].try_into().unwrap();
     let mut out = Vec::with_capacity(data.len());
-    for c in data.chunks_exact(16) {
+    for c in data.as_chunks::<16>().0 {
         let mut b: [u8; 16] = std::array::from_fn(|i| c[i] ^ prev[i]);
         encrypt_block(&mut b, &rk, &sbox);
         prev = b;

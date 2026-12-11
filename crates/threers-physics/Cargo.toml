@@ -43,7 +43,7 @@ openscad = ["threers/openscad"]
 [dependencies]
 # `mesh-bvh` powers triangle-mesh colliders and mesh raycasts. It is a
 # compile-time feature of `threers` with no extra crate dependencies.
-threers = { path = "../..", version = "0.1.3", features = ["mesh-bvh"] }
+threers = { path = "../..", version = "0.1.4", features = ["mesh-bvh"] }
 wgpu = { version = "30", optional = true }
 bytemuck = { version = "1.16", features = ["derive"], optional = true }
 # Awaiting the buffer mapping in the GPU broad phase — the one place this crate
@@ -123,3 +123,11 @@ name = "vehicle"
 
 [[example]]
 name = "zero_gravity_orbits"
+
+[[test]]
+name = "mechanism"
+required-features = ["mechanism"]
+
+[[test]]
+name = "servo_half_turn"
+required-features = ["mechanism"]

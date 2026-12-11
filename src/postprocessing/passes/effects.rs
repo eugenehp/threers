@@ -706,10 +706,10 @@ impl Pass for LutPass {
 
 /// SMAA's lookup tables: the area table's width, height and texels, then the
 /// search table's.
-type SmaaTables = (u32, u32, Vec<[f32; 4]>, u32, u32, Vec<[f32; 4]>);
+pub(crate) type SmaaTables = (u32, u32, Vec<[f32; 4]>, u32, u32, Vec<[f32; 4]>);
 
 /// SMAA's lookup tables, decoded once.
-fn smaa_tables() -> &'static SmaaTables {
+pub(crate) fn smaa_tables() -> &'static SmaaTables {
     static TABLES: std::sync::OnceLock<SmaaTables> = std::sync::OnceLock::new();
     TABLES.get_or_init(|| {
         let decode = |bytes: &[u8]| {

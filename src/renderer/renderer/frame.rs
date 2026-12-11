@@ -133,7 +133,7 @@ impl Renderer {
             // redrawn) into its depth, which the glass and post-processing
             // read as they would a single-sampled target's. The renderer's own
             // MSAA setting is the canvas's and is left as it was.
-            let msaa = std::mem::replace(&mut self.msaa, MSAA_SAMPLES);
+            let msaa = std::mem::replace(&mut self.msaa, self.msaa_samples);
             self.msaa_depth_out = Some(target.depth_texture.clone());
             self.render_inner(
                 scene,
@@ -236,7 +236,14 @@ impl Renderer {
     /// and re-encodes, and the sRGB target encodes the result back to the
     /// same bytes. A flat area comes back byte for byte.
     pub(super) fn fxaa_fallback(&mut self, target: &super::super::RenderTarget) {
-        let tex = &target.color_texture;
+        self.fxaa_texture(&target.color_texture, &target.color_view);
+    }
+
+    /// FXAA over `tex` in place, written through `out_view` (a view of `tex`
+    /// in its own format): [`fxaa_fallback`](Self::fxaa_fallback) for a texture
+    /// that is not a render target — a supersample resolve, say. `tex` needs
+    /// `COPY_SRC` and `RENDER_ATTACHMENT`; a half-float one is left alone.
+    pub(crate) fn fxaa_texture(&mut self, tex: &wgpu::Texture, out_view: &wgpu::TextureView) {
         let (w, h, format) = (tex.width(), tex.height(), tex.format());
         if format == wgpu::TextureFormat::Rgba16Float {
             // A linear target is a stage on the way somewhere else; whatever
@@ -293,7 +300,7 @@ impl Renderer {
         let raw_input = if format.is_srgb() { 2 } else { 0 };
         self.apply_postfx_views(
             &view,
-            &target.color_view,
+            out_view,
             &view,
             &normal,
             &hw_depth,
@@ -339,6 +346,16 @@ impl Renderer {
         // multisampled path has one and not the other.
         taa_src: Option<(&wgpu::Texture, &wgpu::Texture)>,
     ) {
+        // Taken before anything that renders nested (the transmission
+        // capture, probes), so only this frame can record.
+        let record_requested = std::mem::take(&mut self.replay_record);
+        // A frozen scene (`set_frozen`) draws from its recording when it has
+        // one for this target, and records one when it has not.
+        let freezing = self.frozen && !self.cube_pass && self.capturing_transmission.is_none();
+        if freezing && self.replay_camera(camera, target_view) {
+            return;
+        }
+        let record_requested = record_requested || freezing;
         scene.update_world();
         if self.capturing_transmission.is_none() && !self.cube_pass {
             self.capture_transmission(scene, camera);
@@ -390,6 +407,7 @@ impl Renderer {
         }
         // Un-jittered view-projection is kept for TAA reprojection.
         let unjittered = proj_m.multiply(&view_m);
+        let replay_base_proj = proj_m;
         if taa_active || self.jitter_override.is_some() {
             // Sub-pixel Halton jitter, half a pixel either way.
             //
@@ -404,29 +422,12 @@ impl Renderer {
                 halton(self.taa_frame + 1, 3) - 0.5,
             ));
             // Per viewport pixel — the whole target unless a viewport is set.
-            let jx = ox * 2.0 / vp_plan.viewport.width as f32;
-            let jy = oy * 2.0 / vp_plan.viewport.height as f32;
-            // Which element carries the offset depends on the projection, and
-            // getting it wrong is not subtle. A perspective matrix divides by
-            // `-z`, so a shift in the *z* column arrives in NDC as a constant:
-            // `x_clip += jx·z` over `w = -z` is `-jx` at every depth. An
-            // orthographic matrix does not divide — `w` is 1 — so that same
-            // shift lands as `jx·z`, which is a shear that grows with distance
-            // from the camera, not a sub-pixel offset. With the camera ten
-            // units back it spread a hard edge over nine pixels. Orthographic
-            // wants the translation column, where the offset is already in NDC.
-            //
-            // `elements[11]` is `-1` for perspective and `0` for orthographic,
-            // which is the projection asked about rather than the camera type
-            // guessed at.
-            if proj_m.elements[11].abs() > 0.5 {
-                proj_m.elements[8] += jx;
-                proj_m.elements[9] += jy;
-            } else {
-                // Negated so the jitter means the same direction either way.
-                proj_m.elements[12] -= jx;
-                proj_m.elements[13] -= jy;
-            }
+            replay::jitter_projection(
+                &mut proj_m,
+                (ox, oy),
+                vp_plan.viewport.width,
+                vp_plan.viewport.height,
+            );
         }
         // Reversed depth flips only what rasterises: TAA, motion blur and
         // culling keep the standard matrices, and every reader of the depth
@@ -1891,7 +1892,9 @@ impl Renderer {
         // The jitter-free view-projection is deliberate: culling off the
         // jittered matrix would let an object on the boundary flicker in and
         // out from frame to frame.
-        if self.frustum_culling {
+        // Not while recording for a frozen scene: the recording has to hold
+        // what every later camera might see.
+        if self.frustum_culling && !freezing {
             let frustum = Frustum::from_projection_matrix(&unjittered);
             for d in draws.iter_mut() {
                 // Only geometry whose object-space bounds really do bound what
@@ -2008,6 +2011,11 @@ impl Renderer {
         );
         let mut shadow_passes: Vec<ShadowPass> = Vec::new();
         let mut next_layer = [0usize; 3];
+        // Shadow maps fitted to the view follow the camera, so a frozen
+        // scene's recording cannot stand for later cameras with them.
+        let camera_shadows = casters.iter().any(|c| {
+            matches!(c, Caster::Dir { .. }) && (c.layers() > 1 || c.settings().fit_view > 0.0)
+        });
         for (r, caster) in casters.iter().enumerate() {
             let settings = caster.settings();
             let filter = settings.filter.unwrap_or(self.shadow_type).code();
@@ -3403,7 +3411,7 @@ impl Renderer {
                         screen_space,
                         side,
                         sd.instanced,
-                        MSAA_SAMPLES,
+                        self.msaa_samples,
                         sm.alpha_to_coverage,
                         &mut self.state_pipelines,
                     ) {
@@ -3675,9 +3683,9 @@ impl Renderer {
                 let key = (code, variant, factor, units);
                 if !self.biased_pipelines.contains_key(&key) {
                     let (format, samples) = match variant {
-                        4 => (self.color_format.remove_srgb_suffix(), MSAA_SAMPLES),
+                        4 => (self.color_format.remove_srgb_suffix(), self.msaa_samples),
                         3 => (self.color_format.remove_srgb_suffix(), 1),
-                        2 => (self.color_format, MSAA_SAMPLES),
+                        2 => (self.color_format, self.msaa_samples),
                         1 => (wgpu::TextureFormat::Rgba16Float, 1),
                         _ => (self.color_format, 1),
                     };
@@ -3757,6 +3765,49 @@ impl Renderer {
             // passes are separate costs and averaging them together would hide
             // exactly the change anyone is trying to measure.
             let main_timestamps = self.timer.as_ref().map(|t| t.writes());
+            // Record this pass for jittered replay (`replay.rs`) only when it
+            // is the frame's one camera-dependent pass, so replaying it alone
+            // redraws the whole picture.
+            let record = record_requested
+                && !self.cube_pass
+                && self.capturing_transmission.is_none()
+                && vp_plan.legacy
+                && main_plan.clear == super::super::viewport::ClearMode::Full
+                && pane_msaa.is_none()
+                && !refract_present
+                // The blended pass is recorded too, when its order cannot
+                // change: under jitter it does not, under a new camera it does.
+                && (!encoded_pass || (!freezing && !encoded_scratch))
+                && !taa_active
+                && self.timer.is_none()
+                && self.msaa_depth_out.is_none()
+                && (self.msaa <= 1 || use_msaa)
+                && !(freezing && camera_shadows)
+                && draws.iter().all(|d| {
+                    !d.transmissive
+                        && !matches!(
+                            d.topology,
+                            Topology::Oit | Topology::Refract | Topology::Custom(..)
+                        )
+                });
+            let bundle_device = self.device.clone();
+            let pipe_keep: Vec<std::cell::OnceCell<super::super::pipeline_state::Pipeline>> =
+                std::iter::repeat_with(std::cell::OnceCell::new)
+                    .take(draws.len())
+                    .collect();
+            let mut bundle_enc = record.then(|| {
+                bundle_device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                    label: Some("threers main pass bundle"),
+                    color_formats: &[Some(main_format)],
+                    depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                        format: DEPTH_FORMAT,
+                        depth_read_only: false,
+                        stencil_read_only: true,
+                    }),
+                    sample_count: if use_msaa { self.msaa_samples } else { 1 },
+                    multiview: None,
+                })
+            });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("threers main pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3785,6 +3836,15 @@ impl Renderer {
                 multiview_mask: None,
             });
 
+            // The draws go to the bundle when recording, else to the pass.
+            macro_rules! enc {
+                ($m:ident($($a:expr),* $(,)?)) => {
+                    match bundle_enc.as_mut() {
+                        Some(b) => b.$m($($a),*),
+                        None => pass.$m($($a),*),
+                    }
+                };
+            }
             // The partial clear first: the clear colour over the scissor
             // rectangle, as `gl.clear` does with the scissor test on.
             if let super::super::viewport::ClearMode::Rect(r) = main_plan.clear {
@@ -3795,8 +3855,8 @@ impl Renderer {
             // Alpha-to-coverage pipelines store the blend constant as their
             // alpha: opaque. (The partial clear above sets its own.)
             pass.set_blend_constant(wgpu::Color::WHITE);
-            pass.set_bind_group(0, &self.frame_bind_group, &[]);
-            pass.set_bind_group(3, &self.env_bind_group, &[]);
+            enc!(set_bind_group(0, &self.frame_bind_group, &[]));
+            enc!(set_bind_group(3, &self.env_bind_group, &[]));
             let mut last_topology: Option<Topology> = None;
             let mut last_bias: Option<(u32, i32)> = None;
             let mut last_state = crate::materials::RenderState::DEFAULT;
@@ -3813,7 +3873,7 @@ impl Renderer {
                     && matches!(d.topology, Topology::Custom(h, ..)
                         if !self.custom_lit.get(&h).copied().unwrap_or(false));
                 if (d.env_group, custom_env) != env_bound {
-                    pass.set_bind_group(
+                    enc!(set_bind_group(
                         3,
                         if custom_env {
                             self.custom_env_bind_group.as_ref().unwrap()
@@ -3823,7 +3883,7 @@ impl Renderer {
                                 .map_or(&self.env_bind_group, |(_, g)| g)
                         },
                         &[],
-                    );
+                    ));
                     env_bound = (d.env_group, custom_env);
                 }
                 // Off-screen. The shadow passes above deliberately did draw it:
@@ -3988,7 +4048,10 @@ impl Renderer {
                     ) else {
                         continue;
                     };
-                    pass.set_pipeline(&pipe);
+                    // Into a slot that outlives a bundle being recorded, which
+                    // keeps a reference to every pipeline it is given.
+                    let pipe = pipe_keep[i].get_or_init(|| pipe);
+                    enc!(set_pipeline(pipe));
                     last_side = d.side;
                     last_topology = Some(d.topology);
                     last_bias = d.polygon_offset;
@@ -4003,11 +4066,11 @@ impl Renderer {
                 if d.topology.is_skinned() {
                     // Skinned pipeline uses the combined mesh+skin BGL at group(1).
                     if let Some(bg) = skin_data.get(d.skin_idx).and_then(|s| s.bg.as_ref()) {
-                        pass.set_bind_group(1, bg, &[]);
+                        enc!(set_bind_group(1, bg, &[]));
                     }
-                    pass.set_bind_group(2, &*self.per_mesh[i].2, &[]);
+                    enc!(set_bind_group(2, &*self.per_mesh[i].2, &[]));
                     if let Some(skin_attrs) = self.skin_attr_cache.get(&d.key) {
-                        pass.set_vertex_buffer(1, skin_attrs.slice(..));
+                        enc!(set_vertex_buffer(1, skin_attrs.slice(..)));
                     }
                 } else if let Topology::Custom(..) = d.topology {
                     // Custom-shader draws use the combined mesh+user bind group
@@ -4017,18 +4080,18 @@ impl Renderer {
                     // eight it cannot use is what put this layout over WebGPU's
                     // per-stage texture limit.
                     if let Some(bg) = &user_bgs[i] {
-                        pass.set_bind_group(1, bg, &[]);
+                        enc!(set_bind_group(1, bg, &[]));
                     }
-                    pass.set_bind_group(
+                    enc!(set_bind_group(
                         2,
                         custom_morph_bgs[i]
                             .as_ref()
                             .unwrap_or(&self.custom_tex_bind_group),
                         &[],
-                    );
+                    ));
                 } else {
-                    pass.set_bind_group(1, &self.per_mesh[i].1, &[]);
-                    pass.set_bind_group(2, &*self.per_mesh[i].2, &[]);
+                    enc!(set_bind_group(1, &self.per_mesh[i].1, &[]));
+                    enc!(set_bind_group(2, &*self.per_mesh[i].2, &[]));
                 }
                 // Wide lines: a capsule (six corners) per segment in the range —
                 // an index span, or a vertex span, two to a segment — the segment's
@@ -4042,15 +4105,15 @@ impl Renderer {
                     if segs.is_empty() {
                         continue;
                     }
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.set_vertex_buffer(1, buf.slice(GpuMesh::VERTEX_STRIDE..));
-                    pass.draw(0..6, segs);
+                    enc!(set_vertex_buffer(0, buf.slice(..)));
+                    enc!(set_vertex_buffer(1, buf.slice(GpuMesh::VERTEX_STRIDE..)));
+                    enc!(draw(0..6, segs));
                     continue;
                 }
-                pass.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
+                enc!(set_vertex_buffer(0, gm.vertex_buffer.slice(..)));
                 // Points: a quad's six corners for each point in the range.
                 if d.topology.is_points() {
-                    pass.draw(0..6, draw_span(d.range, gm.vertex_count));
+                    enc!(draw(0..6, draw_span(d.range, gm.vertex_count)));
                     continue;
                 }
                 // A `ShaderMaterial` on an `InstancedMesh` reads the instance
@@ -4058,10 +4121,10 @@ impl Renderer {
                 let custom_instanced = matches!(d.topology, Topology::Custom(..))
                     && shader_data[d.shader_idx].instanced;
                 let instance_count = if d.topology.is_instanced() || custom_instanced {
-                    pass.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
+                    enc!(set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..)));
                     if custom_instanced {
                         let custom = &instance_buffers[shader_data[d.shader_idx].custom_buf];
-                        pass.set_vertex_buffer(2, custom.slice(..));
+                        enc!(set_vertex_buffer(2, custom.slice(..)));
                     }
                     d.instance_count
                 } else {
@@ -4088,15 +4151,41 @@ impl Renderer {
                     (gm.index_buffer.as_ref(), draw_span(d.range, gm.index_count))
                 };
                 if let Some(ib) = ib_opt {
-                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(idx_range, 0, 0..instance_count);
+                    enc!(set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32));
+                    enc!(draw_indexed(idx_range, 0, 0..instance_count));
                 } else if d.topology.is_wire() && d.range.is_some() {
                     // Nothing to outline in this span.
                 } else {
-                    pass.draw(draw_span(d.range, gm.vertex_count), 0..instance_count);
+                    enc!(draw(draw_span(d.range, gm.vertex_count), 0..instance_count));
                 }
             }
+            let recorded = bundle_enc.take().map(|b| {
+                let bundle = b.finish(&wgpu::RenderBundleDescriptor {
+                    label: Some("threers main pass bundle"),
+                });
+                pass.execute_bundles(std::iter::once(&bundle));
+                bundle
+            });
             drop(pass);
+            if let Some(bundle) = recorded {
+                self.replay = Some(replay::ReplayFrame {
+                    bundle,
+                    frame_u,
+                    base_proj: replay_base_proj,
+                    view: view_m,
+                    reversed,
+                    viewport: (vp_plan.viewport.width, vp_plan.viewport.height),
+                    color: main_color_view.clone(),
+                    resolve: msaa_resolve.cloned(),
+                    depth: depth_pass_view.clone(),
+                    clear,
+                    depth_clear: self.depth_clear(),
+                    target: target_view.clone(),
+                    msaa: self.msaa,
+                    for_camera: freezing,
+                    encoded: None,
+                });
+            }
 
             // The encoded-blend pass (see `encoded_pass`): the blended meshes,
             // back to front, into a `Unorm` view of the target (or of the
@@ -4159,8 +4248,35 @@ impl Renderer {
                         multiview_mask: None,
                     });
                     main_plan.apply(&mut ep);
-                    ep.set_bind_group(0, &self.frame_bind_group, &[]);
-                    ep.set_bind_group(3, &self.env_bind_group, &[]);
+                    // Recorded with the main pass for jittered replay, when
+                    // that is recording (see `record`).
+                    let ep_keep: Vec<std::cell::OnceCell<super::super::pipeline_state::Pipeline>> =
+                        std::iter::repeat_with(std::cell::OnceCell::new)
+                            .take(draws.len())
+                            .collect();
+                    let mut ep_bundle = record.then(|| {
+                        bundle_device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                            label: Some("threers encoded blend bundle"),
+                            color_formats: &[Some(unorm)],
+                            depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                                format: DEPTH_FORMAT,
+                                depth_read_only: false,
+                                stencil_read_only: true,
+                            }),
+                            sample_count: if use_msaa { self.msaa_samples } else { 1 },
+                            multiview: None,
+                        })
+                    });
+                    macro_rules! enc2 {
+                        ($m:ident($($a:expr),* $(,)?)) => {
+                            match ep_bundle.as_mut() {
+                                Some(b) => b.$m($($a),*),
+                                None => ep.$m($($a),*),
+                            }
+                        };
+                    }
+                    enc2!(set_bind_group(0, &self.frame_bind_group, &[]));
+                    enc2!(set_bind_group(3, &self.env_bind_group, &[]));
                     // Group 3 is the scene's environment unless a material has its own.
                     let mut env_bound: (Option<MaterialEnvKey>, bool) = (None, false);
                     for (i, d) in draws.iter().enumerate() {
@@ -4171,7 +4287,7 @@ impl Renderer {
                             && matches!(d.topology, Topology::Custom(h, ..)
                         if !self.custom_lit.get(&h).copied().unwrap_or(false));
                         if (d.env_group, custom_env) != env_bound {
-                            ep.set_bind_group(
+                            enc2!(set_bind_group(
                                 3,
                                 if custom_env {
                                     self.custom_env_bind_group.as_ref().unwrap()
@@ -4181,7 +4297,7 @@ impl Renderer {
                                         .map_or(&self.env_bind_group, |(_, g)| g)
                                 },
                                 &[],
-                            );
+                            ));
                             env_bound = (d.env_group, custom_env);
                         }
                         if !d.in_frustum || !d.topology.encodes() {
@@ -4252,7 +4368,8 @@ impl Renderer {
                         ) else {
                             continue;
                         };
-                        ep.set_pipeline(&pipe);
+                        let pipe = ep_keep[i].get_or_init(|| pipe);
+                        enc2!(set_pipeline(pipe));
                         let gm = if d.topology == Topology::Sprite {
                             &self.sprite_quad
                         } else {
@@ -4266,22 +4383,22 @@ impl Renderer {
                             let Some(skin_attrs) = self.skin_attr_cache.get(&d.key) else {
                                 continue;
                             };
-                            ep.set_bind_group(1, bg, &[]);
-                            ep.set_bind_group(2, &*self.per_mesh[i].2, &[]);
-                            ep.set_vertex_buffer(1, skin_attrs.slice(..));
+                            enc2!(set_bind_group(1, bg, &[]));
+                            enc2!(set_bind_group(2, &*self.per_mesh[i].2, &[]));
+                            enc2!(set_vertex_buffer(1, skin_attrs.slice(..)));
                         } else if let Topology::Custom(..) = d.topology {
                             let Some(bg) = &user_bgs[i] else { continue };
-                            ep.set_bind_group(1, bg, &[]);
-                            ep.set_bind_group(
+                            enc2!(set_bind_group(1, bg, &[]));
+                            enc2!(set_bind_group(
                                 2,
                                 custom_morph_bgs[i]
                                     .as_ref()
                                     .unwrap_or(&self.custom_tex_bind_group),
                                 &[],
-                            );
+                            ));
                         } else {
-                            ep.set_bind_group(1, &self.per_mesh[i].1, &[]);
-                            ep.set_bind_group(2, &*self.per_mesh[i].2, &[]);
+                            enc2!(set_bind_group(1, &self.per_mesh[i].1, &[]));
+                            enc2!(set_bind_group(2, &*self.per_mesh[i].2, &[]));
                         }
                         // Wide lines: a capsule (six corners) per segment in the range —
                         // an index span, or a vertex span, two to a segment — the segment's
@@ -4295,37 +4412,52 @@ impl Renderer {
                             if segs.is_empty() {
                                 continue;
                             }
-                            ep.set_vertex_buffer(0, buf.slice(..));
-                            ep.set_vertex_buffer(1, buf.slice(GpuMesh::VERTEX_STRIDE..));
-                            ep.draw(0..6, segs);
+                            enc2!(set_vertex_buffer(0, buf.slice(..)));
+                            enc2!(set_vertex_buffer(1, buf.slice(GpuMesh::VERTEX_STRIDE..)));
+                            enc2!(draw(0..6, segs));
                             continue;
                         }
-                        ep.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
+                        enc2!(set_vertex_buffer(0, gm.vertex_buffer.slice(..)));
                         if d.topology.is_points() {
-                            ep.draw(0..6, draw_span(d.range, gm.vertex_count));
+                            enc2!(draw(0..6, draw_span(d.range, gm.vertex_count)));
                             continue;
                         }
                         let custom_instanced = matches!(d.topology, Topology::Custom(..))
                             && shader_data[d.shader_idx].instanced;
                         let instances = if d.topology.is_instanced() || custom_instanced {
-                            ep.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
+                            enc2!(set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..)));
                             if custom_instanced {
                                 let custom =
                                     &instance_buffers[shader_data[d.shader_idx].custom_buf];
-                                ep.set_vertex_buffer(2, custom.slice(..));
+                                enc2!(set_vertex_buffer(2, custom.slice(..)));
                             }
                             d.instance_count
                         } else {
                             1
                         };
                         if let Some(ib) = &gm.index_buffer {
-                            ep.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                            ep.draw_indexed(draw_span(d.range, gm.index_count), 0, 0..instances);
+                            enc2!(set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32));
+                            enc2!(draw_indexed(draw_span(d.range, gm.index_count), 0, 0..instances));
                         } else {
-                            ep.draw(draw_span(d.range, gm.vertex_count), 0..instances);
+                            enc2!(draw(draw_span(d.range, gm.vertex_count), 0..instances));
                         }
                     }
+                    let ep_recorded = ep_bundle.take().map(|b| {
+                        let bundle = b.finish(&wgpu::RenderBundleDescriptor {
+                            label: Some("threers encoded blend bundle"),
+                        });
+                        ep.execute_bundles(std::iter::once(&bundle));
+                        bundle
+                    });
                     drop(ep);
+                    if let (Some(bundle), Some(r)) = (ep_recorded, self.replay.as_mut()) {
+                        r.encoded = Some(replay::EncodedReplay {
+                            bundle,
+                            color: color_view.clone(),
+                            depth: depth_pass_view.clone(),
+                            resolve: use_msaa.then(|| (main_color_view.clone(), msaa_resolve.cloned())),
+                        });
+                    }
                     if let Some(t) = &target_srgb {
                         self.encoded_copy_pass(&mut encoder, true, color_view, t);
                     }
@@ -4350,6 +4482,11 @@ impl Renderer {
                         });
                     }
                 }
+            }
+            // A recording that needed the blended pass and did not get it
+            // would replay without the transparent surfaces: drop it.
+            if record && encoded_pass && self.replay.as_ref().is_some_and(|r| r.encoded.is_none()) {
+                self.replay = None;
             }
         }
 

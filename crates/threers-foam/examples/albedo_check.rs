@@ -10,9 +10,7 @@ fn main() {
     let band: f64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(0.08);
     let sites = sample_sites(sdf, V3::splat(-1.3), V3::splat(1.3), n_vol, n_surf, band, 4);
     let mut j = from_sdf(sdf, &sites, Medium { sigma_t: [1.0; 3], g: 0.0, eta: 1.4 });
-    for c in &mut j.surface.base_color {
-        *c = [0.8; 3];
-    }
+    j.surface.base_color.fill([0.8; 3]);
     println!("cells {}, mean wall size {:.4}", j.foam.len(), j.mean_wall_size());
     {
         let n = j.walls.len() as f64;

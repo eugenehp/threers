@@ -9,6 +9,9 @@ use crate::document::Document;
 use crate::object::{Dict, Obj};
 use crate::raster::{self, Matrix};
 
+/// A mesh triangle: three corners, each a point and its colour.
+pub type Triangle = [(f64, f64, [u8; 3]); 3];
+
 pub struct Shading {
     kind: Kind,
     pub space: Space,
@@ -22,7 +25,7 @@ enum Kind {
     Axial { c: [f64; 4], extend: [bool; 2], lut: Vec<[u8; 3]> },
     Radial { c: [f64; 6], extend: [bool; 2], lut: Vec<[u8; 3]> },
     /// Triangles: their corners and the corners' colours.
-    Mesh(Vec<[(f64, f64, [u8; 3]); 3]>),
+    Mesh(Vec<Triangle>),
 }
 
 const LUT: usize = 1024;
@@ -137,7 +140,7 @@ impl Shading {
     }
 
     /// A mesh's triangles, where it's one.
-    pub fn triangles(&self) -> Option<&[[(f64, f64, [u8; 3]); 3]]> {
+    pub fn triangles(&self) -> Option<&[Triangle]> {
         match &self.kind {
             Kind::Mesh(t) => Some(t),
             _ => None,
@@ -166,7 +169,7 @@ impl Bits<'_> {
     }
 }
 
-fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>) -> Option<Vec<[(f64, f64, [u8; 3]); 3]>> {
+fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>) -> Option<Vec<Triangle>> {
     let kind = doc.get(d, "ShadingType").as_i64()?;
     let bpc = doc.get(d, "BitsPerCoordinate").as_i64().unwrap_or(16).clamp(1, 32) as u32;
     let bpcomp = doc.get(d, "BitsPerComponent").as_i64().unwrap_or(8).clamp(1, 16) as u32;
@@ -189,11 +192,11 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
         }
         Some((x, y, if with_color { color_of(sp, f, &c) } else { [0; 3] }))
     };
-    let mut out: Vec<[(f64, f64, [u8; 3]); 3]> = Vec::new();
+    let mut out: Vec<Triangle> = Vec::new();
     match kind {
         4 => {
             // a new triangle (flag 0), or one sharing the last's edge bc (1) or ac (2)
-            let mut last: Option<[(f64, f64, [u8; 3]); 3]> = None;
+            let mut last: Option<Triangle> = None;
             while out.len() < 500_000 {
                 let Some(flag) = bits.read(bpf) else { break };
                 let Some(v) = vertex(&mut bits, true) else { break };
@@ -291,7 +294,7 @@ fn mesh(doc: &Document, d: &Dict, data: &[u8], sp: &Space, f: Option<&Function>)
 
 /// Gouraud: a triangle's colour at a point (its corners' weighted), or
 /// `None` outside it.
-pub fn in_triangle(t: &[(f64, f64, [u8; 3]); 3], x: f64, y: f64) -> Option<[u8; 3]> {
+pub fn in_triangle(t: &Triangle, x: f64, y: f64) -> Option<[u8; 3]> {
     let (a, b, c) = (t[0], t[1], t[2]);
     let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
     if det.abs() < 1e-12 {

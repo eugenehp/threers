@@ -449,7 +449,7 @@ mod tests {
     }
 
     fn area(m: &NetMesh) -> f32 {
-        m.indices.chunks_exact(3).map(|t| {
+        m.indices.as_chunks::<3>().0.iter().map(|t| {
             let p = |i: u32| v(m.positions[i as usize][0], m.positions[i as usize][1], m.positions[i as usize][2]);
             0.5 * (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).length()
         }).sum()
@@ -468,7 +468,7 @@ mod tests {
         // closed: every edge in two triangles (none dropped here: the radius
         // falls between grid points)
         let mut edges = std::collections::HashMap::new();
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
             }
@@ -476,7 +476,7 @@ mod tests {
         assert!(edges.values().all(|&n| n == 2));
         // wound outward
         let p = |i: u32| v(m.positions[i as usize][0], m.positions[i as usize][1], m.positions[i as usize][2]);
-        let bad: Vec<_> = m.indices.chunks_exact(3).filter(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[0])) <= 0.0).collect();
+        let bad: Vec<_> = m.indices.as_chunks::<3>().0.iter().filter(|t| (p(t[1]) - p(t[0])).cross(p(t[2]) - p(t[0])).dot(p(t[0])) <= 0.0).collect();
         let inward = bad.len();
         assert_eq!(inward, 0, "{inward} of {} triangles face in", m.triangle_count());
         // and the vertex normals point out

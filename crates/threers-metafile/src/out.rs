@@ -90,8 +90,11 @@ fn segs_pdf(out: &mut String, segs: &[Seg]) {
     }
 }
 
+/// An image on a page: width, height and RGBA pixels.
+type PageImage<'a> = (u32, u32, &'a [u8]);
+
 /// A page's content stream, its images, and the standard fonts it uses.
-fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec<(u32, u32, &'a [u8])>) {
+fn page_content<'a>(d: &'a Drawing, fonts_used: &mut [bool; 13]) -> (String, Vec<PageImage<'a>>) {
     let h = d.height.max(1.0);
     let mut content = String::new();
     // y down, as the drawing is
@@ -154,7 +157,7 @@ fn flate_stream(dict: &str, data: &[u8]) -> Vec<u8> {
 /// Drawings as the pages of one PDF, each page its drawing's size.
 pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
     let mut fonts_used = [false; 13];
-    let contents: Vec<(String, Vec<(u32, u32, &[u8])>)> = pages.iter().map(|d| page_content(d, &mut fonts_used)).collect();
+    let contents: Vec<(String, Vec<PageImage>)> = pages.iter().map(|d| page_content(d, &mut fonts_used)).collect();
     let n = pages.len().max(1);
     let mut pdf: Vec<u8> = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
@@ -180,10 +183,10 @@ pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
             let _ = write!(res, "/F{f} {id} 0 R ");
         }
         res.push_str(">> /XObject << ");
-        for k in 0..images.len() {
+        for (k, &image) in images.iter().enumerate() {
             // each image and its soft mask
             let _ = write!(res, "/Im{k} {next_image} 0 R ");
-            image_ids.push(images[k]);
+            image_ids.push(image);
             next_image += 2;
         }
         res.push_str(">> >>");
@@ -201,8 +204,8 @@ pub fn pdf_pages(pages: &[Drawing]) -> Vec<u8> {
     }
     let first_image = 3 + 2 * n + font_ids.len();
     for (i, (iw, ih, px)) in image_ids.iter().enumerate() {
-        let rgb: Vec<u8> = px.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let alpha: Vec<u8> = px.chunks_exact(4).map(|p| p[3]).collect();
+        let rgb: Vec<u8> = px.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let alpha: Vec<u8> = px.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
         let dict = format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {} 0 R", first_image + 2 * i + 1);
         obj(&mut pdf, &mut offsets, &flate_stream(&dict, &rgb));
         let dict = format!("/Type /XObject /Subtype /Image /Width {iw} /Height {ih} /ColorSpace /DeviceGray /BitsPerComponent 8");
@@ -287,7 +290,7 @@ fn bmp(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     b.extend_from_slice(&1u16.to_le_bytes());
     b.extend_from_slice(&32u16.to_le_bytes());
     b.extend_from_slice(&[0; 24]);
-    for p in rgba.chunks_exact(4) {
+    for p in rgba.as_chunks::<4>().0 {
         b.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
     }
     b

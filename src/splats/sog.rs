@@ -57,7 +57,7 @@ fn rgba(name: &str, bytes: &[u8]) -> Result<(Vec<u8>, usize), SplatError> {
     d.read_image(&mut px).map_err(|e| bad(&e))?;
     if !d.has_alpha() {
         // RGB to RGBA, opaque
-        px = px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        px = px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
     }
     if px.len() < (w as usize) * (h as usize) * 4 {
         return Err(bad(&"fewer pixels than its size"));

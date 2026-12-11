@@ -981,11 +981,11 @@ mod tests {
             let root = ui.root();
             let top = ui.add_box(root, crate::style! { position: absolute; left: 0px; top: 0px; width: 800px; height: 20px; display: flex; });
             for i in 0..60 {
-                ui.add_text(top, if (i + v) % 2 == 0 { "a" } else { "b" });
+                ui.add_text(top, if (i + v).is_multiple_of(2) { "a" } else { "b" });
             }
             let low = ui.add_box(root, crate::style! { position: absolute; left: 0px; top: 500px; width: 800px; height: 20px; display: flex; });
             for i in 0..60 {
-                ui.add_text(low, if (i + v) % 2 == 0 { "c" } else { "d" });
+                ui.add_text(low, if (i + v).is_multiple_of(2) { "c" } else { "d" });
             }
             ui.layout(800.0, 600.0, &mut crate::FixedWidthText(7.0));
             collect(&ui)

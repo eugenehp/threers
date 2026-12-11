@@ -58,7 +58,7 @@ wgpu-hal = { path = "vendor/wgpu-hal" }
 # crates and the version pins between crates repeat it literally, and
 # `scripts/release-versions.sh` checks that they agree.
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 
 [package]
 name = "threers"
@@ -70,7 +70,7 @@ edition = "2024"
 rust-version = "1.99"
 authors = ["Eugene Hauptmann"]
 description = "Drop-in three.js replacement for Rust and WebAssembly (wgpu) — THREE.* API, scene graph, PBR, post-fx, mesh BVH, CSG, an OpenSCAD front end with a watertight exact-CSG kernel, headless render, and native media codecs"
-license = "MIT"
+license = "MIT AND Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/eugenehp/threers"
 documentation = "https://docs.rs/threers"
@@ -285,6 +285,10 @@ xr = [
 # (objc2 and objc2-metal, which wgpu already builds on, and pollster: wgpu on
 # the backend's own device, `metal::wgpu_on`.)
 metal = ["render", "dep:objc2", "dep:objc2-metal", "dep:pollster"]
+# Apple's MetalFX upscaler for Metal frames drawn below their output size
+# (`metal::MetalUpscale::MetalFx`). Links the MetalFX framework (macOS 13,
+# iOS 16), which nothing else needs.
+metalfx = ["metal"]
 # The fluids on Metal alone (`metal::MetalFluid`, `metal::MetalFluid3d`): no
 # wgpu, no scene renderer — for an app that owns its MTLDevice and wants only
 # the fluid.
@@ -372,19 +376,19 @@ wasm-full = ["captions", "openscad", "native-codec", "gif", "nurbs", "planet", "
 
 [dependencies]
 # Vectors, matrices, colours and the rest of `threers::math`; no dependencies.
-threers-math = { path = "crates/threers-math", version = "0.1.3" }
+threers-math = { path = "crates/threers-math", version = "0.1.4" }
 # Audio sources, listeners and positional audio as scene nodes (`audio`).
-threers-audio = { path = "crates/threers-audio", version = "0.1.3", optional = true }
-threers-foam = { path = "crates/threers-foam", version = "0.1.3", optional = true }
+threers-audio = { path = "crates/threers-audio", version = "0.1.4", optional = true }
+threers-foam = { path = "crates/threers-foam", version = "0.1.4", optional = true }
 # The caption data model (`captions`): tracks, cues, SRT/WebVTT; no dependencies.
-threers-captions = { path = "crates/threers-captions", version = "0.1.3", optional = true }
+threers-captions = { path = "crates/threers-captions", version = "0.1.4", optional = true }
 # The retained UI (`ui`), re-exported as `threers::ui`.
-threers-ui = { path = "crates/threers-ui", version = "0.1.3", optional = true }
+threers-ui = { path = "crates/threers-ui", version = "0.1.4", optional = true }
 # The codecs (`native-codec`, `native-decode`, `gif`, ...): pure Rust, no wgpu/winit.
-threers-codec = { path = "crates/threers-codec", version = "0.1.3", default-features = false, optional = true }
+threers-codec = { path = "crates/threers-codec", version = "0.1.4", default-features = false, optional = true }
 # Soft bodies that tear and regrow (`softbody`): the solver, on its own so the
 # wasm build can optimise it for speed (see `profile.release-wasm` below).
-threers-softbody = { path = "crates/threers-softbody", version = "0.1.3", features = ["gpu"], optional = true }
+threers-softbody = { path = "crates/threers-softbody", version = "0.1.4", features = ["gpu"], optional = true }
 wgpu = { version = "30", optional = true }
 bytemuck = { version = "1.16", features = ["derive"], optional = true }
 # The 3D fluid's WGSL, translated to MSL for the Metal backend (`metal-fluid`):
@@ -418,7 +422,7 @@ image-webp = { version = "0.2", optional = true }
 serde_json = { version = "1", optional = true }
 # The splats' back-to-front sort (`splats`), on its own so the wasm build can
 # optimise it for speed (see `profile.release-wasm` below).
-threers-splat-sort = { path = "crates/threers-splat-sort", version = "0.1.3", optional = true }
+threers-splat-sort = { path = "crates/threers-splat-sort", version = "0.1.4", optional = true }
 
 # Native-only deps (pollster only makes sense outside wasm).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -780,6 +784,15 @@ required-features = ["openscad"]
 [[example]]
 name = "csg_check"
 required-features = ["openscad"]
+
+[[test]]
+name = "metalfx_upscale"
+required-features = ["metalfx"]
+
+[[test]]
+name = "csg_stacked_cylinders"
+# The Manifold backend's `settle` is what keeps these watertight.
+required-features = ["manifold"]
 
 [[example]]
 name = "kernel_compare"

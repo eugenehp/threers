@@ -696,9 +696,7 @@ fn label_textures() -> (std::sync::Arc<threers::textures::Texture>, std::sync::A
             let paper = [0.86 * grain, 0.81 * grain, 0.70 * grain];
             let red = [0.22 * grain, 0.025, 0.022];
             let ink = [0.18, 0.12, 0.09];
-            let c = if medallion && !engraved {
-                red
-            } else if band && !medallion {
+            let c = if (medallion && !engraved) || (band && !medallion) {
                 red
             } else if glyph {
                 ink

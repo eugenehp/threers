@@ -5,7 +5,7 @@ Tweens, springs, timelines and cinematic camera animation for
 
 ```toml
 [dependencies]
-threers-animation = "0.1.3"
+threers-animation = "0.1.4"
 ```
 
 ```rust

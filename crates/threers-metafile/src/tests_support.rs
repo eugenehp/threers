@@ -61,7 +61,7 @@ pub fn sample_wmf() -> Vec<u8> {
         let size = (6 + 2 * words.len() + extra.len()) / 2;
         out.extend_from_slice(&(size as u32).to_le_bytes());
         out.extend_from_slice(&f.to_le_bytes());
-        out.extend_from_slice(&extra[..]);
+        out.extend_from_slice(extra);
         for w in words {
             out.extend_from_slice(&w.to_le_bytes());
         }

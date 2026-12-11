@@ -160,7 +160,7 @@ impl SdfNet {
 
     /// Which coordinate each feature belongs to.
     fn feature_axis(&self) -> Vec<usize> {
-        (0..3).flat_map(|c| std::iter::repeat(c).take(1 + 2 * self.freqs)).collect()
+        (0..3).flat_map(|c| std::iter::repeat_n(c, 1 + 2 * self.freqs)).collect()
     }
 
     /// `f(x)` on the CPU.

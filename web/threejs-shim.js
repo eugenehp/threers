@@ -12024,6 +12024,18 @@ export class ShaderPass extends _Pass {
     }
 }
 
+/// three.js `FXAAPass()` (r172): `ShaderPass(FXAAShader)` whose
+/// `resolution` follows `setSize`, which the composer calls.
+export class FXAAPass extends ShaderPass {
+    constructor() {
+        super(FXAAShader);
+    }
+    setSize(width, height) {
+        super.setSize(width, height);
+        this.material.uniforms.resolution.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
+    }
+}
+
 export class TexturePass extends _Pass {
     constructor(map, opacity = 1.0) {
         super(WebPass.texturePass(opacity));
@@ -13650,6 +13662,14 @@ export class WebGLRenderer {
     /// above 1 for 4×; `antialias: true` at `create` sets 4.
     get msaa() { return this._w.msaa?.() ?? (this._antialias ? 4 : 1); }
     set msaa(samples) { this._w.setMsaa?.(Number(samples) || 1); }
+    /// threers: one antialiasing setting for the canvas — `'off'`, `'fast'`
+    /// (4× MSAA) or `'high'` (4× MSAA and temporal AA). three.js has only the
+    /// `antialias` flag at construction; this can change at any time.
+    get antialiasLevel() { return this._antialiasLevel ?? (this._antialias ? 'fast' : 'off'); }
+    set antialiasLevel(level) {
+        if (this._w.setAntialias?.(String(level))) this._antialiasLevel = String(level);
+        else console.warn(`antialiasLevel: '${level}' is not 'off', 'fast' or 'high'`);
+    }
     /// threers: bytes of new geometry one render uploads, or null (the
     /// default) for no limit. A mesh drawn for the first time past it is left
     /// out of that frame and uploaded by a later one, so a burst of new meshes
@@ -19772,7 +19792,7 @@ const THREE = {
     // Audio
     AudioListener, Audio,
     // Post-fx
-    EffectComposer, RenderPass, UnrealBloomPass, FXAAShader,
+    EffectComposer, RenderPass, UnrealBloomPass, FXAAShader, FXAAPass,
     OutlinePass, SSAOPass, SSRPass, GlitchPass, FilmPass, DotScreenPass, HalftonePass,
     seedRandom, unseedRandom,
     ShaderPass, TexturePass, CubeTexturePass, MaskPass, ClearMaskPass, ClearPass, CopyShader,

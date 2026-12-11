@@ -87,7 +87,7 @@ impl Dataset {
                 intensity: [num(15)?, num(16)?, num(17)?],
             };
             let bytes = std::fs::read(dir.join(f[0]))?;
-            let rgba: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let rgba: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             if rgba.len() != (w * h * 4) as usize {
                 return Err(bad("image size"));
             }

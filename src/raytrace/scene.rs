@@ -1145,7 +1145,7 @@ fn object_flags(
         let mut membership = member;
         if !obj.name.is_empty() {
             for (k, list) in sets.iter().enumerate() {
-                if list.iter().any(|n| *n == obj.name) {
+                if list.contains(&obj.name) {
                     membership |= 1 << k;
                 }
             }

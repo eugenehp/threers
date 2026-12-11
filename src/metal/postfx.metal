@@ -509,3 +509,35 @@ fragment float4 fs_yuv(
     const float3 lin = sum / float(k * k);
     return float4(p.out.y == 1u ? lin : yuv_to_srgb(lin), 1.0);
 }
+
+// ---- Camera motion from depth, for MetalFX's temporal scaler -------------
+//
+// Each pixel's world position from depth and this frame's (unjittered)
+// inverse view-projection, carried through last frame's: the pixels from
+// where the pixel is now to where it was, `+x` right and `+y` down. Exact
+// when only the camera moves — what a frozen scene promises.
+
+struct MotionParams {
+    float4x4 inv_vp;
+    float4x4 prev_vp;
+    float2 size;
+    float2 _pad;
+};
+
+fragment float2 fs_camera_motion(
+    FullscreenOut in [[stage_in]],
+    depth2d<float, access::sample> depth [[texture(1)]],
+    constant MotionParams &p [[buffer(0)]])
+{
+    constexpr sampler ds(coord::pixel, filter::nearest, address::clamp_to_edge);
+    const float d = depth.sample(ds, in.position.xy);
+    const float2 uv = in.position.xy / p.size;
+    const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    const float4 world = p.inv_vp * float4(ndc, d, 1.0);
+    const float4 prev = p.prev_vp * float4(world.xyz / world.w, 1.0);
+    if (prev.w <= 0.0) {
+        return float2(0.0);
+    }
+    const float2 prev_uv = float2(prev.x / prev.w * 0.5 + 0.5, 0.5 - prev.y / prev.w * 0.5);
+    return (prev_uv - uv) * p.size;
+}

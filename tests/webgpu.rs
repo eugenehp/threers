@@ -30,6 +30,10 @@ mod web_views;
 #[path = "web_postfx/mod.rs"]
 mod web_postfx;
 
+// `setAntialias` on the canvas — shared with the other backend.
+#[path = "web_antialias/mod.rs"]
+mod web_antialias;
+
 // Material maps: shader variants and every sampler — shared with the other
 // backend.
 #[path = "web_maps/mod.rs"]

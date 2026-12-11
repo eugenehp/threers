@@ -67,7 +67,7 @@ fn main() {
     let (w, h) = (data.width, data.height);
     // Per pose, alternate lights between training and held out, so every
     // light is trained in some pose and its power can be fitted.
-    let (train, test): (Vec<usize>, Vec<usize>) = (0..data.views.len()).partition(|&i| (data.views[i].light_index + data.views[i].pose) % 2 == 0);
+    let (train, test): (Vec<usize>, Vec<usize>) = (0..data.views.len()).partition(|&i| (data.views[i].light_index + data.views[i].pose).is_multiple_of(2));
     println!("{} views: {} train, {} held-out lights", data.views.len(), train.len(), test.len());
 
     let device = threers::foam::train::device_or_cpu(&std::env::var("JADE_DEVICE").unwrap_or_else(|_| "cpu".into()));
@@ -100,9 +100,7 @@ fn main() {
     }
     let self_calibrated_albedo = std::env::var("JADE_ALBEDO").as_deref() == Ok("self");
     println!("model: {:?} diffusion, {} albedo map", jade.diffusion_model, if self_calibrated_albedo { "self-calibrated" } else { "Chiang" });
-    for b in &mut jade.surface.base_color {
-        *b = [0.5; 3];
-    }
+    jade.surface.base_color.fill([0.5; 3]);
     jade.diffuse_share = 0.1;
     if let Ok(v) = std::env::var("JADE_S") {
         println!("diffuse share held at {v}");

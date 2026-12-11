@@ -32,10 +32,10 @@ fn jpeg(data: &[u8]) -> Result<(usize, usize, usize, Vec<u8>), String> {
     use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
     let mut probe = zune_jpeg::JpegDecoder::new(ZCursor::new(data));
     probe.decode_headers().map_err(|e| format!("jpeg: {e:?}"))?;
-    if let Some((w, h)) = probe.dimensions() {
-        if w * h > MOST_SOURCE {
-            return Err(format!("a {w}×{h} JPEG"));
-        }
+    if let Some((w, h)) = probe.dimensions()
+        && w * h > MOST_SOURCE
+    {
+        return Err(format!("a {w}×{h} JPEG"));
     }
     let comps = probe.input_colorspace().map_or(3, |c| c.num_components());
     // (Adobe's YCCK, as Photoshop writes CMYK: zune-jpeg doesn't turn it to CMYK, so its components are read as they are)
@@ -51,7 +51,7 @@ fn jpeg(data: &[u8]) -> Result<(usize, usize, usize, Vec<u8>), String> {
     let mut px = d.decode().map_err(|e| format!("jpeg: {e:?}"))?;
     if ycck {
         // CMYK as libjpeg gives it: the YCC turned to RGB, inverted; K as stored
-        for p in px.chunks_exact_mut(4) {
+        for p in px.as_chunks_mut::<4>().0 {
             let (y, cb, cr) = (p[0] as f32, p[1] as f32 - 128.0, p[2] as f32 - 128.0);
             let inv = |v: f32| 255 - v.round().clamp(0.0, 255.0) as u8;
             [p[0], p[1], p[2]] = [inv(y + 1.402 * cr), inv(y - 0.344_136 * cb - 0.714_136 * cr), inv(y + 1.772 * cb)];
@@ -59,7 +59,7 @@ fn jpeg(data: &[u8]) -> Result<(usize, usize, usize, Vec<u8>), String> {
     }
     let info = d.info().ok_or("jpeg: no header")?;
     let (w, h) = (info.width as usize, info.height as usize);
-    let n = if w * h > 0 { px.len() / (w * h) } else { 0 };
+    let n = px.len().checked_div(w * h).unwrap_or(0);
     if n == 0 {
         return Err("jpeg: empty".into());
     }
@@ -75,8 +75,8 @@ fn unpack(row: &[u8], bpc: usize, out: &mut [u16]) {
             }
         }
         16 => {
-            for (d, s) in out.iter_mut().zip(row.chunks_exact(2)) {
-                *d = u16::from_be_bytes([s[0], s[1]]);
+            for (d, s) in out.iter_mut().zip(row.as_chunks::<2>().0) {
+                *d = u16::from_be_bytes(*s);
             }
         }
         _ => {
@@ -115,7 +115,7 @@ impl Shrinking {
             self.out.extend_from_slice(rgba);
             return;
         }
-        for (x, p) in rgba.chunks_exact(4).enumerate() {
+        for (x, p) in rgba.as_chunks::<4>().0.iter().enumerate() {
             let s = &mut self.sum[x / f * 4..][..4];
             let a = p[3] as u64;
             s[0] += p[0] as u64 * a;
@@ -125,9 +125,9 @@ impl Shrinking {
         }
         if self.y.is_multiple_of(f) || self.y == self.h {
             let rows = (self.y - 1) % f + 1;
-            for (ox, s) in self.sum.chunks_exact_mut(4).enumerate() {
+            for (ox, s) in self.sum.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let n = (rows * (ox * f..((ox + 1) * f).min(self.w)).len()) as u64;
-                let c = |v: u64| if s[3] > 0 { (v / s[3]) as u8 } else { 0 };
+                let c = |v: u64| v.checked_div(s[3]).map_or(0, |q| q as u8);
                 self.out.extend([c(s[0]), c(s[1]), c(s[2]), (s[3] / n.max(1)) as u8]);
                 s.fill(0);
             }
@@ -185,7 +185,7 @@ pub fn load(doc: &Document, dict: &Dict, raw: &[u8], named: &dyn Fn(&str) -> Opt
         for y in 0..h {
             let d = &decoded.data;
             unpack(&d[(y * row_bytes).min(d.len())..((y + 1) * row_bytes).min(d.len())], 1, &mut s);
-            for (o, &v) in rgba.chunks_exact_mut(4).zip(&s) {
+            for (o, &v) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&s) {
                 o[3] = if (v == 0) == paint_zero { 255 } else { 0 };
             }
             out.row(&rgba);
@@ -238,7 +238,7 @@ pub fn load(doc: &Document, dict: &Dict, raw: &[u8], named: &dyn Fn(&str) -> Opt
                 let f = shrink.max(((jw * jh) as f64 / MOST_KEPT as f64).sqrt().ceil() as usize);
                 let (mut rgba, mut out) = (vec![0u8; jw * 4], Shrinking::new(jw, jh, f));
                 for row in px.chunks_exact(jw * n) {
-                    for (o, p) in rgba.chunks_exact_mut(4).zip(row.chunks_exact(n)) {
+                    for (o, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(row.chunks_exact(n)) {
                         let c = match (&sp, colors) {
                             (Space::Gray, 1) => [p[0]; 3],
                             (Space::Rgb, 3) => [p[0], p[1], p[2]],
@@ -280,7 +280,7 @@ pub fn load(doc: &Document, dict: &Dict, raw: &[u8], named: &dyn Fn(&str) -> Opt
                     let d = &decoded.data;
                     s.fill(0);
                     unpack(&d[(y * row_bytes).min(d.len())..((y + 1) * row_bytes).min(d.len())], bpc, &mut s);
-                    for (o, p) in rgba.chunks_exact_mut(4).zip(s.chunks_exact(n)) {
+                    for (o, p) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(s.chunks_exact(n)) {
                         let c = if n == 1 {
                             lut[(p[0] as usize).min(lut.len() - 1)]
                         } else if plain_rgb {
