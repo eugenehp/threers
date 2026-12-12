@@ -240,6 +240,10 @@ splats = ["dep:ruzstd", "dep:threers-splat-sort", "dep:image-webp", "dep:serde_j
 # Pure Rust with no dependencies of its own, so this costs compile time and
 # nothing else; it is opt-in because most scenes never touch USD.
 usd = []
+# TrueType and OpenType fonts — read, hinted and rasterised by the pure-Rust
+# `threers-font` crate, as `threers::font`. Opt-in, like `usd`: nothing else in
+# the crate draws glyphs.
+font = ["dep:threers-font"]
 # JPEG decoding (`threers::utils::jpeg`), pure Rust and wasm-safe: a
 # `.usdz`'s JPEG textures load with the PNG ones instead of being left to the
 # caller. Most packaged assets use JPEG.
@@ -386,6 +390,8 @@ threers-captions = { path = "crates/threers-captions", version = "0.1.4", option
 threers-ui = { path = "crates/threers-ui", version = "0.1.4", optional = true }
 # The codecs (`native-codec`, `native-decode`, `gif`, ...): pure Rust, no wgpu/winit.
 threers-codec = { path = "crates/threers-codec", version = "0.1.4", default-features = false, optional = true }
+# Outline fonts (`font`): no dependencies of its own, wasm-safe.
+threers-font = { path = "crates/threers-font", version = "0.1.4", optional = true }
 # Soft bodies that tear and regrow (`softbody`): the solver, on its own so the
 # wasm build can optimise it for speed (see `profile.release-wasm` below).
 threers-softbody = { path = "crates/threers-softbody", version = "0.1.4", features = ["gpu"], optional = true }
@@ -603,6 +609,10 @@ required-features = ["native-codec"]
 [[example]]
 name = "cube"
 path = "examples/cube.rs"
+required-features = ["sketch"]
+
+[[example]]
+name = "flipboard"
 required-features = ["sketch"]
 
 [[example]]

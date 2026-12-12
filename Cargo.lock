@@ -3881,6 +3881,7 @@ dependencies = [
  "threers-captions",
  "threers-codec",
  "threers-foam",
+ "threers-font",
  "threers-math",
  "threers-softbody",
  "threers-splat-sort",

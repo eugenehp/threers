@@ -56,6 +56,7 @@
 //! | `fluid` | | Interactive 2D and 3D fluids on the GPU, as render passes (runs on WebGL2; implies `render`) | — |
 //! | `softbody` | | Soft bodies that tear and regrow, with a WebGPU compute solver (implies `render`) | threers-softbody |
 //! | `usd` | | Universal Scene Description — `.usda`, `.usdc`, `.usdz`, read and written | — |
+//! | `font` | | TrueType and OpenType fonts: tables, hinted outlines, shaping, rasterising (`threers::font`) | threers-font |
 //! | `native-codec` | | Pure-Rust video encoders, audio decoders and containers (wasm-safe) | threers-codec |
 //! | `native-decode` | | Pure-Rust H.264, HEVC, VP9 and AV1 decoders (implies `native-codec`). Decodes on every core, and in hardware where there is some (VideoToolbox, NVDEC, VAAPI, loaded at run time); video on meshes and video export are the `threers-video` crate | threers-codec |
 //! | `metal` | | A second renderer on Metal directly, via the Objective-C runtime (macOS/iOS; implies `render`) | — |
@@ -603,6 +604,13 @@ pub use codec::webm::{encode_gray_webm, encode_webm, mux_webm, WebmCodec, WebmFr
 /// bindings, and wasm-compatible. Enable the `native-codec` feature.
 #[cfg(feature = "native-codec")]
 pub use threers_codec as codec;
+
+/// TrueType and OpenType fonts, from the
+/// [`threers-font`](https://docs.rs/threers-font) crate: sfnt tables, hinted
+/// glyph outlines, shaping and rasterising, pure Rust. Enable the `font`
+/// feature.
+#[cfg(feature = "font")]
+pub use threers_font as font;
 
 #[cfg(feature = "mesh-bvh")]
 pub use mesh_bvh::{

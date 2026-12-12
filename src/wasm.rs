@@ -87,6 +87,10 @@ mod raycaster;
 pub use raycaster::*;
 mod mesh_bvh;
 pub use mesh_bvh::*;
+#[cfg(feature = "native-codec")]
+mod stream_export;
+#[cfg(feature = "native-codec")]
+pub use stream_export::*;
 // WebXR: the session, its frame loop, and both eyes drawn into it.
 #[cfg(feature = "xr")]
 mod xr;

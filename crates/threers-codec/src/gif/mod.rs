@@ -1336,156 +1336,166 @@ fn finish_palette(
 
 // ---- Octree quantizer -------------------------------------------------------
 
+/// One node of the colour octree: the sums of every sample that passed
+/// through it, so folding a branch into a leaf needs no further arithmetic.
 struct OctNode {
-    children: [Option<Box<OctNode>>; 8],
+    /// Indices into the arena; 0 is the root, so it doubles as "none".
+    children: [u32; 8],
+    parent: u32,
     leaf: bool,
-    count: u32,
+    count: u64,
     r: u64,
     g: u64,
     b: u64,
 }
 
 impl OctNode {
-    fn new_leaf() -> Self {
-        Self {
-            children: Default::default(),
-            leaf: true,
-            count: 0,
-            r: 0,
-            g: 0,
-            b: 0,
-        }
-    }
-    fn new_branch() -> Self {
-        Self {
-            children: Default::default(),
-            leaf: false,
-            count: 0,
-            r: 0,
-            g: 0,
-            b: 0,
-        }
+    /// The colour sum's squared length over the count: what the node adds
+    /// to the image's error when its pixels share one colour, up to a term
+    /// that cancels between a branch and its children.
+    fn energy(&self) -> f64 {
+        let (r, g, b) = (self.r as f64, self.g as f64, self.b as f64);
+        (r * r + g * g + b * b) / self.count.max(1) as f64
     }
 }
 
+/// Octree reduction to at most `max_colors`.
+///
+/// The whole tree is built first, one leaf per distinct colour, and then
+/// the branch whose leaves can merge for the least added squared error per
+/// palette slot freed is folded, again and again, until the palette fits.
+/// A branch with one child folds for free, which lets its parent compete.
+///
+/// Reducing while samples were still arriving, and folding whichever branch
+/// a walk from child 0 met first, spent the whole budget folding the dark
+/// corner of the cube again and again: a mostly dark frame lost every shade
+/// between its darkest greys, and a flip-board's grey flaps came out as the
+/// black behind them. Folding deepest-first by pixel count fails the other
+/// way: scattered colours, alone in their branches, free nothing, so the
+/// budget comes out of the dense greys.
 fn octree_quantize(samples: &[[u8; 3]], max_colors: usize) -> Vec<[u8; 3]> {
-    let mut root = OctNode::new_branch();
-    let mut leaf_count = 0usize;
-    for c in samples {
-        insert_color(&mut root, *c, 0, &mut leaf_count);
-        while leaf_count > max_colors {
-            if !reduce_tree(&mut root, &mut leaf_count) {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    let max_colors = max_colors.max(1);
+    let node = |parent: u32, leaf: bool| OctNode {
+        children: [0; 8],
+        parent,
+        leaf,
+        count: 0,
+        r: 0,
+        g: 0,
+        b: 0,
+    };
+    let mut nodes = vec![node(0, false)];
+    let mut leaves = 0usize;
+    for &c in samples {
+        let mut at = 0usize;
+        for level in 0..=8u8 {
+            let n = &mut nodes[at];
+            n.count += 1;
+            n.r += c[0] as u64;
+            n.g += c[1] as u64;
+            n.b += c[2] as u64;
+            if level == 8 {
                 break;
             }
+            let i = child_index(c, level);
+            let next = nodes[at].children[i];
+            at = if next == 0 {
+                let id = nodes.len();
+                nodes.push(node(at as u32, level == 7));
+                nodes[at].children[i] = id as u32;
+                if level == 7 {
+                    leaves += 1;
+                }
+                id
+            } else {
+                next as usize
+            };
         }
     }
-    let mut out = Vec::new();
-    collect_leaves(&root, &mut out);
+
+    // A branch is foldable once every child is a leaf. Folding one with a
+    // single child changes no colour, so it happens at once; the rest wait
+    // in a heap by the error they would add per leaf they remove.
+    let mut heap = BinaryHeap::new();
+    let offer = |nodes: &mut Vec<OctNode>, heap: &mut BinaryHeap<_>, mut i: usize| loop {
+        let kids: Vec<usize> = nodes[i]
+            .children
+            .iter()
+            .filter(|&&c| c != 0)
+            .map(|&c| c as usize)
+            .collect();
+        if nodes[i].leaf || kids.iter().any(|&k| !nodes[k].leaf) {
+            return;
+        }
+        if kids.len() == 1 {
+            nodes[i].leaf = true;
+            if i == 0 {
+                return;
+            }
+            i = nodes[i].parent as usize;
+            continue;
+        }
+        let cost = kids.iter().map(|&k| nodes[k].energy()).sum::<f64>() - nodes[i].energy();
+        let per_leaf = cost.max(0.0) / (kids.len() - 1) as f64;
+        heap.push(Reverse((per_leaf.to_bits(), i)));
+        return;
+    };
+    for i in (0..nodes.len()).rev() {
+        if !nodes[i].leaf {
+            offer(&mut nodes, &mut heap, i);
+        }
+    }
+    while leaves > max_colors {
+        let Some(Reverse((_, i))) = heap.pop() else {
+            break;
+        };
+        if nodes[i].leaf {
+            continue;
+        }
+        let kids = nodes[i].children.iter().filter(|&&c| c != 0).count();
+        nodes[i].leaf = true;
+        leaves -= kids - 1;
+        if i != 0 {
+            let parent = nodes[i].parent as usize;
+            offer(&mut nodes, &mut heap, parent);
+        }
+    }
+
+    let mut out = Vec::with_capacity(leaves);
+    let mut stack = vec![0usize];
+    while let Some(i) = stack.pop() {
+        let n = &nodes[i];
+        if n.leaf {
+            if let (Some(r), Some(g), Some(b)) = (
+                n.r.checked_div(n.count),
+                n.g.checked_div(n.count),
+                n.b.checked_div(n.count),
+            ) {
+                out.push([r as u8, g as u8, b as u8]);
+            }
+        } else {
+            stack.extend(
+                n.children
+                    .iter()
+                    .rev()
+                    .filter(|&&c| c != 0)
+                    .map(|&c| c as usize),
+            );
+        }
+    }
     if out.is_empty() {
         out.push([0, 0, 0]);
     }
-    if out.len() > max_colors {
-        out.truncate(max_colors);
-    }
+    out.truncate(max_colors);
     out
 }
 
 fn child_index(rgb: [u8; 3], level: u8) -> usize {
     let shift = 7 - level;
     (((rgb[0] >> shift) & 1) << 2 | ((rgb[1] >> shift) & 1) << 1 | ((rgb[2] >> shift) & 1)) as usize
-}
-
-fn insert_color(node: &mut OctNode, rgb: [u8; 3], level: u8, leaf_count: &mut usize) {
-    if node.leaf || level == 8 {
-        if !node.leaf {
-            node.leaf = true;
-            *leaf_count += 1;
-        }
-        node.count += 1;
-        node.r += rgb[0] as u64;
-        node.g += rgb[1] as u64;
-        node.b += rgb[2] as u64;
-        return;
-    }
-    let i = child_index(rgb, level);
-    if node.children[i].is_none() {
-        if level == 7 {
-            node.children[i] = Some(Box::new(OctNode::new_leaf()));
-            *leaf_count += 1;
-        } else {
-            node.children[i] = Some(Box::new(OctNode::new_branch()));
-        }
-    }
-    insert_color(
-        node.children[i].as_mut().unwrap(),
-        rgb,
-        level + 1,
-        leaf_count,
-    );
-}
-
-fn reduce_tree(node: &mut OctNode, leaf_count: &mut usize) -> bool {
-    // Find a deepest foldable branch (has only leaf children) and fold it.
-    if node.leaf {
-        return false;
-    }
-    // Prefer reducing deeper first.
-    for i in 0..8 {
-        if let Some(ch) = node.children[i].as_mut()
-            && !ch.leaf
-            && reduce_tree(ch, leaf_count)
-        {
-            return true;
-        }
-    }
-    let mut child_leaves = 0;
-    let mut has_branch = false;
-    for c in &node.children {
-        match c {
-            Some(ch) if ch.leaf => child_leaves += 1,
-            Some(ch) if !ch.leaf => has_branch = true,
-            _ => {}
-        }
-    }
-    if !has_branch && child_leaves > 0 {
-        let mut count = 0u32;
-        let mut r = 0u64;
-        let mut g = 0u64;
-        let mut b = 0u64;
-        for c in &mut node.children {
-            if let Some(ch) = c.take() {
-                count += ch.count;
-                r += ch.r;
-                g += ch.g;
-                b += ch.b;
-                *leaf_count -= 1;
-            }
-        }
-        node.leaf = true;
-        node.count = count;
-        node.r = r;
-        node.g = g;
-        node.b = b;
-        *leaf_count += 1;
-        return true;
-    }
-    false
-}
-
-fn collect_leaves(node: &OctNode, out: &mut Vec<[u8; 3]>) {
-    if node.leaf {
-        if node.count > 0 {
-            out.push([
-                (node.r / node.count as u64) as u8,
-                (node.g / node.count as u64) as u8,
-                (node.b / node.count as u64) as u8,
-            ]);
-        }
-        return;
-    }
-    for ch in node.children.iter().flatten() {
-        collect_leaves(ch, out);
-    }
 }
 
 // ---- Median-cut (fallback) --------------------------------------------------
@@ -2031,5 +2041,43 @@ mod tests {
         let pal = octree_quantize(&samples, 16);
         assert!(pal.len() <= 16, "got {}", pal.len());
         assert!(!pal.is_empty());
+    }
+
+    /// A mostly dark frame — a few rows of every colour first, then a wide
+    /// gradient of dark greys, as a flip-board's flaps against its black
+    /// housing arrive in raster order — keeps its greys. Reducing while the
+    /// samples arrived folded the dark corner of the cube over and over, and
+    /// the greys collapsed to a handful (mean error 19.6 here).
+    #[test]
+    fn octree_keeps_the_shades_of_a_dark_frame() {
+        let mut seed = 0x2545_f491_u32;
+        let mut samples = Vec::new();
+        for _ in 0..8 * 320 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [r, g, b, _] = seed.to_le_bytes();
+            samples.push([r, g, b]);
+        }
+        let mut greys = Vec::new();
+        for y in 0..192 {
+            for x in 0..320 {
+                let v = (12 + (x * 78) / 319 + y / 64) as u8;
+                greys.push([v, v, v.saturating_add(2)]);
+            }
+        }
+        samples.extend_from_slice(&greys);
+        let pal = octree_quantize(&samples, 256);
+        assert!(pal.len() <= 256, "got {}", pal.len());
+        let (mut sum, mut worst) = (0u64, 0u32);
+        for &c in &greys {
+            let q = pal[nearest_index(c, &pal, None) as usize];
+            let d = (0..3)
+                .map(|k| (c[k] as i32 - q[k] as i32).unsigned_abs())
+                .max()
+                .unwrap();
+            sum += d as u64;
+            worst = worst.max(d);
+        }
+        let mean = sum as f64 / greys.len() as f64;
+        assert!(mean < 1.0 && worst <= 4, "mean {mean:.2}, worst {worst}");
     }
 }

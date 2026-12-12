@@ -323,7 +323,8 @@ pub fn volume_cube(density: &Field, min: Vector3, max: Vector3, resolution: u32)
     let voxel = size.x.max(size.y).max(size.z).max(1e-6) / resolution.max(1) as f32;
     let mut v = Volume::new(min, voxel)?;
     let dims = [size.x, size.y, size.z].map(|s| (s.max(0.0) / voxel).ceil().max(1.0) as i64);
-    if (dims[0] * dims[1] * dims[2]) as u128 > MAX_VOXELS as u128 {
+    // In u128: a huge `resolution` overflows i64 here (10⁷ cubed).
+    if dims.iter().map(|d| *d as u128).product::<u128>() > MAX_VOXELS as u128 {
         return Err(format!("{}×{}×{} voxels; at most {MAX_VOXELS}", dims[0], dims[1], dims[2]));
     }
     let mut index = Vec::new();

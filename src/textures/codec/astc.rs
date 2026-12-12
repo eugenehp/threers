@@ -729,7 +729,9 @@ pub fn block(data: &[u8], bw: u32, bh: u32, srgb: bool, out: &mut [u8]) {
             let w11 = (fs * ft + 8) >> 4;
             let w10 = ft - w11;
             let w01 = fs - w11;
-            let w00 = 16 - fs - ft + w11;
+            // The spec's `16 - fs - ft + w11`, reordered: in u32 its middle
+            // goes below zero for fs + ft > 16, though the sum never does.
+            let w00 = 16 + w11 - fs - ft;
             let weight = |plane: u32| {
                 let at = |x: u32, y: u32| -> u32 {
                     if x >= gw || y >= gh {

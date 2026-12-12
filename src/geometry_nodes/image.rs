@@ -24,17 +24,25 @@ fn size(n: u32) -> u32 {
 
 /// Each pixel from `f(u, v)` (the pixel's centre, 0…1, v up) as grey or
 /// colour.
-pub fn generate(n: u32, f: impl Fn(f32, f32) -> [f32; 4]) -> Plate {
+pub fn generate(n: u32, f: impl Fn(f32, f32) -> [f32; 4] + Sync) -> Plate {
     let n = size(n);
     let mut p = Plate::new(n, n);
-    for y in 0..n {
-        for x in 0..n {
-            let (u, v) = ((x as f32 + 0.5) / n as f32, 1.0 - (y as f32 + 0.5) / n as f32);
-            let c = f(u, v);
-            let at = ((y * n + x) * 4) as usize;
-            p.rgba[at..at + 4].copy_from_slice(&c);
+    // Each pixel alone, so rows can go to threads in any order (with the
+    // `parallel` feature, off wasm): a 4096² noise is 16.7M fBm calls.
+    let row = |y: usize, out: &mut [f32]| {
+        let v = 1.0 - (y as f32 + 0.5) / n as f32;
+        for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *px = f((x as f32 + 0.5) / n as f32, v);
         }
+    };
+    let width = n as usize * 4;
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        use rayon::prelude::*;
+        p.rgba.par_chunks_mut(width).enumerate().for_each(|(y, out)| row(y, out));
     }
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    p.rgba.chunks_mut(width).enumerate().for_each(|(y, out)| row(y, out));
     p
 }
 

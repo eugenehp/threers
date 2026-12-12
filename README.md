@@ -106,7 +106,7 @@ three.js's SSAA and TAA passes, temporal AA, SMAA T2x, an experimental learned
 temporal resolve, temporal upscaling, and MetalFX on Apple), all measured by
 [`examples/aa_gallery.rs`](examples/aa_gallery.rs). It renders one scene with
 each method and opens a page to compare them: a shared zoom that also plays the
-motion test, a difference map against the reference, a cost-against-error chart
+motion test and the sliding box, a difference map against the reference, a cost-against-error chart
 and a sortable table:
 
 ```sh
@@ -115,7 +115,7 @@ cargo run --release --example aa_gallery --features metalfx
 
 2026-12-11, Apple M4 Pro, with a Radeon 780M (Vulkan) beside it. **Cost** is
 the median ms a frame of 7, readback taken out, on 2,000 shadow-casting boxes;
-† marks a method timed while other work had the GPU (34–83% busy), whose cost
+† marks a method timed while other work had the GPU (34–97% busy), whose cost
 reads high. **Error** is the mean absolute difference from a reference (SSAA
 4× + MSAA 4× + 64 jittered samples) in 8-bit steps, averaged over four 256×256
 scenes: a tilted box (edges), a receding mipmapped checker (texture), sub-pixel
@@ -149,8 +149,8 @@ methods nothing else beats on both speed and error.
 | Temporal | temporal | 36.0 | 63.4 | 33.7 | 4.31 | 3.67 | 0.53 | 2.24 | 14.16 | 0.31 |
 | Best | accumulation | 36.1 | 96.9 | 53.9 | 0.53 | 1.09 | 0.09 | 0.55 | 1.40 | 0.06 |
 | three.js SSAA level 2 | three.js pass | 37.4 | 88.5 | 25.5 | 3.48 | 5.12 | 0.43 | 2.69 | 10.52 | 0.27 |
+| Learned temporal | temporal | 39.2† | 55.5†‡ | 60.0 | 3.78 | 3.32 | 0.43 | 1.83 | 12.49 | 0.37 |
 | SMAA T2x | temporal | 46.8† | 98.1† | 40.3 | 5.01 | 10.11 | 0.49 | 4.20 | 15.02 | 0.35 |
-| Learned temporal | temporal | 116.8† | 61.8† | 139.7 | 4.49 | 4.97 | 0.21 | 3.97 | 13.57 | 0.20 |
 | three.js SSAA level 4 | three.js pass | 133.0 | 283.7 | 75.5 | 2.33 | 2.98 | 0.30 | 2.06 | 6.76 | 0.19 |
 
 - **Choosing a level:** `Fast` (MSAA 4×) for geometry edges at almost no cost;
@@ -163,8 +163,10 @@ methods nothing else beats on both speed and error.
 - **Temporal methods are judged on motion:** three.js's TAA is excellent on a
   still view and the worst here once things move (37.2). Temporal AA, SMAA T2x
   and the upscalers follow motion, at 0.2–0.8.
-- **The learned resolve is not ready:** it beats `Temporal` on edges and
-  motion but flickers more and costs 80–106 ms a frame more at 1080p; see
+- **The learned resolve is experimental:** a trained network steering
+  `Temporal`'s resolve per pixel has 12% less error and 10% less flicker in
+  the gallery, and 7% and 12% less on held-out CAD parts, but costs 11–26 ms
+  a frame more at 1080p (‡ above 1920×1080 it is `Temporal`); see
   [headless rendering](docs/headless-render.md), "Learned temporal".
 - MSAA 8× runs as 4× on the M4 Pro (wgpu's Metal backend has no 8 samples for
   this format); on the 780M it takes the error from 4.58 to 3.91.

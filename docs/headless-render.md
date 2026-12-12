@@ -203,60 +203,75 @@ three choices for every pixel — how much of the new frame to take, how hard
 to clip the history to the colours around it, how to rebuild a pixel from a
 sample that is not at its centre. The network makes them per pixel: a blend,
 a clip width and a 3×3 reconstruction filter, from the new frame, the
-history fetched where the pixel was, where there is no history, a depth
-mismatch for disocclusion, and the jitter. It only steers: the output is
-always a convex filter of the frame blended with a clipped history, so it
-cannot paint detail that is not there.
+history fetched where the pixel was (at the nearest depth of a 3×3, as the
+hand-written resolve does), where there is no history, a depth mismatch for
+disocclusion, and the jitter. It only steers: the output is always a convex
+filter of the frame blended with a clipped history, so it cannot paint
+detail that is not there. It is experimental: better than `Temporal` on
+every score below, but it costs more than `Temporal` itself.
 
-| on held-out CAD parts (`out/aa_dataset/test.bin`) | error | flicker |
-|---|---|---|
-| the raw jittered frame | 1.231 | 1.621 |
-| `Temporal`'s resolve | 0.893 | 0.635 |
-| `Learned` | 0.605 | 0.456 |
+In the gallery (`examples/aa_gallery.rs`, 2026-12-11; † timed while other
+work had the M4 Pro's GPU, 90–97% busy):
 
-In the renderer (`tests/learned_taa.rs`), against the reference: a sliding
-box 0.174 → 0.147, sub-pixel wires under a turning camera 17.64 → 17.24.
+| 1920×1080 | ms a frame (M4 Pro / Radeon 780M) | error | flicker | edges | texture | thin | moving |
+|---|---|---|---|---|---|---|---|
+| `Temporal` | 27.6† / 33.6 | 4.31 | 3.67 | 0.53 | 2.24 | 14.16 | 0.31 |
+| `Learned` | 39.2† / 60.0 | 3.78 | 3.32 | 0.43 | 1.83 | 12.49 | 0.37 |
 
-**It is not ready.** In the gallery (`examples/aa_gallery.rs`, 2026-12-11)
-it loses to `Temporal` where it matters most and costs far too much:
+On held-out CAD parts (`out/aa_dataset3/test.bin`, content nothing was
+trained or selected on), error 0.671 → 0.624 and flicker 0.446 → 0.393
+against `Temporal`'s resolve; in the renderer (`tests/learned_taa.rs`), a
+sliding box 0.174 → 0.167 and sub-pixel wires under a turning camera
+17.64 → 16.98.
 
-| 1920×1080 | ms a frame (M4 Pro / Radeon 780M) | error | flicker | texture | thin |
-|---|---|---|---|---|---|
-| `Temporal` | 36.0 / 33.7 | 4.31 | 3.67 | 2.24 | 14.16 |
-| `Learned` | 116.8 / 139.7 | 4.49 | 4.97 | 3.97 | 13.57 |
+The cost on an idle M4 Pro with one mesh, so the anti-aliasing is most of
+the frame: no anti-aliasing 2.6 ms, `Temporal` 10.1, `Learned` 21.7 —
+about 7 ms of network (eight compute passes at half and quarter
+resolution) and 4 of resolve, which runs the network's full-resolution
+filter branch per pixel. `learnedEvery` 2 runs the network every other
+frame and reuses its choices in between: a frame without it costs about
+15 ms, so about 18 on average, and in the gallery error goes 3.78 → 4.01
+and flicker 3.32 → 3.23 — still ahead of `Temporal` on both. Reusing them
+for longer does not hold: never rerunning it flickers at 7.38.
+It runs where compute does — native and WebGPU — up to 1920×1080 at sizes
+divisible by 4, in 115 MiB of scratch; WebGL2, the Metal backend and larger
+frames get `Temporal`.
 
-It wins on edges (0.21 against 0.53) and moving geometry (0.20 against
-0.31), but flickers more and blurs mipmapped texture, and the exported
-network — 13 plain compute passes, each a naive loop per output element —
-adds 80–106 ms a frame at 1080p against a budget of a few. The 32% gain on
-the dataset's test parts does not carry to these scenes. Two things would
-have to change before it is worth using: convolutions that tile through
-workgroup memory (or a far smaller network), and training data and a loss
-that reward temporal stability on fine texture as the gallery measures it.
+What was tried, each judged in the gallery against `Temporal`:
+
+| change | result |
+|---|---|
+| tiled convolutions through workgroup memory, two pixels a thread | network 118 → 6.8 ms, same output |
+| more varied training scenes (creeping and still cameras, fine mipmapped texture) | error 4.49 → 4.00, flicker 4.97 → 3.89 |
+| a full-resolution filter branch | error 4.05 → 3.53 |
+| a heavier flicker term (1.0) | flicker 3.88 → 3.36, error up |
+| objects sliding in front of the scene in the training data | the moving-box test passes (0.206 → 0.167); error 4.10 → 3.78 |
+| training through four frames of the network's own history | worse at equal compute |
+| half the channels; features at quarter resolution | lost too much quality |
+| 16-bit floats in the convolutions | 7% slower on the M4 Pro |
 
 How it was made, and how to make it again:
 
-1. **Data**: `cargo run --release --example aa_dataset` renders sequences of
-   jittered one-sample frames with their depth, the renderer's own motion
-   and a 4× SSAA + 4× MSAA + 16-sample reference. It is split by source —
-   procedural scenes and loaders.gl's glTF models to train, luma.gl's to
-   choose checkpoints, OCCT's STL parts to report — and refuses to run unless
-   the jitter's direction checks out against depth and the motion is the
-   best warp of a moving camera's frames.
-2. **Training**: `rlx-taa train` (rlx-models) steps each sequence frame by
-   frame, the network's own output becoming the next frame's history, against
-   the reference and a flicker term. The `lite` network (features at half and
-   quarter resolution) is within 5% of the full one; the reconstruction
-   filter is worth 20% (0.725 error without it).
+1. **Data**: `cargo run --release --example aa_dataset` (with `SEQS=4`)
+   renders sequences of jittered one-sample frames with their depth, the
+   renderer's own motion and a 4× SSAA + 4× MSAA + 16-sample reference:
+   orbiting, creeping and still cameras, and in a third of them an object
+   sliding across in front. It is split by source — procedural scenes and
+   loaders.gl's glTF models to train, luma.gl's and gallery-like scenes to
+   choose checkpoints, OCCT's STL parts to report — and refuses to run
+   unless the jitter's direction checks out against depth and warping along
+   the motion rebuilds both a moving camera's frame and a sliding object.
+2. **Training**: `rlx-taa train --lite --dilate --full-kernel --flicker 1.0`
+   (rlx-models) steps each sequence frame by frame, the network's own output
+   becoming the next frame's history, against the reference and a flicker
+   term.
 3. **Export**: `scripts/export-learned-taa.sh best.weights` turns the
-   network's heads into WGSL with `rlx-shader` (rlx), reading the frame size
-   from a uniform; the per-pixel resolve the heads steer is one fragment
-   shader here, transcribed from `rlx_taa::compose`, which a test holds to the
-   trained network.
-
-It runs where compute does — native and WebGPU — up to 1920×1080 (115 MiB of
-scratch at that size), at sizes divisible by 4; WebGL2, the Metal backend
-and larger frames get `Temporal`.
+   network into WGSL with `rlx-shader` (rlx), reading the frame size from a
+   uniform, and writes the filter branch's weights beside it. The per-pixel
+   resolve is one fragment shader here, transcribed from
+   `rlx_taa::compose_full_kernel`, which a test holds to the trained network;
+   the gallery's scores for an export match the trainer's own export of the
+   same weights exactly.
 
 ### Frozen scenes
 

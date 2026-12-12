@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>split-flap board — threers</title>
+  <link rel="stylesheet" href="/web/examples/controls-demo.css">
+  <script>
+    // The page's light or dark look, before first paint so it never flashes:
+    // "system" follows the OS, and the choice is remembered.
+    document.documentElement.dataset.ui =
+      new URLSearchParams(location.search).get('ui') || localStorage.getItem('flipboard-ui') || 'system';
+  </script>
+  <style>
+    :root { color-scheme: dark; --scene: #16181d; }
+    :root[data-ui="light"] {
+      color-scheme: light;
+      --bg: #f6f8fa; --panel: #ffffff; --border: #d0d7de; --text: #1f2328;
+      --muted: #59636e; --accent: #0969da; --good: #1a7f37; --scene: #dfe2e7;
+    }
+    @media (prefers-color-scheme: light) {
+      :root[data-ui="system"] {
+        color-scheme: light;
+        --bg: #f6f8fa; --panel: #ffffff; --border: #d0d7de; --text: #1f2328;
+        --muted: #59636e; --accent: #0969da; --good: #1a7f37; --scene: #dfe2e7;
+      }
+    }
+    header select {
+      font: inherit; padding: 3px 8px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      padding: 10px 16px; border-bottom: 1px solid var(--border);
+      background: var(--panel); font-size: 13px;
+    }
+    .toolbar label { color: var(--muted); display: flex; gap: 6px; align-items: center; }
+    .toolbar select, .toolbar button, .toolbar input[type=number] {
+      font: inherit; padding: 5px 9px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    .toolbar input[type=number] { width: 4.5em; }
+    .toolbar input[type=range] { width: 90px; }
+    .toolbar output { min-width: 2.4em; color: var(--text); font-variant-numeric: tabular-nums; }
+    .toolbar.look { padding-top: 6px; padding-bottom: 6px; }
+    .toolbar button { cursor: pointer; }
+    .toolbar button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .toolbar button:disabled { opacity: 0.5; cursor: wait; }
+    .toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
+    #status { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+    .layout { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 16px; align-items: flex-start; }
+    .text { flex: 0 1 340px; display: flex; flex-direction: column; gap: 6px; }
+    .text textarea {
+      width: 100%; min-height: 260px; resize: vertical; box-sizing: border-box;
+      font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text);
+    }
+    .text small { color: var(--muted); line-height: 1.45; }
+    .view { flex: 1 1 520px; min-width: 0; }
+    #canvas { width: 100%; display: block; background: var(--scene); border-radius: 6px; max-height: 72vh; cursor: grab; touch-action: none; }
+    .view small { color: var(--muted); font-size: 12px; }
+    #err { color: #f66; padding: 0 16px 8px; white-space: pre-wrap; }
+    code { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>threers <span class="tag">· split-flap board</span></h1>
+    <span class="status" id="backend">wasm</span>
+    <nav>
+      <a href="/web/examples/">all examples</a>
+    </nav>
+    <label class="ui-mode" title="the page's look">
+      <select id="ui">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  </header>
+  <div class="toolbar">
+    <label>rows <input id="rows" type="number" min="1" max="24" value="6"></label>
+    <label>columns <input id="cols" type="number" min="1" max="60" value="22"></label>
+    <label>hold <input id="hold" type="number" min="1" max="120" step="0.5" value="9"> s</label>
+    <label>align
+      <select id="align" title="across each line; a line starting [l], [c] or [r] picks its own">
+        <option value="left">left</option>
+        <option value="center">centre</option>
+        <option value="right">right</option>
+      </select>
+      <select id="valign" title="the lines on the page">
+        <option value="top">top</option>
+        <option value="middle">middle</option>
+        <option value="bottom">bottom</option>
+      </select>
+    </label>
+    <button class="primary" id="apply" type="button" title="Ctrl+Enter">Show</button>
+    <span class="sep"></span>
+    <button id="png" type="button">Save PNG</button>
+    <span class="sep"></span>
+    <label>
+      <select id="format">
+        <option value="gif">GIF</option>
+        <option value="mp4">MP4 (H.264)</option>
+      </select>
+    </label>
+    <label title="how long the last page stays up before the clip ends and a player loops it">pause at end <input id="pause" type="number" min="0" max="60" step="0.5" value="3"> s</label>
+    <label title="start on the last page, so a looping clip flips straight on to the first page"><input id="seamless" type="checkbox"> seamless loop</label>
+    <label>length <input id="seconds" type="number" min="1" max="180" step="0.5"> s</label>
+    <button id="export" type="button">Export animation</button>
+    <button id="usdz" type="button" title="the animation for Quick Look, Reality Composer and RealityKit">Export USDZ</button>
+    <span id="status">loading…</span>
+  </div>
+  <div class="toolbar look">
+    <label>style
+      <select id="theme">
+        <option value="classic">classic: cream on black</option>
+        <option value="black">black: white on gloss black</option>
+        <option value="white">white: black on white</option>
+        <option value="inverse">white flaps, black frame</option>
+        <option value="silver">silver: aluminium frame</option>
+        <option value="amber">amber on black</option>
+        <option value="navy">yellow on navy</option>
+        <option value="red">white on red</option>
+        <option value="green">white on green</option>
+      </select>
+    </label>
+    <label>font
+      <select id="font">
+        <option value="dots">dot matrix</option>
+        <option value="sans">sans bold</option>
+        <option value="narrow">narrow bold</option>
+        <option value="sf">SF Pro</option>
+        <option value="din">DIN-style</option>
+        <option value="mono">monospace</option>
+        <option value="serif">serif</option>
+        <option value="file">your font file…</option>
+      </select>
+      <input id="fontfile" type="file" accept=".ttf,.otf,.woff,.woff2,font/*" hidden>
+    </label>
+    <label>roughness <input id="roughness" type="range" min="0" max="1" step="0.01" value="0.55"><output for="roughness"></output></label>
+    <label>metalness <input id="metalness" type="range" min="0" max="1" step="0.01" value="0"><output for="metalness"></output></label>
+    <span class="sep"></span>
+    <label>flip speed <input id="speed" type="range" min="0.25" max="4" step="0.05" value="1"><output for="speed"></output></label>
+    <span class="sep"></span>
+    <label>motion
+      <select id="motion" title="the whole board moving; exports loop it cleanly">
+        <option value="none">still</option>
+        <option value="float">float</option>
+        <option value="breathe">breathe</option>
+        <option value="sway">sway</option>
+      </select>
+      <input id="amount" type="range" min="0" max="3" step="0.05" value="1" title="how much"><output for="amount"></output>
+    </label>
+    <span class="sep"></span>
+    <label>light <input id="key" type="range" min="0" max="6" step="0.05" value="2.2"><output for="key"></output></label>
+    <label>ambient <input id="ambient" type="range" min="0" max="2" step="0.01" value="0.35"><output for="ambient"></output></label>
+    <label>from <input id="azimuth" type="range" min="-90" max="90" step="1" value="-11"><output for="azimuth"></output></label>
+    <label>height <input id="elevation" type="range" min="0" max="90" step="1" value="30"><output for="elevation"></output></label>
+    <span class="sep"></span>
+    <button id="view" type="button" title="drag to orbit, scroll to zoom, right-drag to pan">Reset view</button>
+  </div>
+  <div id="err"></div>
+  <div class="layout">
+    <div class="text">
+      <textarea id="text" spellcheck="false"></textarea>
+      <small>
+        One page per paragraph — leave a blank line between pages. A new
+        line, or <code>|</code>, breaks a line, so a line ending in
+        <code>|</code> leaves a blank row without ending the page; longer lines wrap at word
+        boundaries and a page that runs out of rows continues on the next.
+        Lines that fit keep their spacing, so columns can be lined up by
+        hand. Start a line with <code>[l]</code>, <code>[c]</code> or
+        <code>[r]</code> to align it left, centre or right whatever the
+        board's alignment. Letters show as capitals; the drums also carry
+        <code>0-9 . : - / ' , ! ? &amp; + ( ) # % = * " &lt; &gt; @ $</code>.
+      </small>
+    </div>
+    <div class="view">
+      <canvas id="canvas"></canvas>
+      <small>Drag to orbit, scroll to zoom, right-drag to pan.</small>
+    </div>
+  </div>
+  <script type="module" src="/web/examples/flipboard-demo.js"></script>
+</body>
+</html>

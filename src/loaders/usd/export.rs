@@ -955,6 +955,10 @@ pub fn scene_to_layer_with_textures(
 struct Materials {
     prims: Vec<UsdPrim>,
     textures: Vec<ExportedTexture>,
+    /// The name each material was written under, by its `Arc`: meshes that
+    /// share one material bind one prim, rather than each writing a copy
+    /// with its own copy of every image.
+    written: std::collections::HashMap<*const Material, String>,
     /// The `Skeleton` and `SkelAnimation` prims morphed meshes bind their
     /// blend shapes through (see [`add_blend_shapes`]); placed under the
     /// root, which they make a `SkelRoot`.
@@ -1244,12 +1248,20 @@ fn object_prim_at(
     let mut prim = match &object.kind {
         ObjectKind::Mesh(mesh) => {
             let mut prim = mesh_prim(&mesh.geometry, &name);
-            let material_name = format!("Material_{}", materials.prims.len());
             let root = parent.split('/').take(2).collect::<Vec<_>>().join("/");
-            let (material, images) =
-                material_prim_with_textures(&mesh.material, &material_name, &root);
-            materials.prims.push(material);
-            materials.textures.extend(images);
+            let key = std::sync::Arc::as_ptr(&mesh.material);
+            let material_name = match materials.written.get(&key) {
+                Some(name) => name.clone(),
+                None => {
+                    let material_name = format!("Material_{}", materials.prims.len());
+                    let (material, images) =
+                        material_prim_with_textures(&mesh.material, &material_name, &root);
+                    materials.prims.push(material);
+                    materials.textures.extend(images);
+                    materials.written.insert(key, material_name.clone());
+                    material_name
+                }
+            };
             // Sidedness is a property of the *surface* in USD, not of the
             // material bound to it, so it goes on the mesh. USD's default is
             // single-sided, so only a double-sided material says anything.
@@ -1830,6 +1842,118 @@ mod tests {
             panic!("expected vectors");
         };
         assert_eq!(values[1], Vector3::new(4.0, 0.0, 0.0));
+    }
+
+    /// A visibility track is written as held `visibility` samples, replacing
+    /// the static `invisible` a hidden object starts with, and reads back as
+    /// the same track.
+    #[test]
+    fn a_visibility_track_survives_the_whole_round_trip() {
+        use crate::animation::{AnimationClip, KeyframeTrack, TrackTarget, TrackValues};
+        use crate::core::Object3D;
+
+        let mut arena = ObjectArena::new();
+        let mut object = Object3D::group();
+        object.name = "Blinker".into();
+        object.visible = false;
+        let id = arena.insert(object);
+        let clip = AnimationClip::new(
+            "blink",
+            3.0,
+            vec![KeyframeTrack::scalar(
+                id,
+                TrackTarget::Visibility,
+                vec![0.0, 1.0, 2.0],
+                vec![0.0, 1.0, 0.0],
+            )],
+        );
+
+        let text = animated_scene_to_usda(&arena, &[id], &[clip]);
+        let layer = super::super::parse::parse(&text).unwrap();
+        let prim = layer.prim_at("/Root/Blinker").expect("the prim");
+        let visibility: Vec<_> = prim
+            .properties
+            .iter()
+            .filter(|p| p.name == "visibility")
+            .collect();
+        assert_eq!(visibility.len(), 1, "one visibility, sampled:\n{text}");
+        let samples = visibility[0].value.samples().expect("time-sampled");
+        let tokens: Vec<_> = samples.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(
+            tokens,
+            vec![Some("invisible"), Some("inherited"), Some("invisible")]
+        );
+        assert_eq!(samples[1].0, 24.0, "seconds became time codes");
+
+        let scene = super::super::scene::to_scene(&layer);
+        let back = scene.animations.first().expect("a clip came back");
+        let track = back
+            .tracks
+            .iter()
+            .find(|t| matches!(t.target, TrackTarget::Visibility))
+            .expect("a visibility track");
+        assert_eq!(track.times, vec![0.0, 1.0, 2.0]);
+        let TrackValues::Scalar(values) = &track.values else {
+            panic!("expected scalars");
+        };
+        assert_eq!(values, &vec![0.0, 1.0, 0.0]);
+    }
+
+    /// Meshes sharing one material bind one material prim, and its image is
+    /// packed once; meshes with materials of their own still get their own.
+    #[test]
+    fn a_shared_material_is_written_once() {
+        use crate::core::{Mesh, Object3D};
+        use crate::materials::{Material, StandardMaterial};
+        use crate::math::Color;
+        use crate::textures::DataTexture;
+        use std::sync::Arc;
+
+        let texture = Arc::new(DataTexture::new(
+            1,
+            1,
+            TextureFormat::Rgba8UnormSrgb,
+            vec![255, 0, 0, 255],
+        ));
+        let shared: Arc<Material> = Arc::new(
+            StandardMaterial::new(Color::WHITE)
+                .with_map(texture)
+                .into(),
+        );
+        let own: Arc<Material> = Arc::new(StandardMaterial::new(Color::WHITE).into());
+        let mut arena = ObjectArena::new();
+        let mut roots = Vec::new();
+        for (i, material) in [&shared, &shared, &shared, &own].into_iter().enumerate() {
+            let mut mesh = Mesh::new(
+                crate::geometries::PlaneGeometry::new(1.0, 1.0),
+                StandardMaterial::default().into(),
+            );
+            mesh.material = material.clone();
+            let mut object = Object3D::mesh(mesh);
+            object.name = format!("Quad{i}");
+            roots.push(arena.insert(object));
+        }
+
+        let (layer, textures) =
+            scene_to_layer_with_textures(&arena, &roots, &UsdExportOptions::default());
+        let root = layer.prim_at("/Root").unwrap();
+        let materials = root
+            .children
+            .iter()
+            .filter(|p| p.type_name == "Material")
+            .count();
+        assert_eq!(materials, 2, "one shared, one of its own");
+        assert_eq!(textures.len(), 1, "the shared image, once");
+        let binding = |name: &str| {
+            let prim = layer.prim_at(&format!("/Root/{name}")).unwrap();
+            prim.properties
+                .iter()
+                .find(|p| p.name == "material:binding")
+                .map(|p| format!("{:?}", p.value))
+                .unwrap()
+        };
+        assert_eq!(binding("Quad0"), binding("Quad2"));
+        assert_ne!(binding("Quad0"), binding("Quad3"));
     }
 
     /// A scene with no animation is written exactly as it was before, with no
@@ -3111,6 +3235,15 @@ pub fn animated_scene_to_layer_with_textures(
             let Some((_, path)) = placed.iter().find(|(id, _)| *id == track.object) else {
                 continue;
             };
+            if let Some(samples) = visibility_samples(track, rate) {
+                if let Some(time) = samples.last().map(|(t, _)| *t) {
+                    last = last.max(time);
+                }
+                if let Some(prim) = prim_at_mut(&mut layer, path) {
+                    set_visibility(prim, UsdValue::TimeSamples(samples));
+                }
+                continue;
+            }
             let Some(op) = sampled_track(track, rate) else {
                 continue;
             };
@@ -3203,6 +3336,38 @@ fn sampled_track(track: &KeyframeTrack, rate: f64) -> Option<SampledOp> {
         // Colour and morph tracks have no transform op to land on; a USD
         // layer can animate those, but not as part of the xform stack.
         _ => None,
+    }
+}
+
+/// A visibility track as `visibility` samples, in time codes: held tokens,
+/// `inherited` above zero and `invisible` otherwise, the reading
+/// [`to_scene`](super::scene::to_scene) gives them on the way back in.
+fn visibility_samples(track: &KeyframeTrack, rate: f64) -> Option<Vec<(f64, UsdValue)>> {
+    let (TrackTarget::Visibility, TrackValues::Scalar(values)) = (&track.target, &track.values)
+    else {
+        return None;
+    };
+    Some(
+        track
+            .times
+            .iter()
+            .zip(values)
+            .map(|(t, v)| {
+                let token = if *v > 0.0 { "inherited" } else { "invisible" };
+                (*t as f64 * rate, UsdValue::Token(token.into()))
+            })
+            .collect(),
+    )
+}
+
+/// Set a prim's `visibility`, replacing the static one a hidden object was
+/// exported with.
+fn set_visibility(prim: &mut UsdPrim, value: UsdValue) {
+    match prim.properties.iter_mut().find(|p| p.name == "visibility") {
+        Some(existing) => existing.value = value,
+        None => prim
+            .properties
+            .push(attribute("token", "visibility", value)),
     }
 }
 

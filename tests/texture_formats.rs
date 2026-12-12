@@ -256,7 +256,8 @@ fn blocks(format: TextureFormat, n: usize, rng: &mut Rng) -> Vec<u8> {
                 b[0] = if mode == 8 {
                     0
                 } else {
-                    (b[0] & !((2u8 << mode) - 1)) | (1 << mode)
+                    // Bits 0..=mode: in u16, since mode 7's mask is 0xff.
+                    (b[0] & !(((2u16 << mode) - 1) as u8)) | (1 << mode)
                 };
             }
             // BC6H: every mode code, the reserved ones included.
