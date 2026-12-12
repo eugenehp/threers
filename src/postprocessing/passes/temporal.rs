@@ -53,6 +53,11 @@ pub struct TemporalAaPass {
     history: [Option<Target>; 2],
     which: usize,
     fresh: bool,
+    /// `learned`: the history and depth cue the network reads, and the
+    /// network — `None` until first asked for, `Some(None)` where it cannot
+    /// run (no compute, the Metal backend).
+    gather: Option<Target>,
+    learned: Option<Option<crate::postprocessing::learned_taa::LearnedTaa>>,
 }
 
 impl TemporalAaPass {
@@ -76,6 +81,17 @@ impl TemporalAaPass {
                 // Drop history where last frame's depth says the surface
                 // here was hidden then (camera motion only).
                 ("disocclusion", Bool(false)),
+                // A trained network steers the resolve per pixel (how much of
+                // the new frame, how hard to clip the history) in place of one
+                // `feedback` and `gamma` for the frame. Native and WebGPU with
+                // compute; anywhere else, and past the network's largest
+                // size, the resolve above.
+                ("learned", Bool(false)),
+                // With `learned`, run the network one frame in this many and
+                // let the frames between reuse its last per-pixel choices: 2
+                // takes about a third off its cost (error 4.10 → 4.18 in
+                // the gallery). It always runs after a cut or a resize.
+                ("learnedEvery", Float(1.0)),
             ]),
             index: 0,
             previous: None,
@@ -88,6 +104,8 @@ impl TemporalAaPass {
             history: [None, None],
             which: 0,
             fresh: true,
+            gather: None,
+            learned: None,
         }
     }
 
@@ -97,6 +115,53 @@ impl TemporalAaPass {
         self.previous = None;
         self.velocity.reset();
         self.fresh = true;
+    }
+}
+
+impl TemporalAaPass {
+    /// `learned`: gather the history and depth cue, then let the network
+    /// resolve into `write`. False — and the caller resolves by hand — where
+    /// it cannot run.
+    fn resolve_learned(
+        &mut self,
+        ctx: &mut PassContext<'_, '_>,
+        (frame, read, write, velocity, motion_depth): (&Target, &Target, &Target, &Target, &Target),
+        last_frame: Option<&Target>,
+        cam: crate::renderer::PostFxCamera,
+        first: bool,
+        jitter: (f32, f32),
+    ) -> bool {
+        let (w, h) = frame.size();
+        let Some(renderer) = ctx.renderer.wgpu() else { return false };
+        let (device, queue) = {
+            let (d, q) = renderer.gpu();
+            (d.clone(), q.clone())
+        };
+        let net = self
+            .learned
+            .get_or_insert_with(|| crate::postprocessing::learned_taa::LearnedTaa::new(&device));
+        let Some(net) = net.as_mut().filter(|n| n.fits(w, h)) else { return false };
+        net.set_every(self.props.f("learnedEvery").round().max(1.0) as u64);
+        let gather = ctx.target(&mut self.gather, w, h);
+        let mut fx = Fx::new(kinds::TAA_GATHER)
+            .input(frame)
+            .depth(read)
+            .linear_aux()
+            .normal(velocity)
+            .hw_depth(motion_depth)
+            .camera(cam)
+            .p2([0.0, 0.0, if first { 1.0 } else { 0.0 }, if last_frame.is_some() { 1.0 } else { 0.0 }])
+            .blend(PostFxBlend::Overwrite);
+        if let Some(last) = last_frame {
+            fx = fx.noise(PostFxNoise::Depth(last.id()));
+        }
+        ctx.fx(fx, Dest::Target(&gather));
+        let (Some(f), Some(g), Some(o)) = (frame.wgpu_render_target(), gather.wgpu_render_target(), write.wgpu_render_target())
+        else {
+            return false;
+        };
+        net.resolve(&device, &queue, &f.color_texture, &g.color_texture, &o.color_texture, (w, h), jitter, first);
+        true
     }
 }
 
@@ -127,14 +192,15 @@ impl Pass for TemporalAaPass {
         // Alternate only for `disocclusion`, which reads last frame's depth:
         // one target otherwise, so a frozen renderer's recording (made for a
         // target) is replayed rather than made again each frame.
-        if self.props.b("disocclusion") {
+        let learned = self.props.b("learned");
+        if self.props.b("disocclusion") || learned {
             self.which_current = 1 - self.which_current;
         }
         let current = ctx.target(&mut self.current[self.which_current], w, h);
         // Last frame's, for `disocclusion` — when it exists at this size.
         let last_frame = self.current[1 - self.which_current]
             .clone()
-            .filter(|t| t.size() == (w, h) && self.props.b("disocclusion"));
+            .filter(|t| t.size() == (w, h) && (self.props.b("disocclusion") || learned));
         let count = (self.props.f("jitterCount").round() as u32).clamp(1, 8);
         self.index = (self.index + 1) % count;
         let jitter = self.props.b("jitter").then(|| {
@@ -194,6 +260,17 @@ impl Pass for TemporalAaPass {
         cam.inv_proj = view_proj.invert().elements;
         cam.proj = last_vp.unwrap_or(view_proj.elements);
         let first = self.fresh || last_vp.is_none();
+        let resolved = learned
+            && self.resolve_learned(
+                ctx,
+                (&frame, &read_hist, &write_hist, &velocity, &motion_depth),
+                last_frame.as_ref(),
+                cam.clone(),
+                first,
+                // In the renderer's terms, y up, as the network was trained:
+                // the draw below converts a view offset the same way.
+                jitter.map_or((0.0, 0.0), |(x, y)| (x, -y)),
+            );
         let disocclusion = self.props.b("disocclusion") && last_frame.is_some();
         let mut resolve = Fx::new(kinds::TAA_RESOLVE)
             .input(&frame)
@@ -212,7 +289,9 @@ impl Pass for TemporalAaPass {
         if let (true, Some(last)) = (disocclusion, &last_frame) {
             resolve = resolve.noise(PostFxNoise::Depth(last.id()));
         }
-        ctx.fx(resolve, Dest::Target(&write_hist));
+        if !resolved {
+            ctx.fx(resolve, Dest::Target(&write_hist));
+        }
         self.which = 1 - self.which;
         self.fresh = false;
 

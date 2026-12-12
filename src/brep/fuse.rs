@@ -45,6 +45,7 @@ use std::collections::{HashMap, HashSet};
 use crate::nurbs::v3;
 use crate::nurbs::V3;
 
+pub(super) use super::body::{circle_through, closes};
 use super::body::{Body, Edge, Face, TrimLoop};
 use super::boolean::{point_in_mesh, BooleanOp, Declined};
 use super::curve3d::Curve3d;
@@ -180,30 +181,6 @@ struct Patch {
     /// Where a spline's domain starts and ends, scaled, in a direction it
     /// closes on itself in: it has no period to say so.
     closes: [Option<(f64, f64)>; 2],
-}
-
-/// The ends of a spline's domain in each direction it closes in.
-pub(super) fn closes(s: &Surface) -> [Option<(f64, f64)>; 2] {
-    let Surface::Nurbs(n) = s else {
-        return [None; 2];
-    };
-    let (u, v) = (n.domain_u(), n.domain_v());
-    let shut = |point: &dyn Fn(f64, f64) -> V3, along: (f64, f64), across: (f64, f64)| {
-        (0..=8).all(|i| {
-            let t = across.0 + (across.1 - across.0) * i as f64 / 8.0;
-            let (p, q) = (point(along.0, t), point(along.1, t));
-            v3::dist(p, q) <= 1e-9 * (1.0 + v3::norm(p))
-        }) && {
-            // And is not a point all the way: a pole is no seam.
-            let t = 0.5 * (across.0 + across.1);
-            let m = 0.5 * (along.0 + along.1);
-            v3::dist(point(along.0, t), point(m, t)) > 1e-9
-        }
-    };
-    [
-        shut(&|a, t| n.point(a, t), u, v).then_some(u),
-        shut(&|a, t| n.point(t, a), v, u).then_some(v),
-    ]
 }
 
 impl Patch {
@@ -3817,48 +3794,6 @@ impl Origins {
         }
         out
     }
-}
-
-/// The circle a polyline's points all lie on, to rounding: centre, normal,
-/// radius, and the sag of its longest chord. `None` for a straight one, or
-/// one that is not a circle.
-pub(super) fn circle_through(pts: &[V3]) -> Option<(V3, V3, f64, f64)> {
-    let n = pts.len();
-    if n < 4 {
-        return None;
-    }
-    let (a, m, b) = (pts[0], pts[n / 3], pts[2 * n / 3]);
-    let (u, w) = (v3::sub(m, a), v3::sub(b, a));
-    let uxw = v3::cross(u, w);
-    let l2 = v3::dot(uxw, uxw);
-    if l2 <= 1e-24 {
-        return None;
-    }
-    let t = v3::cross(
-        v3::sub(v3::scale(w, v3::dot(u, u)), v3::scale(u, v3::dot(w, w))),
-        uxw,
-    );
-    let centre = v3::add(a, v3::scale(t, 0.5 / l2));
-    let r = v3::dist(a, centre);
-    let normal = v3::normalize(uxw)?;
-    let eps = 1e-9 * r.max(1.0);
-    let on = pts.iter().all(|p| {
-        let d = v3::sub(*p, centre);
-        (v3::norm(d) - r).abs() <= eps && v3::dot(d, normal).abs() <= eps
-    });
-    if !on {
-        return None;
-    }
-    let chord = pts
-        .windows(2)
-        .map(|w| v3::dist(w[0], w[1]))
-        .fold(0.0, f64::max);
-    Some((
-        centre,
-        normal,
-        r,
-        r - (r * r - chord * chord / 4.0).max(0.0).sqrt(),
-    ))
 }
 
 impl Origins {

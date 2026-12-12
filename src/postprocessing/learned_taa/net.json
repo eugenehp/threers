@@ -1,0 +1,20 @@
+{
+  "format": "rlx-shader/1",
+  "workgroup_size": 64,
+  "bindings": {"weights": 0, "arena": 1, "size": 2},
+  "dynamic_size": {"max": [960, 540]},
+  "weights_len": 18274,
+  "arena_len": 30067200,
+  "inputs": [{"name":"features","offset":0,"shape":[1, 10, 540, 960]}],
+  "outputs": [{"name":"output0","offset":0,"shape":[1, 1, 540, 960]},{"name":"output1","offset":518400,"shape":[1, 1, 540, 960]},{"name":"output2","offset":21772800,"shape":[1, 16, 540, 960]}],
+  "passes": [
+    {"entry":"rlx_n3","node":3,"op":"Conv+bias+Activation(Relu)","invocations":261120,"workgroups":[4080, 1, 1]},
+    {"entry":"rlx_n8","node":8,"op":"Conv+bias+Activation(Relu)","invocations":261120,"workgroups":[4080, 1, 1]},
+    {"entry":"rlx_n11","node":11,"op":"Pool(Mean)","invocations":2073600,"workgroups":[32400, 1, 1]},
+    {"entry":"rlx_n14","node":14,"op":"Conv+bias+Activation(Relu)","invocations":65280,"workgroups":[1020, 1, 1]},
+    {"entry":"rlx_n19","node":19,"op":"Conv+bias+Activation(Relu)","invocations":65280,"workgroups":[1020, 1, 1]},
+    {"entry":"rlx_n26","node":26,"op":"Conv+bias+Activation(Relu)","invocations":261120,"workgroups":[4080, 1, 1]},
+    {"entry":"rlx_n31","node":31,"op":"Conv+bias+Activation(Sigmoid)","invocations":261120,"workgroups":[4080, 1, 1]},
+    {"entry":"rlx_n36","node":36,"op":"Conv+bias+Activation(Sigmoid)","invocations":261120,"workgroups":[4080, 1, 1]}
+  ]
+}

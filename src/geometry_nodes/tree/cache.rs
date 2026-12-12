@@ -46,7 +46,7 @@ pub(super) struct Report {
 }
 
 /// A tree's node outputs from its last evaluation, kept to evaluate it
-/// again after an edit (see the [module docs](self)). One cache serves one
+/// again after an edit (see the module docs). One cache serves one
 /// tree; node ids are its keys.
 #[derive(Default)]
 pub struct EvalCache {

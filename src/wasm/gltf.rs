@@ -365,8 +365,7 @@ impl WebGltfParser {
         js_set(&out, "textures", &textures);
 
         let geometries = js_sys::Array::new();
-        for i in d.geometries..p.geometries.len() {
-            let g = &p.geometries[i];
+        for (i, g) in p.geometries.iter().enumerate().skip(d.geometries) {
             let Some(arc) = g.arc.clone() else { continue };
             let o = js_sys::Object::new();
             js_set(&o, "index", &(i as f64).into());
@@ -431,8 +430,7 @@ impl WebGltfParser {
         js_set(&out, "geometries", &geometries);
 
         let materials = js_sys::Array::new();
-        for i in d.materials..p.materials.len() {
-            let m = &p.materials[i];
+        for (i, m) in p.materials.iter().enumerate().skip(d.materials) {
             let o = js_sys::Object::new();
             js_set(&o, "index", &(i as f64).into());
             js_set(&o, "type", &JsValue::from_str(m.ty.name()));
@@ -460,8 +458,7 @@ impl WebGltfParser {
         js_set(&out, "materials", &materials);
 
         let skeletons = js_sys::Array::new();
-        for i in d.skeletons..p.skeletons.len() {
-            let s = &p.skeletons[i];
+        for (i, s) in p.skeletons.iter().enumerate().skip(d.skeletons) {
             let o = js_sys::Object::new();
             js_set(&o, "index", &(i as f64).into());
             js_set(
@@ -477,8 +474,7 @@ impl WebGltfParser {
         js_set(&out, "skeletons", &skeletons);
 
         let objects = js_sys::Array::new();
-        for i in d.objects..p.objects.len() {
-            let ob = &p.objects[i];
+        for (i, ob) in p.objects.iter().enumerate().skip(d.objects) {
             let o = js_sys::Object::new();
             js_set(&o, "index", &(i as f64).into());
             js_set(&o, "id", &object_id_to_f64(ob.id).into());
@@ -621,8 +617,7 @@ impl WebGltfParser {
         js_set(&out, "records", &records);
 
         let clips = js_sys::Array::new();
-        for i in d.clips..p.clips.len() {
-            let c = &p.clips[i];
+        for (i, c) in p.clips.iter().enumerate().skip(d.clips) {
             let o = js_sys::Object::new();
             js_set(&o, "index", &(i as f64).into());
             js_set(&o, "name", &JsValue::from_str(&c.name));

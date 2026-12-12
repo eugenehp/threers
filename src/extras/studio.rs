@@ -2,8 +2,8 @@
 //! stand the product on, softboxes and strip lights, the standard rigs that
 //! place them, and the black flags and white cards that shape what they do.
 //!
-//! The lights are [`RectAreaLight`]s, aimed with
-//! [`Object3D::look_at`], so the raster renderers draw the studio too; the
+//! The lights are [`RectAreaLight`](crate::lights::RectAreaLight)s, aimed with
+//! [`Object3D::look_at`](crate::Object3D::look_at), so the raster renderers draw the studio too; the
 //! path tracer adds what a studio is for — the softboxes seen in chrome and
 //! glass, flags that cut a reflection without showing in the frame, a sweep
 //! that is a shadow catcher. Each object is named (`"key"`, `"fill"`,

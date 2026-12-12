@@ -100,68 +100,75 @@ brackets.
 ### Anti-aliasing
 
 One call picks a level: `HeadlessRenderer::builder().antialias(Antialias::High)`,
-then `render_antialiased` each frame. Underneath are 25 methods (post filters,
+then `render_antialiased` each frame. Underneath are 26 methods (post filters,
 MSAA 4× and 8× with optional per-sample shading, supersampling, accumulation,
-three.js's SSAA and TAA passes, temporal AA, SMAA T2x, temporal upscaling, and
-MetalFX on Apple), all measured by
+three.js's SSAA and TAA passes, temporal AA, SMAA T2x, an experimental learned
+temporal resolve, temporal upscaling, and MetalFX on Apple), all measured by
 [`examples/aa_gallery.rs`](examples/aa_gallery.rs). It renders one scene with
-each method and opens a page to compare them, with a shared zoom, a cost-against-error chart and a sortable table:
+each method and opens a page to compare them: a shared zoom that also plays the
+motion test, a difference map against the reference, a cost-against-error chart
+and a sortable table:
 
 ```sh
 cargo run --release --example aa_gallery --features metalfx
 ```
 
-Apple M4 Pro, 2026-12-11. **Cost** is ms a frame at 1920×1080 on 2,000
-shadow-casting boxes, readback included. **Error** is the mean absolute
-difference from a reference (SSAA 4× + MSAA 4× + 64 jittered samples) in 8-bit
-steps, averaged over four 256×256 scenes: a tilted box (edges), one-texel
-checks running away (texture), sub-pixel wires (thin), and a box sliding across
-the frame (moving). Lower is better on both. In **bold**: the methods
-nothing else beats on both speed and quality.
+2026-12-11, Apple M4 Pro, with a Radeon 780M (Vulkan) beside it. **Cost** is
+the median ms a frame of 7, readback taken out, on 2,000 shadow-casting boxes;
+† marks a method timed while other work had the GPU (34–83% busy), whose cost
+reads high. **Error** is the mean absolute difference from a reference (SSAA
+4× + MSAA 4× + 64 jittered samples) in 8-bit steps, averaged over four 256×256
+scenes: a tilted box (edges), a receding mipmapped checker (texture), sub-pixel
+wires (thin), and a box sliding across the frame (moving). **Flicker** is how
+far each frame-to-frame change departs from the reference's while the camera
+creeps a quarter pixel a frame. Lower is better everywhere. In **bold**: the
+methods nothing else beats on both speed and error.
 
-| Method | Kind | ms a frame | Error | Edges | Texture | Thin | Moving |
-|---|---|--:|--:|--:|--:|--:|--:|
-| **MetalFX spatial ½** | upscaling | 8.4 | 6.52 | 0.94 | 4.47 | 20.08 | 0.60 |
-| MSAA 8× (ran as 4×) | MSAA | 8.6 | 8.16 | 0.44 | 21.40 | 10.52 | 0.27 |
-| **MSAA 4× + CMAA2** | MSAA | 8.7 | 4.96 | 0.21 | 13.86 | 5.63 | 0.13 |
-| MetalFX temporal ½ | upscaling | 10.2 | 5.70 | 0.69 | 4.25 | 17.13 | 0.75 |
-| MSAA 4× | MSAA | 11.2 | 8.16 | 0.44 | 21.40 | 10.52 | 0.27 |
-| **SSAA 2×** | supersampling | 11.4 | 2.65 | 0.11 | 5.97 | 4.47 | 0.07 |
-| Off | none | 11.8 | 10.86 | 0.97 | 21.42 | 20.46 | 0.60 |
-| CMAA2 | post filter | 12.8 | 7.91 | 0.30 | 13.85 | 17.31 | 0.19 |
-| FXAA | post filter | 13.0 | 6.66 | 0.74 | 10.10 | 15.33 | 0.46 |
-| MSAA 4× per-sample shading | MSAA | 17.8 | 4.38 | 0.44 | 6.29 | 10.52 | 0.27 |
-| **SSAA 3×** | supersampling | 20.8 | 1.60 | 0.07 | 4.11 | 2.16 | 0.04 |
-| SMAA | post filter | 22.2 | 9.11 | 0.64 | 16.16 | 19.23 | 0.40 |
-| three.js TAA | three.js pass | 22.3 | 12.10 | 0.34 | 3.85 | 7.00 | 37.19 |
-| MSAA 4× + SMAA | MSAA | 22.6 | 6.61 | 0.40 | 16.15 | 9.66 | 0.24 |
-| **High** | supersampling | 25.1 | 1.25 | 0.04 | 4.07 | 0.90 | 0.02 |
-| MSAA 4× + accumulate 8 | accumulation | 30.0 | 2.11 | 0.10 | 5.28 | 3.01 | 0.06 |
-| Accumulate 8 | accumulation | 32.2 | 3.47 | 0.35 | 5.32 | 7.97 | 0.22 |
-| Temporal | temporal | 32.8 | 5.56 | 0.53 | 7.24 | 14.16 | 0.31 |
-| Temporal upscale ½ | upscaling | 33.9 | 5.72 | 0.37 | 4.02 | 17.79 | 0.71 |
-| High + SMAA | supersampling | 35.7 | 1.63 | 0.04 | 4.10 | 2.37 | 0.02 |
-| three.js SSAA level 2 | three.js pass | 36.0 | 4.38 | 0.43 | 6.30 | 10.52 | 0.27 |
-| SMAA T2x | temporal | 47.4 | 6.56 | 0.49 | 10.39 | 15.02 | 0.35 |
-| **Best** | accumulation | 81.2 | 0.81 | 0.09 | 1.69 | 1.40 | 0.06 |
-| Best, Blackman-Harris | accumulation | 85.0 | 1.11 | 0.14 | 2.09 | 2.13 | 0.09 |
-| three.js SSAA level 4 | three.js pass | 115.6 | 2.69 | 0.30 | 3.51 | 6.76 | 0.19 |
+| Method | Kind | ms 1080p M4 Pro | ms 4K M4 Pro | ms 1080p 780M | Error | Flicker | Edges | Texture | Thin | Moving |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| **MetalFX spatial ½** | upscaling | 8.5† | 8.6† | — | 5.99 | 7.77 | 0.94 | 2.34 | 20.08 | 0.60 |
+| **MetalFX temporal ½** | upscaling | 9.5 | 11.0 | — | 5.20 | 3.81 | 0.69 | 2.23 | 17.13 | 0.75 |
+| Off | none | 9.6 | 10.6 | 8.0 | 7.40 | 7.34 | 0.97 | 7.56 | 20.46 | 0.60 |
+| **MSAA 4×** | MSAA | 10.6 | 10.4 | 8.9 | 4.69 | 6.93 | 0.44 | 7.53 | 10.52 | 0.27 |
+| **MSAA 4× + CMAA2** | MSAA | 11.3 | 12.5 | 10.6 | 2.92 | 6.65 | 0.21 | 5.71 | 5.63 | 0.13 |
+| **SSAA 2×** | supersampling | 11.4 | 16.7 | 16.9 | 1.41 | 3.19 | 0.11 | 1.00 | 4.47 | 0.07 |
+| MSAA 8× | MSAA | 11.8 | 12.9 | 9.5 | 4.69 | 6.93 | 0.44 | 7.53 | 10.52 | 0.27 |
+| CMAA2 | post filter | 11.8† | 13.9† | 9.2 | 5.88 | 7.14 | 0.30 | 5.72 | 17.31 | 0.19 |
+| **High** | supersampling | 12.3 | 16.9 | 28.2 | 0.41 | 1.62 | 0.04 | 0.68 | 0.90 | 0.02 |
+| FXAA | post filter | 12.5 | 21.6 | 11.2 | 5.36 | 6.02 | 0.74 | 4.90 | 15.33 | 0.46 |
+| MSAA 4× per-sample shading | MSAA | 14.2 | 20.6 | 15.6 | 3.48 | 5.10 | 0.44 | 2.69 | 10.52 | 0.27 |
+| SSAA 3× | supersampling | 15.6 | 30.8 | 26.3 | 0.75 | 1.76 | 0.07 | 0.72 | 2.16 | 0.04 |
+| SMAA | post filter | 17.1 | 48.8 | 16.7 | 6.63 | 10.85 | 0.64 | 6.26 | 19.23 | 0.40 |
+| MSAA 4× + SMAA | MSAA | 18.2 | 48.9 | 17.9 | 4.14 | 10.53 | 0.40 | 6.24 | 9.66 | 0.24 |
+| three.js TAA | three.js pass | 20.2 | 70.1 | 16.6 | 11.70 | 3.50 | 0.34 | 2.28 | 7.00 | 37.19 |
+| Accumulate 8 | accumulation | 23.2 | 30.4 | 28.6 | 2.82 | 4.02 | 0.35 | 2.73 | 7.97 | 0.22 |
+| High + SMAA | supersampling | 24.3 | 59.2 | 29.7 | 0.81 | 4.47 | 0.04 | 0.82 | 2.37 | 0.02 |
+| MSAA 4× + accumulate 8 | accumulation | 24.5 | 35.2 | 30.9 | 1.46 | 3.56 | 0.10 | 2.68 | 3.01 | 0.06 |
+| Best, Blackman-Harris | accumulation | 34.4 | 92.9 | 53.9 | 0.76 | 1.25 | 0.14 | 0.67 | 2.13 | 0.09 |
+| Temporal upscale ½ | upscaling | 35.6† | 62.5† | 34.5 | 5.18 | 4.56 | 0.37 | 1.86 | 17.79 | 0.71 |
+| Temporal | temporal | 36.0 | 63.4 | 33.7 | 4.31 | 3.67 | 0.53 | 2.24 | 14.16 | 0.31 |
+| Best | accumulation | 36.1 | 96.9 | 53.9 | 0.53 | 1.09 | 0.09 | 0.55 | 1.40 | 0.06 |
+| three.js SSAA level 2 | three.js pass | 37.4 | 88.5 | 25.5 | 3.48 | 5.12 | 0.43 | 2.69 | 10.52 | 0.27 |
+| SMAA T2x | temporal | 46.8† | 98.1† | 40.3 | 5.01 | 10.11 | 0.49 | 4.20 | 15.02 | 0.35 |
+| Learned temporal | temporal | 116.8† | 61.8† | 139.7 | 4.49 | 4.97 | 0.21 | 3.97 | 13.57 | 0.20 |
+| three.js SSAA level 4 | three.js pass | 133.0 | 283.7 | 75.5 | 2.33 | 2.98 | 0.30 | 2.06 | 6.76 | 0.19 |
 
 - **Choosing a level:** `Fast` (MSAA 4×) for geometry edges at almost no cost;
-  add CMAA2 (`post_aa(PostAa::Cmaa2)`) to take 39% off what MSAA leaves, at no cost this run could measure. `High` is SSAA
-  3× + MSAA 4× and is the best single-frame choice. `Best` adds 16 jittered
-  samples for stills.
-- **Fine texture needs shading samples:** MSAA leaves the checks at 21.4;
-  per-sample shading (`sample_shading(true)`) takes them to 6.3 in one draw.
-- **Temporal methods are judged on motion:** three.js's TAA is good on a still
-  view (texture 3.85) and the worst here once things move (37.2). Temporal AA,
-  SMAA T2x and the upscalers follow motion, at 0.3–0.8.
-- MSAA 8× ran as 4× on this Mac: wgpu's Metal backend has no 8 samples for this
-  format. On a Radeon 780M (Vulkan) it takes the box edge from 0.90 to 0.76.
-- The cost scene is large on purpose. There, drawing the scene dominates, so
-  methods that resolve samples within one draw stay close to `Off`, and
-  methods that draw it again cost a frame per sample. Details and more
-  measurements: [headless rendering](docs/headless-render.md).
+  add CMAA2 (`post_aa(PostAa::Cmaa2)`) to take a further 38% off the error.
+  `High` is SSAA 3× + MSAA 4× and the best single frame; `Best` adds 16
+  jittered samples for stills.
+- **Fine texture needs shading samples:** MSAA does nothing for it; per-sample
+  shading (`sample_shading(true)`) takes the texture error from 7.53 to 2.69
+  in one draw (the unmipmapped worst case: 21.4 to 6.3).
+- **Temporal methods are judged on motion:** three.js's TAA is excellent on a
+  still view and the worst here once things move (37.2). Temporal AA, SMAA T2x
+  and the upscalers follow motion, at 0.2–0.8.
+- **The learned resolve is not ready:** it beats `Temporal` on edges and
+  motion but flickers more and costs 80–106 ms a frame more at 1080p; see
+  [headless rendering](docs/headless-render.md), "Learned temporal".
+- MSAA 8× runs as 4× on the M4 Pro (wgpu's Metal backend has no 8 samples for
+  this format); on the 780M it takes the error from 4.58 to 3.91.
+- More: [headless rendering](docs/headless-render.md).
 
 ### Simulation
 

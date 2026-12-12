@@ -26,6 +26,10 @@ fn a_good_shader_validates_without_a_gpu() {
 
 #[test]
 fn a_typo_is_reported_rather_than_panicked() {
+    if !ShaderMaterial::VALIDATION_AVAILABLE {
+        eprintln!("skipping: no WGSL compiler in this build (precompiled-shaders)");
+        return;
+    }
     let m = ShaderMaterial::new(
         "@fragment\n\
          fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
@@ -48,6 +52,10 @@ fn a_typo_is_reported_rather_than_panicked() {
 /// to a browser, and `validate(false)` is how.
 #[test]
 fn validate_tells_the_two_backends_apart() {
+    if !ShaderMaterial::VALIDATION_AVAILABLE {
+        eprintln!("skipping: no WGSL compiler in this build (precompiled-shaders)");
+        return;
+    }
     let raw = ShaderMaterial::new(
         "@fragment\n\
          fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
@@ -73,6 +81,10 @@ fn validate_tells_the_two_backends_apart() {
 /// A custom vertex stage is validated too, and against the right entry name.
 #[test]
 fn a_custom_vertex_stage_is_validated() {
+    if !ShaderMaterial::VALIDATION_AVAILABLE {
+        eprintln!("skipping: no WGSL compiler in this build (precompiled-shaders)");
+        return;
+    }
     let ok = ShaderMaterial::new(GOOD).with_vertex(
         "@vertex\n\
          fn vs_custom(in: VsIn) -> VsOut { return standard_vertex(in); }\n",
@@ -89,6 +101,10 @@ fn a_custom_vertex_stage_is_validated() {
 /// And at render time a bad shader costs one object, not the process.
 #[test]
 fn a_bad_shader_skips_its_draw_instead_of_ending_the_program() {
+    if !ShaderMaterial::VALIDATION_AVAILABLE {
+        eprintln!("skipping: no WGSL compiler in this build (precompiled-shaders)");
+        return;
+    }
     let Ok(mut r) = HeadlessRenderer::builder()
         .size(32, 32)
         .color_format(threers::wgpu::TextureFormat::Rgba8Unorm)

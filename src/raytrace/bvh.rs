@@ -35,7 +35,7 @@ pub struct RtHit {
     pub u: f32,
     pub v: f32,
     /// The instance the triangle was hit through
-    /// (`RaytraceScene::instances`), [`NO_INSTANCE`] for one in world space.
+    /// (`RaytraceScene::instances`), `NO_INSTANCE` for one in world space.
     pub instance: u32,
 }
 

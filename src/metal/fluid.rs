@@ -74,7 +74,7 @@ const FORMAT: NSUInteger = pixel_format::RGBA16_FLOAT;
 ///
 /// [`Uniform`](Self::Uniform), every field four channels of half float, is
 /// the default and what the parity tests hold to the wgpu picture — see
-/// [`FORMAT`]. [`Narrow`](Self::Narrow) stores what each field actually uses,
+/// `FORMAT`. [`Narrow`](Self::Narrow) stores what each field actually uses,
 /// as the wgpu module does: velocity in two channels, pressure, divergence,
 /// curl and the rays in one. The solver grids shrink to a half and a quarter;
 /// the dye, which is most of the memory, keeps its four.

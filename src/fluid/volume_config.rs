@@ -25,7 +25,7 @@ pub struct FluidConfig3d {
     pub pressure: f32,
     pub pressure_iterations: u32,
     /// How fast the fluid runs, as a multiple of real time. Applied by
-    /// [`FluidSim3d::update`] and not by [`step`](FluidSim3d::step), for the
+    /// `FluidSim3d::update` and not by `step`, for the
     /// reason the plane's [`time_scale`](super::FluidConfig::time_scale)
     /// gives.
     pub time_scale: f32,
@@ -63,10 +63,10 @@ pub struct FluidConfig3d {
     /// Draw the frame rate over the picture.
     ///
     /// Off by default. The number is the volume's own render cadence,
-    /// measured between calls to [`render`](FluidSim3d::render) — not the
+    /// measured between calls to `render` — not the
     /// application's frame rate, which may be doing other things, and not
     /// the GPU's time in the solver, which is
-    /// [`stage_ms`](FluidSim3d::stage_ms).
+    /// `stage_ms`.
     pub show_fps: bool,
     /// Average the ray march over this many frames.
     ///
@@ -118,7 +118,7 @@ pub struct FluidConfig3d {
     /// the memory and half the bandwidth of `rgba16float`, which on the
     /// largest field in the volume is the difference between one resolution
     /// level and the next. Set it false to measure what it costs; see
-    /// [`FluidFormats::volume_dye`].
+    /// `FluidFormats::volume_dye`.
     pub compact_dye: bool,
     /// Vorticity confinement. The same knob as in two dimensions and the same
     /// effect: it is what decides whether this looks like smoke.
@@ -129,7 +129,7 @@ pub struct FluidConfig3d {
     pub gradient_scale: f32,
     /// Radius of a splat, as a fraction of the volume.
     pub splat_radius: f32,
-    /// How hard a drag pushes, for [`impulse_at_screen`](FluidSim3d::impulse_at_screen).
+    /// How hard a drag pushes, for `impulse_at_screen`.
     ///
     /// The drag is already in world units at the depth it acts on, so this
     /// only has to turn "a fraction of the screen" into "voxels a second" —

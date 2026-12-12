@@ -414,6 +414,7 @@ impl Body {
     /// two cannot differ.
     /// The body with every face that lies across the seam of a spline closed on
     /// itself put on the same spline opened where the face does not go.
+    #[cfg(feature = "brep-kernel")]
     pub(super) fn off_seams(&self) -> std::borrow::Cow<'_, Body> {
         let mut out = std::borrow::Cow::Borrowed(self);
         for fi in 0..self.faces.len() {
@@ -421,7 +422,7 @@ impl Body {
                 let here: &Body = &out;
                 let surface = &here.surfaces[here.faces[fi].surface];
                 let Surface::Nurbs(n) = surface else { break };
-                let Some((lo, hi)) = super::fuse::closes(surface)[k] else {
+                let Some((lo, hi)) = closes(surface)[k] else {
                     continue;
                 };
                 let span = hi - lo;
@@ -503,6 +504,7 @@ impl Body {
         out
     }
 
+    #[cfg(feature = "brep-kernel")]
     pub(crate) fn meet(&mut self, other: &Body, tolerance: f64) {
         let boxes: Vec<(V3, V3, &Surface)> = other
             .faces
@@ -1217,6 +1219,8 @@ impl Body {
             return false;
         }
 
+        // Replaced below by the constrained fill, which needs `brep-csg`.
+        #[cfg_attr(not(feature = "brep-csg"), allow(unused_mut))]
         let mut tris = if bridged.is_some() {
             earclip(&ring_uv)
         } else {
@@ -2149,7 +2153,7 @@ fn tangent_circle(edge: &[usize], vertices: &[V3], a: &Surface, b: &Surface) -> 
         return None;
     }
     let points: Vec<V3> = edge.iter().map(|&v| vertices[v]).collect();
-    let (centre, _, radius, _) = super::fuse::circle_through(&points)?;
+    let (centre, _, radius, _) = circle_through(&points)?;
     Some((centre, radius))
 }
 
@@ -4781,4 +4785,73 @@ fn earclip(points: &[[f64; 2]]) -> Vec<[usize; 3]> {
         out.push([idx[0], idx[1], idx[2]]);
     }
     out
+}
+
+// Pure geometry the kernel shares, here so a `brep` build without it has
+// them (`refine_edges` needs both).
+
+/// The ends of a spline's domain in each direction it closes in.
+pub(super) fn closes(s: &Surface) -> [Option<(f64, f64)>; 2] {
+    let Surface::Nurbs(n) = s else {
+        return [None; 2];
+    };
+    let (u, v) = (n.domain_u(), n.domain_v());
+    let shut = |point: &dyn Fn(f64, f64) -> V3, along: (f64, f64), across: (f64, f64)| {
+        (0..=8).all(|i| {
+            let t = across.0 + (across.1 - across.0) * i as f64 / 8.0;
+            let (p, q) = (point(along.0, t), point(along.1, t));
+            v3::dist(p, q) <= 1e-9 * (1.0 + v3::norm(p))
+        }) && {
+            // And is not a point all the way: a pole is no seam.
+            let t = 0.5 * (across.0 + across.1);
+            let m = 0.5 * (along.0 + along.1);
+            v3::dist(point(along.0, t), point(m, t)) > 1e-9
+        }
+    };
+    [
+        shut(&|a, t| n.point(a, t), u, v).then_some(u),
+        shut(&|a, t| n.point(t, a), v, u).then_some(v),
+    ]
+}
+
+/// The circle a polyline's points all lie on, to rounding: centre, normal,
+/// radius, and the sag of its longest chord. `None` for a straight one, or
+/// one that is not a circle.
+pub(super) fn circle_through(pts: &[V3]) -> Option<(V3, V3, f64, f64)> {
+    let n = pts.len();
+    if n < 4 {
+        return None;
+    }
+    let (a, m, b) = (pts[0], pts[n / 3], pts[2 * n / 3]);
+    let (u, w) = (v3::sub(m, a), v3::sub(b, a));
+    let uxw = v3::cross(u, w);
+    let l2 = v3::dot(uxw, uxw);
+    if l2 <= 1e-24 {
+        return None;
+    }
+    let t = v3::cross(
+        v3::sub(v3::scale(w, v3::dot(u, u)), v3::scale(u, v3::dot(w, w))),
+        uxw,
+    );
+    let centre = v3::add(a, v3::scale(t, 0.5 / l2));
+    let r = v3::dist(a, centre);
+    let normal = v3::normalize(uxw)?;
+    let eps = 1e-9 * r.max(1.0);
+    let on = pts.iter().all(|p| {
+        let d = v3::sub(*p, centre);
+        (v3::norm(d) - r).abs() <= eps && v3::dot(d, normal).abs() <= eps
+    });
+    if !on {
+        return None;
+    }
+    let chord = pts
+        .windows(2)
+        .map(|w| v3::dist(w[0], w[1]))
+        .fold(0.0, f64::max);
+    Some((
+        centre,
+        normal,
+        r,
+        r - (r * r - chord * chord / 4.0).max(0.0).sqrt(),
+    ))
 }

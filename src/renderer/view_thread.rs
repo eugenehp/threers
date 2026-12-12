@@ -731,7 +731,7 @@ impl ViewProducer {
                 log::warn!("view producer: waiting for the GPU: {e}");
             }
             #[cfg(target_arch = "wasm32")]
-            drop(oldest);
+            let _ = oldest;
         }
     }
 

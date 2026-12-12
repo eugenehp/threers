@@ -15,7 +15,7 @@
 //! frozen frame, it does not compute one.
 //!
 //! Render it with a refracting liquid —
-//! [`water_material`](super::water_material), or a tinted
+//! `water_material`, or a tinted
 //! [`PhysicalMaterial`](crate::materials::PhysicalMaterial) with attenuation
 //! for a drink.
 

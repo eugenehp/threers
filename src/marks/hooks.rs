@@ -354,6 +354,9 @@ mod tests {
 
     #[test]
     fn a_broken_hook_is_reported_not_swallowed() {
+        if !crate::ShaderMaterial::VALIDATION_AVAILABLE {
+            return;
+        }
         let hooks = ShaderHooks {
             instance: Some(
                 "fn hook_instance(i: MarkInstance) -> MarkInstance { return 1.0; }".into(),

@@ -230,6 +230,8 @@ pub mod kinds {
     pub const SSGI_DENOISE: u32 = 112;
     pub const SSGI_COMPOSITE: u32 = 113;
     pub const TAA_RESOLVE: u32 = 114;
+    /// The learned temporal resolve's history and depth cue (`TemporalAaPass` `learned`).
+    pub const TAA_GATHER: u32 = 155;
     pub const STRUCTURE_TENSOR: u32 = 115;
     pub const ANISO_KUWAHARA: u32 = 116;
     pub const PIXEL_SORT: u32 = 117;

@@ -4,16 +4,16 @@
 //! grid, and a donut's slices extruded.
 //!
 //! The axes are d3's: each value range rounded out to round numbers
-//! ([`ScaleLinear::nice`]), gridlines at its ticks on the back and left
+//! ([`ScaleLinear::nice`](crate::math::ScaleLinear::nice)), gridlines at its ticks on the back and left
 //! walls (and the floor, for a scatter plot), labelled to the places the
 //! step needs. Categories run along the front edge, series down the right.
-//! Colours are a categorical palette by series, or a [`ColorRamp`] by value.
+//! Colours are a categorical palette by series, or a [`ColorRamp`](crate::math::ColorRamp) by value.
 //!
-//! A [`Chart3d`] is layers to draw over a scene ([`layers`](Chart3d::layers)),
+//! A [`Chart3d`](crate::marks::chart3d::Chart3d) is layers to draw over a scene ([`layers`](crate::marks::chart3d::Chart3d::layers)),
 //! a floor and — for a surface — a mesh for the scene
-//! ([`add_to`](Chart3d::add_to)), and what a picked instance of its data
-//! layer stands for ([`describe`](Chart3d::describe),
-//! [`highlight`](Chart3d::highlight)).
+//! ([`add_to`](crate::marks::chart3d::Chart3d::add_to)), and what a picked instance of its data
+//! layer stands for ([`describe`](crate::marks::chart3d::Chart3d::describe),
+//! [`highlight`](crate::marks::chart3d::Chart3d::highlight)).
 //!
 //! ```no_run
 //! use threers::captions::CaptionFont;

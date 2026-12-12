@@ -1,5 +1,5 @@
 //! A phone as a window into the scene, where the browser has no immersive
-//! WebXR to give (Safari on iPhone and iPad): an [`XrSource`] that turns
+//! WebXR to give (Safari on iPhone and iPad): an `XrSource` that turns
 //! the view with the phone (its motion sensors: turning, not walking, three
 //! degrees of freedom), shows the rear camera behind what it draws (or the
 //! scene's own room, without one), and gives taps on the screen as fingers

@@ -244,7 +244,7 @@ pub fn condensation_haze(p: Vector3, physics: &DropPhysics, runs: &[Run]) -> f32
 }
 
 /// The drops as an instanced mesh of irregular caps in `material` (usually
-/// [`super::water_material`]): each seated on the surface along its normal
+/// `water_material`): each seated on the surface along its normal
 /// (its base a few percent of its radius into it — give the drops a higher
 /// path-tracing `priority` than the surface's material),
 /// drawn out downhill by its stretch, turned and shaped a little

@@ -3133,6 +3133,12 @@ impl Renderer {
         self.state_pipelines.source().cache()
     }
 
+    /// The device and queue, for passes in this crate that encode their own
+    /// work (`TemporalAaPass`'s learned resolve).
+    pub(crate) fn gpu(&self) -> (&Arc<wgpu::Device>, &Arc<wgpu::Queue>) {
+        (&self.device, &self.queue)
+    }
+
     pub fn color_format(&self) -> wgpu::TextureFormat {
         self.color_format
     }

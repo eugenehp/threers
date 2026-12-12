@@ -1345,7 +1345,7 @@ pub struct RaytraceScene {
     /// Each triangle's light group (low byte) and matte (high byte), 255 for
     /// none; parallel to `tris`.
     pub tri_tags: Vec<u16>,
-    /// Each triangle's entry in `crypto_names` ([`NO_CRYPTO`] for none);
+    /// Each triangle's entry in `crypto_names` (`NO_CRYPTO` for none);
     /// parallel to `tris`, and empty without `RaytraceSettings::cryptomatte`.
     pub tri_crypto: Vec<u32>,
     /// The names Cryptomatte knows the scene's surfaces by.
@@ -2053,7 +2053,7 @@ impl RaytraceScene {
     }
 
     /// Triangle `triangle`'s corners in world space, as hit through
-    /// `instance` ([`NO_INSTANCE`] for a world-space one).
+    /// `instance` (`NO_INSTANCE` for a world-space one).
     pub fn world_triangle(&self, triangle: u32, instance: u32) -> [Vector3; 3] {
         let t = self.tris[triangle as usize];
         match self.instances.get(instance as usize) {

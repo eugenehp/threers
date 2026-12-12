@@ -599,7 +599,7 @@ pub async fn acquire_browser_gpu(
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("threers device"),
-            required_features: crate::gpu::renderer_features(&adapter),
+            required_features: crate::gpu::renderer_features(adapter),
             required_limits: adapter.limits(),
             ..Default::default()
         })

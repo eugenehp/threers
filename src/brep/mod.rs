@@ -42,7 +42,8 @@ pub mod check;
 pub mod curve3d;
 #[cfg(feature = "brep-kernel")]
 pub mod fuse;
-#[cfg(feature = "brep-csg")]
+// Plain `brep` needs it too: `Body::refine_edges` settles points on the
+// intersection of two faces.
 pub mod intersect;
 #[cfg(feature = "brep-kernel")]
 pub mod planar;

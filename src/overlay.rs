@@ -1695,7 +1695,7 @@ impl Overlay {
         (laid.width, laid.height)
     }
 
-    /// The size of `text` as one line, however wide: [`measure_text`]
+    /// The size of `text` as one line, however wide: `measure_text`
     /// (Self::measure_text) lays it out as a caption, which wraps it inside
     /// the frame's safe width — a UI's line of text wider than that came out
     /// narrower than it is drawn (so mis-wrapped and mis-centred).

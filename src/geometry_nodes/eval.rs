@@ -15,8 +15,8 @@
 //! alive for the whole scope, so no other field can reuse it meanwhile.
 //!
 //! Switch and Index Switch evaluate only the branches some element takes;
-//! when the branches depend on nothing but their own element ([`pointwise`])
-//! each runs on just the elements that take it, through a [`Subset`] of the
+//! when the branches depend on nothing but their own element (`pointwise`)
+//! each runs on just the elements that take it, through a `Subset` of the
 //! context. A subset's scope reads values its parent scope already has.
 //!
 //! Code that evaluates several fields on one context — a selection and an

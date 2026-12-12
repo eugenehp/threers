@@ -155,7 +155,7 @@ impl std::fmt::Debug for ScaleRichAngles {
     }
 }
 
-/// A scale-rich network generator. See the [module docs](self).
+/// A scale-rich network generator. See the module docs.
 #[derive(Clone)]
 pub struct ScaleRich {
     alpha: f64,

@@ -382,7 +382,7 @@ impl Surface {
     pub fn closure(&self) -> (Option<f64>, Option<f64>) {
         match self {
             Surface::Nurbs(_) => {
-                let [u, v] = super::fuse::closes(self);
+                let [u, v] = super::body::closes(self);
                 (u.map(|(a, b)| b - a), v.map(|(a, b)| b - a))
             }
             _ => self.period(),

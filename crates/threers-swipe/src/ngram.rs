@@ -34,7 +34,7 @@
 //! disk as they are looked at, and the system counts them against no one's
 //! memory. The words are mapped too, with where each ends, and a trie of
 //! them: a word's id, or the words a prefix begins, a walk of its letters
-//! ([`Trie`]; a file without one bisects the words by spelling). Nothing of
+//! (`Trie`; a file without one bisects the words by spelling). Nothing of
 //! the model is held but its header, where read it takes 10–14 MB for
 //! 40 000 words. The file is about three and a half times the binary
 //! form's size.

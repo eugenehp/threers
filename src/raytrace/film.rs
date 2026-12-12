@@ -289,7 +289,7 @@ pub struct ExtraLayout {
     pub cryptomatte: bool,
     /// The film holds spectral transport's raw RGB
     /// ([`RaytraceSettings::spectral`](super::RaytraceSettings::spectral)):
-    /// its colours are corrected ([`super::bsdf::spectral_correct`]) as they
+    /// its colours are corrected (`super::bsdf::spectral_correct`) as they
     /// are resolved.
     pub spectral: bool,
 }

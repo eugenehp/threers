@@ -1,7 +1,7 @@
 //! HEIF still images (`.heic`, ISO/IEC 23008-12) to RGBA: the primary
 //! image of the file, a single HEVC picture or a grid of HEVC tiles (as
 //! iPhones and iPads write photos and screenshots), decoded with
-//! [`HevcDecoder`](crate::decode::HevcDecoder), with its `colr` colour,
+//! [`HevcDecoder`], with its `colr` colour,
 //! rotation (`irot`) and mirroring (`imir`) applied.
 //!
 //! Thumbnails, alpha planes, depth maps and other auxiliary images are left

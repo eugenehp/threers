@@ -168,6 +168,8 @@ impl Rate {
 
     /// Force the history and the number the read-out shows.
     #[cfg(test)]
+    // Read by the simulation's tests, which need the `fluid` feature.
+    #[cfg_attr(not(feature = "fluid"), allow(dead_code))]
     pub(crate) fn pin_frame_times(&mut self, ms: &[f32]) {
         for v in ms {
             self.frames.push(*v);
@@ -179,6 +181,8 @@ impl Rate {
     /// Force the number alone, so a test can check the glyphs at a value it
     /// chose rather than at whatever the clock said.
     #[cfg(test)]
+    // Read by the simulation's tests, which need the `fluid` feature.
+    #[cfg_attr(not(feature = "fluid"), allow(dead_code))]
     pub(crate) fn pin_fps(&mut self, fps: f32) {
         self.fps = fps;
         self.pinned = true;

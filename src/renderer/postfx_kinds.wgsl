@@ -2343,6 +2343,42 @@ fn fx_taa_resolve(uv: vec2<f32>) -> vec4<f32> {
     return fx_raw(vec4<f32>(max((cur.rgb * wc + h * wh) / (wc + wh), vec3<f32>(0.0)), cur.a));
 }
 
+// 155: what the learned resolve (TemporalAaPass `learned`) takes from the
+// history, fetched as 114 fetches it: rgb, the history where the pixel was
+// (motion from the nearest of the 3 × 3); a, the depth cue — last frame's
+// distance there against this pixel's now, relative, × 10, at most 1 (0
+// without last frame's depth) — or 2 where there is no history (the first
+// frame, or motion from off screen). Inputs and params2 as 114.
+fn fx_taa_gather(uv: vec2<f32>) -> vec4<f32> {
+    let t = vec2<f32>(1.0) / vec2<f32>(textureDimensions(input_tex, 0));
+    var nearest = 2.0;
+    var at = uv;
+    for (var j = -1; j <= 1; j = j + 1) {
+        for (var i = -1; i <= 1; i = i + 1) {
+            let q = uv + vec2<f32>(f32(i), f32(j)) * t;
+            let qd = fx_hw_depth(q);
+            if (qd < nearest) {
+                nearest = qd;
+                at = q;
+            }
+        }
+    }
+    if (u.params2.z > 0.5) {
+        return vec4<f32>(0.0, 0.0, 0.0, 2.0);
+    }
+    let prev_uv = uv - fx_mb_raw_velocity(at);
+    if (any(prev_uv < vec2<f32>(0.0)) || any(prev_uv > vec2<f32>(1.0))) {
+        return vec4<f32>(0.0, 0.0, 0.0, 2.0);
+    }
+    var cue = 0.0;
+    if (u.params2.w > 0.5) {
+        let now = fx_taa_linear_depth(fx_hw_depth(uv));
+        let then = fx_taa_linear_depth(fx_noise_depth(prev_uv));
+        cue = clamp(abs(then - now) / max(now, 1e-3) * 10.0, 0.0, 1.0);
+    }
+    return vec4<f32>(fx_depth_tex(prev_uv).rgb, cue);
+}
+
 // ---- 115-116: threers's own: OilPaintPass ---------------------------------
 
 // 115: the structure tensor of the luminance, from a Sobel gradient:
@@ -3877,6 +3913,7 @@ fn postfx_fragment_ext(
         case 112u: { return fx_ssgi_denoise(uv); }
         case 113u: { return fx_ssgi_composite(uv); }
         case 114u: { return fx_taa_resolve(uv); }
+        case 155u: { return fx_taa_gather(uv); }
         case 115u: { return fx_structure_tensor(uv); }
         case 116u: { return fx_aniso_kuwahara(uv); }
         case 117u: { return fx_pixel_sort(uv); }

@@ -217,6 +217,17 @@ pub enum Antialias {
     /// in order; [`reset_temporal`](HeadlessRenderer::reset_temporal) at a
     /// cut.
     TemporalUpscale { scale: f32 },
+    /// [`Temporal`](Self::Temporal) with a trained network steering the
+    /// resolve per pixel — how much of the new frame to take, how hard to
+    /// clip the history — instead of one blend and one clip for the frame
+    /// (`TemporalAaPass`'s `learned`). Where the network cannot run (WebGL2,
+    /// the Metal backend, a frame past its largest size or not divisible by
+    /// 4) it is `Temporal`. Call once a frame, in order.
+    ///
+    /// Experimental: it flickers more than `Temporal` on fine texture and
+    /// costs tens of milliseconds a frame at 1080p (docs/headless-render.md,
+    /// "Learned temporal").
+    Learned,
     /// SMAA T2x: SMAA 1x on each frame, two sub-pixel positions a quarter
     /// pixel apart along a diagonal, each frame blended half and half with
     /// the history that follows motion (`TemporalAaPass` with `smaa`,
@@ -235,6 +246,7 @@ impl Antialias {
             Antialias::Ssaa { .. }
             | Antialias::Taa
             | Antialias::Temporal
+            | Antialias::Learned
             | Antialias::TemporalUpscale { .. }
             | Antialias::SmaaT2x => 1,
         }
@@ -246,6 +258,7 @@ impl Antialias {
             | Antialias::Ssaa { .. }
             | Antialias::Taa
             | Antialias::Temporal
+            | Antialias::Learned
             | Antialias::TemporalUpscale { .. }
             | Antialias::SmaaT2x => 1,
             Antialias::Custom { msaa, .. } if msaa <= 1 => 1,
@@ -281,6 +294,12 @@ impl Antialias {
                 Box::new(p)
             }
             Antialias::Temporal => Box::new(TemporalAaPass::new(0, 0)),
+            Antialias::Learned => {
+                use crate::postprocessing::{ParamValue, Pass as _};
+                let mut p = TemporalAaPass::new(0, 0);
+                p.set("learned", ParamValue::Bool(true));
+                Box::new(p)
+            }
             Antialias::SmaaT2x => {
                 use crate::postprocessing::{ParamValue, Pass as _};
                 let mut p = TemporalAaPass::new(0, 0);
@@ -642,6 +661,8 @@ pub struct HeadlessRenderer {
     config: HeadlessConfig,
     render_width: u32,
     render_height: u32,
+    /// The adapter the device was opened on, for reports.
+    adapter_info: wgpu::AdapterInfo,
     /// Mapping buffers, recycled. Allocating one per frame costs an allocation
     /// and a free inside the frame loop for no benefit — the size never changes.
     spare: Vec<wgpu::Buffer>,
@@ -775,6 +796,7 @@ impl HeadlessRenderer {
         instance_desc.backends = wgpu::Backends::PRIMARY;
         let instance = wgpu::Instance::new(instance_desc);
         let adapter = request_headless_adapter(&instance, &config)?;
+        let adapter_info = adapter.get_info();
 
         let adapter_limits = adapter.limits();
         let mut limits = if config.high_resolution {
@@ -822,7 +844,12 @@ impl HeadlessRenderer {
                 .iter()
                 .all(|f| adapter.get_texture_format_features(*f).flags.sample_count_supported(8));
         if wants8 && !can8 {
-            eprintln!("threers: 8x MSAA is not supported by this adapter for {:?}; using 4x", config.color_format);
+            // Once a process: a program building many renderers needs to hear
+            // it once, not once each.
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| {
+                eprintln!("threers: 8x MSAA is not supported by this adapter for {:?}; using 4x", config.color_format);
+            });
         }
         let msaa8 = wants8 && can8;
         let msaa8_feature = if msaa8 {
@@ -893,6 +920,7 @@ impl HeadlessRenderer {
             render_height,
             spare: Vec::new(),
             pending: None,
+            adapter_info,
             rgb_queue: std::collections::VecDeque::new(),
             read_ahead: std::env::var("READAHEAD")
                 .ok()
@@ -944,6 +972,12 @@ impl HeadlessRenderer {
     pub fn queue(&self) -> &Arc<wgpu::Queue> {
         self.leave_metal("HeadlessRenderer::queue");
         &self.queue
+    }
+
+    /// The GPU this renderer draws on (name, backend, driver), as wgpu
+    /// reports it: for benchmarks and logs to say what they measured.
+    pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
     }
 
     /// Block until the GPU has finished everything submitted — what a timing
