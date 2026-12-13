@@ -25,7 +25,11 @@ impl WebGifWriter {
         use crate::codec::gif::{GifOptions, GifWriter, PaletteMode};
         let opts = GifOptions::default()
             .colors(colors.clamp(2, 256))
-            .dither(true)
+            // No dithering, and a light lossy pass: on rendered scenes'
+            // smooth shading the two make a clip about a third the size at
+            // ~41 dB, where dithering made it bigger and no better.
+            .dither(false)
+            .lossy(2)
             .diff_rects(true)
             .transparency(false)
             .palette_mode(PaletteMode::Local);
@@ -66,31 +70,74 @@ impl WebGifWriter {
 #[wasm_bindgen]
 pub struct WebMp4Writer {
     inner: Option<crate::codec::mp4_stream::Mp4StreamWriter<std::io::Cursor<Vec<u8>>>>,
+    /// The AAC encoder for the audio track, when there is one.
+    audio: Option<crate::codec::aac::encoder::AacEncoder>,
 }
 
 #[wasm_bindgen]
 impl WebMp4Writer {
     /// `avcc` is the encoder's `decoderConfig.description`; `timescale` the
     /// ticks per second sample durations are given in (WebCodecs uses µs).
+    /// A non-zero `audio_rate` adds a stereo AAC track at that sample rate
+    /// (44100 or 48000), fed by [`push_audio`](Self::push_audio).
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: u32,
         height: u32,
         timescale: u32,
         avcc: &[u8],
+        audio_rate: Option<u32>,
     ) -> Result<WebMp4Writer, JsValue> {
-        use crate::codec::mp4_stream::{Mp4StreamWriter, VideoConfig};
+        use crate::codec::aac::encoder::{AacEncoder, EncoderConfig, DELAY};
+        use crate::codec::mp4_stream::{AudioCoding, AudioConfig, Mp4StreamWriter, VideoConfig};
         let video = VideoConfig {
             width,
             height,
             timescale: timescale.max(1),
             avcc: avcc.to_vec(),
         };
-        let writer = Mp4StreamWriter::new(std::io::Cursor::new(Vec::new()), video, None)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let err = |e: &dyn std::fmt::Display| JsValue::from_str(&e.to_string());
+        let audio = match audio_rate.filter(|&r| r > 0) {
+            Some(rate) => Some(
+                AacEncoder::new(EncoderConfig::new(rate, 2, 160_000))
+                    .map_err(|e| JsValue::from_str(&format!("{e:?}")))?,
+            ),
+            None => None,
+        };
+        let audio_config = audio.as_ref().map(|enc| AudioConfig {
+            sample_rate: audio_rate.unwrap_or(0),
+            channels: 2,
+            bits_per_sample: 16,
+            coding: AudioCoding::Aac {
+                asc: enc.audio_specific_config().to_vec(),
+            },
+            encoder_delay: DELAY as u32,
+        });
+        let writer = Mp4StreamWriter::new(std::io::Cursor::new(Vec::new()), video, audio_config)
+            .map_err(|e| err(&e))?;
         Ok(Self {
             inner: Some(writer),
+            audio,
         })
+    }
+
+    /// Adds stereo audio, the channels as equal-length runs of samples in
+    /// -1…1; any length, as often as wanted. Without an audio track it is
+    /// ignored.
+    #[wasm_bindgen(js_name = pushAudio)]
+    pub fn push_audio(&mut self, left: &[f32], right: &[f32]) -> Result<(), JsValue> {
+        let (Some(writer), Some(enc)) = (self.inner.as_mut(), self.audio.as_mut()) else {
+            return Ok(());
+        };
+        let units = enc
+            .push(&[left, right])
+            .map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
+        for unit in units {
+            writer
+                .write_audio_packet(&unit, crate::codec::aac::encoder::FRAME as u32)
+                .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        }
+        Ok(())
     }
 
     /// Adds one coded frame: length-prefixed NAL units, its duration in the
@@ -113,10 +160,18 @@ impl WebMp4Writer {
 
     /// The finished file. The writer is spent afterwards.
     pub fn finish(&mut self) -> Result<js_sys::Uint8Array, JsValue> {
-        let writer = self
+        let mut writer = self
             .inner
             .take()
             .ok_or_else(|| JsValue::from_str("WebMp4Writer: already finished"))?;
+        // The audio encoder's last frames, and the silence that flushes it.
+        if let Some(mut enc) = self.audio.take() {
+            for unit in enc.finish() {
+                writer
+                    .write_audio_packet(&unit, crate::codec::aac::encoder::FRAME as u32)
+                    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            }
+        }
         let (_, sink) = writer
             .finish_with_sink()
             .map_err(|e| JsValue::from_str(&e.to_string()))?;

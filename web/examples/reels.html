@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>slot reels — threers</title>
+  <link rel="stylesheet" href="/web/examples/controls-demo.css">
+  <style>
+    :root { color-scheme: dark; --scene: #120c10; }
+    .toolbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      padding: 10px 16px; border-bottom: 1px solid var(--border);
+      background: var(--panel); font-size: 13px;
+    }
+    .toolbar button, header button {
+      font: inherit; padding: 5px 11px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    header button { padding: 3px 9px; }
+    .toolbar button:hover:not(:disabled), .inspector button:hover:not(:disabled) { border-color: var(--accent); }
+    .toolbar button.primary { background: #d4202c; border-color: transparent; color: #fff; font-weight: 700; letter-spacing: 0.04em; }
+    .toolbar button:disabled { opacity: 0.5; cursor: wait; }
+    .toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
+    #status { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+    .layout { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 16px; align-items: flex-start; }
+    .text { flex: 0 1 300px; display: flex; flex-direction: column; gap: 6px; }
+    .text textarea {
+      width: 100%; min-height: 300px; resize: vertical; box-sizing: border-box;
+      font: 14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 8px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text);
+    }
+    .text small { color: var(--muted); line-height: 1.45; display: block; margin-top: 6px; }
+    .text summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+    .symbols { display: flex; flex-wrap: wrap; gap: 3px; }
+    .symbols button {
+      font: 16px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+      width: 30px; height: 30px; padding: 0; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+    }
+    .symbols button.word { font: 700 11px system-ui, sans-serif; width: auto; padding: 0 6px; }
+    .symbols button:hover { border-color: var(--accent); }
+    .view { flex: 1 1 480px; min-width: 0; position: sticky; top: 12px; }
+    .stage { position: relative; }
+    #canvas { width: 100%; display: block; background: var(--scene); border-radius: 6px; max-height: 76vh; cursor: grab; touch-action: none; }
+    .view small { color: var(--muted); font-size: 12px; }
+    #err { color: #f66; padding: 0 16px 8px; white-space: pre-wrap; }
+    code { font-size: 12px; }
+    /* The settings, in folding sections beside the machine. */
+    .inspector {
+      flex: 0 0 272px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto;
+      display: flex; flex-direction: column; gap: 8px; font-size: 13px;
+    }
+    .inspector details { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+    .inspector summary {
+      cursor: pointer; padding: 7px 10px; font-weight: 600; font-size: 12px; letter-spacing: 0.04em;
+      text-transform: uppercase; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px;
+    }
+    .inspector summary::-webkit-details-marker { display: none; }
+    .inspector summary::before { content: '▸'; font-size: 10px; transition: transform 0.15s; }
+    .inspector details[open] summary::before { transform: rotate(90deg); }
+    .inspector details[open] summary { color: var(--text); }
+    .inspector details > :not(summary) { margin: 0 10px 8px; }
+    .inspector .row { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+    .inspector .row > span:first-child { flex: 0 0 74px; color: var(--muted); font-size: 12px; }
+    .inspector .row > i { font-style: normal; color: var(--muted); }
+    .inspector .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+    .inspector .grid2 .row > span:first-child { flex-basis: auto; }
+    .inspector select, .inspector button, .inspector input[type=number], .inspector input[type=text] {
+      font: inherit; padding: 4px 7px; border-radius: 6px; min-width: 0;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    .inspector select, .inspector input[type=text] { flex: 1 1 0; }
+    .inspector input[type=number] { width: 4.5em; }
+    .inspector input[type=range] { flex: 1 1 0; min-width: 0; accent-color: #d4202c; }
+    .inspector output { flex: 0 0 3.2em; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; font-size: 12px; }
+    .inspector button { cursor: pointer; }
+    .inspector .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 2px; }
+    .inspector .checks label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+    .inspector-foot { display: flex; gap: 6px; }
+    .inspector-foot button { flex: 1; }
+    #settings { display: none; }
+    @media (max-width: 760px) {
+      #settings { display: inline-block; }
+      body:not(.settings-open) .inspector { display: none; }
+      .text, .view, .inspector { flex: 1 1 auto; width: 100%; }
+      .view { order: -1; }
+      .view, .inspector { position: static; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>threers <span class="tag">· slot reels</span></h1>
+    <span class="status" id="backend">wasm</span>
+    <nav>
+      <a href="/web/examples/flipboard.html">split-flap board</a>
+      <a href="/web/examples/">all examples</a>
+    </nav>
+    <button id="settings" type="button">Settings</button>
+  </header>
+  <div class="toolbar">
+    <button class="primary" id="spin" type="button" title="spin to the next page (Space, or pull the lever)">SPIN</button>
+    <button id="apply" type="button" title="spin to the text as it is now (Ctrl+Enter)">Show</button>
+    <button id="restart" type="button" title="from the first page again (R)">↺ Restart</button>
+    <span class="sep"></span>
+    <button id="png" type="button" title="a still of the machine">Save PNG</button>
+    <button id="usdz" type="button" title="every page spinning in once, for Quick Look, Reality Composer and RealityKit">Export USDZ</button>
+    <button id="gif" type="button" title="every page spinning in once, as a looping GIF (needs a wasm build with NATIVE_CODEC=1)">Export GIF</button>
+    <span id="status">loading…</span>
+  </div>
+  <div id="err"></div>
+  <div class="layout">
+    <div class="text">
+      <textarea id="text" spellcheck="false"></textarea>
+      <div class="symbols" id="symbols" title="put a symbol in at the cursor"></div>
+      <details><summary>How to write the reels</summary>
+        <small>
+          Every cell is a reel. A line of <code>---</code> starts the next
+          page; a new line or <code>|</code> starts the next row, and long
+          lines wrap. Letters show as capitals, with
+          <code>0-9 . : - / ' , ! ? &amp; + ( ) # % = * " &lt; &gt; @ $</code>.
+          Emoji land as symbols, <code>{7}</code> is a lucky seven,
+          <code>{bar}</code> a BAR and <code>{?}</code> whatever the reel
+          stops on. A row of three or more of the same symbol is a win: the
+          lights go wild. Typing spins the page you're on after a pause.
+        </small>
+      </details>
+    </div>
+    <div class="view">
+      <div class="stage">
+        <canvas id="canvas"></canvas>
+      </div>
+      <small>Drag to orbit, scroll to zoom, right-drag to pan; click the lever to spin.</small>
+    </div>
+    <aside class="inspector" id="inspector" aria-label="settings">
+      <details data-sec="reels" open><summary>Reels</summary>
+        <label class="row" title="one tall drum down each column showing every row, as on a slot machine; or a small drum in every cell"><span>drums</span>
+          <select id="mode"><option value="slot">one per column</option><option value="cells">one per cell</option></select>
+        </label>
+        <div class="grid2">
+          <label class="row"><span>rows</span><input id="rows" type="number" min="1" max="12" value="3"></label>
+          <label class="row"><span>columns</span><input id="cols" type="number" min="1" max="40" value="9"></label>
+        </div>
+        <label class="row"><span>align</span>
+          <select id="align"><option value="left">left</option><option value="center" selected>centre</option><option value="right">right</option></select>
+          <select id="valign"><option value="top">top</option><option value="middle" selected>middle</option><option value="bottom">bottom</option></select>
+        </label>
+        <label class="row" title="how long a page stays up before the next spin"><span>hold</span><input id="hold" type="number" min="0.5" max="120" step="0.5" value="4"><i>s</i></label>
+        <div class="checks"><label title="spin on to the next page by itself"><input id="auto" type="checkbox" checked> auto play</label></div>
+      </details>
+      <details data-sec="spin" open><summary>Spin</summary>
+        <label class="row"><span>stop order</span>
+          <select id="order">
+            <option value="columns">left to right</option>
+            <option value="reverse">right to left</option>
+            <option value="rows">row by row</option>
+            <option value="centre">middle out</option>
+            <option value="random">random</option>
+            <option value="together">all at once</option>
+          </select>
+        </label>
+        <label class="row" title="what the reels carry between their stops"><span>strip</span>
+          <select id="strip">
+            <option value="fruit">fruit and sevens</option>
+            <option value="letters">letters</option>
+            <option value="mixed">both</option>
+          </select>
+        </label>
+        <label class="row" title="the first reel's spin"><span>spin</span><input id="spintime" type="range" min="0.4" max="4" step="0.05" value="1.2"><output for="spintime"></output></label>
+        <label class="row" title="the wait between one reel stopping and the next"><span>stagger</span><input id="stagger" type="range" min="0" max="0.6" step="0.01" value="0.14"><output for="stagger"></output></label>
+        <label class="row" title="symbols a second at full speed"><span>speed</span><input id="speed" type="range" min="4" max="40" step="1" value="18"><output for="speed"></output></label>
+        <label class="row" title="how far a reel overshoots as it stops"><span>bounce</span><input id="bounce" type="range" min="0" max="0.6" step="0.01" value="0.25"><output for="bounce"></output></label>
+        <div class="checks">
+          <label title="reels whose symbol stays the same don't spin"><input id="hold-same" type="checkbox"> hold unchanged</label>
+          <label title="the reels' whirr, a thunk as each stops, a chime for a win"><input id="sound" type="checkbox"> sound</label>
+        </div>
+      </details>
+      <details data-sec="look" open><summary>Look</summary>
+        <label class="row"><span>cabinet</span>
+          <select id="style">
+            <option value="classic">classic red</option>
+            <option value="gold">gold</option>
+            <option value="chrome">chrome</option>
+            <option value="neon">neon night</option>
+            <option value="mint">mint diner</option>
+          </select>
+        </label>
+        <label class="row"><span>font</span>
+          <select id="font">
+            <option value="slab">slab</option>
+            <option value="sans">sans heavy</option>
+            <option value="condensed">condensed</option>
+            <option value="serif">serif</option>
+            <option value="rounded">rounded</option>
+            <option value="mono">monospace</option>
+          </select>
+        </label>
+        <label class="row" title="the marquee over the reels; empty for none"><span>marquee</span><input id="title" type="text" value="LUCKY REELS" maxlength="24"></label>
+        <div class="checks">
+          <label><input id="bulbs" type="checkbox" checked> chasing lights</label>
+          <label><input id="lever" type="checkbox" checked> lever</label>
+          <label><input id="shadows" type="checkbox" checked> shadows</label>
+        </div>
+      </details>
+      <details data-sec="light"><summary>Light</summary>
+        <label class="row"><span>key light</span><input id="key" type="range" min="0" max="6" step="0.05" value="2.4"><output for="key"></output></label>
+        <label class="row"><span>ambient</span><input id="ambient" type="range" min="0" max="2" step="0.01" value="0.4"><output for="ambient"></output></label>
+        <label class="row"><span>from</span><input id="azimuth" type="range" min="-90" max="90" step="1" value="-18"><output for="azimuth"></output></label>
+        <label class="row"><span>height</span><input id="elevation" type="range" min="0" max="90" step="1" value="38"><output for="elevation"></output></label>
+      </details>
+      <div class="inspector-foot">
+        <button id="view" type="button">Reset view</button>
+        <button id="reset" type="button" title="forget the settings this browser keeps">Reset settings</button>
+      </div>
+    </aside>
+  </div>
+  <script type="module" src="/web/examples/reels-demo.js"></script>
+</body>
+</html>

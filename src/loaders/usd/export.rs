@@ -287,7 +287,9 @@ struct Slot<'a> {
     input: &'static str,
     type_name: &'static str,
     /// Which of the texture shader's outputs to take. `rgb` for colour and
-    /// normals, `r` for the maps that are one channel of data.
+    /// normals; for the data maps the channel three.js reads, which packs
+    /// them into one image: occlusion red, roughness green, metalness blue
+    /// (a grey map has the same value in each).
     channel: &'static str,
     /// `sRGB` for colour, `raw` for data. A normal map read as sRGB is wrong
     /// in a way that looks like bad lighting rather than like a bug.
@@ -352,7 +354,7 @@ fn texture_slots(material: &Material) -> Vec<Slot<'_>> {
                 "RoughnessTex",
                 "inputs:roughness",
                 "float",
-                "r",
+                "g",
                 "raw"
             );
             push!(
@@ -360,7 +362,7 @@ fn texture_slots(material: &Material) -> Vec<Slot<'_>> {
                 "MetallicTex",
                 "inputs:metallic",
                 "float",
-                "r",
+                "b",
                 "raw"
             );
             push!(
@@ -405,7 +407,7 @@ fn texture_slots(material: &Material) -> Vec<Slot<'_>> {
                 "RoughnessTex",
                 "inputs:roughness",
                 "float",
-                "r",
+                "g",
                 "raw"
             );
             push!(
@@ -413,7 +415,7 @@ fn texture_slots(material: &Material) -> Vec<Slot<'_>> {
                 "MetallicTex",
                 "inputs:metallic",
                 "float",
-                "r",
+                "b",
                 "raw"
             );
             push!(
@@ -457,6 +459,24 @@ fn texture_slots(material: &Material) -> Vec<Slot<'_>> {
             )
         }
         _ => {}
+    }
+    // A roughness or metalness map scales the material's own value, as in
+    // three.js; USD has no factor beside a texture, so it rides on the
+    // texture's scale.
+    let factors = match material {
+        Material::Standard(m) => Some((m.roughness, m.metalness)),
+        Material::Physical(m) => Some((m.roughness, m.metalness)),
+        _ => None,
+    };
+    if let Some((roughness, metalness)) = factors {
+        for slot in &mut out {
+            let factor = match slot.name {
+                "RoughnessTex" => roughness,
+                "MetallicTex" => metalness,
+                _ => continue,
+            };
+            slot.scale = [factor, factor, factor, 1.0];
+        }
     }
     out
 }
@@ -2276,6 +2296,43 @@ mod tests {
         // And it drives the surface's normal, not its colour.
         let surface = child(&prim, "Surface");
         assert!(surface.properties.iter().any(|p| p.name == "inputs:normal"));
+    }
+
+    /// Roughness and metalness maps are read the way three.js reads them —
+    /// roughness from green, metalness from blue, red being occlusion in a
+    /// packed map — and scale the material's own values, which ride on the
+    /// texture's scale. Taking red read occlusion as roughness, and dropping
+    /// the factor exported every such material at full roughness.
+    #[test]
+    fn roughness_and_metalness_maps_read_their_channels_and_factors() {
+        let mut m = StandardMaterial::new(Color::new(1.0, 1.0, 1.0));
+        m.roughness = 0.6;
+        m.metalness = 0.25;
+        m.roughness_map = Some(checker_texture());
+        m.metalness_map = Some(checker_texture());
+        let (prim, _) = material_prim_with_textures(&m.into(), "M", "/Root");
+        let surface = child(&prim, "Surface");
+        let source = |input: &str| {
+            surface
+                .properties
+                .iter()
+                .find(|p| p.name == input)
+                .map(|p| format!("{:?}", p.value))
+                .unwrap_or_default()
+        };
+        for (input, from) in [
+            ("inputs:roughness", "RoughnessTex.outputs:g"),
+            ("inputs:metallic", "MetallicTex.outputs:b"),
+        ] {
+            assert!(source(input).contains(from), "{input}: {}", source(input));
+        }
+        for (name, factor) in [("RoughnessTex", 0.6), ("MetallicTex", 0.25)] {
+            assert_eq!(
+                child(&prim, name).value("inputs:scale").unwrap().flat_f32(),
+                vec![factor, factor, factor, 1.0],
+                "{name}"
+            );
+        }
     }
 
     /// A UV transform becomes a `UsdTransform2d`, in degrees.

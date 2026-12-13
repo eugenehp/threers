@@ -129,3 +129,6 @@ webdriver.json
 *.rtfc
 /crates/threers-py/python/threers/_native*.so
 /crates/threers-py/python/threers/_native*.pyd
+
+# Local https certificates the test server makes (tests/parity/server.js, HTTPS=1).
+/tests/parity/.https/

@@ -20,7 +20,8 @@ const list = (items) => `[${items.join(', ')}]`;
 
 /**
  * @param {object} scene
- * @param {[number, number]} scene.housing  width and height of the backing box
+ * @param {{position: number[], normal: number[], index: number[]}} scene.housing
+ *     the frame's mesh, as triangles
  * @param {number} scene.rate               time codes per second
  * @param {number} scene.end                last time code
  * @param {{roughness: number, metalness: number}} scene.look
@@ -35,7 +36,7 @@ const list = (items) => `[${items.join(', ')}]`;
  *     flap, one a time
  * @returns {string} the layer
  */
-export function usda({ housing: [hw, hh], rate, end, look, frame, drums, sway }) {
+export function usda({ housing, rate, end, look, frame, drums, sway }) {
     const out = [];
     out.push(`#usda 1.0
 (
@@ -64,9 +65,31 @@ def Xform "Root" (
         {
             uniform token info:id = "UsdPreviewSurface"
             color3f inputs:diffuseColor.connect = </Root/Flaps/Atlas.outputs:rgb>
-            float inputs:roughness = ${fmt(look.roughness)}
+            normal3f inputs:normal.connect = </Root/Flaps/Normals.outputs:rgb>
+            float inputs:roughness.connect = </Root/Flaps/Roughness.outputs:g>
             float inputs:metallic = ${fmt(look.metalness)}
             token outputs:surface
+        }
+
+        def Shader "Normals"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @textures/normal.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = (2, 2, 2, 1)
+            float4 inputs:bias = (-1, -1, -1, 0)
+            float2 inputs:st.connect = </Root/Flaps/St.outputs:result>
+            float3 outputs:rgb
+        }
+
+        def Shader "Roughness"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @textures/roughness.png@
+            token inputs:sourceColorSpace = "raw"
+            float4 inputs:scale = ${tuple([look.roughness, look.roughness, look.roughness, 1])}
+            float2 inputs:st.connect = </Root/Flaps/St.outputs:result>
+            float outputs:g
         }
 
         def Shader "Atlas"
@@ -100,17 +123,23 @@ def Xform "Root" (
         }
     }
 `);
-    // The housing: a box behind the drums.
-    const [x, y, z0, z1] = [hw / 2, hh / 2, -0.35, -0.05];
+    // The housing: a back plate and the bars between the drums, as triangles.
+    const hp = [];
+    for (let i = 0; i < housing.position.length; i += 3) hp.push(housing.position.slice(i, i + 3));
+    const lo = [0, 1, 2].map((k) => Math.min(...hp.map((p) => p[k])));
+    const hi = [0, 1, 2].map((k) => Math.max(...hp.map((p) => p[k])));
     out.push(`
-    def Mesh "Box" (
+    def Mesh "Frame" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
     {
-        point3f[] points = ${list([[-x, -y, z0], [x, -y, z0], [x, y, z0], [-x, y, z0], [-x, -y, z1], [x, -y, z1], [x, y, z1], [-x, y, z1]].map(tuple))}
-        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
-        int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
-        float3[] extent = [${tuple([-x, -y, z0])}, ${tuple([x, y, z1])}]
+        point3f[] points = ${list(hp.map(tuple))}
+        normal3f[] normals = ${list(Array.from({ length: hp.length }, (_, i) => tuple(housing.normal.slice(i * 3, i * 3 + 3))))} (
+            interpolation = "vertex"
+        )
+        int[] faceVertexCounts = ${list(Array(housing.index.length / 3).fill(3))}
+        int[] faceVertexIndices = ${list(housing.index)}
+        float3[] extent = [${tuple(lo)}, ${tuple(hi)}]
         uniform token subdivisionScheme = "none"
         rel material:binding = </Root/Housing>
     }
@@ -123,7 +152,8 @@ def Xform "Root" (
     // The turn is about x: (cos ½θ, sin ½θ, 0, 0), real part first. Angles
     // are unwrapped, so neighbouring keys stay on the same side and any
     // player turns the short way between them.
-    const q4 = (x) => String(Math.round(x * 1e4) / 1e4 || 0);
+    // Three decimals hold a flap's angle to a tenth of a degree.
+    const q4 = (x) => String(Math.round(x * 1e3) / 1e3 || 0);
     const orient = (a) => (a === 0 ? '(1, 0, 0, 0)' : `(${q4(Math.cos(a / 2))}, ${q4(Math.sin(a / 2))}, 0, 0)`);
     for (const { name, x, y, flaps, times, angles } of drums) {
         const root = `/Root/${name}`;

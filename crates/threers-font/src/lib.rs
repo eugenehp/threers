@@ -9,6 +9,7 @@ pub mod color;
 pub mod fixed;
 pub mod fontconfig;
 pub mod glyph;
+mod gvar;
 pub mod hint;
 pub mod raster;
 pub mod sfnt;

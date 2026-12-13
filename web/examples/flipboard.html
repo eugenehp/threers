@@ -34,20 +34,127 @@
       padding: 10px 16px; border-bottom: 1px solid var(--border);
       background: var(--panel); font-size: 13px;
     }
-    .toolbar label { color: var(--muted); display: flex; gap: 6px; align-items: center; }
-    .toolbar select, .toolbar button, .toolbar input[type=number] {
-      font: inherit; padding: 5px 9px; border-radius: 6px;
+    .toolbar button {
+      font: inherit; padding: 5px 11px; border-radius: 6px; cursor: pointer;
       border: 1px solid var(--border); background: var(--bg); color: var(--text);
     }
-    .toolbar input[type=number] { width: 4.5em; }
-    .toolbar input[type=range] { width: 90px; }
-    .toolbar output { min-width: 2.4em; color: var(--text); font-variant-numeric: tabular-nums; }
-    .toolbar.look { padding-top: 6px; padding-bottom: 6px; }
-    .toolbar button { cursor: pointer; }
-    .toolbar button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .toolbar button:hover:not(:disabled), .inspector button:hover:not(:disabled) { border-color: var(--accent); }
+    .toolbar button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
     .toolbar button:disabled { opacity: 0.5; cursor: wait; }
     .toolbar .sep { width: 1px; align-self: stretch; background: var(--border); }
+    /* The settings: a column of sections beside the board, each folding away. */
+    .inspector {
+      flex: 0 0 272px; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto;
+      display: flex; flex-direction: column; gap: 8px; font-size: 13px;
+    }
+    .inspector details { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+    .inspector summary {
+      cursor: pointer; padding: 7px 10px; font-weight: 600; font-size: 12px; letter-spacing: 0.04em;
+      text-transform: uppercase; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px;
+    }
+    .inspector summary::-webkit-details-marker { display: none; }
+    .inspector summary::before { content: '▸'; font-size: 10px; transition: transform 0.15s; }
+    .inspector details[open] summary::before { transform: rotate(90deg); }
+    .inspector details[open] summary { color: var(--text); }
+    .inspector details > :not(summary) { margin: 0 10px 8px; }
+    .inspector .row { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+    .inspector .row > span:first-child { flex: 0 0 74px; color: var(--muted); font-size: 12px; }
+    .inspector .row > i { font-style: normal; color: var(--muted); }
+    .inspector .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+    .inspector .grid2 .row > span:first-child { flex-basis: auto; }
+    .inspector select, .inspector button, .inspector input[type=number] {
+      font: inherit; padding: 4px 7px; border-radius: 6px; min-width: 0;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    .inspector select { flex: 1 1 0; }
+    .inspector input[type=number] { width: 4.5em; }
+    .inspector input[type=range] { flex: 1 1 0; min-width: 0; accent-color: var(--accent); }
+    .inspector output { flex: 0 0 3.2em; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; font-size: 12px; }
+    .inspector button { cursor: pointer; }
+    .inspector .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 2px; }
+    .inspector .checks label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+    .inspector-foot { display: flex; gap: 6px; }
+    .inspector-foot button { flex: 1; }
     #status { color: var(--muted); margin-left: auto; font-variant-numeric: tabular-nums; }
+    header button {
+      font: inherit; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    #settings { display: none; }
+    /* ?embed=1: the board alone, filling the window. */
+    body.embed header, body.embed .toolbar, body.embed .inspector, body.embed .text, body.embed .view small, body.embed #err { display: none; }
+    body.embed .layout { padding: 0; }
+    body.embed .view { flex: 1 1 100%; }
+    body.embed #canvas { max-height: none; height: 100vh; border-radius: 0; }
+    body.embed .stage, body.embed #grain { border-radius: 0; }
+    .tabs { display: flex; gap: 4px; }
+    .tabs button {
+      font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px 6px 0 0; cursor: pointer;
+      border: 1px solid var(--border); border-bottom: none; background: var(--panel); color: var(--muted);
+    }
+    .tabs button.on { background: var(--bg); color: var(--text); }
+    #editor { display: flex; flex-direction: column; gap: 6px; }
+    #editor[hidden] { display: none; }
+    .ed-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+    .ed-bar button {
+      font: inherit; padding: 2px 8px; border-radius: 5px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+    .ed-tools { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; }
+    .ed-label { font-size: 11px; color: var(--muted); text-align: right; white-space: nowrap; }
+    .ed-bar .swatch { width: 24px; height: 24px; padding: 0; border-radius: 6px; }
+    .ed-bar .swatch.ink, .ed-bar .swatch.paper { background: #2a2a2e; font-weight: 700; color: #eee; }
+    .ed-bar .swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .ed-bar .swatch.emoji { font-size: 15px; line-height: 1; background: transparent; border-color: transparent; }
+    .ed-bar .swatch.emoji:hover { background: var(--border); }
+    #ed-emojis { display: flex; flex-wrap: wrap; gap: 2px; }
+    #ed-emoji-in { width: 92px; font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+    .ed-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+    .ed-foot button { font: inherit; padding: 3px 10px; border-radius: 6px; cursor: pointer; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+    .ed-help summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+    .text.wide { flex-basis: 520px; }
+    .ed-format button { min-width: 28px; height: 26px; padding: 0 6px; border-radius: 6px; }
+    .ed-format .sep { width: 1px; height: 18px; background: var(--border); margin: 0 3px; }
+    .board-edit-switch { margin-left: auto; font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+    /* Editing on the board: the tools stay, the grid stays only as the
+       keyboard's target (still focusable), the tabs and help go. */
+    .text.board-edit { flex-basis: 380px; }
+    .text.board-edit #tab-text, .text.board-edit #tab-board, .text.board-edit .ed-help { display: none; }
+    .text.board-edit #ed-grid { position: absolute; width: 1px; height: 1px; padding: 0; opacity: 0; overflow: hidden; }
+    #ed-grid span.emoji { font: 15px/1 "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+    #ed-grid {
+      display: grid; gap: 2px; padding: 6px; border-radius: 6px; outline: none;
+      background: #111; overflow-x: auto; cursor: text;
+    }
+    #ed-grid:focus { box-shadow: 0 0 0 2px var(--accent); }
+    #ed-grid span {
+      display: flex; align-items: center; justify-content: center; min-width: 18px; aspect-ratio: 2 / 3;
+      background: #2a2a2e; color: #eee; border-radius: 2px;
+      font: 600 14px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: cell; user-select: none;
+    }
+    #ed-grid span.at { outline: 2px solid var(--accent); outline-offset: -1px; }
+    .slides-bar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+    #slides { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+    #slides .slide { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 96px; height: 54px; padding: 4px 6px; text-align: left; overflow: hidden; }
+    #slides .slide b { font-size: 10px; opacity: 0.6; }
+    #slides .slide span { font: 11px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    #slides .slide.on { outline: 2px solid var(--accent); outline-offset: -1px; }
+    .slide-tools { display: flex; gap: 4px; flex-wrap: wrap; }
+    .slide-tools button, #slides .slide {
+      font: inherit; font-size: 12px; padding: 3px 9px; border-radius: 6px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+    }
+    .slide-tools button.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .slide-tools button:disabled { opacity: 0.4; cursor: default; }
+    .slide-tools button:hover:not(:disabled), #slides .slide:hover { border-color: var(--accent); }
+    .ed-help small { display: block; margin-top: 6px; }
+    #ed-grid span.sel { box-shadow: inset 0 0 0 30px rgba(88, 166, 255, 0.35); }
+    #picture-chips { display: inline-flex; gap: 4px; }
+    #picture-chips .chip { position: relative; display: inline-block; line-height: 0; }
+    #picture-chips canvas { width: 36px; height: 24px; border-radius: 3px; border: 1px solid var(--border, #444); }
+    #picture-chips button { position: absolute; top: -6px; right: -6px; width: 16px; height: 16px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 14px; }
+    .ed-bar .swatch.picture { width: 40px; height: 26px; padding: 1px; overflow: hidden; }
+    .ed-bar .swatch.picture canvas { display: block; width: 100%; height: 100%; }
     .layout { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 16px; align-items: flex-start; }
     .text { flex: 0 1 340px; display: flex; flex-direction: column; gap: 6px; }
     .text textarea {
@@ -57,11 +164,40 @@
       background: var(--bg); color: var(--text);
     }
     .text small { color: var(--muted); line-height: 1.45; }
-    .view { flex: 1 1 520px; min-width: 0; }
+    .view { flex: 1 1 480px; min-width: 0; position: sticky; top: 12px; }
+    .stage { position: relative; }
+    /* Pictures dragged over the page. */
+    body.dropping::after {
+      content: 'Drop pictures: each becomes a page the board flips to';
+      position: fixed; inset: 12px; z-index: 10; pointer-events: none;
+      display: flex; align-items: center; justify-content: center;
+      border: 3px dashed var(--accent); border-radius: 12px;
+      background: color-mix(in srgb, var(--bg) 70%, transparent);
+      color: var(--text); font-size: 20px; font-weight: 600;
+    }
+    /* The photo look on screen: a vignette and moving film grain over the view. */
+    #grain {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+      border-radius: 6px; display: none; mix-blend-mode: overlay; opacity: 0.5;
+    }
+    .stage.photo::after {
+      content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 6px;
+      background: radial-gradient(ellipse at center, transparent 45%, rgba(0, 0, 0, 0.32) 100%);
+    }
+    .stage.photo #grain { display: block; }
     #canvas { width: 100%; display: block; background: var(--scene); border-radius: 6px; max-height: 72vh; cursor: grab; touch-action: none; }
     .view small { color: var(--muted); font-size: 12px; }
     #err { color: #f66; padding: 0 16px 8px; white-space: pre-wrap; }
     code { font-size: 12px; }
+    /* On a phone the settings fold away behind a button, and the text goes under the board. */
+    @media (max-width: 760px) {
+      #settings { display: inline-block; }
+      body:not(.settings-open) .inspector { display: none; }
+      .text, .view, .inspector { flex: 1 1 auto; width: 100%; }
+      .view { order: -1; }
+      .view, .inspector { position: static; max-height: none; }
+      .toolbar { gap: 8px; }
+    }
   </style>
 </head>
 <body>
@@ -71,6 +207,9 @@
     <nav>
       <a href="/web/examples/">all examples</a>
     </nav>
+    <button id="share" type="button" title="copy a link with this text and these settings">Copy link</button>
+    <button id="embedlink" type="button" title="copy a link to the board alone, for a kiosk, an overlay or an iframe">Embed link</button>
+    <button id="settings" type="button" title="the settings">Settings</button>
     <label class="ui-mode" title="the page's look">
       <select id="ui">
         <option value="system">System</option>
@@ -80,41 +219,122 @@
     </label>
   </header>
   <div class="toolbar">
-    <label>rows <input id="rows" type="number" min="1" max="24" value="6"></label>
-    <label>columns <input id="cols" type="number" min="1" max="60" value="22"></label>
-    <label>hold <input id="hold" type="number" min="1" max="120" step="0.5" value="9"> s</label>
-    <label>align
-      <select id="align" title="across each line; a line starting [l], [c] or [r] picks its own">
+    <button class="primary" id="apply" type="button" title="send the text to the board (Ctrl+Enter)">▶ Show</button>
+    <button id="restart" type="button" title="play the animation again from the first page (R on the board)">↺ Restart</button>
+    <span class="sep"></span>
+    <button id="png" type="button" title="a still of the board">Save PNG</button>
+    <button id="export" type="button" title="a GIF or MP4 of the pages flipping; set it up under Export">Export animation</button>
+    <button id="usdz" type="button" title="the animation for Quick Look, Reality Composer and RealityKit">Export USDZ</button>
+    <span id="status">loading…</span>
+  </div>
+  <div id="err"></div>
+  <div class="layout">
+    <div class="text">
+      <div class="slides-bar">
+        <div id="slides" aria-label="slides"></div>
+        <span class="slide-tools">
+          <button id="slide-add" type="button" title="a new slide after this one" class="primary">+ slide</button>
+          <button id="slide-copy" type="button" title="a copy of this slide after it">duplicate</button>
+          <button id="slide-left" type="button" title="move this slide earlier">◀</button>
+          <button id="slide-right" type="button" title="move this slide later">▶</button>
+          <button id="slide-del" type="button" title="remove this slide">delete</button>
+        </span>
+      </div>
+      <div class="tabs">
+        <button id="tab-text" type="button" class="on">Text</button>
+        <button id="tab-board" type="button" title="edit the pages as the drums show them">Board</button>
+        <label class="board-edit-switch" title="the 3D board is the editor: point, drag, type, paste and pick colours and emoji right on it"><input id="board-edit" type="checkbox"> edit on the board</label>
+      </div>
+      <textarea id="text" spellcheck="false"></textarea>
+      <div id="editor" hidden>
+        <div class="ed-tools">
+          <span class="ed-label">arrange</span>
+          <span class="ed-bar ed-format">
+            <button type="button" data-align="left" title="align the selected rows (or the cursor's) left">⇤</button>
+            <button type="button" data-align="center" title="centre the selected rows (or the cursor's)">↔</button>
+            <button type="button" data-align="right" title="align the selected rows (or the cursor's) right">⇥</button>
+            <span class="sep"></span>
+            <button type="button" data-valign="top" title="the slide's lines to the top">⤒</button>
+            <button type="button" data-valign="middle" title="the slide's lines to the middle">⇕</button>
+            <button type="button" data-valign="bottom" title="the slide's lines to the bottom">⤓</button>
+            <span class="sep"></span>
+            <button type="button" id="ed-unstyle" title="the selected letters back to the style's own ink and flaps">clear style</button>
+            <button type="button" id="ed-blank" title="blank the selected cells (Delete)">clear</button>
+          </span>
+          <span class="ed-label">letters</span><span class="ed-bar" id="ed-inks" title="the letters' colour: what you type next; with cells selected, a click repaints them"></span>
+          <span class="ed-label">background</span><span class="ed-bar" id="ed-papers" title="the flap behind letters and emoji: what you type next; with cells selected, a click repaints them"></span>
+          <span class="ed-label">colour flap</span><span class="ed-bar" id="ed-swatches" title="a solid colour flap at the cursor, or in every selected cell"></span>
+          <span class="ed-label">emoji</span>
+          <span class="ed-bar"><span id="ed-emojis"></span><input id="ed-emoji-in" type="text" placeholder="any emoji…" title="type, paste or pick any emoji (Ctrl+Cmd+Space on a Mac, Win+. on Windows): it goes at the cursor, or into every selected cell"></span>
+          <span class="ed-label" id="ed-pictures-label" hidden>pictures</span><span class="ed-bar" id="ed-pictures"></span>
+        </div>
+        <div id="ed-grid" tabindex="0" aria-label="the page's cells"></div>
+        <div class="ed-foot"><span id="ed-hint"></span><button id="ed-clear" type="button" title="blank every cell of this slide">clear slide</button></div>
+        <details class="ed-help"><summary>How to edit</summary>
+        <small>
+          Click a cell and type; arrows move, Enter goes to the next row,
+          Backspace clears behind, Tab and Shift+Tab change page. Drag across
+          cells to select a rectangle (Shift-click or Shift+arrows from the
+          cursor too, Cmd/Ctrl-click to add or take out single cells anywhere,
+          Cmd/Ctrl+A for all): a key, a colour or a picture swatch fills it
+          (a picture fits itself to the cells that show it), Delete clears it.
+          The colour swatches put a colour flap where the cursor is; an ink is what you
+          type in next, and Shift-click on one repaints the letter at the cursor. Editing here writes
+          the text out as the board shows it, so live text such as
+          <code>{time}</code> keeps the value it has now.
+        </small>
+        </details>
+      </div>
+      <details class="ed-help" id="text-help"><summary>Text markup: pages, colours, emoji, pictures</summary>
+      <small>
+        A line of <code>---</code> starts the next page. A new line, or
+        <code>|</code>, breaks a line, and a blank line is an empty row
+        (text with no <code>---</code> still takes a blank line as a page
+        break); longer lines wrap at word
+        boundaries and a page that runs out of rows continues on the next.
+        Lines that fit keep their spacing, so columns can be lined up by
+        hand. Start a line with <code>[l]</code>, <code>[c]</code> or
+        <code>[r]</code> to align it left, centre or right whatever the
+        board's alignment. <code>{red}</code>, <code>{green}</code> and the
+        other colours are colour flaps; <code>{ink:red}</code>…<code>{ink}</code>
+        prints letters in red (or orange, yellow, green, blue, violet, white,
+        black), and <code>{bg:blue}</code>…<code>{bg}</code> prints them on
+        blue flaps, the blanks between too; <code>{time}</code>, <code>{date}</code>,
+        <code>{day}</code> and <code>{countdown:2026-12-31T23:59}</code> keep
+        themselves up to date; a page that is just <code>{i}</code> (or
+        <code>{i:2}</code>…) shows a picture you add with Pictures… or drop
+        on the page. Letters show as capitals; the drums also carry
+        <code>0-9 . : - / ' , ! ? &amp; + ( ) # % = * " &lt; &gt; @ $</code>.
+      </small>
+      </details>
+    </div>
+    <div class="view">
+      <div class="stage">
+        <canvas id="canvas"></canvas>
+        <canvas id="grain" aria-hidden="true"></canvas>
+      </div>
+      <small>Drag to orbit, scroll to zoom, right-drag to pan.</small>
+    </div>
+    <aside class="inspector" id="inspector" aria-label="settings">
+      <details data-sec="board" open><summary>Board</summary>
+        <div class="grid2">
+          <label class="row"><span>rows</span><input id="rows" type="number" min="1" max="24" value="6"></label>
+          <label class="row"><span>columns</span><input id="cols" type="number" min="1" max="60" value="22"></label>
+        </div>
+        <label class="row" title="how long each page stays up"><span>hold</span><input id="hold" type="number" min="1" max="120" step="0.5" value="9"><i>s</i></label>
+        <label class="row"><span>align</span><select id="align" title="across each line; a line starting [l], [c] or [r] picks its own">
         <option value="left">left</option>
         <option value="center">centre</option>
         <option value="right">right</option>
       </select>
-      <select id="valign" title="the lines on the page">
+        <select id="valign" title="the lines on the page">
         <option value="top">top</option>
         <option value="middle">middle</option>
         <option value="bottom">bottom</option>
-      </select>
-    </label>
-    <button class="primary" id="apply" type="button" title="Ctrl+Enter">Show</button>
-    <span class="sep"></span>
-    <button id="png" type="button">Save PNG</button>
-    <span class="sep"></span>
-    <label>
-      <select id="format">
-        <option value="gif">GIF</option>
-        <option value="mp4">MP4 (H.264)</option>
-      </select>
-    </label>
-    <label title="how long the last page stays up before the clip ends and a player loops it">pause at end <input id="pause" type="number" min="0" max="60" step="0.5" value="3"> s</label>
-    <label title="start on the last page, so a looping clip flips straight on to the first page"><input id="seamless" type="checkbox"> seamless loop</label>
-    <label>length <input id="seconds" type="number" min="1" max="180" step="0.5"> s</label>
-    <button id="export" type="button">Export animation</button>
-    <button id="usdz" type="button" title="the animation for Quick Look, Reality Composer and RealityKit">Export USDZ</button>
-    <span id="status">loading…</span>
-  </div>
-  <div class="toolbar look">
-    <label>style
-      <select id="theme">
+      </select></label>
+      </details>
+      <details data-sec="look" open><summary>Look</summary>
+        <label class="row"><span>style</span><select id="theme">
         <option value="classic">classic: cream on black</option>
         <option value="black">black: white on gloss black</option>
         <option value="white">white: black on white</option>
@@ -124,10 +344,8 @@
         <option value="navy">yellow on navy</option>
         <option value="red">white on red</option>
         <option value="green">white on green</option>
-      </select>
-    </label>
-    <label>font
-      <select id="font">
+      </select></label>
+        <label class="row"><span>font</span><select id="font">
         <option value="dots">dot matrix</option>
         <option value="sans">sans bold</option>
         <option value="narrow">narrow bold</option>
@@ -135,52 +353,91 @@
         <option value="din">DIN-style</option>
         <option value="mono">monospace</option>
         <option value="serif">serif</option>
+        <optgroup label="MIT Media Lab Font" title="github.com/nataliyakosmyna/mlfont, by Nataliya Kosmyna and Eugene Hauptmann, CC BY-NC-SA 4.0; loaded from GitHub">
+          <option value="mlfont-thin">Media Lab Thin</option>
+          <option value="mlfont-light">Media Lab Light</option>
+          <option value="mlfont-regular">Media Lab Regular</option>
+          <option value="mlfont-medium">Media Lab Medium</option>
+          <option value="mlfont-bold">Media Lab Bold</option>
+          <option value="mlfont-black">Media Lab Black</option>
+        </optgroup>
         <option value="file">your font file…</option>
       </select>
-      <input id="fontfile" type="file" accept=".ttf,.otf,.woff,.woff2,font/*" hidden>
-    </label>
-    <label>roughness <input id="roughness" type="range" min="0" max="1" step="0.01" value="0.55"><output for="roughness"></output></label>
-    <label>metalness <input id="metalness" type="range" min="0" max="1" step="0.01" value="0"><output for="metalness"></output></label>
-    <span class="sep"></span>
-    <label>flip speed <input id="speed" type="range" min="0.25" max="4" step="0.05" value="1"><output for="speed"></output></label>
-    <span class="sep"></span>
-    <label>motion
-      <select id="motion" title="the whole board moving; exports loop it cleanly">
+        <input id="fontfile" type="file" accept=".ttf,.otf,.woff,.woff2,font/*" hidden></label>
+        <div class="row"><span>pictures</span><button id="picture" type="button" title="pictures the board flips to, a piece on each drum; each goes in as a last page, {i}, {i:2}… (or drop them on the page)">Add…</button>
+        <input id="picturefile" type="file" accept="image/*" multiple hidden>
+        <span id="picture-chips"></span></div>
+        <label class="row"><span>roughness</span><input id="roughness" type="range" min="0" max="1" step="0.01" value="0.62"><output for="roughness"></output></label>
+        <label class="row"><span>metalness</span><input id="metalness" type="range" min="0" max="1" step="0.01" value="0"><output for="metalness"></output></label>
+        <div class="checks">
+          <label title="soft shadows from the key light; off is faster on slow GPUs"><input id="shadows" type="checkbox" checked> shadows</label>
+          <label title="a lens's vignette and film grain, on screen and in PNG, GIF and MP4 exports"><input id="photo" type="checkbox"> photo look</label>
+        </div>
+      </details>
+      <details data-sec="flip" open><summary>Flipping</summary>
+        <label class="row"><span>order</span><select id="order" title="the order the drums start flipping in when a page is sent">
+        <option value="sweep">sweep</option>
+        <option value="rows">typewriter</option>
+        <option value="columns">left to right</option>
+        <option value="rain">top down</option>
+        <option value="centre">ripple out</option>
+        <option value="edges">ripple in</option>
+        <option value="random">random</option>
+        <option value="together">all at once</option>
+      </select></label>
+        <label class="row"><span>travel</span><select id="travel" title="short roll: on through the last few flaps before the new symbol (light exports); whole drum: through every symbol, as a real board does (big exports); direct: one flip">
+        <option value="short" selected>short roll</option>
+        <option value="drum">whole drum</option>
+        <option value="direct">direct</option>
+      </select></label>
+        <label class="row"><span>speed</span><input id="speed" type="range" min="0.25" max="4" step="0.05" value="1"><output for="speed"></output></label>
+        <div class="checks">
+          <label title="the clatter of the flaps, live and in MP4 exports"><input id="sound" type="checkbox"> sound</label>
+        </div>
+      </details>
+      <details data-sec="motion"><summary>Motion</summary>
+        <label class="row"><span>move</span><select id="motion" title="the whole board moving; exports loop it cleanly">
         <option value="none">still</option>
-        <option value="float">float</option>
+        <option value="float">hover</option>
         <option value="breathe">breathe</option>
         <option value="sway">sway</option>
-      </select>
-      <input id="amount" type="range" min="0" max="3" step="0.05" value="1" title="how much"><output for="amount"></output>
-    </label>
-    <span class="sep"></span>
-    <label>light <input id="key" type="range" min="0" max="6" step="0.05" value="2.2"><output for="key"></output></label>
-    <label>ambient <input id="ambient" type="range" min="0" max="2" step="0.01" value="0.35"><output for="ambient"></output></label>
-    <label>from <input id="azimuth" type="range" min="-90" max="90" step="1" value="-11"><output for="azimuth"></output></label>
-    <label>height <input id="elevation" type="range" min="0" max="90" step="1" value="30"><output for="elevation"></output></label>
-    <span class="sep"></span>
-    <button id="view" type="button" title="drag to orbit, scroll to zoom, right-drag to pan">Reset view</button>
-  </div>
-  <div id="err"></div>
-  <div class="layout">
-    <div class="text">
-      <textarea id="text" spellcheck="false"></textarea>
-      <small>
-        One page per paragraph — leave a blank line between pages. A new
-        line, or <code>|</code>, breaks a line, so a line ending in
-        <code>|</code> leaves a blank row without ending the page; longer lines wrap at word
-        boundaries and a page that runs out of rows continues on the next.
-        Lines that fit keep their spacing, so columns can be lined up by
-        hand. Start a line with <code>[l]</code>, <code>[c]</code> or
-        <code>[r]</code> to align it left, centre or right whatever the
-        board's alignment. Letters show as capitals; the drums also carry
-        <code>0-9 . : - / ' , ! ? &amp; + ( ) # % = * " &lt; &gt; @ $</code>.
-      </small>
-    </div>
-    <div class="view">
-      <canvas id="canvas"></canvas>
-      <small>Drag to orbit, scroll to zoom, right-drag to pan.</small>
-    </div>
+        <option value="hum">hum</option>
+        <option value="bounce">bounce</option>
+        <option value="dance">dance</option>
+        <option value="wobble">wobble</option>
+        <option value="shake">shake</option>
+        <option value="medley">medley (a move a page)</option>
+      </select></label>
+        <label class="row" title="how much"><span>amount</span><input id="amount" type="range" min="0" max="3" step="0.05" value="1"><output for="amount"></output></label>
+        <label class="row" title="how fast the moves go"><span>tempo</span><input id="tempo" type="range" min="0.25" max="3" step="0.05" value="1"><output for="tempo"></output></label>
+        <div class="checks"><label title="a hop as each new page arrives"><input id="react" type="checkbox"> hop on each page</label></div>
+      </details>
+      <details data-sec="light"><summary>Light</summary>
+        <label class="row"><span>key light</span><input id="key" type="range" min="0" max="6" step="0.05" value="2.2"><output for="key"></output></label>
+        <label class="row"><span>ambient</span><input id="ambient" type="range" min="0" max="2" step="0.01" value="0.35"><output for="ambient"></output></label>
+        <label class="row"><span>from</span><input id="azimuth" type="range" min="-90" max="90" step="1" value="-11"><output for="azimuth"></output></label>
+        <label class="row"><span>height</span><input id="elevation" type="range" min="0" max="90" step="1" value="30"><output for="elevation"></output></label>
+      </details>
+      <details data-sec="export"><summary>Export</summary>
+        <label class="row"><span>format</span><select id="format">
+        <option value="gif">GIF</option>
+        <option value="mp4">MP4 (H.264)</option>
+      </select></label>
+        <label class="row" title="the clip's width (a GIF is half of it); a picture still is at least 1600"><span>size</span><select id="resolution">
+        <option value="1280">720p</option>
+        <option value="1920">1080p</option>
+        <option value="2560">1440p</option>
+        <option value="3840">4K</option>
+      </select></label>
+        <label class="row" title="how long the clip runs; empty: once through the pages"><span>length</span><input id="seconds" type="number" min="1" max="180" step="0.5" placeholder="auto"><i>s</i></label>
+        <label class="row" title="how long the last page stays up before the clip ends and a player loops it"><span>pause at end</span><input id="pause" type="number" min="0" max="60" step="0.5" value="3"><i>s</i></label>
+        <div class="checks"><label title="start on the last page, so a looping clip flips straight on to the first page"><input id="seamless" type="checkbox"> seamless loop</label></div>
+      </details>
+      <div class="inspector-foot">
+        <button id="view" type="button" title="drag to orbit, scroll to zoom, right-drag to pan">Reset view</button>
+        <button id="reset" type="button" title="forget the settings this browser keeps, and start over">Reset settings</button>
+      </div>
+    </aside>
   </div>
   <script type="module" src="/web/examples/flipboard-demo.js"></script>
 </body>

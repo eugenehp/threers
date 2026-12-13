@@ -243,8 +243,29 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
     };
 
     // the phantom points in font units: origin and advance
-    let pp1 = x_min - i64::from(lsb);
-    let pp2 = pp1 + i64::from(advance);
+    let mut pp1 = x_min - i64::from(lsb);
+    let mut pp2 = pp1 + i64::from(advance);
+    // A variable font's instance moves the points (`gvar`): its deltas for
+    // `points` (font units) and the phantom points, or none.
+    let gvar = if face.coords().is_empty() { None } else { face.table(b"gvar") };
+    let (base1, base2) = (pp1, pp2);
+    let vary = |points: &[(f64, f64)], contours: &[u16]| -> Option<Vec<(f64, f64)>> {
+        let mut all = points.to_vec();
+        all.extend([(base1 as f64, 0.0), (base2 as f64, 0.0), (0.0, 0.0), (0.0, 0.0)]);
+        crate::gvar::deltas(gvar?, gid, face.coords(), &all, contours)
+    };
+    // The phantom points' deltas: the origin moves with them; the advance
+    // too, unless HVAR has already given it (as FreeType has it).
+    let phantom_moved = |d: &[(f64, f64)]| -> (i64, i64) {
+        let n = d.len() - 4;
+        let origin = base1 + d[n].0.round() as i64;
+        let end = if face.table(b"HVAR").is_some() {
+            origin + i64::from(advance)
+        } else {
+            base2 + d[n + 1].0.round() as i64
+        };
+        (origin, end)
+    };
 
     match raw {
         RawGlyph::Empty => Ok(Outline {
@@ -253,10 +274,18 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
             contours: Vec::new(),
         }),
         RawGlyph::Simple { points, flags, contours, .. } => {
+            let mut at: Vec<(f64, f64)> = points.iter().map(|p| (f64::from(p.0), f64::from(p.1))).collect();
+            if let Some(d) = vary(&at, &contours) {
+                for (p, d) in at.iter_mut().zip(&d) {
+                    *p = (p.0 + d.0, p.1 + d.1);
+                }
+                (pp1, pp2) = phantom_moved(&d);
+            }
             let mut outline = Outline { points: Vec::with_capacity(points.len() + 4), tags: Vec::new(), contours };
 
-            for (p, f) in points.iter().zip(&flags) {
-                outline.points.push((mul_fix(i64::from(p.0), xs), mul_fix(i64::from(p.1), ys)));
+            for (p, f) in at.iter().zip(&flags) {
+                let (x, y) = (p.0.round() as i64, p.1.round() as i64);
+                outline.points.push((mul_fix(x, xs), mul_fix(y, ys)));
                 outline.tags.push(f & TAG_ON);
             }
 
@@ -265,10 +294,16 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
             Ok(outline)
         }
         RawGlyph::Composite { components, .. } => {
+            // A composite's deltas move its components' offsets.
+            let offsets: Vec<(f64, f64)> = components.iter().map(|c| (f64::from(c.arg1), f64::from(c.arg2))).collect();
+            let moved = vary(&offsets, &[]);
+            if let Some(d) = &moved {
+                (pp1, pp2) = phantom_moved(d);
+            }
             let mut outline = Outline::default();
             let mut phantom = [(mul_fix(pp1, xs), 0), (mul_fix(pp2, xs), 0), (0, 0), (0, 0)];
 
-            for c in components {
+            for (k, c) in components.into_iter().enumerate() {
                 let mut sub = load_unhinted(face, size, c.gid, depth + 1)?;
                 let n = sub.points.len() - 4;
                 let sub_phantom: Vec<(i64, i64)> = sub.points.split_off(n);
@@ -285,6 +320,10 @@ fn load_unhinted(face: &Face, size: &Size, gid: u16, depth: u32) -> Result<Outli
 
                 let (dx, dy) = if c.flags & ARGS_ARE_XY_VALUES != 0 {
                     let (mut x, mut y) = (i64::from(c.arg1), i64::from(c.arg2));
+                    if let Some(d) = &moved {
+                        x += d[k].0.round() as i64;
+                        y += d[k].1.round() as i64;
+                    }
 
                     if let Some(m) = c.transform
                         && c.flags & SCALED_COMPONENT_OFFSET != 0 && c.flags & UNSCALED_COMPONENT_OFFSET == 0 {

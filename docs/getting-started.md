@@ -53,7 +53,7 @@ Requires Rust 1.99+ (the crates are on edition 2024), a working wgpu backend (Me
 ```bash
 cargo run --example cube          # spinning PBR cube
 cargo run --example scene_graph   # hierarchy + lights
-cargo run --release --example flipboard   # split-flap board; --page "text", --align, --style, --font, --still, --video, --usdz, --seamless, --motion (see --help)
+cargo run --release --example flipboard   # split-flap board; --page "text" (with {red}, {ink:red}, {time}, {i}), --align, --style, --font, --weight, --image, --still, --video, --usdz, --seamless, --motion, --sound, --photo (see --help)
 cargo run --example controls_orbit
 cargo run --example shader_material
 cargo run --release --features mesh-bvh --example simcity   # procedural city, running day/night clock

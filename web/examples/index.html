@@ -41,6 +41,10 @@
                 <strong>threers · split-flap board</strong>
                 <span>Type your own pages in any font and watch every drum flip through to its letter — three draws for the whole board; save PNG, GIF, MP4 or an animated USDZ (GIF and MP4 need <code>NATIVE_CODEC=1</code>)</span>
             </a>
+            <a class="card" href="/web/examples/reels.html">
+                <strong>threers · slot reels</strong>
+                <span>The split-flap board's pages on a slot machine: every cell a reel that spins through fruit and sevens and stops on its letter or emoji, with a marquee, chasing lights and a lever; save PNG or GIF</span>
+            </a>
             <a class="card" href="/web/examples/export-video.html">
                 <strong>threers · export video</strong>
                 <span>Download GIF / APNG / WebM / MP4 from the browser (native-codec wasm)</span>
@@ -149,7 +153,13 @@
         <p>Types: <code>web/threejs-shim.d.ts</code> · validate with <code>cd web && npm run typecheck</code></p>
         <h2>Run locally</h2>
         <pre style="background:var(--panel);padding:12px;border-radius:6px;font-size:12px;overflow:auto">cd tests/parity && node server.js
-# open http://localhost:8087/web/examples/</pre>
+# open http://localhost:8087/web/examples/
+# it also listens on the LAN, and prints the addresses (HOST=127.0.0.1 to keep it local);
+# over plain http there, browsers allow WebGL2 but not WebGPU or WebCodecs, so:
+HTTPS=1 node server.js
+# serves https, with a certificate made for localhost and the LAN addresses:
+# from mkcert when installed (run `mkcert -install` once, and install mkcert's
+# rootCA.pem on phones), else self-signed (browsers warn once); or CERT=… KEY=…</pre>
     </main>
 </body>
 </html>
