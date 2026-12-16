@@ -20,7 +20,9 @@ use_matching_wasm_bindgen() {
   local root="$1" want have dir
   want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$root/Cargo.lock")
   [ -n "$want" ] || return 0
-  have=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }')
+  # `|| true`: with no CLI on PATH (a fresh CI runner) the pipeline fails 127,
+  # and a caller's `set -eo pipefail` would end the build here without a word.
+  have=$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }') || true
   [ "$have" = "$want" ] && return 0
   dir="$root/target/tools/wasm-bindgen-$want"
   if [ ! -x "$dir/bin/wasm-bindgen" ]; then
