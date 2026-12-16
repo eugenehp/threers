@@ -79,9 +79,6 @@ async function main() {
 
                 removeMesh();
                 mesh = new THREE.Mesh(geom, mat);
-                if (!mesh._w) {
-                    throw new Error('geometry has no GPU mesh — build may have returned empty');
-                }
                 mesh.rotation.x = -0.45;
                 mesh.rotation.y = 0.55;
                 group.add(mesh);

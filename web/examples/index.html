@@ -6,16 +6,27 @@
     <title>threers examples</title>
     <link rel="stylesheet" href="/web/examples/controls-demo.css">
     <style>
-        main { padding: 24px; max-width: 720px; }
+        main { padding: 24px; max-width: 1240px; }
         main h2 { margin: 24px 0 8px; font-size: 16px; }
-        main p { color: var(--muted); line-height: 1.5; }
-        .cards { display: grid; gap: 12px; margin-top: 16px; }
+        main p { color: var(--muted); line-height: 1.5; max-width: 720px; }
+        .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; margin-top: 16px; }
         .card {
             display: block;
-            padding: 16px;
+            padding: 12px 12px 16px;
             border: 1px solid var(--border);
             border-radius: 8px;
             background: var(--panel);
+        }
+        /* Thumbnails: web/scripts/capture-thumbs.mjs. */
+        .card img {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 16 / 10;
+            object-fit: cover;
+            margin-bottom: 12px;
+            border-radius: 5px;
+            background: var(--bg, #000);
         }
         .card:hover { border-color: var(--accent); text-decoration: none; }
         .card strong { display: block; margin-bottom: 4px; color: var(--text); }
@@ -34,163 +45,202 @@
         <p>Live demos, most of them with their source beside them (JavaScript, TypeScript, and Rust for threers). They want WebGPU; a few fall back to WebGL2.</p>
         <div class="cards">
             <a class="card" href="/web/examples/probe.html">
+                <img src="/web/examples/thumbs/probe.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-probe · Cornell GI</strong>
                 <span>WASM hops + NRC inference on exported Cornell hold-out planes</span>
             </a>
             <a class="card" href="/web/examples/flipboard.html">
+                <img src="/web/examples/thumbs/flipboard.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · split-flap board</strong>
                 <span>Type your own pages in any font and watch every drum flip through to its letter — three draws for the whole board; save PNG, GIF, MP4 or an animated USDZ (GIF and MP4 need <code>NATIVE_CODEC=1</code>)</span>
             </a>
             <a class="card" href="/web/examples/reels.html">
+                <img src="/web/examples/thumbs/reels.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · slot reels</strong>
                 <span>The split-flap board's pages on a slot machine: every cell a reel that spins through fruit and sevens and stops on its letter or emoji, with a marquee, chasing lights and a lever; save PNG or GIF</span>
             </a>
             <a class="card" href="/web/examples/export-video.html">
+                <img src="/web/examples/thumbs/export-video.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · export video</strong>
                 <span>Download GIF / APNG / WebM / MP4 from the browser (native-codec wasm)</span>
             </a>
             <a class="card" href="/web/examples/bvh-csg-threers.html">
+                <img src="/web/examples/thumbs/bvh-csg-threers.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · bvh-csg</strong>
                 <span>Boolean CSG — simple, complex, hollow, multi-material, batch ops, hierarchy</span>
                 <span>Boolean CSG (union / subtract / intersect / difference) — requires BVH_CSG=1 build</span>
             </a>
             <a class="card" href="/web/examples/controls-threejs.html">
+                <img src="/web/examples/thumbs/controls-threejs.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>three.js · OrbitControls</strong>
                 <span>WebGL reference — drop-in controls from examples/jsm</span>
             </a>
             <a class="card" href="/web/examples/controls-threers.html">
+                <img src="/web/examples/thumbs/controls-threers.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · TrackballControls</strong>
                 <span>wasm/wgpu shim — plus Rust native example</span>
             </a>
             <a class="card" href="/web/examples/materials.html">
+                <img src="/web/examples/thumbs/materials.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · materials</strong>
                 <span>every preset + the extended MeshPhysicalMaterial layers, live</span>
             </a>
             <a class="card" href="/web/examples/earth.html">
+                <img src="/web/examples/thumbs/earth.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · earth, sun &amp; flare</strong>
                 <span>procedural 2K/4K planet maps in a worker, PBR lighting, screen-space lens flare</span>
             </a>
             <a class="card" href="/web/examples/kirigami.html">
+                <img src="/web/examples/thumbs/kirigami.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · kirigami corrugations</strong>
                 <span>Kirigami Expanded Miura plate lattices — planar, curved, discrete cells, developed nets</span>
             </a>
             <a class="card" href="/web/examples/webxr.html">
+                <img src="/web/examples/thumbs/webxr.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · WebXR</strong>
                 <span>a table of shapes in a VR or AR headset — point, recolour and carry them with controllers or hands; needs https and an <code>XR=1</code> build</span>
             </a>
             <a class="card" href="/web/examples/cuboct.html">
+                <img src="/web/examples/thumbs/cuboct.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · cuboct metamaterials</strong>
                 <span>Jenett et al. face-connected cuboctahedra — rigid, compliant, auxetic, chiral, assembly</span>
             </a>
             <a class="card" href="/web/examples/animation-demo.html">
+                <img src="/web/examples/thumbs/animation-demo.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · animation</strong>
                 <span>Mixer cross-fade, Tween, ObjectSpring, PoseBlend — three.js-compatible</span>
             </a>
             <a class="card" href="/web/examples/jelly.html">
+                <img src="/web/examples/thumbs/jelly.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · gummy jelly</strong>
                 <span>gummy creatures you can pull apart — jellyfish, gecko, starfish, octopus, sea slug, worm, bear; XPBD soft bodies that tear and regrow, built from THREE.SDF</span>
             </a>
             <a class="card" href="/web/splats.html">
+                <img src="/web/examples/thumbs/splats.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · Gaussian splats</strong>
                 <span>captured scenes as millions of splats — drop a trainer's PLY, a compressed PLY, an .spz or a .splat; sorted every frame by a SIMD radix sort, on WebGPU or WebGL2 (build with SPLATS=1)</span>
             </a>
             <a class="card" href="/web/examples/fur.html">
+                <img src="/web/examples/thumbs/fur.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · fur &amp; hair</strong>
                 <span>THREE.Fur shells and THREE.Hair strands — wind, inertia, shadows, strands resolved per MSAA sample</span>
             </a>
             <a class="card" href="/web/examples/time-smear.html">
+                <img src="/web/examples/thumbs/time-smear.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · time smear</strong>
                 <span>moving things echo at other moments in time, before as well as after — a Gray-coded interference filter over a rendered clip, in wasm; <code>?gl=1</code> for WebGL2</span>
             </a>
             <a class="card" href="/web/examples/parity.html">
+                <img src="/web/examples/thumbs/parity.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · one scene, every backend</strong>
                 <span>the scene of <code>backend_parity</code>, number for number — WebGPU here, <code>?gl=1</code> for WebGL2</span>
             </a>
             <a class="card" href="/web/examples/camera-shots.html">
+                <img src="/web/examples/thumbs/camera-shots.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · camera shots</strong>
                 <span>ShotTimeline — hold / ramp fly / Catmull path with blend cuts on PerspectiveCamera</span>
             </a>
             <a class="card" href="/web/examples/captions.html">
+                <img src="/web/examples/thumbs/captions.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · captions</strong>
                 <span>WebVTT subtitles drawn over the 3D frame by the renderer's overlay pass</span>
             </a>
             <a class="card" href="/web/examples/svg-renderer.html">
+                <img src="/web/examples/thumbs/svg-renderer.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · SVG renderer</strong>
                 <span>a scene drawn as vectors into a live &lt;svg&gt; — no WebGL context anywhere on
                       the page; curved surfaces come out as Béziers, and the frame downloads as a file</span>
             </a>
             <a class="card" href="/web/examples/ik-servo.html">
+                <img src="/web/examples/thumbs/ik-servo.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · ik + actuators</strong>
                 <span>geometric IK through direct / QDD / 288:1 plants — N² reflected inertia in the browser</span>
             </a>
             <a class="card" href="/web/mechanism-tour/">
+                <img src="/web/examples/thumbs/mechanism-tour.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-physics · mechanism tour</strong>
                 <span>a .scad model that declares its own joints — assembled, checked, simulated and
                       verified in the browser; edit the model and run it again</span>
             </a>
             <a class="card" href="/web/fem/">
+                <img src="/web/examples/thumbs/fem.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-fem · finite &amp; boundary elements</strong>
                 <span>mesh a part into tetrahedra, then stress, natural frequencies and heat by FEM —
                       and a loudspeaker's sound field by BEM, with no mesh of the air — all in wasm</span>
             </a>
             <a class="card" href="/web/swipe-demo/">
+                <img src="/web/examples/thumbs/swipe-demo.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-swipe · swipe and next word</strong>
                 <span>the on-screen keyboard with gesture typing and an iPhone-style next-word bar —
                       a swipe model reads the finger, an n-gram and a small RLX network read the sentence</span>
             </a>
             <a class="card" href="/web/examples/particles.html">
+                <img src="/web/examples/thumbs/particles.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · particles, snow &amp; sand</strong>
                 <span>THREE.Particles — emitters, air and settling</span>
             </a>
             <a class="card" href="/web/examples/dunes.html">
+                <img src="/web/examples/thumbs/dunes.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · dunes</strong>
                 <span>a sea of sand worked by the wind — THREE.SandBed under THREE.DesertSky</span>
             </a>
             <a class="card" href="/web/fluid.html">
+                <img src="/web/examples/thumbs/fluid.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · fluid</strong>
                 <span>2D and 3D fluids as render passes, so they run on WebGL2 too</span>
             </a>
             <a class="card" href="/web/ocean.html">
+                <img src="/web/examples/thumbs/ocean.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · ocean water</strong>
                 <span>open water in its own wasm (<code>threers-ocean</code>)</span>
             </a>
             <a class="card" href="/web/openscad-gallery.html">
+                <img src="/web/examples/thumbs/openscad-gallery.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · OpenSCAD gallery</strong>
                 <span>.scad models evaluated in wasm and drawn on WebGPU</span>
             </a>
             <a class="card" href="/web/openscad-playground.html">
+                <img src="/web/examples/thumbs/openscad-playground.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · OpenSCAD playground</strong>
                 <span>write OpenSCAD and see the part as you type</span>
             </a>
             <a class="card" href="/web/openscad-printer.html">
+                <img src="/web/examples/thumbs/openscad-printer.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · parametric 3D printer</strong>
                 <span>a whole printer as one parametric OpenSCAD model</span>
             </a>
             <a class="card" href="/web/geometry-nodes/editor.html">
+                <img src="/web/examples/thumbs/geometry-nodes-editor.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · geometry nodes</strong>
                 <span>a node graph that builds geometry, with the result in 3D</span>
             </a>
             <a class="card" href="/web/geometry-nodes/rust-editor.html">
+                <img src="/web/examples/thumbs/geometry-nodes-rust-editor.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-ui · geometry node editor</strong>
                 <span>the node editor the desktop example and the iOS app run, on a 2D canvas</span>
             </a>
             <a class="card" href="/web/physics-bench/">
+                <img src="/web/examples/thumbs/physics-bench.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-physics · browser benchmark</strong>
                 <span>six scenes, each stressing a different stage, with live step times and body counts</span>
             </a>
             <a class="card" href="/web/ui-demo/">
+                <img src="/web/examples/thumbs/ui-demo.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers-ui · demo</strong>
                 <span>the UI toolkit in the browser, drawn by threers' GPU UI pass</span>
             </a>
             <a class="card" href="/web/whiteboard/">
+                <img src="/web/examples/thumbs/whiteboard.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · whiteboard</strong>
                 <span>the native whiteboard example compiled to wasm, drawn on the CPU — no WebGPU needed</span>
             </a>
             <a class="card" href="/web/scroll-video/example.html">
+                <img src="/web/examples/thumbs/scroll-video-example.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · scroll-video example</strong>
                 <span>minimal production page — bundled clip, scroll-sync JSON, canvas 3D overlay</span>
             </a>
             <a class="card" href="/web/scroll-video/calibration.html">
+                <img src="/web/examples/thumbs/scroll-video-calibration.webp" alt="" width="480" height="300" loading="lazy">
                 <strong>threers · scroll-video calibration</strong>
                 <span>map page scroll speed to video playback with 3D overlay — tune markers, export JSON</span>
             </a>

@@ -123,9 +123,65 @@ pub fn black_kapton() -> PhysicalMaterial {
         .with_sheen(0.35, Color::from_hex(0x3a4050), 0.7)
 }
 
+/// Every preset, by the name of its function here.
+pub const NAMES: &[&str] = &[
+    "gold_foil",
+    "silver_foil",
+    "aluminum",
+    "brushed_aluminum",
+    "titanium",
+    "anodized_titanium",
+    "solar_cell",
+    "array_backing",
+    "optical_glass",
+    "white_thermal_paint",
+    "black_kapton",
+];
+
+/// A preset by name (one of [`NAMES`]), for callers that pick one at run time —
+/// the browser's `MeshPhysicalMaterial.preset`. `param` is the preset's one
+/// argument where it has one: the streak angle of `brushed_aluminum` (radians,
+/// default 0) and the oxide thickness of `anodized_titanium` (nm, default 300,
+/// the middle of its straw-to-blue walk). The others ignore it.
+pub fn by_name(name: &str, param: Option<f32>) -> Option<PhysicalMaterial> {
+    Some(match name {
+        "gold_foil" => gold_foil(),
+        "silver_foil" => silver_foil(),
+        "aluminum" => aluminum(),
+        "brushed_aluminum" => brushed_aluminum(param.unwrap_or(0.0)),
+        "titanium" => titanium(),
+        "anodized_titanium" => anodized_titanium(param.unwrap_or(300.0)),
+        "solar_cell" => solar_cell(),
+        "array_backing" => array_backing(),
+        "optical_glass" => optical_glass(),
+        "white_thermal_paint" => white_thermal_paint(),
+        "black_kapton" => black_kapton(),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_name_is_a_preset() {
+        for name in NAMES {
+            assert!(by_name(name, None).is_some(), "{name}");
+        }
+        assert!(by_name("gold", None).is_none());
+    }
+
+    #[test]
+    fn by_name_passes_the_argument_on() {
+        assert_eq!(by_name("brushed_aluminum", Some(0.5)).unwrap().anisotropy_rotation, 0.5);
+        let t = by_name("anodized_titanium", Some(420.0)).unwrap();
+        assert_eq!(t.iridescence_thickness_range[1], 420.0);
+        let t = by_name("anodized_titanium", None).unwrap();
+        assert_eq!(t.iridescence_thickness_range[1], 300.0);
+        // The same material as calling the function.
+        assert_eq!(by_name("gold_foil", None).unwrap().color, gold_foil().color);
+    }
 
     #[test]
     fn metal_presets_are_fully_metallic() {

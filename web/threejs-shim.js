@@ -11,6 +11,7 @@ import init, {
     WebLight,
     // math
     WebColor, WebVector2, WebVector3, WebVector4, WebBox3,
+    materialPreset as _wasmMaterialPreset,
     // textures
     WebTexture, WebCubeTexture, WebDataTexture,
     // curves
@@ -5230,6 +5231,25 @@ export class MeshPhysicalMaterial {
         _applyStandardExtras(this, opts);
         _pbrScalars(this, r, m);
         _physicalProps(this, o);
+    }
+    /// threers (not three.js): a material from the measured presets of
+    /// `materials::presets` — 'gold_foil', 'silver_foil', 'aluminum',
+    /// 'brushed_aluminum', 'titanium', 'anodized_titanium', 'solar_cell',
+    /// 'array_backing', 'optical_glass', 'white_thermal_paint', 'black_kapton'.
+    /// `param` is the preset's one argument where it has one: the streak angle
+    /// of 'brushed_aluminum' (radians) and the oxide thickness of
+    /// 'anodized_titanium' (nm). `overrides` are ordinary options and win:
+    /// `preset('gold_foil', 0, { normalMap: crinkle })`.
+    static preset(name, param, overrides = {}) {
+        const opts = _wasmMaterialPreset(String(name), param == null ? undefined : Number(param));
+        // Linear [r, g, b], the working space: straight into the Color, no decode.
+        for (const key of ['color', 'specularColor', 'sheenColor', 'attenuationColor']) {
+            const [r, g, b] = opts[key];
+            const c = new Color();
+            c.r = r; c.g = g; c.b = b;
+            opts[key] = c;
+        }
+        return new MeshPhysicalMaterial({ ...opts, ...overrides });
     }
 }
 // three.js MeshPhysicalMaterial's own properties, live, with three.js's

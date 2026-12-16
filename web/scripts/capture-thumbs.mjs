@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+// Capture a thumbnail of every demo the gallery (web/examples/index.html)
+// links, into web/examples/thumbs/<name>.webp — the pictures on its cards.
+//
+//   node web/scripts/capture-thumbs.mjs                  # from the hosted site
+//   ORIGIN=http://localhost:8087 node web/scripts/capture-thumbs.mjs
+//   node web/scripts/capture-thumbs.mjs fur jelly        # only these
+//
+// The hosted site has every demo's wasm built, which a working copy seldom
+// does. Each page gets a few seconds to load and settle, then the largest
+// canvas (or svg) on it is captured — the scene without the controls — or the
+// viewport when there is none. Chrome itself crops and encodes the WebP, so
+// nothing but Puppeteer (the parity harness's) is needed. WebGPU wants a real
+// GPU: run it on a machine with one, not a headless CI runner.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const origin = (process.env.ORIGIN || 'https://eugenehp.github.io/threers').replace(/\/$/, '');
+const outDir = path.join(repo, 'web/examples/thumbs');
+const W = 480, H = 300, QUALITY = 0.8;
+const puppeteer = createRequire(path.join(repo, 'tests/parity/'))('puppeteer');
+
+// Pages that need longer than the default to have something worth showing,
+// the whole page rather than one canvas, or a button pressed first (`click`,
+// its text) — the fluid is black until something stirs it.
+const WAIT_MS = 7000;
+const special = {
+  'materials': { wait: 15000 },
+  'earth': { wait: 15000 },
+  'openscad-printer': { wait: 15000 },
+  'openscad-gallery': { wait: 12000 },
+  'mechanism-tour': { wait: 10000 },
+  'fem': { wait: 12000 },
+  'probe': { wait: 12000 },
+  'fluid': { click: 'random splats', wait: 4000 },
+  'geometry-nodes-rust-editor': { page: true },
+  'controls-threejs': { page: true },
+  'controls-threers': { page: true },
+  'swipe-demo': { page: true },
+  'whiteboard': { page: true },
+  'ui-demo': { page: true },
+  'scroll-video-example': { page: true },
+  'scroll-video-calibration': { page: true },
+};
+
+/** Card URL → thumbnail name: `/web/examples/fur.html` → `fur`, `/web/fem/` → `fem`. */
+export function thumbName(href) {
+  const rel = href.replace(/^\/web\//, '').replace(/^examples\//, '').replace(/\/$/, '').replace(/\.html$/, '');
+  return rel.replace(/\/index$/, '').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+}
+
+const index = fs.readFileSync(path.join(repo, 'web/examples/index.html'), 'utf8');
+let cards = [...index.matchAll(/<a class="card" href="([^"]+)"/g)].map((m) => m[1]);
+const only = process.argv.slice(2);
+if (only.length) cards = cards.filter((h) => only.includes(thumbName(h)));
+fs.mkdirSync(outDir, { recursive: true });
+
+const browser = await puppeteer.launch({
+  executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  headless: 'new',
+  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--hide-scrollbars', '--mute-audio'],
+});
+const encoder = await browser.newPage();
+
+for (const href of cards) {
+  const name = thumbName(href);
+  const opt = special[name] || {};
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1200, height: 750 });
+  try {
+    await page.goto(origin + href, { waitUntil: 'load', timeout: 60000 });
+    await new Promise((r) => setTimeout(r, opt.wait || WAIT_MS));
+    if (opt.click) {
+      await page.evaluate((text) => {
+        [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text)?.click();
+      }, opt.click);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    // The largest visible canvas or svg, unless the page as a whole is the picture.
+    let clip = null;
+    if (!opt.page) {
+      clip = await page.evaluate(() => {
+        let best = null;
+        for (const el of document.querySelectorAll('canvas, svg')) {
+          const r = el.getBoundingClientRect();
+          const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+          const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+          if (w < 200 || h < 150) continue;
+          if (!best || w * h > best.width * best.height) {
+            best = { x: Math.max(r.left, 0), y: Math.max(r.top, 0), width: w, height: h };
+          }
+        }
+        return best;
+      });
+    }
+    const png = await page.screenshot(clip ? { clip, encoding: 'base64' } : { encoding: 'base64' });
+    // Cover-crop to W×H and encode, in the browser.
+    const webp = await encoder.evaluate(async (src, W, H, q) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const s = Math.max(W / img.width, H / img.height);
+      const c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const g = c.getContext('2d');
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, (W - img.width * s) / 2, (H - img.height * s) / 2, img.width * s, img.height * s);
+      return c.toDataURL('image/webp', q).split(',')[1];
+    }, `data:image/png;base64,${png}`, W, H, QUALITY);
+    const file = path.join(outDir, `${name}.webp`);
+    fs.writeFileSync(file, Buffer.from(webp, 'base64'));
+    console.log(`${(fs.statSync(file).size / 1024).toFixed(0).padStart(4)} KB  ${name}${clip ? '' : '  (page)'}`);
+  } catch (e) {
+    console.error(`failed  ${name}: ${e.message.split('\n')[0]}`);
+  }
+  await page.close();
+}
+await browser.close();

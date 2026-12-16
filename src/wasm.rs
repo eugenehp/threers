@@ -57,6 +57,8 @@ pub use geometry_nodes::WebGeometryNodesSimulator;
 // TimeSmear: the offline echo filter over a captured clip.
 mod time_smear;
 pub use time_smear::WebTimeSmear;
+// `MeshPhysicalMaterial.preset`: `materials::presets` as shim options.
+mod material_presets;
 // Post-processing: the composer and its passes.
 mod postfx;
 pub use postfx::{WebEffectComposer, WebPass};
