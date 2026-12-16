@@ -194,7 +194,7 @@ foam-metal = ["foam-train", "threers-foam/metal"]
 # crate is math, the scene graph, geometry, materials, loaders and exporters,
 # and builds no GPU stack at all.
 render = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
-# `sketch()` and the winit-window `WindowRenderer`: pulls in winit 0.29. Turn it
+# `sketch()` and the winit-window `WindowRenderer`: pulls in winit 0.30. Turn it
 # off (`default-features = false`) for a headless renderer or when the host
 # owns its own window / winit version (`SurfaceRenderer` needs neither).
 sketch = ["render", "dep:winit", "dep:objc2"]

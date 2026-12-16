@@ -6,8 +6,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 PROFILE="${PROFILE:-release}"
-FLAG=""; DIR="target/wasm32-unknown-unknown/debug"
-if [ "$PROFILE" = "release" ]; then FLAG="--release"; DIR="target/wasm32-unknown-unknown/release"; fi
+FLAG=""; DIR="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug"
+if [ "$PROFILE" = "release" ]; then FLAG="--release"; DIR="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"; fi
 
 echo "==> Building threers-ocean ($PROFILE) for wasm32-unknown-unknown..."
 cargo build --target wasm32-unknown-unknown -p threers-ocean --lib $FLAG

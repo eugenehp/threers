@@ -115,8 +115,11 @@ Thumbs.db
 /web/assets/earth/*
 !/web/assets/earth/CREDITS
 
-# Probe demo: generated Cornell planes + copied hops/NRC weights
-/web/assets/probe/
+# Probe demo: generated Cornell planes + copied hops/NRC weights. The weights
+# (10 KB) are kept, since only a Metal GPU can train them and the hosted demo
+# cannot run without them; the hold-out planes are optional to the page.
+/web/assets/probe/*
+!/web/assets/probe/*_hops.bin
 webdriver.json
 
 # Staged static site (`node web/scripts/stage-site.mjs`).

@@ -144,7 +144,7 @@ within 1% — so those torques are the torques of the arm as drawn.
 # Browser benchmark
 
 ```bash
-crates/threers-physics-bench/build.sh          # needs wasm-pack
+crates/threers-physics-bench/build.sh
 python3 -m http.server --directory web 8080    # then open /physics-bench/
 ```
 

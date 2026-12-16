@@ -39,6 +39,7 @@ pub const MAX_PROBES: usize = 340;
 
 /// How many `vec4`s the uniform holds: a three-`vec4` header, then three a
 /// probe.
+#[cfg(feature = "render")]
 pub(crate) const UNIFORM_VEC4S: usize = 3 + 3 * MAX_PROBES;
 
 /// One probe's irradiance: per channel (r, g, b) `[a, bx, by, bz]`, so that
@@ -213,6 +214,7 @@ impl ProbeVolume {
 
     /// The uniform the raster shader reads (`ProbeGrid` in `shader.rs`):
     /// `UNIFORM_VEC4S` `vec4`s.
+    #[cfg(feature = "render")]
     pub(crate) fn pack(&self) -> Vec<[f32; 4]> {
         let mut out = vec![[0.0f32; 4]; UNIFORM_VEC4S];
         let cell = self.cell();
@@ -233,6 +235,7 @@ impl ProbeVolume {
     }
 
     /// The uniform for no volume: a probe count of zero.
+    #[cfg(feature = "render")]
     pub(crate) fn pack_none() -> Vec<[f32; 4]> {
         vec![[0.0f32; 4]; UNIFORM_VEC4S]
     }

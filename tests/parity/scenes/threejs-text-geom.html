@@ -9,7 +9,7 @@ import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x101418);
 scene.add(new THREE.AmbientLight(0xffffff, 0.4));
 const dl = new THREE.DirectionalLight(0xffffff, 1.1); dl.position.set(1, 2, 3); scene.add(dl);
-const font = await new FontLoader().loadAsync('/web/node_modules/three/examples/fonts/helvetiker_regular.typeface.json');
+const font = await new FontLoader().loadAsync('https://unpkg.com/three@0.165.0/examples/fonts/helvetiker_regular.typeface.json');
 const geo = new TextGeometry('Ag&8?', { font, size: 0.5, depth: 0.12, curveSegments: 6,
     bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.015, bevelSegments: 3 });
 const text = new THREE.Mesh(geo, [new THREE.MeshStandardMaterial({ color: 0xffcc66, roughness: 0.4 }),

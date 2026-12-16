@@ -27,12 +27,25 @@
 // - **Size budget.** Fails if any file exceeds `MAX_FILE_MB` (default 25:
 //   Cloudflare Pages' per-file limit, the tightest of the four), and prints
 //   the largest files and the total.
+// - **A base path.** The pages name each other from the server root
+//   (`/web/pkg/threers.js`), which is how the dev server and a custom domain
+//   serve them. A GitHub Pages project site lives under `/<repo>/` instead, so
+//   `BASE=/threers` prefixes every root-absolute `/web/`, `/tests/` and
+//   `/examples/` URL in the copy. Leave it empty for a host that serves the
+//   site at its root.
+// - **The parity compare** (`tests/parity/`, the files git tracks there) and
+//   the Rust sources the code panels show (`/examples/*.rs`), which live
+//   outside `web/` but are linked from it.
+// - **A link check.** Every root-absolute URL left in the copy is looked up,
+//   and the missing ones are listed — typically a demo whose own wasm was not
+//   built. `STRICT=1` makes that an error.
 //
 // Left out: node_modules, build scripts, TypeScript sources, `.d.ts`, the
 // pre-compressed `.br`/`.gz` copies (every host above compresses itself, with
 // brotli where the browser asks for it; `PRECOMPRESS=1` writes fresh ones for
 // a host that serves them, such as nginx `brotli_static`), and the 6 GB of
-// fetched Earth imagery under `assets/earth/` (its `CREDITS` file is kept).
+// fetched Earth imagery under `assets/earth/` (its `CREDITS` file is kept),
+// and `connectome/`, which needs its own API server.
 
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -48,6 +61,9 @@ const siteWeb = path.join(out, 'web');
 const minify = process.env.MINIFY !== '0';
 const precompress = process.env.PRECOMPRESS === '1';
 const maxFileMb = Number(process.env.MAX_FILE_MB || 25);
+const strict = process.env.STRICT === '1';
+// '' or '/threers': one leading slash, no trailing one.
+const base = (process.env.BASE || '').replace(/^\/*/, '/').replace(/\/+$/, '');
 
 if (!fs.existsSync(path.join(web, 'pkg', 'threers_bg.wasm'))) {
   console.error('web/pkg/threers_bg.wasm is missing: run `VARIANT=mini ./web/build.sh` (or full) first.');
@@ -60,14 +76,17 @@ const skipDirs = new Set(['node_modules']);
 // TypeScript sources and declarations, build scripts, old source maps and
 // compressed copies, and the npm metadata wasm-bindgen writes beside its output.
 const skipFile = (rel) =>
-  /\.(sh|ts|map|br|gz)$/.test(rel)
-  || /^(package(-lock)?\.json|tsconfig\.json|build-id\.txt|variant\.txt)$/.test(path.basename(rel))
+  /\.(sh|ts|map|br|gz)$/.test(rel) || path.basename(rel) === '.DS_Store'
+  || /^(package(-lock)?\.json|tsconfig\.json|variant\.txt)$/.test(path.basename(rel))
   || /^pkg[^/]*\/(README\.md|\.gitignore)$/.test(rel);
 function copyTree(src, dst, rel = '') {
   for (const ent of fs.readdirSync(src, { withFileTypes: true })) {
     const r = rel ? `${rel}/${ent.name}` : ent.name;
     if (ent.isDirectory()) {
       if (skipDirs.has(ent.name) && !rel) continue;
+      // Served by its own API server (`crates/threers-connectome`), not a
+      // CDN; and the Node tooling that builds and tests these pages.
+      if (r === 'connectome' || r === 'scripts') continue;
       if (r === 'assets/earth') {
         // Fetched imagery, not ours to ship; keep the attribution.
         const credits = path.join(src, ent.name, 'CREDITS');
@@ -78,7 +97,7 @@ function copyTree(src, dst, rel = '') {
         continue;
       }
       copyTree(path.join(src, ent.name), dst, r);
-    } else if (ent.isFile() && !skipFile(r)) {
+    } else if (ent.isFile() && !skipFile(r) && r !== 'examples/video-export-test.html') {
       fs.mkdirSync(path.join(dst, rel), { recursive: true });
       fs.copyFileSync(path.join(src, ent.name), path.join(dst, r));
     }
@@ -87,10 +106,36 @@ function copyTree(src, dst, rel = '') {
 fs.rmSync(out, { recursive: true, force: true });
 copyTree(web, siteWeb);
 
+// The parity compare, linked from the gallery: what git tracks only, so the
+// local `out/` renders, `node_modules` and certificates stay behind. Its
+// three.js side comes from unpkg, its threers side from /web/.
+// The harness's Node scripts (the server, the scene generators, the runners
+// that drive a browser) stay behind too.
+const nodeOnly = /\bfrom ['"](node:)?(fs|path|url|child_process|puppeteer)['"]|\brequire\(/;
+const parityFiles = execFileSync('git', ['ls-files', '-z', 'tests/parity'], { cwd: repo, encoding: 'utf8' })
+  .split('\0').filter((f) => f && !skipFile(f) && !/(^|\/)(node_modules|out)\/|\.mjs$/.test(f));
+for (const f of parityFiles) {
+  if (!fs.existsSync(path.join(repo, f))) continue;
+  if (f.endsWith('.js') && nodeOnly.test(fs.readFileSync(path.join(repo, f), 'utf8'))) continue;
+  fs.mkdirSync(path.join(out, path.dirname(f)), { recursive: true });
+  fs.copyFileSync(path.join(repo, f), path.join(out, f));
+}
+
 const walk = (dir) =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]);
 const textExt = /\.(js|mjs|html|css|json|svg|txt|md)$/;
+
+// The sources the code panels fetch to show (`url: '/examples/controls_orbit.rs'`,
+// `url: '/web/examples/controls-threers.ts'`), which the copy above leaves out.
+for (const f of walk(siteWeb).filter((f) => /\.(js|html)$/.test(f))) {
+  for (const m of fs.readFileSync(f, 'utf8').matchAll(/['"`]\/((?:web\/)?examples\/[\w./-]+\.(?:rs|ts))['"`]/g)) {
+    const src = path.join(repo, m[1]);
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(path.join(out, path.dirname(m[1])), { recursive: true });
+    fs.copyFileSync(src, path.join(out, m[1]));
+  }
+}
 
 // --- hashed wasm -------------------------------------------------------------
 
@@ -104,7 +149,7 @@ for (const f of walk(siteWeb).filter((f) => f.endsWith('_bg.wasm'))) {
 }
 // Every textual reference, quoted or in a path: `'threers_bg.wasm'`,
 // `/web/pkg/threers_bg.wasm`, `new URL('../pkg/threers_bg.wasm', …)`.
-for (const f of walk(siteWeb).filter((f) => textExt.test(f))) {
+for (const f of walk(out).filter((f) => textExt.test(f))) {
   let s = fs.readFileSync(f, 'utf8');
   let t = s;
   for (const [name, hashed] of renames) {
@@ -133,7 +178,7 @@ if (main) {
     '<link rel="modulepreload" href="/web/pkg/threers.js">',
     `<link rel="preload" href="${wasmUrl}" as="fetch" type="application/wasm" crossorigin>`,
   ].join('\n    ');
-  for (const f of walk(siteWeb).filter((f) => f.endsWith('.html'))) {
+  for (const f of walk(out).filter((f) => f.endsWith('.html'))) {
     const html = fs.readFileSync(f, 'utf8');
     if (html.includes('rel="preload"') || !usesShim(html, path.dirname(f))) continue;
     // After `<meta charset>` when there is one (it has to come first), else
@@ -144,6 +189,37 @@ if (main) {
     const end = html.indexOf('>', at) + 1;
     fs.writeFileSync(f, `${html.slice(0, end)}\n    ${hints}${html.slice(end)}`);
     preloaded++;
+  }
+}
+
+// --- base path -------------------------------------------------------------------
+
+// A root-absolute URL into the site: after a quote, `(` (CSS `url(…)`) or `=`
+// (an unquoted attribute), so `./web/build.sh` in prose and `https://…/web/`
+// are left alone.
+const rootUrl = /(["'`(=])\/(web|tests|examples)\//g;
+let rebased = 0;
+if (base) {
+  for (const f of walk(out).filter((f) => textExt.test(f))) {
+    const s = fs.readFileSync(f, 'utf8');
+    const t = s.replace(rootUrl, `$1${base}/$2/`);
+    if (t !== s) { fs.writeFileSync(f, t); rebased++; }
+  }
+}
+
+// --- link check ------------------------------------------------------------------
+
+// Literal URLs only: a template's `${…}` part cannot be resolved here.
+const linkUrl = new RegExp(`["'\`(=]${base.replace(/\//g, '\\/')}\\/((?:web|tests|examples)\\/[^"'\`)\\s?#$]*)["'\`)?#]`, 'g');
+const missing = new Map(); // target → pages naming it
+for (const f of walk(out).filter((f) => /\.(html|m?js|css)$/.test(f))) {
+  for (const m of fs.readFileSync(f, 'utf8').matchAll(linkUrl)) {
+    let target = path.join(out, m[1]);
+    if (m[1].endsWith('/')) target = path.join(target, 'index.html');
+    if (fs.existsSync(target)) continue;
+    const from = path.relative(out, f);
+    if (!missing.has(m[1])) missing.set(m[1], new Set());
+    missing.get(m[1]).add(from);
   }
 }
 
@@ -196,10 +272,16 @@ fs.writeFileSync(path.join(out, '_headers'), `# Netlify and Cloudflare Pages. Ev
 `);
 fs.writeFileSync(path.join(out, '_redirects'), '/  /web/examples/  302\n');
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
+// Relative, so it holds under any base path.
 fs.writeFileSync(path.join(out, 'index.html'),
   '<!doctype html><meta charset="utf-8"><title>threers</title>' +
-  '<meta http-equiv="refresh" content="0; url=/web/examples/">' +
-  '<a href="/web/examples/">threers examples</a>\n');
+  '<meta http-equiv="refresh" content="0; url=web/examples/">' +
+  '<a href="web/examples/">threers examples</a>\n');
+// GitHub Pages serves this for any missing path, at any depth, so its link is
+// absolute.
+fs.writeFileSync(path.join(out, '404.html'),
+  '<!doctype html><meta charset="utf-8"><title>threers · not found</title>' +
+  `<p>Not found. <a href="${base}/web/examples/">threers examples</a>\n`);
 
 // --- precompress -----------------------------------------------------------------
 
@@ -224,11 +306,20 @@ const brOf = (f) => zlib.brotliCompressSync(fs.readFileSync(path.join(out, f)), 
 }).length;
 console.log(`==> site staged in ${path.relative(repo, out) || out}`);
 console.log(`    ${renames.length} wasm hashed, ${minified} JS minified, ${preloaded} pages preloaded, ${all.length} files, ${mb(total)} MB`);
+if (base) console.log(`    base ${base}: ${rebased} files rebased`);
 for (const { f, n } of all.filter((x) => !/\.(br|gz|map)$/.test(x.f)).sort((a, b) => b.n - a.n).slice(0, 6)) {
   console.log(`    ${mb(n).padStart(7)} MB  ${f}  (≈${mb(brOf(f))} MB brotli)`);
+}
+if (missing.size) {
+  const log = strict ? console.error : console.warn;
+  log(`    ${missing.size} linked files missing${strict ? '' : ' (STRICT=1 fails on these)'}:`);
+  for (const [target, from] of [...missing].sort()) {
+    const pages = [...from];
+    log(`      /${target}  ← ${pages.slice(0, 2).join(', ')}${pages.length > 2 ? ` and ${pages.length - 2} more` : ''}`);
+  }
 }
 const over = all.filter(({ n }) => n > maxFileMb * 1048576);
 if (over.length) {
   for (const { f, n } of over) console.error(`    ${f}: ${mb(n)} MB, over the ${maxFileMb} MB per-file limit`);
-  process.exit(1);
 }
+if (over.length || (strict && missing.size)) process.exit(1);

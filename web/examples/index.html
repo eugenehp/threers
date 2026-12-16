@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>controls examples</title>
+    <title>threers examples</title>
     <link rel="stylesheet" href="/web/examples/controls-demo.css">
     <style>
         main { padding: 24px; max-width: 720px; }
@@ -24,14 +24,14 @@
 </head>
 <body>
     <header>
-        <h1>Camera controls</h1>
+        <h1>threers examples</h1>
         <nav>
             <a href="/tests/parity/">parity compare</a>
-            <a href="/web/index.html">main demo</a>
+            <a href="https://github.com/eugenehp/threers">source</a>
         </nav>
     </header>
     <main>
-        <p>Side-by-side live demos with source code (JavaScript, TypeScript, and Rust for threers).</p>
+        <p>Live demos, most of them with their source beside them (JavaScript, TypeScript, and Rust for threers). They want WebGPU; a few fall back to WebGL2.</p>
         <div class="cards">
             <a class="card" href="/web/examples/probe.html">
                 <strong>threers-probe · Cornell GI</strong>
@@ -137,6 +137,54 @@
                 <strong>threers-swipe · swipe and next word</strong>
                 <span>the on-screen keyboard with gesture typing and an iPhone-style next-word bar —
                       a swipe model reads the finger, an n-gram and a small RLX network read the sentence</span>
+            </a>
+            <a class="card" href="/web/examples/particles.html">
+                <strong>threers · particles, snow &amp; sand</strong>
+                <span>THREE.Particles — emitters, air and settling</span>
+            </a>
+            <a class="card" href="/web/examples/dunes.html">
+                <strong>threers · dunes</strong>
+                <span>a sea of sand worked by the wind — THREE.SandBed under THREE.DesertSky</span>
+            </a>
+            <a class="card" href="/web/fluid.html">
+                <strong>threers · fluid</strong>
+                <span>2D and 3D fluids as render passes, so they run on WebGL2 too</span>
+            </a>
+            <a class="card" href="/web/ocean.html">
+                <strong>threers · ocean water</strong>
+                <span>open water in its own wasm (<code>threers-ocean</code>)</span>
+            </a>
+            <a class="card" href="/web/openscad-gallery.html">
+                <strong>threers · OpenSCAD gallery</strong>
+                <span>.scad models evaluated in wasm and drawn on WebGPU</span>
+            </a>
+            <a class="card" href="/web/openscad-playground.html">
+                <strong>threers · OpenSCAD playground</strong>
+                <span>write OpenSCAD and see the part as you type</span>
+            </a>
+            <a class="card" href="/web/openscad-printer.html">
+                <strong>threers · parametric 3D printer</strong>
+                <span>a whole printer as one parametric OpenSCAD model</span>
+            </a>
+            <a class="card" href="/web/geometry-nodes/editor.html">
+                <strong>threers · geometry nodes</strong>
+                <span>a node graph that builds geometry, with the result in 3D</span>
+            </a>
+            <a class="card" href="/web/geometry-nodes/rust-editor.html">
+                <strong>threers-ui · geometry node editor</strong>
+                <span>the node editor the desktop example and the iOS app run, on a 2D canvas</span>
+            </a>
+            <a class="card" href="/web/physics-bench/">
+                <strong>threers-physics · browser benchmark</strong>
+                <span>six scenes, each stressing a different stage, with live step times and body counts</span>
+            </a>
+            <a class="card" href="/web/ui-demo/">
+                <strong>threers-ui · demo</strong>
+                <span>the UI toolkit in the browser, drawn by threers' GPU UI pass</span>
+            </a>
+            <a class="card" href="/web/whiteboard/">
+                <strong>threers · whiteboard</strong>
+                <span>the native whiteboard example compiled to wasm, drawn on the CPU — no WebGPU needed</span>
             </a>
             <a class="card" href="/web/scroll-video/example.html">
                 <strong>threers · scroll-video example</strong>

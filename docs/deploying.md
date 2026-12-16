@@ -14,12 +14,20 @@ VARIANT=mini ./web/build.sh             # or full; see "Which wasm" below
 node web/scripts/stage-site.mjs         # → site/ (OUT=… to put it elsewhere)
 ```
 
+Or every demo the examples gallery links, each with its own wasm, in one go:
+
+```bash
+web/build-site.sh                       # → site/
+BASE=/threers web/build-site.sh         # → site/, served from a subdirectory
+SKIP_BUILD=1 web/build-site.sh          # stage what is built already
+```
+
 `site/` is ready to upload as it is:
 
 | Host | How |
 |---|---|
 | Vercel | Project root `site/`, no build command; `vercel.json` is in it |
-| GitHub Pages | Publish `site/` (`.nojekyll` is in it) |
+| GitHub Pages | `.github/workflows/pages.yml` builds and publishes it — see below |
 | Netlify, Cloudflare Pages | Publish directory `site/`; `_headers` and `_redirects` are in it |
 | nginx, Caddy, S3 + CloudFront | Upload `site/`; set the headers below yourself |
 
@@ -48,6 +56,30 @@ kept — host the tiles separately for the Earth demo). Pre-compressed copies ar
 left out too, because every host above compresses on the fly with brotli;
 `PRECOMPRESS=1` writes `.br` and `.gz` beside each file for a server that
 serves those (nginx `brotli_static` / `gzip_static`, Caddy `precompressed`).
+
+## GitHub Pages
+
+`.github/workflows/pages.yml` runs `web/build-site.sh` on every push to `main`
+(and on demand, from the Actions tab) and deploys `site/`. Turn it on once:
+Settings → Pages → Source **GitHub Actions**. The gallery is then at
+<https://eugenehp.github.io/threers/>.
+
+A project site is served from `/threers/`, while the pages name each other
+from the server root (`/web/pkg/threers.js`) as the dev server serves them.
+The staging prefixes those URLs with `BASE`, and the workflow takes `BASE`
+from `actions/configure-pages`: `/threers` for the project site, empty once a
+custom domain is set. To move to a domain, set it under Settings → Pages
+(GitHub adds the DNS check) and run the workflow again — nothing in the
+repository changes.
+
+The workflow stages with `STRICT=1`: a page that names a file the build did
+not produce fails the deploy instead of going out broken. Only literal URLs
+can be checked; one built at run time (`${ASSETS}/…`) is not.
+
+What the hosted gallery cannot do: the Earth demo's photographic maps are not
+shipped (it falls back to its procedural ones), the parity compare has no
+local results to show, `THREADS=1` builds need cross-origin isolation headers
+Pages cannot send, and `connectome/` needs its own API server.
 
 ## The headers, and why
 

@@ -7,10 +7,10 @@ cd "$ROOT"
 
 PROFILE="${PROFILE:-release}"
 PROFILE_FLAG=""
-TARGET_DIR="target/wasm32-unknown-unknown/debug"
+TARGET_DIR="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/debug"
 if [ "$PROFILE" = "release" ]; then
     PROFILE_FLAG="--release"
-    TARGET_DIR="target/wasm32-unknown-unknown/release"
+    TARGET_DIR="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release"
 fi
 
 echo "==> Building threers-probe ($PROFILE) for wasm32-unknown-unknown..."

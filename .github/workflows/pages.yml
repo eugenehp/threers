@@ -1,0 +1,69 @@
+# The examples gallery on GitHub Pages: every demo built (web/build-site.sh)
+# and staged as one static site.
+#
+# Once, in the repository's Settings → Pages: Source "GitHub Actions". The site
+# is then https://eugenehp.github.io/threers/ — or, after a custom domain is
+# set there, that domain. The base path comes from configure-pages (`/threers`
+# for the project site, empty under a custom domain), so a domain needs no
+# change here.
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a newer push replaces a build still running.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Ten wasm builds, four of them of threers with different flags, do not
+      # fit in what the runner leaves free.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: pages
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      # Three of the demos build with zsh scripts.
+      - run: sudo apt-get update && sudo apt-get install -y zsh
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Build and stage every demo
+        run: web/build-site.sh
+        env:
+          BASE: ${{ steps.pages.outputs.base_path }}
+          # A link to a file the build did not produce fails the deploy.
+          STRICT: '1'
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
