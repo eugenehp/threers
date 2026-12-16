@@ -95,6 +95,7 @@ pub mod forces;
 pub mod gjk;
 #[cfg(feature = "gpu")]
 pub mod gpu;
+pub mod contact_model;
 pub mod heightfield;
 pub mod hull;
 pub mod ik;
@@ -106,6 +107,7 @@ pub mod math;
 pub mod mechanism;
 pub mod narrowphase;
 pub mod query;
+pub mod robot;
 #[cfg(feature = "openscad")]
 pub mod scad;
 pub mod shape;
@@ -158,6 +160,6 @@ pub mod prelude {
     };
     pub use crate::trimesh::TriMesh;
     pub use crate::vehicle::{Vehicle, Wheel, WheelConfig};
-    pub use crate::world::{GravityModel, SleepConfig, World};
+    pub use crate::world::{ContactPairSettings, GravityModel, SleepConfig, World};
     pub use threers::math::{Quaternion, Ray, Vector3};
 }

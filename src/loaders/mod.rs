@@ -46,6 +46,7 @@ pub(crate) fn gdef_store<'a>(
     let at = gpos::gdef_var_store(gdef, 0)?;
     ttf_var::ItemVariationStore::new(gdef, at, coords)
 }
+pub mod robot;
 pub mod shape;
 mod ttf;
 mod ttf_var;

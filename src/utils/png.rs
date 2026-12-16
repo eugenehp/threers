@@ -445,7 +445,7 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 }
 
 /// `data` deflated in a zlib stream (RFC 1950), as PNG and PDF carry it.
-pub(crate) fn zlib(data: &[u8]) -> Vec<u8> {
+pub fn zlib(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     out.extend_from_slice(&deflate(data));
     out.extend_from_slice(&adler32(data).to_be_bytes());

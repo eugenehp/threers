@@ -13,6 +13,7 @@
 
 use crate::hull::ConvexHull;
 use crate::math::{closest_point_on_segment, try_normalize, Aabb, Isometry, Mat3};
+use crate::heightfield::HeightField;
 use crate::trimesh::TriMesh;
 use std::sync::Arc;
 use threers::core::BufferGeometry;
@@ -76,6 +77,9 @@ pub enum Shape {
     TriMesh(Arc<TriMesh>),
     /// Several shapes rigidly welded together, each with its own local offset.
     Compound(Arc<Vec<(Isometry, Shape)>>),
+    /// Terrain: a grid of heights over the local XZ plane, Y up — see
+    /// [`crate::heightfield`]. Solid below its surface; for fixed bodies.
+    HeightField(Arc<HeightField>),
 }
 
 impl Shape {
@@ -290,7 +294,7 @@ impl Shape {
     pub fn is_convex(&self) -> bool {
         !matches!(
             self,
-            Self::HalfSpace { .. } | Self::TriMesh(_) | Self::Compound(_)
+            Self::HalfSpace { .. } | Self::TriMesh(_) | Self::Compound(_) | Self::HeightField(_)
         )
     }
 
@@ -310,6 +314,7 @@ impl Shape {
         match self {
             Self::HalfSpace { .. } => true,
             Self::TriMesh(m) => m.signed_volume() <= 0.0,
+            Self::HeightField(_) => true,
             Self::Compound(parts) => parts.iter().any(|(_, s)| s.is_static_only()),
             _ => false,
         }
@@ -347,6 +352,7 @@ impl Shape {
             ),
             Self::ConvexHull(h) => h.aabb(),
             Self::TriMesh(m) => m.aabb(),
+            Self::HeightField(h) => h.aabb(),
             Self::Compound(parts) => {
                 let mut b = Aabb::empty();
                 for (iso, shape) in parts.iter() {
@@ -469,7 +475,10 @@ impl Shape {
                 }
             }
             Self::ConvexHull(h) => h.support(dir),
-            Self::HalfSpace { .. } | Self::TriMesh(_) | Self::Compound(_) => return None,
+            Self::HalfSpace { .. }
+            | Self::TriMesh(_)
+            | Self::Compound(_)
+            | Self::HeightField(_) => return None,
         })
     }
 
@@ -514,6 +523,7 @@ impl Shape {
             Self::HalfSpace { normal } => normal.dot(p) <= 0.0,
             Self::ConvexHull(h) => h.contains_point(p),
             Self::TriMesh(_) => false,
+            Self::HeightField(h) => h.contains_point(p),
             Self::Compound(parts) => parts
                 .iter()
                 .any(|(iso, s)| s.contains_point_local(iso.inverse_transform_point(p))),
@@ -626,7 +636,7 @@ impl Shape {
                     density,
                 )
             }
-            Self::HalfSpace { .. } => MassProperties::ZERO,
+            Self::HalfSpace { .. } | Self::HeightField(_) => MassProperties::ZERO,
             Self::Compound(parts) => {
                 let mut total = MassProperties::ZERO;
                 for (iso, shape) in parts.iter() {

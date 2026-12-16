@@ -304,6 +304,22 @@ impl MetalSurface {
         }
     }
 
+    /// How many drawables the layer keeps (`maximumDrawableCount`: 3 by
+    /// default): how many frames can be on their way to the display before
+    /// [`next_frame`](Self::next_frame) waits for one.
+    pub fn max_drawables(&self) -> u32 {
+        let n: NSUInteger = unsafe { msg0(self.layer.id(), sel!("maximumDrawableCount")) };
+        n as u32
+    }
+
+    /// Set [`max_drawables`](Self::max_drawables), 2 or 3 (Core Animation
+    /// takes no other; clamped). 2 shows input a frame sooner; 3 rides out an
+    /// uneven frame without a stutter.
+    pub fn set_max_drawables(&self, n: u32) {
+        let n = n.clamp(2, 3) as NSUInteger;
+        let _: () = unsafe { msg1(self.layer.id(), sel!("setMaximumDrawableCount:"), n) };
+    }
+
     /// Drawable size in pixels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

@@ -1358,11 +1358,11 @@ required-features = ["sketch"]
 
 [[example]]
 name = "whiteboard"
-required-features = ["sketch", "captions"]
+required-features = ["sketch", "captions", "ui", "font"]
 
 [[test]]
 name = "whiteboard"
-required-features = ["captions"]
+required-features = ["captions", "ui", "font"]
 
 [[example]]
 name = "spacecraft_materials"

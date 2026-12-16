@@ -6,6 +6,14 @@
 use threers::prelude::*;
 
 /// The largest difference of any channel.
+/// Pixels of two RGBA images that differ by more than `tol` in any channel.
+fn pixels_off(a: &[u8], b: &[u8], tol: u8) -> usize {
+    a.chunks(4)
+        .zip(b.chunks(4))
+        .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > tol))
+        .count()
+}
+
 fn max_diff(a: &[u8], b: &[u8]) -> u8 {
     a.iter()
         .zip(b)
@@ -73,9 +81,15 @@ fn tiles_of_a_view_are_the_view() {
             tw as usize,
             th as usize,
         );
+        // A triangle edge lying on the tile's border can land a pixel either
+        // side: the offset projection moves every vertex by float rounding,
+        // and llvmpipe broke one such tie the other way from Metal and RADV
+        // (one pixel of the tile's top row, 107 off). A misplaced tile is
+        // hundreds of pixels off.
         assert!(
-            max_diff(&tile, &want) <= 2,
-            "tile ({tx}, {ty}): {}",
+            pixels_off(&tile, &want, 2) <= 2,
+            "tile ({tx}, {ty}): {} pixels off, by up to {}",
+            pixels_off(&tile, &want, 2),
             max_diff(&tile, &want)
         );
     }

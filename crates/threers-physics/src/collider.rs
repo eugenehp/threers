@@ -33,6 +33,19 @@ pub struct Collider {
     pub enabled: bool,
     /// Free-form tag, echoed back on contact and query results.
     pub user_data: u64,
+    /// MuJoCo's `margin`: contacts act from this far apart, holding the
+    /// surfaces this much apart (less `gap`). Of two colliders, the larger
+    /// margin and the larger gap count.
+    pub margin: f32,
+    /// MuJoCo's `gap`: the part of `margin` contacts are found in but do not
+    /// push across.
+    pub gap: f32,
+    /// MuJoCo's contact model for this collider's contacts — `condim`,
+    /// torsional and rolling friction, soft contacts: see
+    /// [`crate::contact_model`]. `None` (the default) is this engine's own
+    /// rigid contact; a contact uses the model when either collider has one,
+    /// MuJoCo's defaults standing in for the other.
+    pub contact_model: Option<crate::contact_model::ContactModel>,
 }
 
 impl From<Shape> for Collider {
@@ -52,7 +65,23 @@ impl Collider {
             groups: InteractionGroups::default(),
             enabled: true,
             user_data: 0,
+            margin: 0.0,
+            gap: 0.0,
+            contact_model: None,
         }
+    }
+
+    /// See [`Self::contact_model`].
+    pub fn contact_model(mut self, model: crate::contact_model::ContactModel) -> Self {
+        self.contact_model = Some(model);
+        self
+    }
+
+    /// See [`Self::margin`] and [`Self::gap`].
+    pub fn margin(mut self, margin: f32, gap: f32) -> Self {
+        self.margin = margin.max(0.0);
+        self.gap = gap.max(0.0);
+        self
     }
 
     pub fn translation(mut self, t: Vector3) -> Self {

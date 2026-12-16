@@ -625,6 +625,9 @@ pub struct RenderView {
     pub position: Vector3,
     /// Layer mask; an object is drawn when it intersects this.
     pub layers: Layers,
+    /// three.js `camera.zoom`, which level of detail divides distance by
+    /// (see [`Camera::zoom`]); the projection already holds any zoom.
+    pub zoom: f32,
     /// Array slice of the colour and depth attachments to render into.
     pub slice: u32,
     /// Sub-rectangle of the attachment, or `None` for all of it.
@@ -644,6 +647,7 @@ impl RenderView {
             projection_matrix: camera.projection_matrix(),
             position: camera.position(),
             layers: camera.layers(),
+            zoom: camera.zoom(),
             slice: 0,
             viewport: None,
             color: NIL,
@@ -659,6 +663,7 @@ impl RenderView {
             projection_matrix,
             position: Vector3::new(inverse[12], inverse[13], inverse[14]),
             layers: Layers::default(),
+            zoom: 1.0,
             slice: 0,
             viewport: None,
             color: NIL,

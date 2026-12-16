@@ -169,6 +169,16 @@ impl HeightField {
     /// The cell range comes straight from the query's `x` and `z` extent — no
     /// tree traversal, because a heightfield already knows where everything is.
     pub fn for_each_triangle_in_aabb(&self, query: &Aabb, mut visit: impl FnMut([Vector3; 3])) {
+        self.for_each_indexed_triangle_in_aabb(query, |_, t| visit(t));
+    }
+
+    /// As [`Self::for_each_triangle_in_aabb`], with each triangle's index:
+    /// two per cell, row by row.
+    pub fn for_each_indexed_triangle_in_aabb(
+        &self,
+        query: &Aabb,
+        mut visit: impl FnMut(usize, [Vector3; 3]),
+    ) {
         if !self.bounds.intersects_box(query) {
             return;
         }
@@ -204,8 +214,9 @@ impl HeightField {
                 // Wound counter-clockwise seen from above, so face normals
                 // point up and the narrow phase's internal-edge correction
                 // orients the right way.
-                visit([v00, v01, v10]);
-                visit([v10, v01, v11]);
+                let first = 2 * (r * (self.columns - 1) + c);
+                visit(first, [v00, v01, v10]);
+                visit(first + 1, [v10, v01, v11]);
             }
         }
     }
@@ -275,6 +286,33 @@ impl HeightField {
                 },
             )
         })
+    }
+
+    /// The nearest point of the surface to local `p`, its distance, and
+    /// whether `p` is inside (below the surface, over the field).
+    pub fn project_point(&self, p: Vector3) -> (Vector3, f32, bool) {
+        let cell =
+            (self.scale.x / (self.columns - 1) as f32).max(self.scale.z / (self.rows - 1) as f32);
+        // Search no further than the surface straight below or above, or —
+        // off the field — than its whole extent.
+        let reach = match self.height_at(p.x, p.z) {
+            Some(h) => (p.y - h).abs() + cell,
+            None => {
+                let size = self.bounds.max - self.bounds.min;
+                (p - self.bounds.center()).length() + size.length()
+            }
+        };
+        let mut query = Aabb::new(p, p);
+        query.expand_by_scalar(reach);
+        let mut best = (p, f32::INFINITY);
+        self.for_each_triangle_in_aabb(&query, |[a, b, c]| {
+            let q = crate::math::closest_point_on_triangle(p, a, b, c);
+            let d = (q - p).length();
+            if d < best.1 {
+                best = (q, d);
+            }
+        });
+        (best.0, best.1, self.contains_point(p))
     }
 
     /// Whether a local point is below the surface.
@@ -492,5 +530,101 @@ mod tests {
             heightfield_bytes * 10 < mesh_bytes,
             "heightfield {heightfield_bytes} vs mesh {mesh_bytes}"
         );
+    }
+
+    /// A world with this field as fixed ground at the origin.
+    fn ground(field: HeightField) -> crate::world::World {
+        use crate::body::RigidBody;
+        use crate::collider::Collider;
+        use crate::shape::Shape;
+        let mut world = crate::world::World::new();
+        world.add_body(
+            RigidBody::fixed().collider(Collider::new(Shape::HeightField(std::sync::Arc::new(
+                field,
+            )))),
+        );
+        world
+    }
+
+    /// A ball dropped on a ramp comes to rest on it — and slides down it,
+    /// staying on the surface.
+    #[test]
+    fn a_ball_rests_on_the_field() {
+        use crate::body::RigidBody;
+        use crate::shape::Shape;
+        // Flat in x, a gentle rise along z.
+        let heights: Vec<f32> = (0..9)
+            .flat_map(|r| (0..9).map(move |_| r as f32 * 0.05))
+            .collect();
+        let field = HeightField::new(heights, 9, 9, Vector3::new(8.0, 1.0, 8.0)).unwrap();
+        let mut world = ground(field.clone());
+        let ball = world.add_body(
+            RigidBody::dynamic()
+                .translation(Vector3::new(0.0, 1.5, 0.0))
+                .shape(Shape::ball(0.25)),
+        );
+        for _ in 0..240 {
+            world.step_fixed();
+        }
+        let b = world.body(ball).unwrap();
+        let p = b.translation();
+        let surface = field.height_at(p.x, p.z).unwrap();
+        // On the surface: the ball's centre a radius off the slope.
+        let slope = (0.05f32 * 8.0 / 8.0).atan();
+        assert!(
+            (p.y - surface - 0.25 / slope.cos()).abs() < 0.02,
+            "{p:?} over {surface}"
+        );
+        assert!(p.z < -0.1, "rolled downhill: {p:?}");
+    }
+
+    /// Rays and point queries see the field through the world.
+    #[test]
+    fn queries_see_the_field() {
+        use crate::query::QueryFilter;
+        let mut world = ground(ramp());
+        world.step_fixed();
+        let ray = Ray::new(Vector3::new(1.0, 10.0, 0.5), Vector3::new(0.0, -1.0, 0.0));
+        let hit = world.raycast(&ray, 100.0, QueryFilter::default()).unwrap();
+        let surface = ramp().height_at(1.0, 0.5).unwrap();
+        assert!((hit.point.y - surface).abs() < 1e-3, "{hit:?}");
+        assert!(hit.normal.y > 0.5);
+        let below = world
+            .project_point(
+                Vector3::new(1.0, surface - 0.1, 0.5),
+                QueryFilter::default(),
+            )
+            .unwrap();
+        assert!(below.is_inside);
+        let above = world
+            .project_point(
+                Vector3::new(1.0, surface + 0.5, 0.5),
+                QueryFilter::default(),
+            )
+            .unwrap();
+        assert!(
+            !above.is_inside && above.distance <= 0.5 + 1e-4 && above.distance > 0.3,
+            "{above:?}"
+        );
+    }
+
+    /// A box falling fast onto the field stops on top of it rather than
+    /// being pushed through — the field is one-sided.
+    #[test]
+    fn a_fast_box_stays_above() {
+        use crate::body::RigidBody;
+        use crate::shape::Shape;
+        let mut world = ground(HeightField::flat(5, 5, Vector3::new(10.0, 1.0, 10.0)).unwrap());
+        let b = world.add_body(
+            RigidBody::dynamic()
+                .translation(Vector3::new(0.3, 1.0, 0.2))
+                .linear_velocity(Vector3::new(0.0, -20.0, 0.0))
+                .shape(Shape::cuboid(0.5, 0.2, 0.5)),
+        );
+        for _ in 0..120 {
+            world.step_fixed();
+        }
+        let y = world.body(b).unwrap().translation().y;
+        assert!((y - 0.2).abs() < 0.02, "{y}");
     }
 }

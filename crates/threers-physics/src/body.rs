@@ -140,9 +140,10 @@ pub struct RigidBody {
     /// Balance point, overriding what the colliders imply. A weeble rights
     /// itself because its mass sits below its centre.
     com_override: Option<Vector3>,
-    /// Principal moments about the local axes, overriding the collider's. Lets a
-    /// body resist spin about one axis far more than its shape suggests.
-    inertia_override: Option<Vector3>,
+    /// Inertia tensor about the centre of mass in the local frame, overriding
+    /// the colliders'. Lets a body resist spin about one axis far more than
+    /// its shape suggests, or hold a mass distribution turned from its axes.
+    inertia_override: Option<Mat3>,
 
     mass: f32,
     inv_mass: f32,
@@ -526,7 +527,7 @@ impl RigidBody {
             props.center_of_mass = com;
         }
         if let Some(i) = self.inertia_override {
-            props.inertia = Mat3::from_diagonal(i);
+            props.inertia = i;
         }
 
         self.mass = props.mass;
@@ -762,12 +763,31 @@ impl RigidBody {
         self.angular_velocity = Vector3::ZERO;
     }
 
+    /// Put the body to sleep on its own once it has rested `time_to_sleep`.
+    /// The world does not use this — a body sleeps with its island, see
+    /// [`World`](crate::world::World) — but a lone body has no island to wait for.
+    #[cfg(test)]
     pub(crate) fn update_sleep(
         &mut self,
         dt: f32,
         linear_threshold: f32,
         angular_threshold: f32,
         time_to_sleep: f32,
+    ) {
+        self.update_rest_timer(dt, linear_threshold, angular_threshold);
+        if self.can_sleep && self.is_dynamic() && self.sleep_timer >= time_to_sleep {
+            self.sleep();
+        }
+    }
+
+    /// Advance the rest timer by `dt` if the body is below both thresholds,
+    /// and reset it otherwise. A body that may not sleep, or is not dynamic,
+    /// is never at rest.
+    pub(crate) fn update_rest_timer(
+        &mut self,
+        dt: f32,
+        linear_threshold: f32,
+        angular_threshold: f32,
     ) {
         if !self.can_sleep || !self.is_dynamic() {
             self.sleep_timer = 0.0;
@@ -777,9 +797,6 @@ impl RigidBody {
             && self.angular_velocity.length_sq() < angular_threshold * angular_threshold;
         if at_rest {
             self.sleep_timer += dt;
-            if self.sleep_timer >= time_to_sleep {
-                self.sleep();
-            }
         } else {
             self.sleep_timer = 0.0;
         }
@@ -1124,6 +1141,16 @@ impl RigidBodyBuilder {
     /// a thin cylinder that must be hard to spin about its axle and easy to
     /// tumble, which its own shape would have exactly backwards.
     pub fn principal_inertia(mut self, inertia: Vector3) -> Self {
+        self.body.inertia_override = Some(Mat3::from_diagonal(inertia));
+        self
+    }
+
+    /// State the whole inertia tensor, about the centre of mass in the body's
+    /// own frame — for a mass distribution whose principal axes are not the
+    /// body's (a robot link whose file gives its inertia in a turned frame).
+    /// Symmetric and positive definite; [`Self::principal_inertia`] is the
+    /// case of a diagonal one.
+    pub fn inertia_tensor(mut self, inertia: Mat3) -> Self {
         self.body.inertia_override = Some(inertia);
         self
     }

@@ -1489,8 +1489,11 @@ impl RaytraceScene {
             }
             _ => None,
         };
-        let camera = camera.map(crate::core::RaycastCamera::from_camera);
         scene.update_world();
+        if let Some(cam) = camera {
+            scene.update_lods(cam.position(), cam.zoom());
+        }
+        let camera = camera.map(crate::core::RaycastCamera::from_camera);
 
         let mut out = RaytraceScene {
             world: World {

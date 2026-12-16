@@ -87,10 +87,11 @@ fn collide_inner(
             }
         }
 
-        // -- triangle meshes: collide against the overlapping triangles only --
-        (Shape::TriMesh(mesh), _) => {
+        // -- triangle meshes and heightfields: collide against the overlapping
+        // triangles only --
+        (Shape::TriMesh(_) | Shape::HeightField(_), _) => {
             let mut flipped = Vec::new();
-            collide_trimesh(mesh, ia, b, ib, prediction, &mut flipped);
+            collide_triangles(a, ia, b, ib, prediction, &mut flipped);
             // `collide_trimesh` reports with the mesh as `b`; flip back.
             for mut m in flipped {
                 m.normal = -m.normal;
@@ -101,7 +102,9 @@ fn collide_inner(
                 out.push(m);
             }
         }
-        (_, Shape::TriMesh(mesh)) => collide_trimesh(mesh, ib, a, ia, prediction, out),
+        (_, Shape::TriMesh(_) | Shape::HeightField(_)) => {
+            collide_triangles(b, ib, a, ia, prediction, out)
+        }
 
         // -- half-spaces are analytic, and always the reference surface --
         (Shape::HalfSpace { normal }, _) => {
@@ -177,12 +180,11 @@ fn collide_inner(
                 half_extents: hb_extents,
             },
         ) => {
-            let mut manifold =
-                match BoxBox::Unresolved.disabled(*ha, ia, *hb_extents, ib, prediction) {
-                    BoxBox::Contact(m) => Some(m),
-                    BoxBox::Apart => None,
-                    BoxBox::Unresolved => collide_convex_pair(a, ia, b, ib, prediction),
-                };
+            let mut manifold = match collide_box_box(*ha, ia, *hb_extents, ib, prediction) {
+                BoxBox::Contact(m) => Some(m),
+                BoxBox::Apart => None,
+                BoxBox::Unresolved => collide_convex_pair(a, ia, b, ib, prediction),
+            };
             if let Some(m) = &mut manifold {
                 m.sub_a = sub_a;
                 m.sub_b = sub_b;
@@ -447,7 +449,6 @@ enum SatAxis {
 }
 
 /// What the box-box test concluded.
-#[allow(dead_code)] // parked behind `BoxBox::disabled` — see its docs
 enum BoxBox {
     Contact(RawManifold),
     /// Separated along some axis by more than the prediction margin.
@@ -458,29 +459,6 @@ enum BoxBox {
     /// the direction of closest approach. GJK answers that exactly; the
     /// separating-axis test never claimed to.
     Unresolved,
-}
-
-impl BoxBox {
-    /// The switch that keeps [`collide_box_box`] out of the pipeline.
-    ///
-    /// The SAT path below is complete and its unit tests pass, but routed live
-    /// it costs a settling stack its sleep: the face contacts it generates keep
-    /// waking each other and `sleep_state_survives_a_round_trip` never settles.
-    /// Generic GJK/EPA is slower and picks a less principled normal, and it
-    /// converges — so box pairs take that route until the SAT manifold is
-    /// reconciled with the sleep thresholds.
-    ///
-    /// Swap this for `collide_box_box` to try it; the suite will tell you.
-    fn disabled(
-        self,
-        _ha: Vector3,
-        _ia: &Isometry,
-        _hb: Vector3,
-        _ib: &Isometry,
-        _prediction: f32,
-    ) -> Self {
-        self
-    }
 }
 
 #[inline]
@@ -584,7 +562,6 @@ fn box_support_edges(h: Vector3, axis: usize, d: Vector3) -> ([(Vector3, Vector3
 /// that difference shows. Here the normal is a box axis by construction and the
 /// depth is a projection onto it, so a depth deeper than the shapes overlap is
 /// not something to be filtered out afterwards; it cannot be expressed.
-#[allow(dead_code)] // parked behind `BoxBox::disabled` — see its docs
 fn collide_box_box(
     ha: Vector3,
     ia: &Isometry,
@@ -775,12 +752,13 @@ fn box_sat_axis(
     Some((best_sep, best_axis, best_n))
 }
 
-/// A convex shape against every triangle of a mesh it overlaps.
+/// A convex shape against every triangle of a mesh or heightfield (`mesh`)
+/// it overlaps.
 ///
 /// `mesh_iso` positions the mesh; the result reports the **shape** as `a` and
 /// the mesh as `b`.
-fn collide_trimesh(
-    mesh: &crate::trimesh::TriMesh,
+fn collide_triangles(
+    mesh: &Shape,
     mesh_iso: &Isometry,
     shape: &Shape,
     shape_iso: &Isometry,
@@ -816,7 +794,10 @@ fn collide_trimesh(
     }
     local_aabb.expand_by_scalar(prediction);
 
-    mesh.for_each_triangle_in_aabb(&local_aabb, |tri_index, local_verts| {
+    // A heightfield's triangles face up, and it is solid below them: its
+    // contacts push out along the face, never into the ground.
+    let one_sided = matches!(mesh, Shape::HeightField(_));
+    let mut visit = |tri_index: usize, local_verts: [Vector3; 3]| {
         let verts = [
             mesh_iso.transform_point(local_verts[0]),
             mesh_iso.transform_point(local_verts[1]),
@@ -867,12 +848,12 @@ fn collide_trimesh(
         // clipping the shared edges between triangles, and EPA reports the edge
         // direction rather than the surface normal — which yanks the body
         // sideways. When the contact is roughly face-on, snap to the face normal.
-        let oriented = if face_normal.dot(normal) < 0.0 {
+        let oriented = if face_normal.dot(normal) < 0.0 && !one_sided {
             -face_normal
         } else {
             face_normal
         };
-        if oriented.dot(normal) > 0.5 {
+        if oriented.dot(normal) > 0.5 || (one_sided && oriented.dot(normal) < 0.0) {
             normal = oriented;
         }
 
@@ -890,7 +871,12 @@ fn collide_trimesh(
             manifold.points = points;
         }
         out.push(manifold);
-    });
+    };
+    match mesh {
+        Shape::TriMesh(m) => m.for_each_triangle_in_aabb(&local_aabb, &mut visit),
+        Shape::HeightField(h) => h.for_each_indexed_triangle_in_aabb(&local_aabb, &mut visit),
+        _ => {}
+    }
 }
 
 // ---- support faces and clipping -------------------------------------------

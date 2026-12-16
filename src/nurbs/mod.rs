@@ -31,6 +31,7 @@
 pub mod basis;
 pub mod construct;
 pub mod curve;
+pub mod fit;
 pub mod knot;
 pub mod surface;
 pub mod tessellate;
@@ -40,6 +41,9 @@ pub use basis::{
 };
 pub use construct::{loft, loft_with_params, sweep};
 pub use curve::NurbsCurve;
+pub use fit::{
+    approximate, approximate_within, chord_params, midpoints, polyline_at, ToleranceFit,
+};
 pub use knot::{compact, remove_knot, reseam_u, reseam_v};
 pub use surface::{AlongU, AtU, NurbsSurface};
 pub use tessellate::{tessellate_curve, tessellate_surface, TessellationOptions};
@@ -125,6 +129,8 @@ pub enum NurbsError {
     GridSize { expected: usize, got: usize },
     /// Two curves could not be brought to a common degree and knot vector.
     Incompatible(&'static str),
+    /// A fit was asked for with too few data points for its control points.
+    Underdetermined { points: usize, n_ctrl: usize },
 }
 
 impl std::fmt::Display for NurbsError {
@@ -148,6 +154,12 @@ impl std::fmt::Display for NurbsError {
                 write!(f, "control grid must have {expected} points, got {got}")
             }
             Self::Incompatible(why) => write!(f, "curves are incompatible: {why}"),
+            Self::Underdetermined { points, n_ctrl } => {
+                write!(
+                    f,
+                    "{points} points cannot determine {n_ctrl} control points"
+                )
+            }
         }
     }
 }

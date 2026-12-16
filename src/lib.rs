@@ -440,7 +440,7 @@ pub use controls::{
 };
 pub use core::{
     Bone, BufferAttribute, BufferGeometry, Clock, InstancedMesh, Intersection, Layers,
-    LineSegments, Mesh, MorphAttributes, MorphTarget, Object3D, ObjectArena, ObjectId, ObjectKind,
+    LineSegments, Lod, LodLevel, Mesh, MorphAttributes, MorphTarget, Object3D, ObjectArena, ObjectId, ObjectKind,
     Points, Raycaster, Skeleton, SkinnedMesh, Sprite, DEFAULT_INFER_QUADS_ANGLE,
 };
 pub use curves::{

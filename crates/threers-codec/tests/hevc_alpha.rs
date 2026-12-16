@@ -68,6 +68,12 @@ fn find(hay: &[u8], needle: &[u8]) -> bool {
 /// toolchain). Runs at two sizes to prove the baked VPS is resolution-independent.
 #[test]
 fn avfoundation_decodes_alpha_losslessly() {
+    // AVFoundation is Apple's: Linux has `swiftc` (GitHub's runners ship it)
+    // but not the framework, so the decoder would not build there.
+    if !cfg!(target_vendor = "apple") {
+        eprintln!("skipping AVFoundation alpha check: not an Apple platform");
+        return;
+    }
     if std::process::Command::new("swiftc")
         .arg("--version")
         .stdout(std::process::Stdio::null())

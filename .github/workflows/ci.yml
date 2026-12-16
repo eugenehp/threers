@@ -4,11 +4,17 @@ name: ci
 on:
   push:
     branches: [main]
+    # Prose and pictures change nothing a job here checks.
+    paths-ignore: ['**.md', 'docs/**', 'papers/**', 'web/examples/thumbs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'papers/**', 'web/examples/thumbs/**']
 
+# A newer push to a pull request replaces its run; on main each push runs to
+# the end (the next one waits), so main always has a finished result — when
+# every push cancelled the last, a busy day ended with none.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,6 +27,7 @@ jobs:
   features:
     name: feature matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -68,6 +75,7 @@ jobs:
   apple:
     name: apple targets
     runs-on: macos-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -101,6 +109,7 @@ jobs:
   codec:
     name: codec conformance
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       THREERS_ALLOWED_SKIPS: scripts/allowed-skips-ci.txt
       THREERS_H264_CONFORMANCE: ${{ github.workspace }}/.conformance/h264
@@ -123,9 +132,19 @@ jobs:
       - run: scripts/test-no-skips.py -p threers-codec --release --features parallel
 
   # The renderer's tests on Mesa's software Vulkan: no GPU, but a real adapter.
+  # Software rendering is slow, so the test targets are dealt across four
+  # runners by measured time (scripts/ci-test-shard.py), and the long
+  # render-quality comparisons (scripts/ci-test-exclude.txt) are left to the
+  # local pass on a GPU. One runner took all of it and was shut down at 74
+  # minutes, 22 targets in, every time.
   native:
-    name: native tests
+    name: native tests ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       THREERS_ALLOWED_SKIPS: scripts/allowed-skips-ci.txt
       RUST_TEST_THREADS: 2
@@ -134,16 +153,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install software Vulkan and ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers vulkan-tools ffmpeg
+        with:
+          # One build for the four: the same tests, in a different deal.
+          shared-key: native
+          save-if: ${{ matrix.shard == 1 }}
+      # The drawing oracles' reference tools, so those checks run instead of
+      # skipping: Ghostscript, poppler, qpdf and librsvg.
+      - name: Install software Vulkan, ffmpeg and the drawing oracles
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          mesa-vulkan-drivers vulkan-tools ffmpeg
+          ghostscript poppler-utils qpdf librsvg2-bin
       - run: vulkaninfo --summary
-      - run: scripts/test-no-skips.py -p threers --release
+      - run: scripts/test-no-skips.py -p threers --release $(scripts/ci-test-shard.py threers ${{ matrix.shard }} 4)
 
   # Real Chrome on WebGL2 through SwiftShader. WebGPU needs a Metal or Vulkan
   # adapter Chrome will accept, so scripts/browser-smoke.sh covers it locally.
   webgl:
     name: WebGL2 in Chrome
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -165,6 +194,7 @@ jobs:
   game:
     name: physics and ECS
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     env:
       THREERS_ALLOWED_SKIPS: scripts/allowed-skips-ci.txt
       RUST_TEST_THREADS: 2
@@ -188,6 +218,7 @@ jobs:
   bindings:
     name: JS and Python bindings
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

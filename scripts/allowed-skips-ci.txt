@@ -16,6 +16,23 @@ tests/vaapi\.rs: .*SKIP
 
 # Metal is macOS only.
 .*skipping: no Metal device
+# Targets for Apple's Metal layers and macOS fonts, empty elsewhere.
+tests/(layer_threads|shadow_fixtures|ui_glyph_fallback)\.rs: running 0 tests
+
+# AVFoundation, the QuickTime/Safari decoder the alpha test checks against.
+tests/hevc_alpha\.rs: .*skipping AVFoundation alpha check: not an Apple platform
 
 # A hosted runner has no sound card.
 tests/audio\.rs: .*SKIP: no audio output device
+
+# The runner's ffmpeg 8.0 misdecodes 4:0:0 HEVC; 8.1 does not, and the check
+# runs wherever ffmpeg is not 8.0.
+tests/hevc_ffmpeg\.rs: .*skipping HEVC mono pixel check .*ffmpeg 8\.0 misdecodes 4:0:0
+
+# macOS's own files: the Generic CMYK ColorSync profile and its system fonts.
+src/lib\.rs: .*/System/Library/ColorSync/Profiles/Generic CMYK Profile\.icc: skipping
+src/lib\.rs: .*skipping: Arial Bold not installed
+src/lib\.rs: .*skipping: no kerned system font found
+
+# Software Vulkan's block decoder is no reference for ours; real GPUs are.
+tests/texture_formats\.rs: .*decodes blocks in software, which is no reference

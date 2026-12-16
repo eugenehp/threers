@@ -53,6 +53,19 @@ impl Rng {
 }
 
 /// Read every texel of `view` (level 0) back as RGBA f32.
+/// Whether the adapter's block decoder can be the reference. A software one
+/// cannot: llvmpipe's BC1 is a level or two off a hardware decoder's, and its
+/// sRGB BC1 comes back already linear — where Metal and RADV agree with the
+/// CPU decoder to the rounding these tests allow.
+fn hardware_decoder(gpu: &threers::gpu::GpuContext, what: &str) -> bool {
+    let info = gpu.adapter.get_info();
+    if info.device_type == wgpu::DeviceType::Cpu {
+        eprintln!("skipping {what}: {} decodes blocks in software, which is no reference", info.name);
+        return false;
+    }
+    true
+}
+
 fn read_back(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -358,6 +371,9 @@ fn every_block_format_decodes_as_the_gpu_does() {
     let Some(gpu) = device("block formats", WANTED) else {
         return;
     };
+    if !hardware_decoder(&gpu, "block formats") {
+        return;
+    }
     let features = gpu.device.features();
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut report = Vec::new();
@@ -492,6 +508,9 @@ fn a_gpu_without_a_family_shows_what_one_with_it_does() {
     let Some(native) = device("native", WANTED) else {
         return;
     };
+    if !hardware_decoder(&native, "the fallback against the hardware decoder") {
+        return;
+    }
     // Straight from the adapter: the crate's own contexts ask for every
     // texture feature there is.
     let (bare, bare_queue) =

@@ -9,7 +9,7 @@
 
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -87,6 +87,9 @@ globalThis.WebSvgRenderer = class {
   }
 };
 
+// After a draw the shim reads LOD levels back from the graph; these scenes
+// have no graph, so there is nothing to read.
+const _lodReadBack = () => {};
 const SVGRenderer = eval(`(${extractClass(shimSource, 'SVGRenderer')})`);
 const sawCall = (name) => calls.find((c) => c[0] === name);
 
@@ -223,9 +226,15 @@ describe('shim SVGRenderer', () => {
   it('only calls methods the wasm binding actually exposes', () => {
     const cls = extractClass(shimSource, 'SVGRenderer');
     const used = [...cls.matchAll(/this\._w\.(\w+)\(/g)].map((m) => m[1]);
-    const rust = readFileSync(join(repo, 'src/wasm.rs'), 'utf8');
+    // The bindings are split across `src/wasm.rs` and `src/wasm/*.rs`; take the
+    // file that declares the struct, from there to the next struct.
+    const files = ['src/wasm.rs', ...readdirSync(join(repo, 'src/wasm')).map((f) => `src/wasm/${f}`)];
+    const rust = files.filter((f) => f.endsWith('.rs')).map((f) => readFileSync(join(repo, f), 'utf8'))
+      .find((t) => t.includes('pub struct WebSvgRenderer'));
+    assert.ok(rust, 'WebSvgRenderer is not declared under src/wasm');
     const start = rust.indexOf('pub struct WebSvgRenderer');
-    const block = rust.slice(start, rust.indexOf('/// Wrap an RGBA frame', start));
+    const next = rust.indexOf('\npub struct ', start + 1);
+    const block = rust.slice(start, next === -1 ? undefined : next);
     const exposed = new Set([...block.matchAll(/js_name = (\w+)/g)].map((m) => m[1]));
     for (const name of new Set(used)) {
       assert.ok(exposed.has(name), `shim calls _w.${name}(), which WebSvgRenderer does not expose`);

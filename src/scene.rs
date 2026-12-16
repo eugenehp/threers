@@ -185,6 +185,45 @@ impl Scene {
         crate::core::update_skeletons(&mut self.arena);
     }
 
+    /// three.js `lod.addLevel(object, distance, hysteresis)`: add `object` as
+    /// a level of the LOD node `lod` ([`Object3D::lod`]), shown from
+    /// `distance` outward. Returns its id.
+    ///
+    /// ```
+    /// use threers::{Object3D, Scene, Vector3};
+    ///
+    /// let mut scene = Scene::new();
+    /// let lod = scene.add(Object3D::lod());
+    /// let detailed = scene.add_lod_level(lod, Object3D::group(), 0.0, 0.0);
+    /// let coarse = scene.add_lod_level(lod, Object3D::group(), 20.0, 0.0);
+    /// scene.update_world();
+    /// scene.update_lods(Vector3::new(0.0, 0.0, 50.0), 1.0);
+    /// assert!(!scene.get(detailed).unwrap().visible);
+    /// assert!(scene.get(coarse).unwrap().visible);
+    /// ```
+    pub fn add_lod_level(
+        &mut self,
+        lod: ObjectId,
+        object: Object3D,
+        distance: f32,
+        hysteresis: f32,
+    ) -> ObjectId {
+        let id = self.arena.insert(object);
+        self.arena.add_lod_level(lod, id, distance, hysteresis);
+        id
+    }
+
+    /// Show each visible auto-updating LOD's level for a camera at `eye`
+    /// with three.js's `zoom` (the distance is divided by it), as three.js's
+    /// renderer does while it walks the scene. The renderers call it after
+    /// [`update_world`](Self::update_world) with the camera's
+    /// [`position`](crate::cameras::Camera::position) and
+    /// [`zoom`](crate::cameras::Camera::zoom); call it yourself to pick
+    /// levels without rendering.
+    pub fn update_lods(&mut self, eye: Vector3, zoom: f32) {
+        self.arena.update_lods(self.root, eye, zoom);
+    }
+
     /// Writes each object's [`flicker`](Object3D::flicker) at `time`
     /// seconds into the scene, for the frame about to be drawn: an object
     /// at level 0 is hidden, one partly shown has its materials' opacity and

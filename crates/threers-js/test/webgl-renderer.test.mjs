@@ -78,16 +78,18 @@ const MathUtils = { generateUUID: () => 'uuid' };
 // `render` draws a bare Object3D through the scene mirror (three.js renders any
 // root); the scenes here are plain stand-ins, so they take the Scene path.
 class Object3D {}
+// `renderer.xr`: a session that never starts, which is all these tests see of it.
+class WebXRManager { constructor() { this._x = null; this.isPresenting = false; } }
 const src = [
   'Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
-  '_clearColorHex', 'WebGLRenderer', '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry',
+  '_clearColorHex', '_liveRenderers', '_forEachRenderer', '_lodReadBack', 'WebGLRenderer', '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry',
 ].map(extract).join('\n');
 const mod = new Function(
   'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBufferAttribute',
-  'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'MathUtils', 'Object3D',
+  'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'MathUtils', 'Object3D', 'WebXRManager',
   `${src}\nreturn { WebGLRenderer, BufferGeometry, BufferAttribute, Color, Vector2, Vector4 };`,
 )(WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBufferAttribute,
-  WebBufferGeometry, _wasmReady, initThreers, _optional, MathUtils, Object3D);
+  WebBufferGeometry, _wasmReady, initThreers, _optional, MathUtils, Object3D, WebXRManager);
 const { WebGLRenderer, BufferGeometry, BufferAttribute, Color, Vector2, Vector4 } = mod;
 
 const canvas = () => ({ width: 300, height: 150, style: {} });
@@ -409,5 +411,52 @@ describe('shim WireframeGeometry / EdgesGeometry with polygons (real wasm)',
     const box = new w.BoxGeometry(1, 1, 1);
     assert.equal(new w.WireframeGeometry(box).attributes.position.count, 36);
     assert.equal(new w.EdgesGeometry(box).attributes.position.count, 24);
+  });
+});
+
+describe('shim WebGLRenderer animation loop (GPU backpressure)', () => {
+  // display frames run by hand: `requestAnimationFrame` queues, `frame(t)` runs one
+  let queued = [];
+  globalThis.requestAnimationFrame = (f) => { queued.push(f); return queued.length; };
+  globalThis.cancelAnimationFrame = () => { queued = []; };
+  const frame = (t) => { const q = queued; queued = []; for (const f of q) f(t); };
+
+  it('skips a display frame while the GPU is maxFramesAhead frames behind', async () => {
+    const r = await WebGLRenderer.create(canvas());
+    let inFlight = 0;
+    r._w.framesInFlight = () => inFlight;
+    const ran = [];
+    r.setAnimationLoop((t) => ran.push(t));
+    assert.equal(r.maxFramesAhead, 2);
+    frame(0);
+    inFlight = 1; frame(16);
+    inFlight = 2; frame(33); frame(50);
+    inFlight = 1; frame(66);
+    assert.deepEqual(ran, [0, 16, 66]);
+    r.setAnimationLoop(null);
+  });
+
+  it('runs a frame anyway once 250 ms have gone (a lost device finishes none)', async () => {
+    const r = await WebGLRenderer.create(canvas());
+    r._w.framesInFlight = () => 5;
+    const ran = [];
+    r.setAnimationLoop((t) => ran.push(t));
+    for (const t of [0, 100, 200, 260, 300]) frame(t);
+    assert.deepEqual(ran, [0, 260]);
+    r.setAnimationLoop(null);
+  });
+
+  it('maxFramesAhead 0, or a wasm build without the count, runs every frame', async () => {
+    const r = await WebGLRenderer.create(canvas());
+    r._w.framesInFlight = () => 9;
+    r.maxFramesAhead = 0;
+    const ran = [];
+    r.setAnimationLoop((t) => ran.push(t));
+    frame(0); frame(16);
+    r.maxFramesAhead = 2;
+    delete r._w.framesInFlight;
+    frame(33);
+    assert.deepEqual(ran, [0, 16, 33]);
+    r.setAnimationLoop(null);
   });
 });

@@ -66,6 +66,8 @@ pub struct WorldSnapshot {
     /// Leftover real time not yet consumed by a fixed step.
     pub accumulator: f32,
     pub gravity: Vector3,
+    /// Simulated time ([`World::time`](crate::world::World::time)).
+    pub time: f64,
 }
 
 impl WorldSnapshot {
@@ -155,6 +157,7 @@ impl World {
             joints,
             accumulator: self.accumulator_remaining(),
             gravity: self.gravity,
+            time: self.time(),
         }
     }
 
@@ -215,7 +218,11 @@ impl World {
 
         self.gravity = snapshot.gravity;
         self.set_accumulator(snapshot.accumulator);
+        self.set_time(snapshot.time);
         self.refresh_queries();
+        // The next step wakes islands from these: they have to be the ones
+        // that followed this state, not the ones before the rewind.
+        self.rebuild_islands();
         true
     }
 }

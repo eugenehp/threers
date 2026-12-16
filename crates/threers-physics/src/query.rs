@@ -490,6 +490,17 @@ fn raycast_shape(shape: &Shape, ray: &Ray, max_toi: f32) -> Option<(f32, Vector3
             }
             (enter <= exit && enter >= 0.0).then_some((enter, enter_normal))
         }
+        Shape::HeightField(field) => {
+            let (toi, normal) = field.raycast(ray, max_toi)?;
+            Some((
+                toi,
+                if normal.dot(ray.direction) > 0.0 {
+                    -normal
+                } else {
+                    normal
+                },
+            ))
+        }
         Shape::TriMesh(mesh) => {
             let (toi, tri) = mesh.raycast(ray, max_toi, false)?;
             let normal = mesh.triangle_normal(tri)?;
@@ -779,6 +790,12 @@ fn project_onto_shape(
         Shape::TriMesh(mesh) => {
             let (surface, distance, _) = mesh.bvh().closest_point_to_point(local);
             Some((iso.transform_point(surface), distance, false))
+        }
+        Shape::HeightField(field) => {
+            let (surface, distance, inside) = field.project_point(local);
+            distance
+                .is_finite()
+                .then(|| (iso.transform_point(surface), distance, inside))
         }
         Shape::HalfSpace { normal } => {
             let distance = normal.dot(local);

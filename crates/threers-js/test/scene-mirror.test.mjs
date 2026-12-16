@@ -154,7 +154,13 @@ describe('the wasm scene graph mirrors the JS one', { skip }, () => {
     const node = s.line._m.handle;
     s.outer.remove(s.line);
     assertIsomorphic(s.scene);
-    assert.equal(s.scene._w.nodeInfo(node).parent, undefined, 'removed: detached in wasm');
+    // A removed subtree's nodes are deleted (`_mirrorDrop`), not kept detached;
+    // adding the object back gives it a new one.
+    assert.equal(s.scene._w.nodeInfo(node), undefined, 'removed: its node is deleted in wasm');
+    assert.equal(s.line._m, null);
+    s.outer.add(s.line);
+    assertIsomorphic(s.scene);
+    assert.ok(s.line._m, 'added back: mirrored again');
   });
   it('matrixAutoUpdate off: the matrix as written, shear included', () => {
     const t = tree(THREE), s = tree(S);

@@ -10,7 +10,7 @@ describe('threers-js package', () => {
   it('declares mini + full ESM exports', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     assert.equal(pkg.type, 'module');
-    assert.equal(pkg.name, 'threers');
+    assert.equal(pkg.name, '@threers/threers');
     assert.ok(pkg.exports['.']);
     assert.ok(pkg.exports['./mini']);
     assert.ok(pkg.exports['./full']);

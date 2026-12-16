@@ -10,7 +10,7 @@ built on (Linux|64-bit Linux and Windows) only
 src/lib\.rs: .*SKIP .*(dct12|dct36|dct64|synth|synth_s)$
 
 # wasm-only suites: they run in Chrome (scripts/browser-smoke.sh), not here.
-tests/(marks_web|webgpu|webgl|usd_wasm|fluid_webgl)\.rs: running 0 tests
+tests/(marks_web|webgpu|webgl|usd_wasm|fluid_webgl|lazy_web)\.rs: running 0 tests
 
 # The pipeline cache is a Vulkan feature; the Linux run covers it.
 tests/pipeline_warmup\.rs: skipping: no pipeline cache on Metal

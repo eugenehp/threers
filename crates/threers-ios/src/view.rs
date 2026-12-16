@@ -208,6 +208,8 @@ pub struct View<A: App> {
     /// alone, at the display's pace, not the scene's)
     last_scene: Option<(threers::metal::objc::Id, bool)>,
     surface: MetalSurface,
+    /// the layer's drawables now ([`App::frames_ahead`])
+    frames_ahead: u32,
     scene: Scene,
     app: A,
     ui: SurfaceUi,
@@ -342,6 +344,7 @@ impl<A: App> View<A> {
             making_moving: false,
             moving_for: 0.0,
             last_scene: None,
+            frames_ahead: surface.max_drawables(),
             surface,
             scene,
             app,
@@ -968,6 +971,11 @@ impl<A: App> View<A> {
         }
         let (tone, exposure) = self.app.tone_mapping();
         self.renderer.set_tone_mapping(tone, exposure);
+        let ahead = self.app.frames_ahead().unwrap_or(3).clamp(2, 3);
+        if ahead != self.frames_ahead {
+            self.surface.set_max_drawables(ahead);
+            self.frames_ahead = ahead;
+        }
         // a turn being recorded: its next frame, once the shell has the last
         if self.mode == Mode::Window {
             self.record_frame(w, h);

@@ -89,6 +89,9 @@ CHECK=1 ./scripts/release-versions.sh
 #    it prints looks like a complete run. That is not hypothetical — it is how
 #    22 broken physics tests and every doctest in the workspace stayed invisible
 #    through a whole round of "the suite is green".
+#    This pass is also the only one that runs the targets in
+#    scripts/ci-test-exclude.txt: CI's software Vulkan takes minutes to hours
+#    over them, so CI leaves them out.
 cargo build --workspace --all-features
 cargo test --workspace --all-features --no-fail-fast
 

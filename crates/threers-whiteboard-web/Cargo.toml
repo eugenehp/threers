@@ -14,8 +14,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # The overlay and its type, and nothing of the GPU renderer: the board is
-# drawn on the CPU and put on a 2D canvas.
-threers = { path = "../..", default-features = false, features = ["captions"] }
+# drawn on the CPU and put on a 2D canvas. `ui` for threers-ui's text
+# editing (the field, a finger's selection and edit menu, the shortcuts);
+# `font` for its subsetting instancer (the fonts the exports embed); `jpeg`
+# for the pictures put on the board.
+threers = { path = "../..", default-features = false, features = ["captions", "ui", "font", "jpeg"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

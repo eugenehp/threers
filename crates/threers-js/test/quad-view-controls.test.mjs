@@ -66,15 +66,17 @@ class WebBufferAttribute {} class WebBufferGeometry {}
 const _wasmReady = true;
 const initThreers = async () => {};
 const _optional = { WebQuadView };
+// `renderer.xr`: a session that never starts, which is all these tests see of it.
+class WebXRManager { constructor() { this._x = null; this.isPresenting = false; } }
 
 const src = ['Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
-  '_clearColorHex', 'WebGLRenderer', 'QuadView'].map(extract).join('\n');
+  '_clearColorHex', '_liveRenderers', '_forEachRenderer', 'WebGLRenderer', 'QuadView'].map(extract).join('\n');
 const mod = new Function(
   'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBox3',
-  'WebBufferAttribute', 'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional',
+  'WebBufferAttribute', 'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'WebXRManager',
   `${src}\nreturn { QuadView, WebGLRenderer, Vector3 };`,
 )(WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBox3, WebBufferAttribute,
-  WebBufferGeometry, _wasmReady, initThreers, _optional);
+  WebBufferGeometry, _wasmReady, initThreers, _optional, WebXRManager);
 const { QuadView, WebGLRenderer, Vector3 } = mod;
 
 /// An element with listeners, a 200×100 CSS box at (10, 20), and a document.

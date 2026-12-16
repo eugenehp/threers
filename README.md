@@ -352,7 +352,7 @@ Interactive examples open a window:
 cargo run --release --example map_demo --features captions
 cargo run --release --example marks_map
 cargo run --release --example venom_button
-cargo run --release --example whiteboard
+cargo run --release --features ui,font --example whiteboard
 ```
 
 The rest of [`examples/`](examples/) export video or print numbers.
@@ -376,8 +376,10 @@ The rest of [`examples/`](examples/) export video or print numbers.
 
 The whiteboard draws shapes, arrows, pencil strokes and labels that look made
 by hand, every wobble from a seed the element keeps. Arrows stay attached to
-the shapes they point at, and a PNG export carries the board so it opens
-again. `cargo test --test whiteboard` and
+the shapes they point at, and its PNG, SVG and PDF exports (from the menu)
+carry the board so they open again. It has a System / Light / Dark theme, and
+on a phone the tools move to the bottom, two fingers pan and pinch with iOS's
+glide, and labels are typed with the phone's keyboard. `cargo test --features ui,font --test whiteboard` and
 [`scripts/whiteboard-browser-test.py`](scripts/whiteboard-browser-test.py)
 drive the native and browser versions with input.
 

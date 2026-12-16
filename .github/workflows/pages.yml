@@ -10,6 +10,18 @@ name: pages
 on:
   push:
     branches: [main]
+    # What the site is built from; a push touching none of it leaves the site
+    # as it is. (examples/: the Rust sources the code panels show.)
+    paths:
+      - 'web/**'
+      - 'src/**'
+      - 'crates/**'
+      - 'examples/**'
+      - 'tests/parity/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/wasm-bindgen-cli.sh'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:

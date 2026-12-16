@@ -1,0 +1,59 @@
+# `threers` test targets CI leaves out: each takes over 180 s on llvmpipe
+# (scripts/ci-test-times.txt), mostly render-quality comparisons that draw many
+# frames, and all of them together would take CI hours. They run in the local
+# pass before every release (docs/releasing.md, step 1) on a real GPU.
+# A target that gets faster can come back off this list.
+frozen_scene over 20 min on llvmpipe
+accumulation_replay over 20 min on llvmpipe
+antialias_levels over 20 min on llvmpipe
+marks_gpu over 20 min on llvmpipe
+reversed_z over 20 min on llvmpipe
+pipeline_warmup 18 min on llvmpipe
+background_colour 15 min on llvmpipe
+learned_taa 13 min on llvmpipe
+fur 13 min on llvmpipe
+material_state 13 min on llvmpipe
+quad_view 12 min on llvmpipe
+taa_converge 12 min on llvmpipe
+downsample 11 min on llvmpipe
+shader_material_persist 11 min on llvmpipe
+interpolation 10 min on llvmpipe
+particles 10 min on llvmpipe
+glass_antialiasing 9 min on llvmpipe
+material_truth 9 min on llvmpipe
+wide_lines 9 min on llvmpipe
+tone_mapping 8 min on llvmpipe
+compact_vertices 8 min on llvmpipe
+planet_surface 8 min on llvmpipe
+transparent_reflection 7 min on llvmpipe
+gpu_timing 6 min on llvmpipe
+temporal_disocclusion 6 min on llvmpipe
+shadow_reuse 6 min on llvmpipe
+alpha_test 6 min on llvmpipe
+msaa_size_switch 6 min on llvmpipe
+shader_material_vertex 6 min on llvmpipe
+overlay_gpu 5 min on llvmpipe
+view_thread 5 min on llvmpipe
+compressed_texture 5 min on llvmpipe
+geometry_eviction 5 min on llvmpipe
+lazy_initialization 5 min on llvmpipe
+msaa8 5 min on llvmpipe
+render_loop 5 min on llvmpipe
+postfx_orientation 4 min on llvmpipe
+texture_cache 4 min on llvmpipe
+shader_material_msaa 4 min on llvmpipe
+spot_cookie 4 min on llvmpipe
+physical 4 min on llvmpipe
+raspberry 4 min on llvmpipe
+captions_overlay_gpu 4 min on llvmpipe
+lit_maps 4 min on llvmpipe
+wgpu_groups_morph 4 min on llvmpipe
+shader_material_instanced 4 min on llvmpipe
+frustum_culling 3 min on llvmpipe
+render_target_msaa 3 min on llvmpipe
+texture_pipeline 3 min on llvmpipe
+env_roughness_mip 3 min on llvmpipe
+rgb_pack 3 min on llvmpipe
+postfx_kinds 3 min on llvmpipe
+glass_shadows 3 min on llvmpipe
+glass_render_order 3 min on llvmpipe

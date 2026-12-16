@@ -2397,7 +2397,7 @@ fn set_motor_force(kind: &mut JointKind, max_force: f32) {
 /// against another surface.
 fn is_surface(shape: &Shape) -> bool {
     match shape {
-        Shape::TriMesh(_) => true,
+        Shape::TriMesh(_) | Shape::HeightField(_) => true,
         Shape::Compound(parts) => parts.iter().all(|(_, s)| is_surface(s)),
         _ => false,
     }

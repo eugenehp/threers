@@ -86,6 +86,12 @@ impl MetalRenderer {
         self.transients[slot].clear();
 
         scene.update_world();
+        // Each LOD's level for the views' centre, so both eyes see the same
+        // one — three.js picks it for the XR camera that holds them.
+        if !views.is_empty() {
+            let sum = views.iter().fold(Vector3::ZERO, |a, v| a + v.position);
+            scene.update_lods(sum * (1.0 / views.len() as f32), views[0].zoom);
+        }
         self.ensure_environment(scene);
         let (mut frame_u, mut items, mut stats, casters, spot_cookies) = self.collect(scene, views, pass);
         self.sync_cookies(&mut frame_u, &spot_cookies)?;

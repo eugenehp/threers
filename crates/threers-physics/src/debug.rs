@@ -378,6 +378,18 @@ impl DebugRenderer {
                     self.line(iso.transform_point(c), iso.transform_point(a), colour);
                 }
             }
+            Shape::HeightField(field) => {
+                let limit = self.max_mesh_edges;
+                let mut drawn = 0;
+                field.for_each_triangle_in_aabb(&field.aabb(), |[a, b, c]| {
+                    if drawn < limit {
+                        drawn += 1;
+                        self.line(iso.transform_point(a), iso.transform_point(b), colour);
+                        self.line(iso.transform_point(b), iso.transform_point(c), colour);
+                        self.line(iso.transform_point(c), iso.transform_point(a), colour);
+                    }
+                });
+            }
             Shape::Compound(parts) => {
                 for (local, child) in parts.iter() {
                     self.draw_shape(child, &iso.mul(local), colour);

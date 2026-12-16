@@ -15,6 +15,7 @@ pub mod raster;
 pub mod sfnt;
 pub mod shape;
 pub mod size;
+pub mod subset;
 pub mod cff;
 mod trig;
 pub mod var;

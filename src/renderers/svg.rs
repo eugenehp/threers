@@ -305,6 +305,7 @@ impl SvgRenderer {
     /// What is drawn, in painting order.
     fn items(&self, scene: &mut Scene, camera: &dyn Camera) -> Vec<Item> {
         scene.update_world();
+        scene.update_lods(camera.position(), camera.zoom());
         let opt = &self.options;
         let view = camera.view_matrix();
         let vp = camera.projection_matrix().multiply(&view);

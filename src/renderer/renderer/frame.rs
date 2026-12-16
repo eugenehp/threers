@@ -357,6 +357,8 @@ impl Renderer {
         }
         let record_requested = record_requested || freezing;
         scene.update_world();
+        // three.js's renderer picks each LOD's level for the camera drawing.
+        scene.update_lods(camera.position(), camera.zoom());
         if self.capturing_transmission.is_none() && !self.cube_pass {
             self.capture_transmission(scene, camera);
         }

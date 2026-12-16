@@ -69,8 +69,8 @@ pub use crate::cameras::Camera;
 
 pub use crate::cameras::{OrthographicCamera, PerspectiveCamera};
 pub use crate::core::{
-    BufferAttribute, BufferGeometry, Clock, InstancedMesh, Layers, LineSegments, Mesh, Object3D,
-    ObjectId, ObjectKind, Points, Raycaster, Sprite,
+    BufferAttribute, BufferGeometry, Clock, InstancedMesh, Layers, LineSegments, Lod, Mesh,
+    Object3D, ObjectId, ObjectKind, Points, Raycaster, Sprite,
 };
 pub use crate::geometries::{
     BoxGeometry, CapsuleGeometry, CircleGeometry, ConeGeometry, CylinderGeometry, ExtrudeGeometry,

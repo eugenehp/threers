@@ -399,6 +399,13 @@ pub trait App: Sized + 'static {
         None
     }
 
+    /// Frames the window may get ahead of the display (the layer's
+    /// drawables, 2 or 3): 2 shows a gesture a frame sooner, 3 rides out an
+    /// uneven frame. `None`, the default, leaves Core Animation's 3.
+    fn frames_ahead(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether [`focus`](Self::focus) is a point the app chose to frame (a
     /// scene's, a double tap's) rather than its model's resting place: the
     /// volume's quad then looks there, not at the middle of what is shown.

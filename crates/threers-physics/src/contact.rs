@@ -43,6 +43,9 @@ pub struct ContactPoint {
     pub normal_impulse: f32,
     /// Impulses along the two friction tangents.
     pub tangent_impulse: [f32; 2],
+    /// Torsional and the two rolling friction impulses, for contacts whose
+    /// [`crate::contact_model::ContactParams::condim`] has them.
+    pub angular_impulse: [f32; 3],
 }
 
 impl ContactPoint {
@@ -70,6 +73,9 @@ pub struct ContactManifold {
     /// Whether any point is actually touching, as opposed to merely speculative.
     pub touching: bool,
     alive: bool,
+    /// MuJoCo's contact settings, when either collider (or an explicit pair)
+    /// has them: see [`crate::contact_model`].
+    pub params: Option<crate::contact_model::ContactParams>,
 }
 
 impl ContactManifold {
@@ -162,6 +168,7 @@ impl ContactSet {
                 depth: p.depth,
                 normal_impulse: 0.0,
                 tangent_impulse: [0.0; 2],
+                angular_impulse: [0.0; 3],
             })
             .collect();
 
@@ -181,6 +188,7 @@ impl ContactSet {
                     if let Some((_, q)) = best {
                         p.normal_impulse = q.normal_impulse;
                         p.tangent_impulse = q.tangent_impulse;
+                        p.angular_impulse = q.angular_impulse;
                     }
                 }
                 old.touching
@@ -219,8 +227,21 @@ impl ContactSet {
                 is_sensor,
                 touching,
                 alive: true,
+                params: None,
             },
         );
+    }
+
+    /// Give a manifold MuJoCo's contact settings, and their friction.
+    pub(crate) fn set_params(
+        &mut self,
+        key: &ManifoldKey,
+        params: crate::contact_model::ContactParams,
+    ) {
+        if let Some(m) = self.manifolds.get_mut(key) {
+            m.friction = params.friction[0];
+            m.params = Some(params);
+        }
     }
 
     /// Drop manifolds that were not refreshed, emitting a stop event for each
@@ -290,6 +311,7 @@ impl ContactSet {
                     is_sensor: false,
                     touching,
                     alive: false,
+                    params: None,
                 },
             );
         }

@@ -3,17 +3,18 @@
 //! text and exports as a PNG carrying its own scene.
 //!
 //! ```text
-//! cargo run --release --example whiteboard                      # whiteboard.board, or a demo board
-//! cargo run --release --example whiteboard -- my.board          # a board (or a PNG this exported)
-//! cargo run --release --example whiteboard -- --export out.png  # the demo board to a PNG, no window
-//! cargo run --release --example whiteboard -- --snapshot out.png # what the window draws, no window
-//! cargo run --release --example whiteboard -- --frames 120      # run and quit
+//! cargo run --release --features ui,font --example whiteboard                      # whiteboard.board, or a demo board
+//! cargo run --release --features ui,font --example whiteboard -- my.board          # a board (or a PNG this exported)
+//! cargo run --release --features ui,font --example whiteboard -- --export out.png  # the demo board to a PNG (or .svg, .pdf), no window
+//! cargo run --release --features ui,font --example whiteboard -- --snapshot out.png # what the window draws, no window
+//! cargo run --release --features ui,font --example whiteboard -- --frames 120      # run and quit
+//! cargo run --release --features ui,font --example whiteboard -- --font my.ttf     # a font of your own, in the Font row
 //! ```
 //!
 //! Everything is 2D on the [`Overlay`]; the 3D scene is empty. The board
 //! itself is in `whiteboard_app.inc`, which the browser build
 //! (`web/whiteboard/build.sh`) includes as it is; `tests/whiteboard.rs`
-//! drives it with input (`cargo test --test whiteboard`), and
+//! drives it with input (`cargo test --features ui,font --test whiteboard`), and
 //! `scripts/whiteboard-browser-test.py` drives the browser build in Chrome.
 //! How it fits together:
 //!
@@ -29,15 +30,176 @@
 //!
 //! Keys: `V` select, `R` rectangle, `D` diamond, `O` ellipse, `A` arrow,
 //! `L` line, `P` pencil, `T` text, `H` pan (or the number keys in that
-//! order). Double-click a shape to label it; `Enter` labels the selection.
+//! order). Double-click a shape, arrow or line to label it; `Enter` labels
+//! the selection.
+//! A selected arrow or line bends from the dot at each stretch's middle;
+//! two clicks on a bend take it out; the style panel picks its arrowheads,
+//! and Elbow routes it in right angles from side to side of its shapes.
 //! `⌘Z`/`⌘⇧Z` undo and redo, `⌘D` duplicate, `⌘A` select all, `[`/`]` to the
 //! back or front, `Delete` removes, arrows nudge, the wheel pans, a pinch or
 //! `⌘=`/`⌘-` zooms, `⌘0` resets it, `⌘S` saves and `⌘E` exports a PNG beside
-//! the board.
+//! the board. Text is edited as threers-ui edits a field ([`TextField`]
+//! and, on a touch screen, [`TouchSelection`]): click or tap to place the
+//! caret, drag to select, two clicks a word and three a line, the
+//! platform's shortcuts (words, lines, undo), and cut, copy and paste — by
+//! the keys, or on a finger from iOS's edit menu with the selection's
+//! handles. Build with `clipboard` for the system's clipboard. The menu (top-left) saves and exports PNG, SVG and PDF, each
+//! carrying the board so it opens again. In a window narrower than 760
+//! points or shorter than 660 (a phone), the tools go along the bottom and
+//! the style panel opens from a button.
 
 use threers::sketch::{sketch, Cursor, Frame, Modifiers, SketchEvent, SketchOptions};
 
 include!("whiteboard_app.inc");
+
+/// The board's serif, mono and hand fonts from the system's own, where it
+/// has them (macOS, Linux's DejaVu, Windows); texts in a family not found
+/// stay in sans.
+fn system_faces(app: &mut App) {
+    let read = |path: &str| std::fs::read(path).ok();
+    // Each family's files, in order of preference: regular, bold, italic,
+    // bold italic (a missing style is made up from the regular).
+    let candidates: [(Family, &[[&str; 4]]); 3] = [
+        (
+            Family::Serif,
+            &[
+                [
+                    "/System/Library/Fonts/Supplemental/Georgia.ttf",
+                    "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+                    "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+                    "/System/Library/Fonts/Supplemental/Georgia Bold Italic.ttf",
+                ],
+                [
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-BoldItalic.ttf",
+                ],
+                [
+                    "C:\\Windows\\Fonts\\georgia.ttf",
+                    "C:\\Windows\\Fonts\\georgiab.ttf",
+                    "C:\\Windows\\Fonts\\georgiai.ttf",
+                    "C:\\Windows\\Fonts\\georgiaz.ttf",
+                ],
+            ],
+        ),
+        (
+            Family::Mono,
+            &[
+                [
+                    "/System/Library/Fonts/Supplemental/Courier New.ttf",
+                    "/System/Library/Fonts/Supplemental/Courier New Bold.ttf",
+                    "/System/Library/Fonts/Supplemental/Courier New Italic.ttf",
+                    "/System/Library/Fonts/Supplemental/Courier New Bold Italic.ttf",
+                ],
+                [
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+                ],
+                [
+                    "C:\\Windows\\Fonts\\cour.ttf",
+                    "C:\\Windows\\Fonts\\courbd.ttf",
+                    "C:\\Windows\\Fonts\\couri.ttf",
+                    "C:\\Windows\\Fonts\\courbi.ttf",
+                ],
+            ],
+        ),
+        (
+            Family::Hand,
+            &[
+                ["/System/Library/Fonts/Noteworthy.ttc", "", "", ""],
+                ["C:\\Windows\\Fonts\\segoepr.ttf", "C:\\Windows\\Fonts\\segoeprb.ttf", "", ""],
+            ],
+        ),
+    ];
+    for (family, sets) in candidates {
+        let font = sets.iter().find_map(|files| {
+            let upright = read(files[0])?;
+            let [bold, italic, both] = [1, 2, 3].map(|i| read(files[i]));
+            threers::captions::CaptionFont::from_family_files(&upright, bold.as_deref(), italic.as_deref(), both.as_deref())
+                .ok()
+        });
+        if let Some(font) = font {
+            app.set_face(family, font);
+        }
+    }
+}
+
+/// Katagami's five and its CJK companions where they are installed (its
+/// variable `.ttf`s, in the usual font folders): set in them, and carried by
+/// the exports (they are open-licence).
+fn katagami_faces(app: &mut App) {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let dirs = [
+        format!("{home}/Library/Fonts"),
+        "/Library/Fonts".into(),
+        format!("{home}/.local/share/fonts"),
+        format!("{home}/.fonts"),
+        "/usr/share/fonts/truetype/katagami".into(),
+        "/usr/local/share/fonts".into(),
+        "C:\\Windows\\Fonts".into(),
+        format!("{home}\\AppData\\Local\\Microsoft\\Windows\\Fonts"),
+    ];
+    let find = |file: &str| {
+        dirs.iter().find_map(|d| {
+            [format!("{file}[wght].ttf"), format!("{file}.ttf")]
+                .iter()
+                .find_map(|name| std::fs::read(std::path::Path::new(d).join(name)).ok())
+        })
+    };
+    // Its CJK companions, which every family falls back to.
+    for (cjk, file) in [
+        (Cjk::Sc, "KatagamiCJKSC"),
+        (Cjk::Tc, "KatagamiCJKTC"),
+        (Cjk::Jp, "KatagamiCJKJP"),
+        (Cjk::Kr, "KatagamiCJKKR"),
+    ] {
+        if let Some(bytes) = find(file)
+            && let Err(e) = app.set_cjk(cjk, &bytes)
+        {
+            eprintln!("{file}: {e}");
+        }
+    }
+    for (family, file) in [
+        (Family::KatagamiSans, "KatagamiSans"),
+        (Family::KatagamiRound, "KatagamiRound"),
+        (Family::KatagamiText, "KatagamiText"),
+        (Family::KatagamiSerif, "KatagamiSerif"),
+        (Family::KatagamiMono, "KatagamiMono"),
+    ] {
+        if let Some(upright) = find(file) {
+            let italic = find(&format!("{file}-Italic"));
+            if let Err(e) = app.set_face_files(family, &upright, italic.as_deref()) {
+                eprintln!("{file}: {e}");
+            }
+        }
+    }
+}
+
+/// The system's Helvetica, Times and Courier New, for PDFs to carry in place
+/// of the standard fonts a reader may lack (bold and italic included), where
+/// their licences allow: each face of its collection as a font of its own.
+fn standard_faces(app: &mut App) {
+    use threers::font::subset::instance_subset_face;
+    let collections = [("/System/Library/Fonts/Helvetica.ttc", 1), ("/System/Library/Fonts/Times.ttc", 5)];
+    for (path, first) in collections {
+        let Ok(ttc) = std::fs::read(path) else { continue };
+        for face in 0..4 {
+            if let Ok(font) = instance_subset_face(&ttc, face, &[], None) {
+                app.set_standard_face(first + face as usize, &font);
+            }
+        }
+    }
+    // Courier's own collection says nothing of its licence; Courier New does.
+    let courier = ["Courier New.ttf", "Courier New Bold.ttf", "Courier New Italic.ttf", "Courier New Bold Italic.ttf"];
+    for (i, name) in courier.iter().enumerate() {
+        if let Ok(font) = std::fs::read(format!("/System/Library/Fonts/Supplemental/{name}")) {
+            app.set_standard_face(9 + i, &font);
+        }
+    }
+}
 
 /// Wall-clock nanoseconds, to seed new elements' wobble.
 fn clock_seed() -> u64 {
@@ -96,7 +258,12 @@ fn main() {
     if let Some(out) = value("--export") {
         let mut app = App::new(&out, clock_seed());
         app.demo();
-        std::fs::write(&out, app.render_png().unwrap()).expect("write the PNG");
+        let bytes = match out.rsplit_once('.').map(|(_, e)| e.to_lowercase()).as_deref() {
+            Some("svg") => app.render_svg().map(String::into_bytes),
+            Some("pdf") => app.render_pdf(),
+            _ => app.render_png(),
+        };
+        std::fs::write(&out, bytes.unwrap()).expect("write the export");
         println!("wrote {out}");
         return;
     }
@@ -124,7 +291,30 @@ fn main() {
         .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--")))
         .map_or("whiteboard.board".to_string(), |(_, a)| a.clone());
 
+    // Copy and paste in text with other apps, where the clipboard feature
+    // is on; else between the board's own texts.
+    #[cfg(feature = "clipboard")]
+    if let Err(e) = threers::ui::system_clipboard::install() {
+        eprintln!("{e}; copying and pasting within the board only");
+    }
     let mut app = App::new(&path, clock_seed());
+    system_faces(&mut app);
+    katagami_faces(&mut app);
+    standard_faces(&mut app);
+    // Fonts of your own: `--font path.ttf`, as many as you like.
+    for (i, arg) in args.iter().enumerate() {
+        if arg != "--font" {
+            continue;
+        }
+        let Some(file) = args.get(i + 1) else { continue };
+        let name = std::path::Path::new(file).file_stem().map_or(file.clone(), |s| s.to_string_lossy().into_owned());
+        match std::fs::read(file).map_err(|e| e.to_string()).and_then(|bytes| app.add_font(&name, &bytes, false)) {
+            Ok(family) => println!("font {} from {file}", family.label()),
+            Err(e) => eprintln!("{file}: {e}"),
+        }
+    }
+    // The window's background is set once; the board's paper follows the theme.
+    app.paints_paper = true;
     match std::fs::read(&path).ok().map(|bytes| load_bytes(&path, &bytes)) {
         Some(Ok(elements)) => app.set_elements(elements),
         Some(Err(e)) => {
@@ -146,6 +336,7 @@ fn main() {
                 app.view.sf = f.scale_factor;
                 app.size = (f.width, f.height);
                 app.now = f.elapsed;
+                app.system_dark = f.dark_appearance;
                 if !app.centred {
                     app.centre_on_content();
                     app.centred = true;
@@ -155,6 +346,19 @@ fn main() {
                 }
                 for event in f.events.iter().filter_map(input) {
                     app.event(&event);
+                }
+                // A file dropped on the window: a board opens, a picture goes
+                // where the pointer is.
+                for event in f.events {
+                    if let SketchEvent::DropFile(path) = event {
+                        let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let result = std::fs::read(path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|bytes| app.drop_file(&name, &bytes, app.pointer));
+                        if let Err(e) = result {
+                            app.say(format!("{name}: {e}"));
+                        }
+                    }
                 }
                 write_outbox(&mut app);
                 f.cursor = match app.cursor() {

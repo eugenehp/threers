@@ -159,6 +159,9 @@ pub struct WebRenderer {
     /// Canvas-sized offscreen colour buffer that WebGL2 canvas draws accumulate
     /// in, copied to the canvas after each draw.
     gl_back: Option<(u32, Arc<crate::renderer::RenderTarget>)>,
+    /// Canvas frames presented that the GPU has not finished yet
+    /// ([`frames_in_flight`](Self::frames_in_flight)).
+    in_flight: Arc<std::sync::atomic::AtomicU32>,
 }
 
 // Thread-local registry mapping render-target IDs to live Arcs. We use this
@@ -885,6 +888,7 @@ impl WebRenderer {
             is_gl: adapter.get_info().backend == wgpu::Backend::Gl,
             multi_view: false,
             gl_back: None,
+            in_flight: Arc::default(),
         })
     }
 
@@ -1172,7 +1176,7 @@ impl WebRenderer {
                     .texture
                     .create_view(&wgpu::TextureViewDescriptor::default());
                 self.renderer.clear(&view, false, color, alpha);
-                self.renderer.queue_arc().present(frame);
+                self.present_frame(frame);
             }
             _ => self.surface.configure(&self.device, &self.config),
         }
@@ -1222,6 +1226,19 @@ impl WebRenderer {
     }
 
     /// Copy the WebGL2 back buffer over the whole canvas and present it.
+    /// Present a canvas frame, counted in [`frames_in_flight`](Self::frames_in_flight)
+    /// until the GPU has finished it.
+    fn present_frame(&self, frame: wgpu::SurfaceTexture) {
+        use std::sync::atomic::Ordering;
+        let queue = self.renderer.queue_arc();
+        let in_flight = self.in_flight.clone();
+        in_flight.fetch_add(1, Ordering::Relaxed);
+        queue.on_submitted_work_done(move || {
+            in_flight.fetch_sub(1, Ordering::Relaxed);
+        });
+        queue.present(frame);
+    }
+
     fn present_gl_back_buffer(&mut self, back_id: u32) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
@@ -1257,7 +1274,7 @@ impl WebRenderer {
             false,
             camera,
         );
-        self.renderer.queue_arc().present(frame);
+        self.present_frame(frame);
     }
 
     /// Set the active render target by id. When non-zero, `render()` draws
@@ -1515,7 +1532,7 @@ impl WebRenderer {
             additive != 0,
             camera,
         );
-        self.renderer.queue_arc().present(frame);
+        self.present_frame(frame);
     }
 
     /// Apply a post-fx pass writing into a render target (not canvas).
@@ -1641,7 +1658,7 @@ impl WebRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.renderer
             .blit_rgba8(&data, width, height, &output_view, self.config.format);
-        self.renderer.queue_arc().present(frame);
+        self.present_frame(frame);
     }
 
     #[wasm_bindgen(js_name = setGlitchDisp)]
@@ -1740,7 +1757,7 @@ impl WebRenderer {
                     &view,
                     self.config.format,
                 );
-                self.renderer.queue_arc().present(frame);
+                self.present_frame(frame);
             }
             _ => {
                 self.surface.configure(&self.device, &self.config);
@@ -1813,6 +1830,18 @@ impl WebRenderer {
         vec![self.renderer.gpu_frame_ms() as f64, self.renderer.gpu_shadow_ms() as f64]
     }
 
+    /// Canvas frames presented that the GPU has not finished yet. A page
+    /// waits while it is high (the shim's `setAnimationLoop` skips a display
+    /// frame): nothing else holds frames back in Firefox, which queues them
+    /// without limit when the GPU falls behind — on a Retina Mac the picture
+    /// trailed the input by seconds. Polls the device first: on WebGL2 the
+    /// done callbacks run only then (on WebGPU the poll does nothing).
+    #[wasm_bindgen(js_name = framesInFlight)]
+    pub fn frames_in_flight(&self) -> u32 {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.in_flight.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn render(&mut self, scene: &mut WebScene, camera: &WebCamera) {
         #[cfg(feature = "splats")]
         match &camera.inner {
@@ -1882,7 +1911,7 @@ impl WebRenderer {
                         self.renderer.render(&mut scene.inner, c, &view, false)
                     }
                 }
-                self.renderer.queue_arc().present(frame);
+                self.present_frame(frame);
             }
             _ => {
                 self.surface.configure(&self.device, &self.config);

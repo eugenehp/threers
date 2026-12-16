@@ -31,6 +31,10 @@ SKIP = re.compile(r"(?:^|[\s:])(?:SKIP\b|[Ss]kipping\b)")
 TARGET = re.compile(r"^\s*Running (?:unittests )?(\S+)")
 DOC_TESTS = re.compile(r"^\s*Doc-tests (\S+)")
 EMPTY = re.compile(r"^running 0 tests\s*$")
+# Cargo's colours (`CARGO_TERM_COLOR=always`, as CI sets): with them in the
+# line, `Running tests/x.rs` never matched, every skip was charged to `?`, and
+# no `tests/x.rs:` entry in an allow-list could ever apply.
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def allowed_patterns():
@@ -49,7 +53,7 @@ def findings(lines):
     target = "?"
     found = []
     for line in lines:
-        line = line.rstrip("\n")
+        line = ANSI.sub("", line).rstrip("\n")
         if m := TARGET.match(line):
             target = m.group(1)
         elif m := DOC_TESTS.match(line):

@@ -21,6 +21,8 @@ wasm-bindgen --target web --no-typescript --out-dir "$out" \
   "$target/wasm32-unknown-unknown/release/threers_whiteboard_web.wasm"
 # The face text is drawn in: a browser has no font files to read.
 cp "$root/src/openscad/DejaVuSans.ttf" "$out/"
+# and its bold, for bold text (on screen and in the exports)
+cp "$root/web/ui-demo/DejaVuSans-Bold.ttf" "$out/"
 echo "built web/pkg-whiteboard/"
 if [[ -n "${SERVE:-}" ]]; then
   exec python3 "$root/web/ui-demo/serve.py" "$root/web" "${PORT:-8787}"

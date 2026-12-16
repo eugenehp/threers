@@ -77,6 +77,13 @@ fn centre(rgba: &[u8]) -> u8 {
     rgba[((N / 2 * N + N / 2) * 4) as usize]
 }
 
+/// Within a step of `want`. The GPU sRGB-encodes 0.5 as 187.53, which Vulkan's
+/// conversion tolerance lets come out 187 (llvmpipe does), and the read-backs
+/// convert whichever byte the target stored.
+fn assert_near(got: u8, want: u8, what: &str) {
+    assert!(got.abs_diff(want) <= 1, "{what}: {got}, not {want}");
+}
+
 #[test]
 fn tone_mapping_and_read_back_follow_three_js() {
     let Ok(mut hr) = threers::HeadlessRenderer::builder().size(N, N).build() else {
@@ -86,10 +93,10 @@ fn tone_mapping_and_read_back_follow_three_js() {
     hr.renderer().set_tone_mapping(ToneMapping::Linear, 0.5);
     let cam = camera();
     // The picture is tone-mapped.
-    assert_eq!(
+    assert_near(
         centre(&hr.render_to_rgba(&mut scene(1.0), &cam)),
         188,
-        "the picture, tone-mapped"
+        "the picture, tone-mapped",
     );
 
     let renderer = hr.renderer();
@@ -104,10 +111,10 @@ fn tone_mapping_and_read_back_follow_three_js() {
 
     rt.set_presents(true);
     renderer.render_to(&mut scene(1.0), &cam, &rt);
-    assert_eq!(
+    assert_near(
         centre(&read(&device, &queue, &rt)),
         188,
-        "a presenting target is the picture, tone-mapped"
+        "a presenting target is the picture, tone-mapped",
     );
 
     renderer.set_tone_mapping(ToneMapping::None, 1.0);
@@ -116,11 +123,11 @@ fn tone_mapping_and_read_back_follow_three_js() {
     let mut bytes = read(&device, &queue, &rt);
     let raw = bytes.clone();
     rt.bytes_as_color_space(&mut bytes);
-    assert_eq!(centre(&bytes), 128, "NoColorSpace reads back linear 0.5");
+    assert_near(centre(&bytes), 128, "NoColorSpace reads back linear 0.5");
     rt.set_srgb_color_space(true);
     let mut encoded = raw.clone();
     rt.bytes_as_color_space(&mut encoded);
-    assert_eq!(centre(&encoded), 188, "SRGBColorSpace reads back encoded");
+    assert_near(centre(&encoded), 188, "SRGBColorSpace reads back encoded");
     assert_eq!(
         bytes[3 + ((N / 2 * N + N / 2) * 4) as usize],
         255,

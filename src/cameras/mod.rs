@@ -209,6 +209,12 @@ pub trait Camera {
         Layers::default()
     }
 
+    /// three.js `camera.zoom`, as level of detail reads it: an LOD's level is
+    /// picked for the camera's distance divided by this. 1 unless overridden.
+    fn zoom(&self) -> f32 {
+        1.0
+    }
+
     /// Project a world-space point into normalized device coordinates: `x` and
     /// `y` in `-1..1` with y **up**, `z` in `0..1` across the depth range.
     ///

@@ -106,6 +106,11 @@ pub struct Object3D {
     /// the root is an ordinary object. Boxed, so the objects that never set
     /// it pay one pointer. The raster renderers ignore it.
     pub path_trace: Option<Box<super::PathTraceOptions>>,
+    /// Makes this group a level-of-detail node, three.js's `LOD`: its
+    /// children are levels, one shown at a time by distance from the camera
+    /// ([`Lod`](super::Lod)). Made by [`Object3D::lod`]. `None` (the
+    /// default) is an ordinary object. Boxed, as `path_trace` is.
+    pub lod: Option<Box<super::Lod>>,
     /// What [`flicker`](Self::flicker) took over, to give back: its
     /// visibility and intensity, and its materials (empty until a level
     /// between 0 and 1 has scaled them).
@@ -139,6 +144,14 @@ pub struct Object3D {
 impl Object3D {
     pub fn group() -> Self {
         Self::with_kind(ObjectKind::Group)
+    }
+
+    /// three.js `new LOD()`: a group whose levels are added with
+    /// [`ObjectArena::add_lod_level`] or [`Scene::add_lod_level`](crate::Scene::add_lod_level).
+    pub fn lod() -> Self {
+        let mut obj = Self::group();
+        obj.lod = Some(Box::default());
+        obj
     }
 
     pub fn mesh(mesh: Mesh) -> Self {
@@ -192,6 +205,7 @@ impl Object3D {
             clip_plane: None,
             flicker: None,
             path_trace: None,
+            lod: None,
             flicker_saved: None,
             flicker_materials: Vec::new(),
             refract_capture: true,

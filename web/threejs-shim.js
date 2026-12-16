@@ -5501,6 +5501,8 @@ class _SceneGraph {
         this.polled = new Set();
         /// Hidden graph: ids of the detached roots mirrored under its root.
         this.detachedIds = new Set();
+        /// LODs with a node here, whose levels a render may switch.
+        this.lods = new Set();
     }
     /// The object a node id stands for here, or null.
     objectOf(id) {
@@ -5649,6 +5651,9 @@ function _mirrorChildren(obj, graph) {
     }
     m.childIds = ids;
     graph.w.setChildren(m.handle, new Float64Array(ids));
+    // Anything naming its children by node (an LOD's levels) re-sends them:
+    // a child whose kind changed has a new node.
+    obj._mirrorAfterChildren?.(graph.w, m.handle, m);
 }
 /// Push whatever is pending anywhere in `obj`'s subtree (mirrored in `graph`).
 function _mirrorCatchUp(obj, graph) {
@@ -5746,6 +5751,17 @@ function _mirrorSync(obj) {
     if (root.isScene === true && root._graph) _mirrorSyncScene(root);
     else _mirrorSyncDetached(root);
     return obj._m;
+}
+/// Rust picks the level of every auto-updating LOD as it renders (three.js's
+/// renderer does it in `projectObject`), so after a draw the levels' JS
+/// `visible` is copied back from the graph — code reading it, as in three.js,
+/// sees what was drawn.
+function _lodReadBack(graph) {
+    if (!graph?.lods.size) return;
+    for (const lod of graph.lods) {
+        if (lod._m?.graph !== graph) graph.lods.delete(lod);
+        else lod._readBackLevels();
+    }
 }
 /// What a scene's wasm fog was made from (null: no fog).
 function _sceneFogState(f) {
@@ -12841,8 +12857,11 @@ export class SVGRenderer {
     renderToString(scene, camera) {
         scene._syncTransforms?.(camera);
         if (!camera?._orbitControlled) camera._sync?.();
+        else if (camera.zoom != null) camera._w?.setZoom?.(camera.zoom);
         this._syncBackground(scene);
-        return this._w.renderToString(scene._w, camera._w);
+        const markup = this._w.renderToString(scene._w, camera._w);
+        _lodReadBack(scene._graph);
+        return markup;
     }
 
     /// Take the background from the scene, the way three.js reads it.
@@ -13311,6 +13330,8 @@ export class Camera extends Object3D {
         this._w.setMatrixWorld(Float32Array.from(this.matrixWorld.elements));
         this._w.setLayersMask?.(this.layers.mask >>> 0);
         if (this.focus != null) this._w.setFocusDistance?.(this.focus);
+        // Read live, as three.js's LOD reads it (no updateProjectionMatrix).
+        if (this.zoom != null) this._w.setZoom?.(this.zoom);
     }
 }
 
@@ -13656,6 +13677,9 @@ export class WebGLRenderer {
         // the canvas holds `floor(size × pixelRatio)` device pixels. Like
         // three.js, the starting size is whatever the canvas already has.
         r._pixelRatio = 1;
+        // threers: `setAnimationLoop` skips a display frame while the GPU is
+        // this many frames behind (0: never)
+        r.maxFramesAhead = 2;
         r._width = canvas.width;
         r._height = canvas.height;
         r._viewport = new Vector4(0, 0, r._width, r._height);
@@ -13769,13 +13793,24 @@ export class WebGLRenderer {
     }
     /// three.js `setAnimationLoop(callback)`: `callback(time, frame)` every
     /// display frame, or every headset frame while an XR session runs (the
-    /// window's frames stop then). `null` stops it.
+    /// window's frames stop then). `null` stops it. A display frame is
+    /// skipped while the GPU is `maxFramesAhead` frames behind (for up to
+    /// 250 ms): Firefox otherwise queues frames without limit when the GPU
+    /// falls behind, and on a Retina Mac the picture trailed the input by
+    /// seconds.
     setAnimationLoop(callback) {
         this._loop = callback;
         if (this.xr._x) { this.xr._x.setAnimationLoop(this.xr._frame(callback)); return; }
         if (this._raf) cancelAnimationFrame(this._raf);
         this._raf = null;
-        const tick = (t) => { this._raf = requestAnimationFrame(tick); this._loop?.(t); };
+        let ranAt = -Infinity;
+        const tick = (t) => {
+            this._raf = requestAnimationFrame(tick);
+            const ahead = this.maxFramesAhead;
+            if (ahead > 0 && t - ranAt < 250 && (this._w?.framesInFlight?.() ?? 0) >= ahead) return;
+            ranAt = t;
+            this._loop?.(t);
+        };
         if (callback) this._raf = requestAnimationFrame(tick);
     }
     /// three.js `setSize`: `width`/`height` are CSS pixels; the drawing buffer
@@ -13990,6 +14025,7 @@ export class WebGLRenderer {
         } else {
             this._w.render(scene._w, camera._w);
         }
+        _lodReadBack(scene._graph);
         this._frame = (this._frame ?? 0) + 1;
     }
     /// threers extension: draw `overlay`'s cue (a `CaptionOverlay`) over every
@@ -14030,6 +14066,7 @@ export class WebGLRenderer {
         if (top.isScene) {
             this._stepFur(top._w, camera);
             this._w.render(top._w, camera._w);
+            _lodReadBack(top._graph);
             return;
         }
         top._syncNow();
@@ -14045,6 +14082,7 @@ export class WebGLRenderer {
         } finally {
             w.setChildren(graph.root, new Float64Array(others));
         }
+        _lodReadBack(graph);
     }
     /// Everything `render` does before the draw: three.js's world-matrix
     /// update (which syncs the scene's wasm graph), material hooks,
@@ -14091,6 +14129,7 @@ export class WebGLRenderer {
         for (const o of clipped) _syncClipPlane(this, o);
         // Orbit/trackball controls own the wasm camera pose — don't push stale JS over it.
         if (!camera?._orbitControlled) camera?._sync?.();
+        else if (camera.zoom != null) camera._w?.setZoom?.(camera.zoom);
         this._syncClearBackground(scene);
     }
 }
@@ -14281,6 +14320,7 @@ export class QuadView {
         this._camera ??= camera;
         renderer._prepareRender(scene, camera);
         this._w.render(renderer._w, scene._w, camera._w);
+        _lodReadBack(scene._graph);
     }
     /// Magnification of the orthographic panes (one for all three); framing
     /// resets it to 1.
@@ -18402,7 +18442,116 @@ export class PointLightShadow extends LightShadow { constructor() { super(new Pe
 export class SpotLightShadow extends LightShadow { constructor() { super(new PerspectiveCamera(90, 1, 0.5, 500)); this.focus = 1; } }
 
 // Objects. BatchedMesh is the real impl above (per-geom InstancedMesh pool).
-export class LOD extends Object3D { constructor() { super(); this.levels = []; this.autoUpdate = true; } addLevel(obj, distance = 0) { this.levels.push({ object: obj, distance }); this.add(obj); return this; } getCurrentLevel() { return 0; } }
+/// three.js `LOD`, over the Rust core's (`Object3D::lod`): the levels are
+/// sent to the node, the renderer picks one per draw from the camera, and
+/// what it picked is read back into the levels' `visible` and
+/// `getCurrentLevel()`; `update(camera)` asks Rust the same. Both divide the
+/// distance by the camera's `zoom`, as three.js does. Raycasts as three.js's
+/// does.
+export class LOD extends Object3D {
+    constructor() {
+        super();
+        this._currentLevel = 0;
+        this.type = 'LOD';
+        Object.defineProperties(this, {
+            levels: { enumerable: true, value: [] },
+            isLOD: { value: true },
+        });
+        this._autoUpdate = true;
+        /// The level objects in the order last sent, to read visibility back onto.
+        this._sentLevels = [];
+    }
+    get autoUpdate() { return this._autoUpdate; }
+    set autoUpdate(v) { v = !!v; if (v !== this._autoUpdate) { this._autoUpdate = v; this._dirty(_D_DATA); } }
+    copy(source) {
+        super.copy(source, false);
+        for (const level of source.levels) this.addLevel(level.object.clone(), level.distance, level.hysteresis);
+        this.autoUpdate = source.autoUpdate;
+        return this;
+    }
+    addLevel(object, distance = 0, hysteresis = 0) {
+        distance = Math.abs(distance);
+        const levels = this.levels;
+        let l;
+        for (l = 0; l < levels.length; l++) {
+            if (distance < levels[l].distance) break;
+        }
+        levels.splice(l, 0, { distance, hysteresis, object });
+        this.add(object);
+        this._dirty(_D_DATA);
+        return this;
+    }
+    getCurrentLevel() {
+        const m = this._m;
+        return m && m.graph.w.hasNode(m.handle) ? m.graph.w.lodCurrentLevel(m.handle) : this._currentLevel;
+    }
+    getObjectForDistance(distance) {
+        if (this.levels.length === 0) return null;
+        const h = this._handle;
+        const m = this._m;
+        const id = h ? m.graph.w.lodObjectForDistance(h, distance) : undefined;
+        return (id !== undefined && m.graph.objectOf(id)) || this.levels[0].object;
+    }
+    /// three.js `LOD.raycast`: the level for the ray origin's distance,
+    /// cast on its own; the raycaster's descent then reaches every level, so
+    /// that one's hits come twice, as in three.js.
+    raycast(raycaster, intersects) {
+        if (this.levels.length > 0) {
+            _lodV1.setFromMatrixPosition(this.matrixWorld);
+            const distance = raycaster.ray.origin.distanceTo(_lodV1);
+            this.getObjectForDistance(distance).raycast(raycaster, intersects);
+        }
+    }
+    update(camera) {
+        if (this.levels.length > 1) {
+            const h = this._handle;
+            if (!h) return;
+            _lodV1.setFromMatrixPosition(camera.matrixWorld);
+            _lodV2.setFromMatrixPosition(this.matrixWorld);
+            const distance = _lodV1.distanceTo(_lodV2) / (camera.zoom ?? 1);
+            this._m.graph.w.updateLodAtDistance(h, distance);
+            this._readBackLevels();
+        }
+    }
+    /// Copy the levels' visibility, as Rust last chose it, onto the level
+    /// objects — quietly: the graph already has it. A level whose visibility
+    /// JS has changed since and not yet sent keeps the JS value.
+    _readBackLevels() {
+        const m = this._m;
+        if (!m || !m.graph.w.hasNode(m.handle)) return;
+        const shown = m.graph.w.lodLevelsVisible(m.handle);
+        const sent = this._sentLevels;
+        for (let i = 0; i < sent.length && i < shown.length; i++) {
+            if (!(sent[i]._dirtyFlags & _D_VISIBLE)) sent[i]._visible = shown[i] === 1;
+        }
+        this._currentLevel = m.graph.w.lodCurrentLevel(m.handle);
+    }
+    _mirrorKind() { return 'lod'; }
+    _mirrorCreate(w) { return w.createLod(); }
+    _mirrorContent(w, h, flags, m) {
+        if (flags & _D_DATA) {
+            w.setLodAutoUpdate(h, this._autoUpdate);
+            this._sendLevels(w, h, m);
+        }
+    }
+    _mirrorAfterChildren(w, h, m) { this._sendLevels(w, h, m); }
+    /// The levels whose object is still a child here (three.js keeps a level
+    /// whose object was removed; with no node under the LOD it has nothing to
+    /// show), each mirrored first so it has a node to name.
+    _sendLevels(w, h, m) {
+        const sent = this.levels.filter((l) => l.object instanceof Object3D && l.object.parent === this);
+        for (const l of sent) _mirrorEnsure(l.object, m.graph);
+        this._sentLevels = sent.map((l) => l.object);
+        w.setLodLevels(
+            h,
+            new Float64Array(sent.map((l) => l.object._m.id)),
+            new Float32Array(sent.map((l) => l.distance)),
+            new Float32Array(sent.map((l) => l.hysteresis)),
+        );
+        m.graph.lods.add(this);
+    }
+}
+const _lodV1 = new Vector3(), _lodV2 = new Vector3();
 
 // Helpers.
 

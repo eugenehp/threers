@@ -463,6 +463,18 @@ impl Raycaster {
         }
         if self.layers.test(&obj.layers) {
             self.raycast_object(id, obj, hits);
+            // three.js `LOD.raycast`: the level for the ray origin's distance,
+            // tested on its own (no layer test, no descent) — and then the
+            // walk below reaches it again with every other level, so its hits
+            // come twice, as they do in three.js.
+            if obj.lod.is_some()
+                && let Some(level) = arena
+                    .lod_object_for_distance(id, self.ray.origin.distance_to(obj.world_position()))
+                && let Some(level_obj) = arena.get(level)
+                && (level_obj.visible || self.include_invisible)
+            {
+                self.raycast_object(level, level_obj, hits);
+            }
         }
         if recursive {
             for &child in &obj.children {
@@ -1228,6 +1240,58 @@ mod tests {
         g.compute_bounding_sphere();
         let mat = Material::Basic(BasicMaterial::new(Color::from_hex(0xffffff)));
         Mesh::new(g, mat)
+    }
+
+    /// three.js `LOD.raycast`: the level for the ray origin's distance is
+    /// tested by the LOD, then again with every level by the descent — so
+    /// under three.js's rule (invisible objects hit) the chosen level hits
+    /// twice and the other once, and with only what is drawn the shown level
+    /// hits twice.
+    #[test]
+    fn lod_raycast_matches_three() {
+        let mut arena = ObjectArena::new();
+        let root = arena.insert(Object3D::group());
+        let lod = arena.insert(Object3D::lod());
+        arena.add_child(root, lod);
+        let near = arena.insert(Object3D::mesh(unit_triangle_mesh()));
+        let far = arena.insert(Object3D::mesh(unit_triangle_mesh()));
+        arena.add_lod_level(lod, near, 0.0, 0.0);
+        arena.add_lod_level(lod, far, 10.0, 0.0);
+        arena.update_world_matrices(root, crate::math::Matrix4::identity());
+
+        let cast = |z: f32, include_invisible: bool, arena: &ObjectArena| {
+            let rc = Raycaster {
+                ray: Ray::new(Vector3::new(0.25, 0.25, z), Vector3::new(0.0, 0.0, -1.0)),
+                include_invisible,
+                ..Raycaster::default()
+            };
+            let hits = rc.intersect_object(arena, root, true);
+            let count = |id| hits.iter().filter(|h| h.object == id).count();
+            (count(near), count(far))
+        };
+
+        assert_eq!(
+            cast(1.0, true, &arena),
+            (2, 1),
+            "near chosen, three.js's rule"
+        );
+        assert_eq!(
+            cast(20.0, true, &arena),
+            (1, 2),
+            "far chosen, three.js's rule"
+        );
+
+        arena.update_lod(lod, Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(cast(1.0, false, &arena), (2, 0), "only what is drawn");
+        // The level for the distance is hidden: neither pass tests it.
+        assert_eq!(cast(20.0, false, &arena), (1, 0), "chosen level not drawn");
+
+        // Not recursive: the LOD's own test still reaches its level.
+        let rc = Raycaster {
+            ray: Ray::new(Vector3::new(0.25, 0.25, 1.0), Vector3::new(0.0, 0.0, -1.0)),
+            ..Raycaster::default()
+        };
+        assert_eq!(rc.intersect_object(&arena, lod, false).len(), 1);
     }
 
     #[test]

@@ -157,6 +157,11 @@ pub struct InteractionGroups {
     pub memberships: u32,
     /// Which groups this collider is willing to interact with.
     pub filter: u32,
+    /// MuJoCo's rule rather than this engine's: two colliders interact when
+    /// *either* one's memberships meet the other's filter (`contype` and
+    /// `conaffinity`), not only when both do. Either collider asking for it
+    /// is enough.
+    pub either: bool,
 }
 
 impl Default for InteractionGroups {
@@ -170,16 +175,19 @@ impl InteractionGroups {
     pub const ALL: Self = Self {
         memberships: u32::MAX,
         filter: u32::MAX,
+        either: false,
     };
     pub const NONE: Self = Self {
         memberships: 0,
         filter: 0,
+        either: false,
     };
 
     pub const fn new(memberships: u32, filter: u32) -> Self {
         Self {
             memberships,
             filter,
+            either: false,
         }
     }
 
@@ -188,12 +196,28 @@ impl InteractionGroups {
         Self {
             memberships: bit,
             filter: bit,
+            either: false,
+        }
+    }
+
+    /// MuJoCo's `contype` and `conaffinity`: see [`Self::either`].
+    pub const fn mujoco(contype: u32, conaffinity: u32) -> Self {
+        Self {
+            memberships: contype,
+            filter: conaffinity,
+            either: true,
         }
     }
 
     #[inline]
     pub fn test(&self, other: &Self) -> bool {
-        (self.memberships & other.filter) != 0 && (other.memberships & self.filter) != 0
+        let one = (self.memberships & other.filter) != 0;
+        let other_way = (other.memberships & self.filter) != 0;
+        if self.either || other.either {
+            one || other_way
+        } else {
+            one && other_way
+        }
     }
 }
 

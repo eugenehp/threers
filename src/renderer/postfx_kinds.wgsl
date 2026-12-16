@@ -3838,122 +3838,139 @@ fn postfx_fragment_ext(
     texel: vec2<f32>,
     base: vec4<f32>,
 ) -> vec4<f32> {
-    switch kind {
-        case 40u: { return fx_copy(uv); }
-        case 41u: { return fx_basic_copy(uv); }
-        case 42u: { return fx_luminosity_high_pass(uv); }
-        case 43u: { return fx_bloom_blur(uv, res); }
-        case 44u: { return fx_bloom_composite(uv); }
-        case 45u: { return fx_convolution(uv); }
-        case 46u: { return fx_combine(uv); }
-        case 47u: { return fx_afterimage(uv); }
-        case 48u: { return fx_outline_mask(uv); }
-        case 49u: { return fx_outline_edge(uv, res); }
-        case 50u: { return fx_outline_blur(uv, res); }
-        case 51u: { return fx_outline_overlay(uv); }
-        case 52u: { return fx_depth_view(uv); }
-        case 53u: { return fx_depth_limited_blur(uv, res); }
-        case 54u: { return fx_sao(uv, res); }
-        case 55u: { return fx_ssr(uv, res, frag.pos.xy); }
-        case 56u: { return fx_ssr_blur(uv, res); }
-        case 58u: { return fx_smaa_edges(uv, res); }
-        case 59u: { return fx_smaa_weights(uv, res); }
-        case 60u: { return fx_smaa_blend(uv, res); }
-        case 61u: { return fx_pixelated(uv); }
-        case 62u: { return fx_lut(uv); }
-        case 63u: { return fx_transition(uv); }
-        case 64u: { return fx_output(uv); }
-        case 65u: { return fx_mask_mix(uv); }
-        case 66u: { return fx_cube_background(uv); }
-        case 67u: { return fx_invert(uv); }
-        case 68u: { return fx_brightness_contrast(uv); }
-        case 69u: { return fx_hue_saturation(uv); }
-        case 70u: { return fx_exposure(uv); }
-        case 71u: { return fx_gamma_correction(uv); }
-        case 72u: { return fx_vignette(uv); }
-        case 73u: { return fx_rgb_shift(uv); }
-        case 74u: { return fx_sepia(uv); }
-        case 75u: { return fx_colorify(uv); }
-        case 76u: { return fx_bleach_bypass(uv); }
-        case 77u: { return fx_technicolor(uv); }
-        case 78u: { return fx_color_correction(uv); }
-        case 79u: { return fx_sobel(uv, res); }
-        case 80u: { return fx_blur9(uv, vec2<f32>(u.params2.x, 0.0)); }
-        case 81u: { return fx_blur9(uv, vec2<f32>(0.0, u.params2.x)); }
-        case 82u: { return fx_kaleido(uv); }
-        case 83u: { return fx_mirror(uv); }
-        case 84u: { return fx_sharpen(uv); }
-        case 85u: { return fx_grain(uv, frag.pos.xy); }
-        case 86u: { return fx_motion_blur(uv); }
-        case 87u: { return fx_gtao(uv, res); }
-        case 88u: { return fx_poisson_denoise(uv, res); }
-        case 89u: { return fx_gtao_blend(uv); }
-        case 90u: { return fx_gtao_depth_view(uv); }
-        case 91u: { return fx_god_rays(uv, frag.pos.xy); }
-        case 92u: { return fx_add_scaled(uv); }
-        case 93u: { return fx_lens_flare(uv); }
-        case 94u: { return fx_streak(uv); }
-        case 95u: { return fx_lens_distortion(uv); }
-        case 96u: { return fx_ink_edges(uv, res); }
-        case 97u: { return fx_dof_coc(uv); }
-        case 98u: { return fx_dof_gather(uv, res); }
-        case 99u: { return fx_kuwahara(uv); }
-        case 100u: { return fx_crt(uv, frag.pos.xy); }
-        case 101u: { return fx_heat_haze(uv); }
-        case 102u: { return fx_motion_tile_max(frag.pos.xy); }
-        case 103u: { return fx_motion_neighbor_max(uv); }
-        case 104u: { return fx_motion_gather(uv, res, frag.pos.xy); }
-        case 105u: { return fx_cas(uv); }
-        case 106u: { return fx_dither(uv, frag.pos.xy); }
-        case 107u: { return fx_posterize(uv); }
-        case 108u: { return fx_hatching(uv, frag.pos.xy); }
-        case 109u: { return fx_height_fog(uv); }
-        case 110u: { return fx_contact_shadows(uv, frag.pos.xy); }
-        case 111u: { return fx_ssgi(uv, frag.pos.xy); }
-        case 112u: { return fx_ssgi_denoise(uv); }
-        case 113u: { return fx_ssgi_composite(uv); }
-        case 114u: { return fx_taa_resolve(uv); }
-        case 155u: { return fx_taa_gather(uv); }
-        case 115u: { return fx_structure_tensor(uv); }
-        case 116u: { return fx_aniso_kuwahara(uv); }
-        case 117u: { return fx_pixel_sort(uv); }
-        case 118u: { return fx_lens_drops(uv, res); }
-        case 119u: { return fx_log_luminance(uv, res); }
-        case 120u: { return fx_luminance_histogram(frag.pos.xy, res); }
-        case 121u: { return fx_exposure_adapt(); }
-        case 122u: { return fx_apply_exposure(uv); }
-        case 123u: { return fx_local_tone(uv); }
-        case 124u: { return fx_sss_blur(uv, res); }
-        case 125u: { return fx_upscale_resolve(uv, res); }
-        case 126u: { return fx_starburst(uv, res); }
-        case 127u: { return fx_scope(uv, frag.pos.xy); }
-        case 128u: { return fx_waveform(frag.pos.xy, res); }
-        case 129u: { return fx_rgb_histogram(frag.pos.xy, res); }
-        case 130u: { return fx_scope_overlay(uv, res); }
-        case 131u: { return fx_watercolor(uv, res); }
-        case 132u: { return fx_print(uv, frag.pos.xy, res); }
-        case 133u: { return fx_cel(uv); }
-        case 134u: { return fx_vision(uv, frag.pos.xy, res); }
-        case 135u: { return fx_vhs(uv, frag.pos.xy, res); }
-        case 136u: { return fx_zoom_blur(uv); }
-        case 137u: { return fx_rolling_shutter(uv); }
-        case 138u: { return fx_letterbox(uv, res); }
-        case 139u: { return fx_light_leak(uv, res); }
-        case 140u: { return fx_underwater(uv); }
-        case 141u: { return fx_lens_frost(uv, res); }
-        case 142u: { return fx_color_vision(uv); }
-        case 143u: { return fx_panini(uv, res); }
-        case 144u: { return fx_datamosh(uv, frag.pos.xy); }
-        case 145u: { return fx_palette(uv, frag.pos.xy, res); }
-        case 146u: { return fx_precipitation(uv, res); }
-        case 147u: { return fx_pencil(uv, res); }
-        case 148u: { return fx_mosaic(uv, frag.pos.xy, res); }
-        case 149u: { return fx_selective_color(uv); }
-        case 150u: { return fx_chroma_key(uv); }
-        case 151u: { return fx_ascii(uv, frag.pos.xy, res); }
-        case 152u: { return fx_stereo(uv); }
-        case 153u: { return fx_frame_interp(uv); }
-        case 154u: { return fx_lens_vignette(uv, res); }
-        default: { return base; }
+    // Three switches of ~40 cases, not one of 115: as one, llvmpipe (Mesa's
+    // software Vulkan, what CI renders on) ran CAS (105) and the kinds behind
+    // 35 other post-processing tests as if they were absent — the input came
+    // back unchanged, with alpha 0 — while the copy (40) was right. Split, all
+    // of them pass there; Metal and RADV ran the single switch correctly.
+    if (kind < 80u) {
+        switch kind {
+            case 40u: { return fx_copy(uv); }
+            case 41u: { return fx_basic_copy(uv); }
+            case 42u: { return fx_luminosity_high_pass(uv); }
+            case 43u: { return fx_bloom_blur(uv, res); }
+            case 44u: { return fx_bloom_composite(uv); }
+            case 45u: { return fx_convolution(uv); }
+            case 46u: { return fx_combine(uv); }
+            case 47u: { return fx_afterimage(uv); }
+            case 48u: { return fx_outline_mask(uv); }
+            case 49u: { return fx_outline_edge(uv, res); }
+            case 50u: { return fx_outline_blur(uv, res); }
+            case 51u: { return fx_outline_overlay(uv); }
+            case 52u: { return fx_depth_view(uv); }
+            case 53u: { return fx_depth_limited_blur(uv, res); }
+            case 54u: { return fx_sao(uv, res); }
+            case 55u: { return fx_ssr(uv, res, frag.pos.xy); }
+            case 56u: { return fx_ssr_blur(uv, res); }
+            case 58u: { return fx_smaa_edges(uv, res); }
+            case 59u: { return fx_smaa_weights(uv, res); }
+            case 60u: { return fx_smaa_blend(uv, res); }
+            case 61u: { return fx_pixelated(uv); }
+            case 62u: { return fx_lut(uv); }
+            case 63u: { return fx_transition(uv); }
+            case 64u: { return fx_output(uv); }
+            case 65u: { return fx_mask_mix(uv); }
+            case 66u: { return fx_cube_background(uv); }
+            case 67u: { return fx_invert(uv); }
+            case 68u: { return fx_brightness_contrast(uv); }
+            case 69u: { return fx_hue_saturation(uv); }
+            case 70u: { return fx_exposure(uv); }
+            case 71u: { return fx_gamma_correction(uv); }
+            case 72u: { return fx_vignette(uv); }
+            case 73u: { return fx_rgb_shift(uv); }
+            case 74u: { return fx_sepia(uv); }
+            case 75u: { return fx_colorify(uv); }
+            case 76u: { return fx_bleach_bypass(uv); }
+            case 77u: { return fx_technicolor(uv); }
+            case 78u: { return fx_color_correction(uv); }
+            case 79u: { return fx_sobel(uv, res); }
+            default: {}
+        }
+    } else if (kind < 120u) {
+        switch kind {
+            case 80u: { return fx_blur9(uv, vec2<f32>(u.params2.x, 0.0)); }
+            case 81u: { return fx_blur9(uv, vec2<f32>(0.0, u.params2.x)); }
+            case 82u: { return fx_kaleido(uv); }
+            case 83u: { return fx_mirror(uv); }
+            case 84u: { return fx_sharpen(uv); }
+            case 85u: { return fx_grain(uv, frag.pos.xy); }
+            case 86u: { return fx_motion_blur(uv); }
+            case 87u: { return fx_gtao(uv, res); }
+            case 88u: { return fx_poisson_denoise(uv, res); }
+            case 89u: { return fx_gtao_blend(uv); }
+            case 90u: { return fx_gtao_depth_view(uv); }
+            case 91u: { return fx_god_rays(uv, frag.pos.xy); }
+            case 92u: { return fx_add_scaled(uv); }
+            case 93u: { return fx_lens_flare(uv); }
+            case 94u: { return fx_streak(uv); }
+            case 95u: { return fx_lens_distortion(uv); }
+            case 96u: { return fx_ink_edges(uv, res); }
+            case 97u: { return fx_dof_coc(uv); }
+            case 98u: { return fx_dof_gather(uv, res); }
+            case 99u: { return fx_kuwahara(uv); }
+            case 100u: { return fx_crt(uv, frag.pos.xy); }
+            case 101u: { return fx_heat_haze(uv); }
+            case 102u: { return fx_motion_tile_max(frag.pos.xy); }
+            case 103u: { return fx_motion_neighbor_max(uv); }
+            case 104u: { return fx_motion_gather(uv, res, frag.pos.xy); }
+            case 105u: { return fx_cas(uv); }
+            case 106u: { return fx_dither(uv, frag.pos.xy); }
+            case 107u: { return fx_posterize(uv); }
+            case 108u: { return fx_hatching(uv, frag.pos.xy); }
+            case 109u: { return fx_height_fog(uv); }
+            case 110u: { return fx_contact_shadows(uv, frag.pos.xy); }
+            case 111u: { return fx_ssgi(uv, frag.pos.xy); }
+            case 112u: { return fx_ssgi_denoise(uv); }
+            case 113u: { return fx_ssgi_composite(uv); }
+            case 114u: { return fx_taa_resolve(uv); }
+            case 115u: { return fx_structure_tensor(uv); }
+            case 116u: { return fx_aniso_kuwahara(uv); }
+            case 117u: { return fx_pixel_sort(uv); }
+            case 118u: { return fx_lens_drops(uv, res); }
+            case 119u: { return fx_log_luminance(uv, res); }
+            default: {}
+        }
+    } else {
+        switch kind {
+            case 155u: { return fx_taa_gather(uv); }
+            case 120u: { return fx_luminance_histogram(frag.pos.xy, res); }
+            case 121u: { return fx_exposure_adapt(); }
+            case 122u: { return fx_apply_exposure(uv); }
+            case 123u: { return fx_local_tone(uv); }
+            case 124u: { return fx_sss_blur(uv, res); }
+            case 125u: { return fx_upscale_resolve(uv, res); }
+            case 126u: { return fx_starburst(uv, res); }
+            case 127u: { return fx_scope(uv, frag.pos.xy); }
+            case 128u: { return fx_waveform(frag.pos.xy, res); }
+            case 129u: { return fx_rgb_histogram(frag.pos.xy, res); }
+            case 130u: { return fx_scope_overlay(uv, res); }
+            case 131u: { return fx_watercolor(uv, res); }
+            case 132u: { return fx_print(uv, frag.pos.xy, res); }
+            case 133u: { return fx_cel(uv); }
+            case 134u: { return fx_vision(uv, frag.pos.xy, res); }
+            case 135u: { return fx_vhs(uv, frag.pos.xy, res); }
+            case 136u: { return fx_zoom_blur(uv); }
+            case 137u: { return fx_rolling_shutter(uv); }
+            case 138u: { return fx_letterbox(uv, res); }
+            case 139u: { return fx_light_leak(uv, res); }
+            case 140u: { return fx_underwater(uv); }
+            case 141u: { return fx_lens_frost(uv, res); }
+            case 142u: { return fx_color_vision(uv); }
+            case 143u: { return fx_panini(uv, res); }
+            case 144u: { return fx_datamosh(uv, frag.pos.xy); }
+            case 145u: { return fx_palette(uv, frag.pos.xy, res); }
+            case 146u: { return fx_precipitation(uv, res); }
+            case 147u: { return fx_pencil(uv, res); }
+            case 148u: { return fx_mosaic(uv, frag.pos.xy, res); }
+            case 149u: { return fx_selective_color(uv); }
+            case 150u: { return fx_chroma_key(uv); }
+            case 151u: { return fx_ascii(uv, frag.pos.xy, res); }
+            case 152u: { return fx_stereo(uv); }
+            case 153u: { return fx_frame_interp(uv); }
+            case 154u: { return fx_lens_vignette(uv, res); }
+            default: {}
+        }
     }
+    return base;
+
 }

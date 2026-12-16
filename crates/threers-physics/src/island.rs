@@ -120,6 +120,22 @@ impl IslandSet {
                 continue;
             }
             let mut anchor: Option<u32> = None;
+            // A coupling is one constraint over every body its joints join.
+            for term in &tendon.coordinates {
+                let Some(j) = joints.get(term.joint) else {
+                    continue;
+                };
+                for body in [j.body_a, j.body_b] {
+                    let slot = body.index() as u32;
+                    if !couples(slot) {
+                        continue;
+                    }
+                    match anchor {
+                        Some(first) => self.union(first, slot),
+                        None => anchor = Some(slot),
+                    }
+                }
+            }
             for node in &tendon.path {
                 let Some(body) = node.body() else {
                     continue;

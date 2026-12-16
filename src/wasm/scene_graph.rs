@@ -151,6 +151,95 @@ impl WebScene {
         self.insert_node(o)
     }
 
+    /// A new detached `LOD` (`Object3D::lod`): a group whose levels
+    /// `setLodLevels` names among its children.
+    #[wasm_bindgen(js_name = createLod)]
+    pub fn create_lod(&mut self) -> WebObjectHandle {
+        self.insert_node(crate::core::Object3D::lod())
+    }
+
+    /// three.js `lod.levels`, as three.js keeps them — sorted by distance —
+    /// as three parallel lists: the level nodes, the distance each shows
+    /// from, and its hysteresis. Replaces the levels; ids not in the scene
+    /// are dropped. Placing the nodes is `setChildren`'s.
+    #[wasm_bindgen(js_name = setLodLevels)]
+    pub fn set_lod_levels(
+        &mut self,
+        lod: &WebObjectHandle,
+        objects: Vec<f64>,
+        distances: Vec<f32>,
+        hysteresis: Vec<f32>,
+    ) {
+        let levels: Vec<crate::core::LodLevel> = objects
+            .iter()
+            .zip(&distances)
+            .zip(&hysteresis)
+            .filter_map(|((&id, &distance), &hysteresis)| {
+                let object = object_id_from_f64(id)?;
+                self.inner.arena.get(object)?;
+                Some(crate::core::LodLevel {
+                    object,
+                    distance,
+                    hysteresis,
+                })
+            })
+            .collect();
+        if let Some(l) = self.inner.get_mut(lod.id).and_then(|o| o.lod.as_mut()) {
+            l.levels = levels;
+        }
+    }
+
+    /// three.js `lod.autoUpdate`: whether renders pick the level.
+    #[wasm_bindgen(js_name = setLodAutoUpdate)]
+    pub fn set_lod_auto_update(&mut self, lod: &WebObjectHandle, auto_update: bool) {
+        if let Some(l) = self.inner.get_mut(lod.id).and_then(|o| o.lod.as_mut()) {
+            l.auto_update = auto_update;
+        }
+    }
+
+    /// three.js `lod.update(camera)`, for a camera `distance` away (already
+    /// divided by its zoom): shows that level and hides the others.
+    #[wasm_bindgen(js_name = updateLodAtDistance)]
+    pub fn update_lod_at_distance(&mut self, lod: &WebObjectHandle, distance: f32) {
+        self.inner.arena.update_lod_at_distance(lod.id, distance);
+    }
+
+    /// three.js `lod.getCurrentLevel()`.
+    #[wasm_bindgen(js_name = lodCurrentLevel)]
+    pub fn lod_current_level(&self, lod: &WebObjectHandle) -> u32 {
+        self.inner
+            .get(lod.id)
+            .and_then(|o| o.lod.as_ref())
+            .map_or(0, |l| l.current_level() as u32)
+    }
+
+    /// three.js `lod.getObjectForDistance(distance)`: the id of the level
+    /// node, or undefined without levels.
+    #[wasm_bindgen(js_name = lodObjectForDistance)]
+    pub fn lod_object_for_distance(&self, lod: &WebObjectHandle, distance: f32) -> Option<f64> {
+        self.inner
+            .arena
+            .lod_object_for_distance(lod.id, distance)
+            .map(object_id_to_f64)
+    }
+
+    /// Each level's visibility, in level order — what the last update (a
+    /// render's, or `updateLodAtDistance`) chose — for the shim to read back
+    /// into the level objects. A level whose node is gone reads as hidden.
+    #[wasm_bindgen(js_name = lodLevelsVisible)]
+    pub fn lod_levels_visible(&self, lod: &WebObjectHandle) -> Vec<u8> {
+        let arena = &self.inner.arena;
+        arena
+            .get(lod.id)
+            .and_then(|o| o.lod.as_ref())
+            .map_or_else(Vec::new, |l| {
+                l.levels
+                    .iter()
+                    .map(|level| arena.get(level.object).is_some_and(|o| o.visible) as u8)
+                    .collect()
+            })
+    }
+
     /// A new detached `Mesh`.
     #[wasm_bindgen(js_name = createMesh)]
     pub fn create_mesh(&mut self, geom: &WebGeometry, mat: &WebMaterial) -> WebObjectHandle {
@@ -909,6 +998,17 @@ impl WebGeometry {
 
 #[wasm_bindgen]
 impl WebCamera {
+    /// three.js `camera.zoom`, as level of detail reads it (see
+    /// `Camera::zoom`): the projection is set zoomed by `setFrustum` / `setFov`.
+    #[wasm_bindgen(js_name = setZoom)]
+    pub fn set_zoom(&mut self, zoom: f32) {
+        let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+        match &mut self.inner {
+            CameraInner::Perspective(c) => c.zoom = zoom,
+            CameraInner::Orthographic(c) => c.zoom = zoom,
+        }
+    }
+
     /// Place the camera by three.js's `matrixWorld` (column-major): its
     /// position, the direction it looks (-Z) and its up (+Y). The target is
     /// kept at the distance it was, so orbit-style readers of it keep their
@@ -1005,10 +1105,12 @@ impl WebCamera {
                 c.bottom = cy - dy;
                 c.near = near;
                 c.far = far;
+                c.zoom = z;
             }
             CameraInner::Perspective(c) => {
                 c.near = near;
                 c.far = far;
+                c.zoom = if zoom > 0.0 { zoom } else { 1.0 };
             }
         }
     }

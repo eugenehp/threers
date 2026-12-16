@@ -21,6 +21,10 @@ pub struct OrthographicCamera {
     /// When set, only this patch of the full picture is rendered (see
     /// [`ViewOffset`](super::ViewOffset)).
     pub view_offset: Option<super::ViewOffset>,
+    /// three.js `zoom`, for level of detail only: an LOD picks its level
+    /// for the camera's distance divided by it, as three.js's does. The
+    /// projection does not read it — zoom the picture with `left`/`right`/`top`/`bottom`. Default 1.
+    pub zoom: f32,
 }
 
 impl OrthographicCamera {
@@ -66,6 +70,7 @@ impl OrthographicCamera {
             layers: crate::core::Layers::default(),
             view_override: None,
             view_offset: None,
+            zoom: 1.0,
         }
     }
 
@@ -116,5 +121,8 @@ impl Camera for OrthographicCamera {
     }
     fn layers(&self) -> crate::core::Layers {
         self.layers
+    }
+    fn zoom(&self) -> f32 {
+        self.zoom
     }
 }

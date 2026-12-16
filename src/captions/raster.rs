@@ -205,18 +205,37 @@ impl CaptionPainter {
         // into (zeroing it here left every stroked overlay label bare).
         self.style.background[3] = 0;
         self.style.align = align;
-        // Fit to the remaining horizontal space from the anchor point.
-        let max_width = match align {
-            CaptionAlign::Left => (fw - x - self.style.padding).max(self.style.font_size),
-            CaptionAlign::Right => (x - self.style.padding).max(self.style.font_size),
-            CaptionAlign::Center => (fw - self.style.padding * 2.0).max(self.style.font_size),
-        };
-        self.style.max_width = (max_width / fw).clamp(self.style.font_size / fw, 1.0);
+        self.style.max_width = self.anchored_max_width(fw, x, align);
         let ok = self.draw_block_at(frame, width, height, text, x, y, align);
         self.style = saved;
         ok
     }
 
+    /// The wrap width, as a fraction of the frame, of a line anchored at `x`:
+    /// the space from the anchor to the edge it grows towards, not the
+    /// caption width a cue wraps at.
+    fn anchored_max_width(&self, fw: f32, x: f32, align: CaptionAlign) -> f32 {
+        let max_width = match align {
+            CaptionAlign::Left => (fw - x - self.style.padding).max(self.style.font_size),
+            CaptionAlign::Right => (x - self.style.padding).max(self.style.font_size),
+            CaptionAlign::Center => (fw - self.style.padding * 2.0).max(self.style.font_size),
+        };
+        (max_width / fw).clamp(self.style.font_size / fw, 1.0)
+    }
+    /// The size [`draw_text_at`](Self::draw_text_at) (or its right / centred
+    /// form, by `align`) lays `text` out at with its anchor at `x`.
+    ///
+    /// Not [`measure`](Self::measure)'s answer: that wraps at the caption
+    /// width, a share of the frame, where a positioned line wraps against the
+    /// space from its anchor — so a line that fits one and not the other comes
+    /// out wider than `measure` said.
+    pub fn measure_at(&mut self, text: &str, width: u32, x: f32, align: CaptionAlign) -> (f32, f32) {
+        let saved = self.style.max_width;
+        self.style.max_width = self.anchored_max_width(width as f32, x, align);
+        let size = self.measure_size(text, width);
+        self.style.max_width = saved;
+        size
+    }
     /// Draw one cue, honoring its `align` / `line` / `position` overrides.
     pub fn draw_cue(&mut self, frame: &mut [u8], width: u32, height: u32, cue: &Cue) -> bool {
         self.draw_block(frame, width, height, &cue.plain_text(), Placement::of(cue))

@@ -29,7 +29,7 @@ use crate::joint::{Joint, JointId, JointSet};
 use crate::narrowphase::{collide, RawManifold};
 use crate::solver::{Solver, SolverConfig};
 use crate::tendon::{Tendon, TendonId, TendonSet};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use threers::core::{ObjectArena, ObjectId};
 use threers::math::Vector3;
 
@@ -147,10 +147,22 @@ pub struct World {
     external_pairs: Option<Vec<(u32, u32)>>,
     raw: Vec<RawManifold>,
     no_collide: HashSet<(u32, u32)>,
-    /// Rebuilt at the end of each step so `counters().islands` can report it.
-    /// Kept on the world rather than made locally so the union-find's buffers
-    /// are reused instead of reallocated every step.
+    /// Pairs of bodies that never collide, whatever joins them: see
+    /// [`Self::exclude_collision`].
+    excluded: HashSet<(BodyId, BodyId)>,
+    /// Collider pairs that always collide, with their own settings: see
+    /// [`World::add_contact_pair`].
+    contact_pairs: HashMap<(BodyId, u32, BodyId, u32), ContactPairSettings>,
+    /// Rebuilt at the end of each step: sleep is decided per island, the next
+    /// step wakes islands as a whole from it, and `counters().islands` reports
+    /// it. Kept on the world rather than made locally so the union-find's
+    /// buffers are reused instead of reallocated every step.
     islands: IslandSet,
+    /// Simulated seconds: [`Self::timestep`] for every fixed step taken.
+    time: f64,
+    /// Each body's linear speed as the step began, by slot — before gravity
+    /// and forces were integrated into it. See [`Self::wake_touching_bodies`].
+    start_speeds: Vec<f32>,
 }
 
 impl Default for World {
@@ -184,7 +196,11 @@ impl World {
             external_pairs: None,
             raw: Vec::new(),
             no_collide: HashSet::new(),
+            excluded: HashSet::new(),
+            contact_pairs: HashMap::new(),
             islands: IslandSet::new(),
+            start_speeds: Vec::new(),
+            time: 0.0,
         }
     }
 
@@ -305,6 +321,44 @@ impl World {
         self.joints.insert(joint)
     }
 
+    /// Never collide `a` with `b` — MuJoCo's `<contact><exclude>`, and what a
+    /// robot needs between links that touch at a joint without one joining
+    /// them directly. A joint already does this for its own pair (unless
+    /// [`Joint::collide_connected`]). Lasts until
+    /// [`Self::include_collision`], or until either body is removed.
+    pub fn exclude_collision(&mut self, a: BodyId, b: BodyId) {
+        if a != b {
+            self.excluded.insert((a.min(b), a.max(b)));
+        }
+    }
+
+    /// Undo [`Self::exclude_collision`].
+    pub fn include_collision(&mut self, a: BodyId, b: BodyId) {
+        self.excluded.remove(&(a.min(b), a.max(b)));
+    }
+
+    /// Always collide collider `ca` of body `a` with collider `cb` of body
+    /// `b` — whatever their groups, a joint between them or
+    /// [`Self::exclude_collision`] say — with these settings in place of
+    /// their own: MuJoCo's `<contact><pair>`.
+    pub fn add_contact_pair(
+        &mut self,
+        a: BodyId,
+        ca: usize,
+        b: BodyId,
+        cb: usize,
+        settings: ContactPairSettings,
+    ) {
+        self.contact_pairs
+            .insert(pair_key(a, ca as u32, b, cb as u32), settings);
+    }
+
+    /// Undo [`Self::add_contact_pair`].
+    pub fn remove_contact_pair(&mut self, a: BodyId, ca: usize, b: BodyId, cb: usize) {
+        self.contact_pairs
+            .remove(&pair_key(a, ca as u32, b, cb as u32));
+    }
+
     pub fn remove_joint(&mut self, id: JointId) -> Option<Joint> {
         self.joints.remove(id)
     }
@@ -332,6 +386,16 @@ impl World {
         self.accumulator
     }
 
+    /// Simulated time, in seconds: the sum of every fixed step taken (and
+    /// what a [`snapshot`](Self::snapshot) restores). MuJoCo's `data.time`.
+    pub fn time(&self) -> f64 {
+        self.time
+    }
+
+    pub(crate) fn set_time(&mut self, time: f64) {
+        self.time = time;
+    }
+
     pub(crate) fn set_accumulator(&mut self, accumulator: f32) {
         self.accumulator = accumulator;
     }
@@ -357,6 +421,7 @@ impl World {
                     depth: 0.0,
                     normal_impulse,
                     tangent_impulse,
+                    angular_impulse: [0.0; 3],
                 })
                 .collect();
             (entry.key, points, entry.touching)
@@ -431,7 +496,7 @@ impl World {
     /// assert!((world.tendon_length(rope).unwrap() - 2.0).abs() < 1e-5);
     /// ```
     pub fn tendon_length(&self, id: TendonId) -> Option<f32> {
-        Some(self.tendons.get(id)?.length(&self.bodies))
+        self.tendons.get(id)?.length_in(&self.bodies, &self.joints)
     }
 
     /// The tension the cable carried through the last step, in newtons.
@@ -635,9 +700,29 @@ impl World {
         let whole = self.diagnostics.stopwatch();
         let mut timings = crate::diagnostics::Timings::default();
 
+        self.start_speeds.clear();
+        self.start_speeds
+            .extend((0..self.bodies.slot_count()).map(|i| {
+                self.bodies
+                    .by_index(i)
+                    .map_or(0.0, |b| b.linear_velocity.length())
+            }));
+
         for k in 0..n {
             let (first, last) = (k == 0, k + 1 == n);
 
+            // Velocities before this substep's forces: MuJoCo's soft
+            // contacts take their reference from them.
+            self.solver.start.clear();
+            self.solver
+                .start
+                .extend((0..self.bodies.slot_count()).map(|i| {
+                    self.bodies
+                        .by_index(i)
+                        .map_or((Vector3::ZERO, Vector3::ZERO), |b| {
+                            (b.linear_velocity, b.angular_velocity)
+                        })
+                }));
             let clock = self.diagnostics.stopwatch();
             self.integrate_velocities(h, first.then_some(dt));
             timings.integration += clock.read();
@@ -667,8 +752,10 @@ impl World {
         timings.integration += clock.read();
 
         let clock = self.diagnostics.stopwatch();
+        self.rebuild_islands();
         self.update_sleeping(dt);
         timings.sleeping = clock.read();
+        self.time += f64::from(dt);
 
         timings.step = whole.read();
         let counters = self.counters();
@@ -733,12 +820,7 @@ impl World {
 
     /// What the step just did, in counts.
     fn counters(&mut self) -> crate::diagnostics::Counters {
-        // Everything else here is already lying around; the island split is
-        // not, because nothing else in the step needs it yet. Building it is a
-        // union-find over the contacts and joints — cheap next to the solve,
-        // and it reuses this world's buffers.
-        self.islands
-            .build(&self.bodies, &self.contacts, &self.joints, &self.tendons);
+        // The islands were built for sleeping, just before this.
         let island_count = self.islands.len();
         let mut counters = crate::diagnostics::Counters {
             substeps: self.substeps as u32,
@@ -903,6 +985,14 @@ impl World {
     /// is what makes it safe to run outside a step.
     fn rebuild_broadphase(&mut self) {
         self.broadphase.clear();
+        // Explicit pairs' margins widen their bodies' bounds too.
+        let mut pair_margin: HashMap<BodyId, f32> = HashMap::new();
+        for (k, p) in &self.contact_pairs {
+            for id in [k.0, k.2] {
+                let m = pair_margin.entry(id).or_insert(0.0);
+                *m = m.max(p.margin);
+            }
+        }
         for i in 0..self.bodies.slot_count() {
             let Some(body) = self.bodies.by_index(i) else {
                 continue;
@@ -914,7 +1004,19 @@ impl World {
             if aabb.is_empty() {
                 continue;
             }
-            aabb.expand_by_scalar(self.prediction_distance);
+            let own = body
+                .colliders()
+                .iter()
+                .map(|c| c.margin)
+                .fold(0.0f32, f32::max);
+            let paired = self
+                .bodies
+                .id_at(i)
+                .and_then(|id| pair_margin.get(&id))
+                .copied()
+                .unwrap_or(0.0);
+            let margin = own.max(paired);
+            aabb.expand_by_scalar(self.prediction_distance + margin);
             let active = !body.is_fixed() && !body.is_sleeping();
             self.broadphase.add(i as u32, &aabb, active);
         }
@@ -939,6 +1041,14 @@ impl World {
                 self.no_collide.insert((a.min(b), a.max(b)));
             }
         }
+        // A removed body's pairs go: its slot may come back as another body.
+        let bodies = &self.bodies;
+        self.excluded
+            .retain(|(a, b)| bodies.get(*a).is_some() && bodies.get(*b).is_some());
+        for (a, b) in &self.excluded {
+            let (a, b) = (a.index() as u32, b.index() as u32);
+            self.no_collide.insert((a.min(b), a.max(b)));
+        }
 
         self.rebuild_broadphase();
 
@@ -958,10 +1068,10 @@ impl World {
             contacts.keep_dormant(|key| dormant(key.body_a) && dormant(key.body_b));
         }
         let pairs = std::mem::take(&mut self.pairs);
+        // Bodies an explicit pair joins, whatever else keeps them apart.
+        let paired: HashSet<(BodyId, BodyId)> =
+            self.contact_pairs.keys().map(|k| (k.0, k.2)).collect();
         for &(ia, ib) in &pairs {
-            if self.no_collide.contains(&(ia, ib)) {
-                continue;
-            }
             let (Some(id_a), Some(id_b)) = (
                 self.bodies.id_at(ia as usize),
                 self.bodies.id_at(ib as usize),
@@ -974,39 +1084,83 @@ impl World {
             ) else {
                 continue;
             };
+            let blocked = self.no_collide.contains(&(ia, ib));
+            let has_pair = paired.contains(&(id_a.min(id_b), id_a.max(id_b)));
+            if blocked && !has_pair {
+                continue;
+            }
 
             for (ci, ca) in a.colliders().iter().enumerate() {
                 if !ca.enabled {
                     continue;
                 }
                 for (cj, cb) in b.colliders().iter().enumerate() {
-                    if !cb.enabled || !ca.groups.test(&cb.groups) {
+                    let pair = if has_pair {
+                        self.contact_pairs
+                            .get(&pair_key(id_a, ci as u32, id_b, cj as u32))
+                    } else {
+                        None
+                    };
+                    if !cb.enabled || (pair.is_none() && (blocked || !ca.groups.test(&cb.groups))) {
                         continue;
                     }
+                    // MuJoCo's margin and gap: the larger of each, or the pair's.
+                    let (margin, gap) = match pair {
+                        Some(p) => (p.margin, p.gap),
+                        None => (ca.margin.max(cb.margin), ca.gap.max(cb.gap)),
+                    };
+                    let offset = (margin - gap).max(0.0);
                     self.raw.clear();
                     collide(
                         &ca.shape,
                         &ca.world_transform(&a.position),
                         &cb.shape,
                         &cb.world_transform(&b.position),
-                        self.prediction_distance,
+                        self.prediction_distance + margin,
                         &mut self.raw,
                     );
                     if self.raw.is_empty() {
                         continue;
                     }
-                    let material = ca.material.combine(&cb.material);
+                    if offset > 0.0 {
+                        for m in &mut self.raw {
+                            for p in &mut m.points {
+                                p.depth += offset;
+                            }
+                        }
+                        // Speculative points beyond the prediction distance
+                        // from the offset surface are not contacts yet.
+                        let reach = self.prediction_distance;
+                        for m in &mut self.raw {
+                            m.points.retain(|p| p.depth >= -reach);
+                        }
+                        self.raw.retain(|m| !m.points.is_empty());
+                    }
+                    let mut material = ca.material.combine(&cb.material);
+                    if let Some(f) = pair.and_then(|p| p.friction) {
+                        material.friction = f;
+                    }
+                    // MuJoCo's contact model: the pair's, or the colliders'
+                    // combined, MuJoCo's defaults standing in for one that
+                    // has none.
+                    let params = pair.and_then(|p| p.params).or_else(|| {
+                        match (ca.contact_model, cb.contact_model) {
+                            (None, None) => None,
+                            (a, b) => Some(a.unwrap_or_default().combine(&b.unwrap_or_default())),
+                        }
+                    });
                     let is_sensor = ca.is_sensor || cb.is_sensor;
                     for m in &self.raw {
+                        let key = ManifoldKey {
+                            body_a: id_a,
+                            body_b: id_b,
+                            collider_a: ci as u32,
+                            collider_b: cj as u32,
+                            sub_a: m.sub_a as u32,
+                            sub_b: m.sub_b as u32,
+                        };
                         self.contacts.update(
-                            ManifoldKey {
-                                body_a: id_a,
-                                body_b: id_b,
-                                collider_a: ci as u32,
-                                collider_b: cj as u32,
-                                sub_a: m.sub_a as u32,
-                                sub_b: m.sub_b as u32,
-                            },
+                            key,
                             m,
                             &a.position,
                             &b.position,
@@ -1014,6 +1168,9 @@ impl World {
                             material.restitution,
                             is_sensor,
                         );
+                        if let Some(p) = params {
+                            self.contacts.set_params(&key, p);
+                        }
                     }
                 }
             }
@@ -1026,15 +1183,31 @@ impl World {
 
     /// A moving body must wake anything it touches, or it will pass through a
     /// sleeping neighbour that never got the chance to respond.
+    ///
+    /// "Moving" is judged by how fast a dynamic body was going when the step
+    /// began. This runs after velocities are integrated and before they are
+    /// solved, so a body resting on the ground reads a whole step of gravity
+    /// here — 0.16 m/s at 60 Hz, three times the rest threshold — and would
+    /// wake every sleeping neighbour it touches, every step. A kinematic body
+    /// gets no gravity, so its current velocity is the one it moves at.
+    ///
+    /// Then islands wake whole: a sleeping body in an island with an awake one
+    /// wakes too, whether a contact here or something outside the step woke
+    /// it. The islands are last step's, which is what a sleeping island still
+    /// is.
     fn wake_touching_bodies(&mut self) {
         let threshold = self.sleep.linear_threshold;
         let mut wake: Vec<BodyId> = Vec::new();
         for m in self.contacts.iter().filter(|m| m.touching && !m.is_sensor) {
             let (a, b) = (m.key.body_a, m.key.body_b);
             let moving = |id: BodyId| {
-                self.bodies
-                    .get(id)
-                    .is_some_and(|x| !x.is_sleeping() && x.linear_velocity.length() > threshold)
+                self.bodies.get(id).is_some_and(|x| {
+                    let speed = match self.start_speeds.get(id.index()) {
+                        Some(&s) if x.is_dynamic() => s,
+                        _ => x.linear_velocity.length(),
+                    };
+                    !x.is_sleeping() && speed > threshold
+                })
             };
             let sleeping = |id: BodyId| self.bodies.get(id).is_some_and(|x| x.is_sleeping());
             if moving(a) && sleeping(b) {
@@ -1063,16 +1236,55 @@ impl World {
                 b.wake_up();
             }
         }
+
+        for island in self.islands.islands() {
+            let sleeping = |&slot: &u32| {
+                self.bodies
+                    .by_index(slot as usize)
+                    .is_some_and(|b| b.is_sleeping())
+            };
+            if island.iter().any(sleeping) && !island.iter().all(sleeping) {
+                for &slot in island {
+                    if let Some(b) = self.bodies.by_index_mut(slot as usize) {
+                        b.wake_up();
+                    }
+                }
+            }
+        }
     }
 
+    /// Sleep whole islands. Each body keeps its own rest timer, but rest is a
+    /// property of the group (see [`crate::island`]): an island sleeps when
+    /// every body in it has rested `time_to_sleep`, and not before — a box
+    /// still on top of a stack that is shifting beneath it stays awake.
     fn update_sleeping(&mut self, dt: f32) {
         if !self.sleep.enabled {
             return;
         }
         let s = self.sleep;
         for (_, body) in self.bodies.iter_mut() {
-            body.update_sleep(dt, s.linear_threshold, s.angular_threshold, s.time_to_sleep);
+            body.update_rest_timer(dt, s.linear_threshold, s.angular_threshold);
         }
+        for island in self.islands.islands() {
+            let rested = island.iter().all(|&slot| {
+                self.bodies
+                    .by_index(slot as usize)
+                    .is_some_and(|b| b.rest_time() >= s.time_to_sleep)
+            });
+            if rested {
+                for &slot in island {
+                    if let Some(b) = self.bodies.by_index_mut(slot as usize) {
+                        b.sleep();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Rebuild the islands from the current contacts, joints and tendons.
+    pub(crate) fn rebuild_islands(&mut self) {
+        self.islands
+            .build(&self.bodies, &self.contacts, &self.joints, &self.tendons);
     }
 
     /// Wake every body. Useful after changing gravity or moving level geometry.
@@ -1398,6 +1610,69 @@ mod tests {
         panic!("the sleeping box was never woken by the falling ball");
     }
 
+    /// A column of boxes, one on another, standing on the ground.
+    fn box_column(world: &mut World, n: usize) -> Vec<BodyId> {
+        (0..n)
+            .map(|i| {
+                world.add_body(
+                    RigidBody::dynamic()
+                        .shape(Shape::cuboid(0.4, 0.4, 0.4))
+                        .translation(Vector3::new(0.0, 0.4 + 0.8 * i as f32, 0.0))
+                        .friction(0.8),
+                )
+            })
+            .collect()
+    }
+
+    fn asleep(world: &World, ids: &[BodyId]) -> Vec<bool> {
+        ids.iter()
+            .map(|id| world.body(*id).unwrap().is_sleeping())
+            .collect()
+    }
+
+    /// Bodies resting on each other sleep together, on the same step: rest
+    /// is decided per island. Judged per body, the first to doze was woken by
+    /// a neighbour whose velocity still held a step of gravity, and the stack
+    /// never slept.
+    #[test]
+    fn a_resting_stack_sleeps_as_one_island() {
+        let mut world = World::new();
+        ground(&mut world);
+        let column = box_column(&mut world, 4);
+        for step in 0..600 {
+            world.step_fixed();
+            let now = asleep(&world, &column);
+            if now.iter().any(|s| *s) {
+                assert!(
+                    now.iter().all(|s| *s),
+                    "step {step}: part of the island slept without the rest: {now:?}"
+                );
+                return;
+            }
+        }
+        panic!("the stack never slept");
+    }
+
+    /// A body woken in a sleeping island wakes all of it, so nothing is left
+    /// asleep — and immovable — under or beside something that moves.
+    #[test]
+    fn waking_one_body_wakes_its_island() {
+        let mut world = World::new();
+        ground(&mut world);
+        let column = box_column(&mut world, 4);
+        for _ in 0..600 {
+            world.step_fixed();
+        }
+        assert!(asleep(&world, &column).iter().all(|s| *s), "never slept");
+
+        world
+            .body_mut(column[3])
+            .unwrap()
+            .apply_impulse(Vector3::new(0.5, 0.0, 0.0));
+        world.step_fixed();
+        assert_eq!(asleep(&world, &column), [false; 4]);
+    }
+
     #[test]
     fn collision_groups_let_bodies_pass_through_each_other() {
         const A: u32 = 1 << 0;
@@ -1677,5 +1952,151 @@ mod tests {
         world.step(-1.0);
         world.step(0.0);
         assert_eq!(world.body_count(), 0);
+    }
+}
+/// What an explicit contact pair uses in place of its colliders' own
+/// settings: see [`World::add_contact_pair`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactPairSettings {
+    /// Friction; `None` combines the colliders' as usual.
+    pub friction: Option<f32>,
+    /// As [`Collider::margin`] and [`Collider::gap`], for this pair alone.
+    pub margin: f32,
+    pub gap: f32,
+    /// MuJoCo's contact settings for this pair, in place of its colliders'.
+    pub params: Option<crate::contact_model::ContactParams>,
+}
+
+impl Default for ContactPairSettings {
+    fn default() -> Self {
+        Self {
+            friction: None,
+            margin: 0.0,
+            gap: 0.0,
+            params: None,
+        }
+    }
+}
+
+fn pair_key(a: BodyId, ca: u32, b: BodyId, cb: u32) -> (BodyId, u32, BodyId, u32) {
+    if (a, ca) <= (b, cb) {
+        (a, ca, b, cb)
+    } else {
+        (b, cb, a, ca)
+    }
+}
+
+#[cfg(test)]
+mod contact_option_tests {
+    use super::*;
+    use crate::body::RigidBody;
+    use crate::collider::Collider;
+    use crate::material::InteractionGroups;
+    use crate::shape::Shape;
+
+    /// A ball dropped on the ground; where it ends up.
+    fn drop_ball(
+        ground: Collider,
+        ball: Collider,
+        setup: impl FnOnce(&mut World, BodyId, BodyId),
+    ) -> Vector3 {
+        let mut world = World::new();
+        let g = world.add_body(RigidBody::fixed().collider(ground));
+        let b = world.add_body(
+            RigidBody::dynamic()
+                .translation(Vector3::new(0.0, 1.0, 0.0))
+                .collider(ball),
+        );
+        setup(&mut world, g, b);
+        for _ in 0..120 {
+            world.step_fixed();
+        }
+        world.body(b).unwrap().translation()
+    }
+
+    /// MuJoCo's filter: contype 1 against conaffinity 1 is enough one way;
+    /// this engine's own rule needs both ways.
+    #[test]
+    fn either_rule() {
+        let ground = || {
+            Collider::new(Shape::cuboid(5.0, 0.5, 5.0)).translation(Vector3::new(0.0, -0.5, 0.0))
+        };
+        let ball = || Collider::new(Shape::ball(0.25));
+        let (g, b) = (
+            InteractionGroups::mujoco(1, 0),
+            InteractionGroups::mujoco(0, 1),
+        );
+        assert!(
+            drop_ball(ground().groups(g), ball().groups(b), |_, _, _| {}).y > 0.2,
+            "rests: one way is enough"
+        );
+        let (g, b) = (InteractionGroups::new(1, 0), InteractionGroups::new(0, 1));
+        assert!(
+            drop_ball(ground().groups(g), ball().groups(b), |_, _, _| {}).y < 0.0,
+            "falls: both ways needed"
+        );
+        let (g, b) = (
+            InteractionGroups::mujoco(2, 0),
+            InteractionGroups::mujoco(0, 1),
+        );
+        assert!(
+            drop_ball(ground().groups(g), ball().groups(b), |_, _, _| {}).y < 0.0,
+            "falls: no bit shared"
+        );
+    }
+
+    /// A margin holds the ball that far up, less its gap.
+    #[test]
+    fn margin_and_gap() {
+        let ground = || {
+            Collider::new(Shape::cuboid(5.0, 0.5, 5.0)).translation(Vector3::new(0.0, -0.5, 0.0))
+        };
+        let ball = || Collider::new(Shape::ball(0.25));
+        let y = drop_ball(ground().margin(0.1, 0.0), ball(), |_, _, _| {}).y;
+        assert!((y - 0.35).abs() < 0.01, "{y}");
+        let y = drop_ball(
+            ground().margin(0.1, 0.04),
+            ball().margin(0.05, 0.0),
+            |_, _, _| {},
+        )
+        .y;
+        assert!(
+            (y - 0.31).abs() < 0.01,
+            "the larger margin less the larger gap: {y}"
+        );
+    }
+
+    /// An explicit pair collides what an exclusion would keep apart, with its
+    /// own margin.
+    #[test]
+    fn contact_pair_overrides() {
+        let ground = || {
+            Collider::new(Shape::cuboid(5.0, 0.5, 5.0)).translation(Vector3::new(0.0, -0.5, 0.0))
+        };
+        let ball = || Collider::new(Shape::ball(0.25));
+        let y = drop_ball(ground(), ball(), |w, g, b| w.exclude_collision(g, b)).y;
+        assert!(y < 0.0, "excluded: falls through");
+        let y = drop_ball(
+            ground().groups(InteractionGroups::NONE),
+            ball(),
+            |w, g, b| {
+                w.exclude_collision(g, b);
+                w.add_contact_pair(
+                    b,
+                    0,
+                    g,
+                    0,
+                    ContactPairSettings {
+                        margin: 0.05,
+                        ..Default::default()
+                    },
+                );
+            },
+        )
+        .y;
+        assert!(
+            (y - 0.3).abs() < 0.01,
+            "the pair holds it, at its margin: {y}"
+        );
     }
 }

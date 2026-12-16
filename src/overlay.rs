@@ -1615,7 +1615,11 @@ impl Overlay {
         // painter, so what falls outside is put back as it was)
         let kept = match self.window {
             Some((wx0, wy0, wx1, wy1)) => {
-                let (tw, th) = self.measure_text(text);
+                // Measured as the painter will lay it out from this anchor:
+                // `measure_text` wraps at the caption width instead, and a line
+                // that fits there but not here comes out wider than the box,
+                // past the window (with a wider font, on Linux).
+                let (tw, th) = self.measure_text_at(text, x, align);
                 let left = match align {
                     CaptionAlign::Left => x,
                     CaptionAlign::Right => x - tw,
@@ -1623,7 +1627,9 @@ impl Overlay {
                 };
                 // a little round the box: glyphs overhang their advance
                 let m = th.max(4.0);
-                let (bx0, by0) = ((left - m).floor().max(0.0) as u32, (y - m).floor().max(0.0) as u32);
+                // and a block that would overhang the bottom is slid up
+                let top = y.min(self.height as f32 - th);
+                let (bx0, by0) = ((left - m).floor().max(0.0) as u32, (top - m).floor().max(0.0) as u32);
                 let (bx1, by1) = (((left + tw + m).ceil().max(0.0) as u32).min(self.width), ((y + th * 2.0 + m).ceil().max(0.0) as u32).min(self.height));
                 if bx1 <= wx0 || bx0 >= wx1 || by1 <= wy0 || by0 >= wy1 {
                     return false;
@@ -1678,6 +1684,20 @@ impl Overlay {
             self.mark_rows(y0, y1);
         }
         drawn
+    }
+
+    /// The size `text` is drawn at from an anchor at `x` (see
+    /// `CaptionPainter::measure_at`).
+    #[cfg(feature = "captions")]
+    fn measure_text_at(&mut self, text: &str, x: f32, align: crate::captions::CaptionAlign) -> (f32, f32) {
+        let style = self.text_style();
+        let w = self.width;
+        self.apply_text_style();
+        let painter = self
+            .painter
+            .get_or_insert_with(crate::captions::CaptionPainter::new);
+        painter.set_style(style);
+        painter.measure_at(text, w, x, align)
     }
 
     /// Width and height of `text` in pixels, without drawing it — for
@@ -2195,6 +2215,38 @@ mod tests {
         // wholly outside: nothing at all
         o.set_window(Some((0, 0, 60, 60)));
         assert!(!o.text(120.0, 10.0, "Far away"));
+    }
+
+    /// The case `text_stops_at_the_window` met only on Linux's wider font,
+    /// made on purpose: a line too wide for the caption width (80% of the
+    /// overlay) and narrow enough for the space from its anchor, so the two
+    /// measures disagree whatever the font.
+    #[cfg(feature = "captions")]
+    #[test]
+    fn a_window_holds_a_line_measure_text_would_wrap() {
+        const W: u32 = 800;
+        let mut o = Overlay::new(W, 80);
+        o.text_size(16.0);
+        o.fill(Color::WHITE);
+        let left = crate::captions::CaptionAlign::Left;
+        let (_, one_line) = o.measure_text("m");
+        // As long as one line from the anchor allows: well past the caption
+        // width, so `measure_text` wraps it.
+        let mut line = String::from("m");
+        while o.measure_text_at(&format!("{line} m"), 4.0, left).1 <= one_line * 1.5 {
+            line.push_str(" m");
+        }
+        let (w, _) = o.measure_text_at(&line, 4.0, left);
+        let (mw, mh) = o.measure_text(&line);
+        // What the window's box used to be: the measured width and a margin of
+        // its height. The line drawn must reach past it, or this proves nothing.
+        assert!(w > mw + mh.max(4.0) + 8.0, "drawn {w} wide, measured {mw} + {mh}");
+        o.set_window(Some((0, 0, 100, 80)));
+        assert!(o.text(4.0, 10.0, &line));
+        o.set_window(None);
+        let px = o.pixels();
+        let lit = (0..80u32).any(|y| (100..W).any(|x| px[((y * W + x) * 4 + 3) as usize] > 0));
+        assert!(!lit, "drawn past the window");
     }
 
     #[cfg(feature = "captions")]

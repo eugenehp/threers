@@ -53,6 +53,232 @@ a wgpu compute shader — works on wasm32/WebGPU, where rayon cannot run), `asyn
 (tokio), `openscad` (colliders straight from `Solid`s, no STL round trip). Full
 documentation in the [crate README](../crates/threers-physics/README.md).
 
+# Robots from URDF and MJCF
+
+`threers::loaders::robot` reads a robot — URDF, or MuJoCo's MJCF — into one
+description of bodies, joints, inertia and geometry, with meshes (STL, OBJ,
+COLLADA) and MJCF `<include>`s fetched next to the file or through
+`package://` paths. `threers_physics::robot::spawn_robot` builds that into a
+world: rigid bodies, colliders, joints and scene nodes that follow them.
+
+```rust
+use threers::loaders::robot::load_robot;
+use threers_physics::prelude::*;
+use threers_physics::robot::{spawn_robot, RobotOptions};
+
+let model = load_robot("humanoid.xml", &[])?;          // or a .urdf
+let mut world = World::new();
+let robot = spawn_robot(&model, &mut world, Some((&mut scene.arena, scene.root)), &RobotOptions::default());
+let knee = robot.joints["knee_right"];                 // drive it with the joint API
+```
+
+Both formats are Z-up; `RobotOptions::base` turns them Y-up by default.
+Links welded together become one rigid body; hinges, slides, balls and free
+joints map to this engine's joints, with limits, springs and dampers measured
+from the model's pose; several perpendicular joints through one point on an
+MJCF body become one generic joint, and other combinations a chain. A body
+never collides with its parent. Collision meshes are their convex hulls, as
+in MuJoCo.
+
+MJCF actuators on joints become those joints' motors and springs:
+`robot.set_control(&mut world, "knee", 0.5)` is MuJoCo's `ctrl`. A `motor`
+pushes with `gear · ctrl` within its force range, a `position` servo (or a
+`general` one with an affine bias) is the joint's spring pulled to
+`ctrl / gear`, and a `velocity` servo is a motor at `ctrl / gear`, rigid up
+to the force it would give at its largest control. Controls start at 0, as in
+MuJoCo, so position servos hold their joints there from the first step. A
+position servo's force range caps its pull (it drives through a coupling of
+its joint, whose tension has a ceiling).
+
+Every other actuator is MuJoCo's general model, `force = gain · input + bias`
+with `input` the control or the activation, evaluated each step: muscles
+(MuJoCo's force–length–velocity and passive curves, with `lengthrange` and
+`acc0` worked out at spawn when the model leaves them out — a spatial tendon's
+range by moving its joints through theirs), cylinders, dampers,
+`intvelocity`, position servos with a `timeconst`, and any `general` with
+`dyntype` integrator, filter, filterexact or muscle. Actuators on a `site`
+push and twist it along their 6-vector `gear` in the site's frame (or, with a
+`refsite`, the reference site's, its length then measured from it — Cartesian
+control); `adhesion` on a `body` pulls it onto what it touches, shared among
+its contacts. Robots with any of these step through
+`robot.step(&mut world, dt)` (or `robot.step_fixed(&mut world)`), which
+applies their forces, steps the world, advances activations and reads the
+sensors; `robot.activation("name")` is MuJoCo's `act`. Muscle activation is
+advanced exactly over a step rather than by Euler, as this engine's steps are
+longer than a muscle's activation time.
+
+URDF `<transmission>`s with an effort interface become motors on their
+joints, force-limited to the joint's effort over the mechanical reduction.
+
+Bodies keep the model's full inertia tensor (`fullinertia`, or `diaginertia`
+in a rotated `<inertial>` frame). Equality constraints become joints: `connect`
+and `weld` (body or site form) pins and welds, `joint` and `tendon`
+couplings (linear terms of their polynomial); `robot.set_equality_active`
+switches one, as MuJoCo's `eq_active`. Ball joints' `range` is a cone limit.
+`robot.reset_to_keyframe(&mut world, "name")` loads a keyframe's `qpos`,
+`qvel`, `ctrl`, `act` and mocap poses, and `robot.set_state(&mut world, qpos,
+qvel)` places the robot from MuJoCo's coordinates. Spawning reports the
+model's gravity in `robot.gravity`; `RobotOptions::use_model_gravity` sets the
+world's to it.
+
+MJCF sensors are read off the world into `robot.sensordata`, laid out as
+MuJoCo's: call `robot.update_sensors(&world)` after stepping, and read one by
+name with `robot.sensor("knee_pos")`. Joint, ball-joint and actuator sensors;
+frame position, orientation, axes and velocities of bodies, geoms and sites;
+subtree centre of mass; a site's gyro, velocimeter, accelerometer (velocity
+differenced over `World::time`, so update once per step) and touch (the normal
+force of contacts inside the site's volume); force and torque (what the
+parent exerts on the subtree rooted at the site's body, in the site's frame
+and about it — MuJoCo's `cfrc_int`, by Newton–Euler over the subtree's masses
+less its contacts with everything else); rangefinder (the distance along the
+site's +Z to the nearest collider not on the site's own body, −1 for none);
+magnetometer (`<option magnetic>`, MuJoCo's `(0, -0.5, 0)` by default, in the
+site's frame); tendon length and rate, for fixed tendons (joint coordinates
+times coefficients) and spatial ones (through sites, around sphere and
+cylinder geoms, split by pulleys); joint and tendon limit position,
+velocity and force; actuator force on a joint or tendon; frame accelerations;
+subtree linear velocity and angular momentum; geom distance, normal and from-to;
+`insidesite`; potential and kinetic energy; `contact` sensors with MuJoCo's
+matching, `num` slots and reductions; `user` sensors written with
+`robot.set_user_sensor`; any frame sensor relative to another frame
+(`reftype`), cameras among the frames; `camprojection` (where a site falls
+in a camera's image, in pixels); each sensor's `cutoff`; and the clock.
+
+Tendons are simulated too. A tendon's range holds its length between two
+ends (solved ahead, as joint limits are, so a fast approach stops at the end),
+its stiffness and damping are a spring toward `springlength` (or its length in
+the model's pose), its `frictionloss` is dry friction along it, and `motor`,
+`position` and `velocity` actuators on a tendon push or pull along it — both
+ways, as MuJoCo's do. Dry joint friction (MJCF `frictionloss`, URDF
+`dynamics friction`) is a coupling of the one joint with the friction as its
+force ceiling, so it leaves the joint's motor to its actuators. Spatial tendons are this
+engine's routed tendons (a side site may sit on another body and is followed
+as it moves); fixed tendons are its joint couplings (`Tendon::coupling`),
+a constraint on a weighted sum of joint coordinates. Readings are in
+MuJoCo's terms — the model's Z-up frame, a site's own frame for its
+instruments, joint coordinates as the model counts them — so a controller
+written against MuJoCo reads the same numbers.
+
+The model's settings carry over too. `<option>` is read into
+`robot.options` — `timestep`, `integrator`, `cone`, `impratio`, the medium and
+every `<flag>` — and `RobotOptions::use_model_options` gives the world its
+timestep, and no gravity when the `gravity` flag is off; the `contact` flag
+off leaves the robot colliding with nothing. A medium (`density`,
+`viscosity`, `wind`) drags on bodies by MuJoCo's own models: the inertia box
+by default, or the ellipsoid model (added mass, Kutta and Magnus lift, blunt,
+slender and angular drag) for bodies with a `fluidshape="ellipsoid"` geom.
+`gravcomp` holds that fraction of a body's weight up. Geoms collide by
+MuJoCo's filter — `contype` and `conaffinity`, either way round
+(`InteractionGroups::mujoco`) — with the larger friction of the two and no
+bounce, and `margin` and `gap` hold surfaces apart (`Collider::margin`);
+`<contact><pair>`s collide two geoms whatever their filters and bodies say,
+with their own friction and margin (`World::add_contact_pair`). Actuators
+and sensors with a `delay` act and report late, read from a history of
+`nsample` steps by `interp` (held, linear or cubic), as MuJoCo does; until
+the delay has passed, a delayed control is 0. `<frame>`s and `<replicate>`s
+are expanded (replicas named with MuJoCo's padded suffixes), and meshes may
+be given by `vertex` (and `face`) data. The medium, gravity compensation and
+delays act through `robot.step`.
+
+Robots collide by MuJoCo's contact model (`threers_physics::contact_model`,
+on any collider by `Collider::contact_model`; `RobotOptions::mujoco_contacts`
+turns it off for a robot). A contact takes the higher-`priority` geom's
+settings, or at equal priority the larger `condim` and frictions and
+`solref`/`solimp` mixed by `solmix`, as `mj_contactParam` does. `condim` 1 is
+frictionless, 3 sliding friction, 4 adds torsional friction (a torque about
+the normal up to μ_t·N) and 6 rolling friction (torques about the tangents
+up to μ_r·N). Contacts are soft: the normal impulse drives the approach
+toward MuJoCo's reference — `−B·v − K·d·r` from `solref`, with the
+impedance `d` from `solimp` at the penetration — blended by `d` (Catto's
+soft step, `Δλ = d·m·(v_ref − v) − (1 − d)·λ`), so a body rests at MuJoCo's
+penetration (`(1 − d)·g / (K·d²)` for one on the ground) and does not bounce;
+`solref`'s time constant is held to two steps, as MuJoCo's `refsafe` does.
+Friction is soft too, `impratio` times stiffer. Friction impulses are held in
+MuJoCo's cone: the pyramid — the weighted L1 ball Σ|fᵢ|/μᵢ ≤ N, projected
+onto as MuJoCo's solver would — or, with `cone="elliptic"`
+(`SolverConfig::elliptic_cones`), the ellipse Σ(fᵢ/μᵢ)² ≤ N². As in MuJoCo, the
+pyramid allows less friction along a diagonal of the contact frame than
+along an axis. Contacts without a model keep this engine's rigid ones.
+
+Robots answer MuJoCo's generalized-coordinate questions, computed from
+this world's bodies by recursive Newton–Euler over the model's joint tree:
+`robot.qpos(&world)` and `robot.qvel(&world)` (MuJoCo's layout; several hinges
+on one body solved exactly as MuJoCo composes them), `robot.nv()`,
+`robot.mass_matrix(&world)`, `robot.bias_forces(&world)` (Coriolis,
+centrifugal, gravity), `robot.passive_forces(&world)`,
+`robot.inverse_dynamics(&world, qacc)` and `robot.forward_dynamics(&world,
+qfrc)` (without contacts or limits, as `mj_inverse` and `mj_forward`'s smooth
+part), `robot.body_jacobian` and `robot.site_jacobian` (`mj_jacBody`,
+`mj_jacSite`), and `robot.transition_derivatives(&mut world, eps, centered)`
+— MuJoCo's `mjd_transitionFD`, `A`, `B`, `C` and `D` by finite differences of
+`step_fixed`, the world and robot put back after. The world itself still
+steps by this engine's integrator: a motor on a body with several hinges
+turns about the engine's joint axes, close to MuJoCo's while one is turned.
+
+`<flexcomp>` deformables (`grid` in one, two or three dimensions, and
+`direct`) are points — small bodies with their rotation locked, as MuJoCo's
+vertex bodies have slider joints — pinned to their body where `<pin>` says,
+their edges held (`<edge equality="true">`) or sprung by tendons, and
+MuJoCo's elasticity as forces each step: each triangle's or tetrahedron's
+stretch by Young's modulus and Poisson's ratio (MuJoCo's metric on squared
+edge lengths, its λ term as MuJoCo assembles it) and a shell's bending
+(`elastic2d`; MuJoCo's discrete shell, exact for flat rest shapes), with
+their damping. Like MuJoCo's, these are explicit forces: a stiff flex needs
+a step well inside its stiffest element's period — MuJoCo's 2 ms
+(`RobotOptions::use_model_options`), not 1/60 s. Points collide with
+everything but each other; `robot.flex_points(&world, name)` reads them, and
+`sync_scene` redraws the surface.
+
+A model writes back out as MJCF: `threers::loaders::robot::write_mjcf(&model)`
+gives the XML and the files it names — texture pixels as PNGs, height fields
+in MuJoCo's binary format — with meshes inline; read back, it is the same
+model.
+
+MJCF height fields are terrain: `<hfield>` from a PNG (grey levels, the
+image's top row at +Y), MuJoCo's binary file (under `meshdir`), an
+`elevation` list, or flat from just its size — normalized to 0..1 and scaled
+by `size`, as MuJoCo does — become a [`Shape::HeightField`] collider on the
+ground and a drawn surface. The shape collides like a triangle mesh but finds
+its triangles by grid lookup, with no tree, and is one-sided: solid below
+its surface, so a fast body hitting it is pushed back up rather than through.
+Rays and point queries see it.
+
+With a scene to draw into, a robot looks as MuJoCo draws it. Materials keep
+their colour, `emission`, `shininess` (as a roughness) and `metallic` and
+`roughness`, and their textures: image files (PNG, and JPEG with the `jpeg`
+feature, under `texturedir`), MuJoCo's built-in gradients, checkers and flat
+colours with their edge, cross and random marks, and cube textures cut from
+a grid or six files. Texture coordinates are MuJoCo's: a 2D texture is
+projected in the geom's frame, `texrepeat` times across it, or `texrepeat / 2`
+times a metre with `texuniform` (meshes keep their own coordinates); a cube
+texture puts each face of a box or a sphere's sixth on that face of the cube.
+URDF materials' `<texture filename>`s are read too. A `skybox` texture is six
+faces around the world (`robot.skybox`). Lights become scene lights —
+directional, spot (its `cutoff` the cone, its `exponent` the softness) and
+point, MuJoCo's `diffuse` as their colour and strength, `attenuation`
+deciding whether they fall off, `castshadow` and `active` kept — on their
+bodies, or moved by `robot.sync_scene(&world, &mut arena)` when they track a
+body or aim at one; the ambient terms and the headlight's add up to one
+ambient light, and the headlight is a directional light
+`robot.follow_viewer(&mut arena, &camera)` keeps with the viewer (as it
+keeps the sky centred on it). Cameras are posed on demand:
+`robot.camera_pose(&world, "side")`, or `robot.perspective_camera(&world,
+"side")` (`orthographic_camera` for `projection="orthographic"`), with
+MuJoCo's `fixed`, `track`, `trackcom`, `targetbody` and `targetbodycom`
+modes, the field of view from `fovy` or the lens (`focal`, `sensorsize`), and
+the aspect from `resolution`. Light strengths are MuJoCo's unitless ones
+times π, the factor three.js's physical lights need for the same brightness,
+unless the file gives `intensity` in candela; specular colours, `reflectance`
+and image lights' images are not used.
+
+Not carried over, and listed in `RobotModel::warnings` (or the spawned
+robot's) when a file uses them: height fields on moving bodies, the
+`tactile` and plugin sensors, frame sensors on a camera that tracks or aims,
+skins, planes on moving bodies, equality
+polynomials beyond their linear term, and a free joint combined with others
+on one body, `<composite>`. Read but not yet acted on: the `integrator` —
+this engine's own runs.
+
 # Mechanisms
 
 > `threers-mechanism-tour` is `exclude`d from the workspace: it builds as a

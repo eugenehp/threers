@@ -13,6 +13,7 @@
 
 use crate::body::{BodySet, RigidBody};
 use crate::contact::{ContactManifold, ContactSet};
+use crate::contact_model::ContactParams;
 use crate::joint::{
     Dof, DofMotion, Joint, JointKind, JointLimits, JointSet, JointSpring, Softness,
 };
@@ -231,6 +232,16 @@ pub struct SolverConfig {
     /// Impacts slower than this do not bounce, however elastic the material.
     /// Prevents a resting body from buzzing against the floor.
     pub restitution_threshold: f32,
+    /// MuJoCo's elliptic friction cones for contacts with a
+    /// [`crate::contact_model::ContactParams`]: the friction impulses, each
+    /// over its coefficient, held within a ball of the normal impulse. Off,
+    /// MuJoCo's pyramid: within the weighted L1 ball instead — so, as in
+    /// MuJoCo, sliding along a diagonal of the contact frame meets less
+    /// friction than along an axis.
+    pub elliptic_cones: bool,
+    /// MuJoCo's `impratio`: how much stiffer friction is than the normal in
+    /// its soft contacts (1, the default, alike).
+    pub impratio: f32,
 }
 
 impl Default for SolverConfig {
@@ -242,6 +253,8 @@ impl Default for SolverConfig {
             penetration_slop: 0.005,
             max_correction_velocity: 3.0,
             restitution_threshold: 1.0,
+            elliptic_cones: false,
+            impratio: 1.0,
         }
     }
 }
@@ -381,6 +394,13 @@ struct PointConstraint {
     /// Where to write the impulses back for next step's warm start.
     manifold: usize,
     point: usize,
+    /// MuJoCo's soft normal row, for a penetrating point of a contact with
+    /// [`ContactParams`]: the impedance and the reference velocity.
+    soft: Option<(f32, f32)>,
+    /// Effective masses about the normal and the two tangents (torsional
+    /// and rolling friction), and their accumulated impulses.
+    angular_mass: [f32; 3],
+    angular_impulse: [f32; 3],
 }
 
 #[derive(Debug, Clone)]
@@ -391,6 +411,8 @@ struct ContactConstraint {
     tangent: [Vector3; 2],
     friction: f32,
     points: Vec<PointConstraint>,
+    /// MuJoCo's contact settings, when the manifold has them.
+    params: Option<ContactParams>,
 }
 
 /// Reusable solver scratch space.
@@ -406,6 +428,14 @@ pub struct Solver {
     /// and the per-substep clone that fills it are both dead weight.
     #[cfg(feature = "mechanism")]
     frames: Vec<JointFrame>,
+    /// Each body slot's linear and angular velocity as the substep began,
+    /// before forces: what MuJoCo's soft contacts take their reference
+    /// from. Filled by the world.
+    pub(crate) start: Vec<(Vector3, Vector3)>,
+    /// Elliptic friction cones: see [`SolverConfig::elliptic_cones`].
+    elliptic: bool,
+    /// See [`SolverConfig::impratio`].
+    impratio: f32,
 }
 
 impl Solver {
@@ -440,7 +470,7 @@ impl Solver {
         // Tendons index the same body slots the rows above do, so they are
         // reduced once the scratch exists and before anything is solved.
         let mut cables: Vec<&mut Tendon> = tendons.iter_mut().map(|(_, t)| t).collect();
-        self.prepare_tendons(&cables, bodies);
+        self.prepare_tendons(&cables, bodies, joints);
 
         // Speculative manifolds (every point still a hair apart) are solved too.
         // They carry a `velocity_bias` that permits closing exactly the
@@ -449,6 +479,8 @@ impl Solver {
         // what keeps a settled stack quietly buzzing instead of falling asleep.
         let mut manifolds: Vec<&mut ContactManifold> =
             contacts.iter_mut().filter(|m| !m.is_sensor).collect();
+        self.elliptic = config.elliptic_cones;
+        self.impratio = config.impratio.max(f32::MIN_POSITIVE);
         self.prepare_contacts(&manifolds, dt, config);
 
         // Joints need their anchors in world space; gather once.
@@ -485,6 +517,7 @@ impl Solver {
                 let m = &mut manifolds[p.manifold];
                 m.points[p.point].normal_impulse = p.normal_impulse;
                 m.points[p.point].tangent_impulse = p.tangent_impulse;
+                m.points[p.point].angular_impulse = p.angular_impulse;
             }
         }
 
@@ -536,7 +569,9 @@ impl Solver {
                 tangent: [t1, t2],
                 friction: m.friction,
                 points: Vec::with_capacity(m.points.len()),
+                params: m.params,
             };
+            let soft_coefficients = m.params.map(|p| p.stiffness_and_damping(dt));
 
             for (pi, p) in m.points.iter().enumerate() {
                 let a = &self.bodies[ia];
@@ -558,11 +593,37 @@ impl Solver {
 
                 let relative = a.velocity_at(r_a) - b.velocity_at(r_b);
                 let vn = relative.dot(m.normal);
-                let bounce = if vn < -config.restitution_threshold {
+                // MuJoCo's contacts do not bounce: their softness is damped.
+                let bounce = if vn < -config.restitution_threshold && m.params.is_none() {
                     -m.restitution * vn
                 } else {
                     0.0
                 };
+                // MuJoCo's soft normal: toward v₀ + h·(−B·v₀ + K·d·depth),
+                // from the velocity before this substep's forces.
+                let soft = match (m.params, soft_coefficients) {
+                    (Some(params), Some((k, b_damp))) if p.depth >= 0.0 => {
+                        let (sa, sb) = (
+                            self.start.get(ia).copied().unwrap_or((a.linear, a.angular)),
+                            self.start.get(ib).copied().unwrap_or((b.linear, b.angular)),
+                        );
+                        let v0 = (sa.0 + sa.1.cross(r_a) - sb.0 - sb.1.cross(r_b)).dot(m.normal);
+                        let d = params.impedance(p.depth);
+                        Some((d, v0 + dt * (-b_damp * v0 + k * d * p.depth)))
+                    }
+                    _ => None,
+                };
+                let angular_inv = |dir: Vector3| {
+                    dir.dot(a.inv_inertia.mul_vec(dir)) + dir.dot(b.inv_inertia.mul_vec(dir))
+                };
+                let angular_mass = [m.normal, t1, t2].map(|dir| {
+                    let inv = angular_inv(dir);
+                    if inv > 0.0 {
+                        1.0 / inv
+                    } else {
+                        0.0
+                    }
+                });
                 let velocity_bias = if p.depth >= 0.0 {
                     bounce
                 } else if bounce > 0.0 {
@@ -589,6 +650,9 @@ impl Solver {
                     position_impulse: 0.0,
                     manifold: mi,
                     point: pi,
+                    soft,
+                    angular_mass,
+                    angular_impulse: p.angular_impulse,
                 });
             }
 
@@ -613,6 +677,12 @@ impl Solver {
                     + tangent[0] * p.tangent_impulse[0]
                     + tangent[1] * p.tangent_impulse[1];
                 self.apply_pair(ia, ib, p.r_a, p.r_b, impulse);
+                let turn = normal * p.angular_impulse[0]
+                    + tangent[0] * p.angular_impulse[1]
+                    + tangent[1] * p.angular_impulse[2];
+                if turn != Vector3::ZERO {
+                    self.apply_angular_pair(ia, ib, turn);
+                }
             }
         }
         for ((_, joint), frame) in joints.iter_mut().zip(frames.iter()) {
@@ -737,6 +807,10 @@ impl Solver {
 
     fn solve_contact_velocities(&mut self) {
         for ci in 0..self.contacts.len() {
+            if self.contacts[ci].params.is_some() {
+                self.solve_mujoco_contact(ci);
+                continue;
+            }
             let (ia, ib) = (self.contacts[ci].body_a, self.contacts[ci].body_b);
             let normal = self.contacts[ci].normal;
             let tangent = self.contacts[ci].tangent;
@@ -778,12 +852,213 @@ impl Solver {
         }
     }
 
+    /// One contact by MuJoCo's model: friction rows as its `condim` has them
+    /// — sliding, torsional, rolling — held jointly in its cone (pyramidal
+    /// or elliptic) of the normal impulse; then the normal row, soft where
+    /// it penetrates.
+    fn solve_mujoco_contact(&mut self, ci: usize) {
+        let (ia, ib) = (self.contacts[ci].body_a, self.contacts[ci].body_b);
+        let normal = self.contacts[ci].normal;
+        let tangent = self.contacts[ci].tangent;
+        let Some(params) = self.contacts[ci].params else {
+            return;
+        };
+        let condim = params.condim;
+        let mu = params.friction;
+        let elliptic = self.elliptic;
+        let impratio = self.impratio;
+        for pi in 0..self.contacts[ci].points.len() {
+            let p = self.contacts[ci].points[pi];
+            let limit = p.normal_impulse;
+            if condim >= 3 {
+                let dirs = [normal, tangent[0], tangent[1]];
+                let angular_rows: &[usize] = match condim {
+                    4 | 5 => &[0],
+                    6.. => &[0, 1, 2],
+                    _ => &[],
+                };
+                // The friction rows: (is angular, index, μ).
+                let mut rows: Vec<(bool, usize, f32)> = vec![(false, 0, mu[0]), (false, 1, mu[1])];
+                for &k in angular_rows {
+                    rows.push((true, k, if k == 0 { mu[2] } else { mu[2 + k] }));
+                }
+                let impulse = |c: &ContactConstraint, (angular, k, _): (bool, usize, f32)| {
+                    let q = &c.points[pi];
+                    if angular {
+                        q.angular_impulse[k]
+                    } else {
+                        q.tangent_impulse[k]
+                    }
+                };
+                // Friction is soft as the normal is, `impratio` times
+                // stiffer: MuJoCo's R_f = R_n / impratio, so impulses that do
+                // nothing decay rather than linger.
+                let d_f = p.soft.map(|(d, _)| {
+                    let r = (1.0 - d) / (d * impratio);
+                    1.0 / (1.0 + r)
+                });
+                // An unclamped step for one row, from the velocities now.
+                let step = |solver: &Self, (angular, k, _): (bool, usize, f32), old: f32| {
+                    let q = &solver.contacts[ci].points[pi];
+                    let (va, vb) = (solver.bodies[ia], solver.bodies[ib]);
+                    let hard = if angular {
+                        -q.angular_mass[k] * (va.angular - vb.angular).dot(dirs[k])
+                    } else {
+                        -q.tangent_mass[k]
+                            * (va.velocity_at(q.r_a) - vb.velocity_at(q.r_b)).dot(tangent[k])
+                    };
+                    match d_f {
+                        Some(d) => d * hard - (1.0 - d) * old,
+                        None => hard,
+                    }
+                };
+                let apply =
+                    |solver: &mut Self, (angular, k, _): (bool, usize, f32), old: f32, new: f32| {
+                        let q = solver.contacts[ci].points[pi];
+                        if angular {
+                            solver.contacts[ci].points[pi].angular_impulse[k] = new;
+                            solver.apply_angular_pair(ia, ib, dirs[k] * (new - old));
+                        } else {
+                            solver.contacts[ci].points[pi].tangent_impulse[k] = new;
+                            solver.apply_pair(ia, ib, q.r_a, q.r_b, tangent[k] * (new - old));
+                        }
+                    };
+                if elliptic {
+                    // Every row's step from one velocity, then held in the
+                    // ellipse together: Σ (fᵢ / μᵢ)² ≤ N².
+                    let olds: Vec<f32> = rows
+                        .iter()
+                        .map(|&r| impulse(&self.contacts[ci], r))
+                        .collect();
+                    let mut news: Vec<f32> = rows
+                        .iter()
+                        .zip(&olds)
+                        .map(|(&r, &o)| o + step(self, r, o))
+                        .collect();
+                    let norm = rows
+                        .iter()
+                        .zip(&news)
+                        .filter(|(r, _)| r.2 > 0.0)
+                        .map(|(r, f)| (f / r.2) * (f / r.2))
+                        .sum::<f32>()
+                        .sqrt();
+                    let scale = if norm > limit && norm > 0.0 {
+                        limit / norm
+                    } else {
+                        1.0
+                    };
+                    for (r, f) in rows.iter().zip(&mut news) {
+                        *f = if r.2 > 0.0 { *f * scale } else { 0.0 };
+                    }
+                    for ((&r, &old), &new) in rows.iter().zip(&olds).zip(&news) {
+                        apply(self, r, old, new);
+                    }
+                } else {
+                    // MuJoCo's pyramid, edges n ± μᵢ·eᵢ: its cross-section is
+                    // the weighted L1 ball, Σ |fᵢ| / μᵢ ≤ N. The steps from one
+                    // velocity, projected onto it as MuJoCo's solver would —
+                    // nearest by each row's mass: fᵢ = sign·max(|fᵢ*| − θ·wᵢ, 0)
+                    // with wᵢ = 1 / (μᵢ·massᵢ), θ to meet the bound.
+                    let olds: Vec<f32> = rows
+                        .iter()
+                        .map(|&r| impulse(&self.contacts[ci], r))
+                        .collect();
+                    let mut news: Vec<f32> = rows
+                        .iter()
+                        .zip(&olds)
+                        .map(|(&r, &o)| o + step(self, r, o))
+                        .collect();
+                    let mass = |(angular, k, _): (bool, usize, f32)| {
+                        let q = &self.contacts[ci].points[pi];
+                        if angular {
+                            q.angular_mass[k]
+                        } else {
+                            q.tangent_mass[k]
+                        }
+                    };
+                    let weights: Vec<f32> = rows
+                        .iter()
+                        .map(|&r| {
+                            let m = mass(r);
+                            if r.2 > 0.0 && m > 0.0 {
+                                1.0 / (r.2 * m)
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect();
+                    let used = |news: &[f32], theta: f32| -> f32 {
+                        rows.iter()
+                            .zip(news)
+                            .zip(&weights)
+                            .filter(|((r, _), _)| r.2 > 0.0)
+                            .map(|((r, f), w)| (f.abs() - theta * w).max(0.0) / r.2)
+                            .sum()
+                    };
+                    for (r, f) in rows.iter().zip(&mut news) {
+                        if r.2 <= 0.0 {
+                            *f = 0.0;
+                        }
+                    }
+                    if used(&news, 0.0) > limit {
+                        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                        while used(&news, hi) > limit && hi < 1e30 {
+                            hi *= 2.0;
+                        }
+                        for _ in 0..40 {
+                            let mid = 0.5 * (lo + hi);
+                            if used(&news, mid) > limit {
+                                lo = mid
+                            } else {
+                                hi = mid
+                            }
+                        }
+                        for (f, w) in news.iter_mut().zip(&weights) {
+                            *f = f.signum() * (f.abs() - hi * w).max(0.0);
+                        }
+                    }
+                    for ((&r, &old), &new) in rows.iter().zip(&olds).zip(&news) {
+                        apply(self, r, old, new);
+                    }
+                }
+            }
+
+            let p = self.contacts[ci].points[pi];
+            let relative = self.bodies[ia].velocity_at(p.r_a) - self.bodies[ib].velocity_at(p.r_b);
+            let vn = relative.dot(normal);
+            let old = p.normal_impulse;
+            let delta = match p.soft {
+                // Catto's soft step: Δλ = d·m·(v_ref − v) − (1 − d)·λ.
+                Some((d, target)) => d * p.normal_mass * (target - vn) - (1.0 - d) * old,
+                None => -p.normal_mass * (vn - p.velocity_bias),
+            };
+            let new = (old + delta).max(0.0);
+            self.contacts[ci].points[pi].normal_impulse = new;
+            self.apply_pair(ia, ib, p.r_a, p.r_b, normal * (new - old));
+        }
+    }
+
+    /// An angular impulse on `a` and its reaction on `b`.
+    fn apply_angular_pair(&mut self, ia: usize, ib: usize, turn: Vector3) {
+        if let Some(a) = self.bodies.get_mut(ia) {
+            a.apply_angular_impulse(turn);
+        }
+        if let Some(b) = self.bodies.get_mut(ib) {
+            b.apply_angular_impulse(-turn);
+        }
+    }
+
     fn solve_contact_positions(&mut self, dt: f32, config: &SolverConfig) {
         for ci in 0..self.contacts.len() {
             let (ia, ib) = (self.contacts[ci].body_a, self.contacts[ci].body_b);
             let normal = self.contacts[ci].normal;
             for pi in 0..self.contacts[ci].points.len() {
                 let p = self.contacts[ci].points[pi];
+                // MuJoCo's soft contacts have no separate overlap recovery:
+                // their reference velocity is their spring.
+                if p.soft.is_some() {
+                    continue;
+                }
                 let error = p.depth - config.penetration_slop;
                 if error <= 0.0 {
                     continue;
@@ -1687,11 +1962,15 @@ impl Solver {
     /// Rebuilt per substep rather than warm-started as geometry: the path runs
     /// where the bodies are now, and a row built against last substep's tangent
     /// points pulls in the wrong direction as soon as anything turns.
-    fn prepare_tendons(&mut self, tendons: &[&mut Tendon], bodies: &BodySet) {
+    fn prepare_tendons(&mut self, tendons: &[&mut Tendon], bodies: &BodySet, joints: &JointSet) {
         let mut rows = Vec::with_capacity(tendons.len());
         for tendon in tendons {
             if !tendon.is_active() {
                 rows.push(TendonRow::default());
+                continue;
+            }
+            if !tendon.coordinates.is_empty() {
+                rows.push(TendonRow::coupling(tendon, bodies, joints, &self.bodies));
                 continue;
             }
             let path = tendon.resolve(bodies);
@@ -1732,20 +2011,29 @@ impl Solver {
             // the *accumulated* impulse is allowed to end up in.
             let (lambda, clamp) = match tendon.kind {
                 TendonKind::Limit { min, max } => {
-                    let error = if length > max {
-                        length - max
-                    } else if length < min {
-                        length - min
-                    } else {
-                        // Within range: slack, and a slack cable pulls nothing.
+                    // Solved ahead, as a joint's limit is (see `limit_bias`):
+                    // inside the range the nearer end lets the length close
+                    // the gap this step and no further, so a fast approach is
+                    // stopped at the end rather than a step past it; past an
+                    // end, the overlap is pushed out at the Baumgarte rate.
+                    let hard = SoftParams::rigid(dt, config.baumgarte);
+                    if min == max {
+                        // An equality — a length held at one value — pulls and
+                        // pushes both, so its impulse may take either sign.
+                        let lambda = (rate + hard.bias_rate * (length - min)) / inv_mass;
+                        let new = accumulated + lambda;
+                        tendon.impulse = new;
+                        self.apply_tendon_impulse(k, lambda);
+                        continue;
+                    }
+                    let Some((error, bias)) = limit_bias(length, min, max, hard) else {
                         tendon.impulse = 0.0;
                         continue;
                     };
-                    let hard = SoftParams::rigid(dt, config.baumgarte);
-                    let lambda = (rate + hard.bias_rate * error) / inv_mass;
-                    // Too long pulls, too short pushes, and neither is allowed
-                    // to change its mind — an accumulator that crosses zero is
-                    // a cable applying the force of a rod.
+                    let lambda = (rate + bias) / inv_mass;
+                    // The upper end pulls, the lower pushes, and neither may
+                    // change its mind — an accumulator that crosses zero is a
+                    // cable applying the force of a rod.
                     let clamp = if error > 0.0 {
                         (0.0, f32::INFINITY)
                     } else {
@@ -1753,14 +2041,29 @@ impl Solver {
                     };
                     (lambda, clamp)
                 }
+                TendonKind::Motor {
+                    velocity,
+                    max_force,
+                } => {
+                    // Drive the length's rate to `velocity` within a force
+                    // ceiling, either way: an impulse shortens the length, so
+                    // it is the rate's excess over the target, per inverse mass.
+                    let cap = max_force.max(0.0) * dt;
+                    ((rate - velocity) / inv_mass, (-cap, cap))
+                }
                 TendonKind::Force { tension } => {
                     // A constant pull is not solved for, it is *held*: the
                     // accumulated impulse should be `tension·dt` however many
                     // iterations run, so each one asks only for the shortfall.
                     // Applying it per iteration instead would multiply the
                     // tension by the iteration count.
-                    let want = tension.max(0.0) * dt;
-                    (want - accumulated, (0.0, f32::INFINITY))
+                    // A cable only pulls; a coordinate may push as well.
+                    let (want, clamp) = if tendon.pushes {
+                        (tension * dt, (f32::NEG_INFINITY, f32::INFINITY))
+                    } else {
+                        (tension.max(0.0) * dt, (0.0, f32::INFINITY))
+                    };
+                    (want - accumulated, clamp)
                 }
                 TendonKind::Spring {
                     rest_length,
@@ -1781,7 +2084,12 @@ impl Solver {
                         accumulated,
                         dt,
                     );
-                    (lambda, (0.0, f32::INFINITY))
+                    let clamp = if tendon.pushes {
+                        (f32::NEG_INFINITY, f32::INFINITY)
+                    } else {
+                        (0.0, f32::INFINITY)
+                    };
+                    (lambda, clamp)
                 }
                 TendonKind::Servo {
                     target,
@@ -1808,6 +2116,14 @@ impl Solver {
                 }
             };
 
+            // A tension range narrows whatever the kind allows.
+            let clamp = match tendon.tension_range {
+                Some((lo, hi)) => (
+                    clamp.0.max(lo * dt),
+                    clamp.1.min(hi * dt).max(clamp.0.max(lo * dt)),
+                ),
+                None => clamp,
+            };
             let new = (accumulated + lambda).clamp(clamp.0, clamp.1);
             let applied = new - accumulated;
             tendon.impulse = new;
@@ -2222,6 +2538,45 @@ impl TendonRow {
             let u = u * (1.0 / segment.divisor);
             row.push(core, local_a, segment.a, -u);
             row.push(core, local_b, segment.b, u);
+        }
+        row.inv_mass = row
+            .rows
+            .iter()
+            .map(|(i, lin, ang)| core[*i].generalized_mass(*lin, *ang))
+            .sum();
+        row
+    }
+
+    /// A tendon of joint coordinates: each term's Jacobian, scaled by its
+    /// coefficient, against the solver's bodies; the length is the sum.
+    fn coupling(tendon: &Tendon, bodies: &BodySet, joints: &JointSet, core: &[SolverBody]) -> Self {
+        let mut row = Self {
+            rows: Vec::new(),
+            length: tendon.offset,
+            inv_mass: 0.0,
+            valid: true,
+        };
+        for term in &tendon.coordinates {
+            let Some((q, jacobian)) =
+                crate::tendon::joint_coordinate(joints, bodies, term.joint, term.coordinate)
+            else {
+                return Self::default();
+            };
+            row.length += term.coefficient * q;
+            for (body, lin, ang) in jacobian {
+                let local = body.index();
+                if local >= core.len() {
+                    continue;
+                }
+                let (lin, ang) = (lin * term.coefficient, ang * term.coefficient);
+                match row.rows.iter_mut().find(|(i, _, _)| *i == local) {
+                    Some(slot) => {
+                        slot.1 = slot.1 + lin;
+                        slot.2 = slot.2 + ang;
+                    }
+                    None => row.rows.push((local, lin, ang)),
+                }
+            }
         }
         row.inv_mass = row
             .rows
