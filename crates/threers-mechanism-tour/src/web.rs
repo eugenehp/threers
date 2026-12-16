@@ -24,6 +24,46 @@ pub fn default_model() -> String {
     crate::MODEL.to_string()
 }
 
+// ---- the bundled mechanisms (`MODELS`), for the page's picker ------------
+
+#[wasm_bindgen(js_name = modelCount)]
+pub fn model_count() -> u32 {
+    crate::MODELS.len() as u32
+}
+
+fn bundled(i: u32) -> &'static crate::Model {
+    &crate::MODELS[(i as usize).min(crate::MODELS.len() - 1)]
+}
+
+#[wasm_bindgen(js_name = modelId)]
+pub fn model_id(i: u32) -> String {
+    bundled(i).id.to_string()
+}
+
+#[wasm_bindgen(js_name = modelTitle)]
+pub fn model_title(i: u32) -> String {
+    bundled(i).title.to_string()
+}
+
+#[wasm_bindgen(js_name = modelBlurb)]
+pub fn model_blurb(i: u32) -> String {
+    bundled(i).blurb.to_string()
+}
+
+#[wasm_bindgen(js_name = modelSource)]
+pub fn model_source(i: u32) -> String {
+    bundled(i).source.to_string()
+}
+
+/// The run a model wants: `[frames, fps, units per metre, substeps,
+/// contact prediction, physics rate]`. The last two are 0, "the default":
+/// no bundled model overrides them.
+#[wasm_bindgen(js_name = modelRun)]
+pub fn model_run(i: u32) -> Vec<f32> {
+    let m = bundled(i);
+    vec![m.frames as f32, m.fps as f32, m.units_per_metre, m.substeps as f32, 0.0, 0.0]
+}
+
 /// One run: read the model, assemble it, check it, simulate it, verify it.
 #[wasm_bindgen]
 pub struct Run {
@@ -35,9 +75,15 @@ impl Run {
     /// Everything, from source. Returns the parse or assembly error as it is
     /// written, because that error is the useful half of editing a model.
     #[wasm_bindgen(constructor)]
-    pub fn new(source: &str, frames: u32, fps: u32, units_per_metre: f32) -> Result<Run, JsError> {
+    pub fn new(
+        source: &str,
+        frames: u32,
+        fps: u32,
+        units_per_metre: f32,
+        substeps: u32,
+    ) -> Result<Run, JsError> {
         console_error_panic_hook::set_once();
-        match Tour::run(source, frames as usize, fps, units_per_metre) {
+        match Tour::run(source, frames as usize, fps, units_per_metre, substeps as usize) {
             Ok(tour) => Ok(Run { tour }),
             Err(e) => Err(JsError::new(&e)),
         }

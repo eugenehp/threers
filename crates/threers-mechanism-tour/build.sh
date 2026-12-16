@@ -40,7 +40,7 @@ cargo build \
   --release
 
 wasm-bindgen \
-  "$root/target/wasm32-unknown-unknown/release/threers_mechanism_tour.wasm" \
+  "${CARGO_TARGET_DIR:-$root/target}/wasm32-unknown-unknown/release/threers_mechanism_tour.wasm" \
   --target web \
   --out-dir "$out" \
   --out-name threers_mechanism_tour
