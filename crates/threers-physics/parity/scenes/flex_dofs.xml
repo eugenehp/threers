@@ -1,0 +1,29 @@
+<mujoco model="flex_dofs">
+  <!-- Flexcomp point dofs other than three slides: a cloth whose points
+       slide only in x and y (dof="2d") pushed by a sphere, and a direct
+       fan whose rim points each slide along their own direction from the
+       pinned centre (dof="radial"), squeezed by a falling box; its point
+       list carries one unused point, which MuJoCo drops. -->
+  <option timestep="0.001" gravity="0 0 -9.81"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <flexcomp name="sheet" type="grid" dim="2" count="5 5 1" spacing="0.05 0.05 0.05"
+              pos="0 0 0.05" dof="2d" mass="0.2" radius="0.005">
+      <elasticity young="2000" poisson="0.2" thickness="0.002" damping="0.002" elastic2d="stretch"/>
+      <pin id="0 4"/>
+    </flexcomp>
+    <body name="ball" pos="0.03 0.02 0.12">
+      <freejoint/>
+      <geom type="sphere" size="0.03" mass="0.05"/>
+    </body>
+    <flexcomp name="fan" type="direct" dim="2" dof="radial" pos="0.8 0 0.06" mass="0.1" radius="0.005"
+              point="0 0 0  0.08 0 0  0.04 0.0693 0  -0.04 0.0693 0  0.5 0.5 0.5  -0.08 0 0  -0.04 -0.0693 0  0.04 -0.0693 0"
+              element="0 1 2  0 2 3  0 3 5  0 5 6  0 6 7  0 7 1">
+      <elasticity young="3000" poisson="0.2" thickness="0.003" damping="0.002" elastic2d="stretch"/>
+    </flexcomp>
+    <body name="lid" pos="0.82 0.01 0.15" euler="5 3 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.05 0.01" mass="0.05"/>
+    </body>
+  </worldbody>
+</mujoco>

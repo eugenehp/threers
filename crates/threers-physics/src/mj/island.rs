@@ -118,8 +118,11 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
     for i in 0..nefc {
         let key = (d.efc_type[i], d.efc_id[i]);
         // A flex equality's rows each touch their own vertices.
-        let flex_eq =
-            d.efc_type[i] == EfcType::Equality && m.equalities[d.efc_id[i]].ty == EqType::Flex;
+        let flex_eq = d.efc_type[i] == EfcType::Equality
+            && matches!(
+                m.equalities[d.efc_id[i]].ty,
+                EqType::Flex | EqType::FlexVert
+            );
         if i > 0 && last == Some(key) && !flex_eq {
             efc_tree[i] = efc_tree[i - 1];
             continue;
@@ -143,11 +146,22 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
         if f.rigid || f.dim < 2 {
             continue;
         }
-        if f.bending.is_empty() && f.stiffness.first().is_none_or(|k| *k == 0.0) {
+        let k0 = if f.order > 0 {
+            f.cell_stiffness.first().map(|k| k[0])
+        } else {
+            f.stiffness.first().copied()
+        };
+        if f.bending.is_empty() && f.shell_bending.is_empty() && k0.is_none_or(|k| k == 0.0) {
             continue;
         }
+        // An interpolated flex's nodes carry its dofs.
+        let bodies = if f.order > 0 {
+            &f.nodebody
+        } else {
+            &f.vertbody
+        };
         let mut t1: Option<usize> = None;
-        for &b in &f.vertbody {
+        for &b in bodies {
             let Some(t2) = m.body_treeid[b] else { continue };
             if Some(t2) == t1 || !d.tree_awake.get(t2).copied().unwrap_or(true) {
                 continue;

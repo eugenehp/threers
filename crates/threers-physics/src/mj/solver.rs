@@ -20,13 +20,6 @@ pub fn fwd_constraint(m: &Model, d: &mut Data) {
         d.qacc = d.qacc_smooth.clone();
         d.solver_niter = 0;
         d.islands = None;
-        if super::sleep::filtering(m, d) {
-            for k in 0..nv {
-                if d.body_awake[m.dofs[k].body] == super::sleep::State::Asleep {
-                    d.qacc[k] = 0.0;
-                }
-            }
-        }
         return;
     }
     let jas = constraint::mul_jac(d, nv, &d.qacc_smooth);
@@ -34,7 +27,9 @@ pub fn fwd_constraint(m: &Model, d: &mut Data) {
     let islands = island::find(m, d);
     d.islands = islands.clone();
     warmstart(m, d, islands.as_ref());
-    match islands {
+    // The implicit flex metric solves the whole system at once (MuJoCo
+    // turns islands off for it), after the island-aware warm start.
+    match islands.filter(|_| !super::efm::flex_cg(m)) {
         Some(isl) => {
             for (dofs, rows) in isl.dofs.iter().zip(&isl.efcs) {
                 let mut s = island::restrict(d, nv, dofs, rows);
@@ -82,14 +77,8 @@ pub fn fwd_constraint(m: &Model, d: &mut Data) {
     if m.opt.solver == SolverKind::PGS || m.opt.noslip_iterations > 0 {
         dual_finish(m, d);
     }
-    // Sleepers do not accelerate.
-    if super::sleep::filtering(m, d) {
-        for k in 0..nv {
-            if d.body_awake[m.dofs[k].body] == super::sleep::State::Asleep {
-                d.qacc[k] = 0.0;
-            }
-        }
-    }
+    // (Sleeping dofs keep whatever acceleration they were given; the
+    // integrator passes them by.)
 }
 
 /// The dual solvers' forces in joint space (`dualFinish`).
@@ -192,6 +181,10 @@ struct Ctx {
     l: Vec<f64>,
     lcone: Vec<f64>,
     ncone: usize,
+    /// The implicit flex metric is on (`flg_flex`): `M̃·v`, `M̃⁻¹`, and the
+    /// smooth force shifted by `c`.
+    flex: bool,
+    qfrc_smooth: Vec<f64>,
     /// Sparse (from 60 dofs): the Hessian's pattern by rows and MuJoCo's
     /// reverse Cholesky factor of it; `lcone` then holds that factor's
     /// values with the cones added.
@@ -202,11 +195,28 @@ struct Ctx {
 fn update_constraint(m: &Model, d: &mut Data, c: &mut Ctx, cone_hessian: bool) {
     let nv = c.nv;
     constraint::update(d, &c.jaref, cone_hessian);
-    d.qfrc_constraint = constraint::mul_jac_t(d, nv, &d.efc_force);
+    d.qfrc_constraint = if d.efc_cols.is_empty() {
+        constraint::mul_jac_t(d, nv, &d.efc_force)
+    } else {
+        // Sparse: each dof's column of `J` dotted with the forces (`JT`).
+        let mut col_rows: Vec<Vec<usize>> = vec![Vec::new(); nv];
+        for (k, cols) in d.efc_cols.iter().enumerate() {
+            for &cc in cols {
+                col_rows[cc].push(k);
+            }
+        }
+        (0..nv)
+            .map(|cc| {
+                let rows = &col_rows[cc];
+                let vals: Vec<f64> = rows.iter().map(|&k| d.efc_j[k * nv + cc]).collect();
+                mj_dot_sparse(&vals, &d.efc_force, rows)
+            })
+            .collect()
+    };
     c.ncone = d.efc_state.iter().filter(|s| **s == EfcState::Cone).count();
     let mut gauss = 0.0;
     for i in 0..nv {
-        gauss += 0.5 * (c.ma[i] - d.qfrc_smooth[i]) * (c.qacc[i] - d.qacc_smooth[i]);
+        gauss += 0.5 * (c.ma[i] - c.qfrc_smooth[i]) * (c.qacc[i] - d.qacc_smooth[i]);
     }
     c.quad_gauss[0] = gauss;
     let _ = m;
@@ -214,11 +224,11 @@ fn update_constraint(m: &Model, d: &mut Data, c: &mut Ctx, cone_hessian: bool) {
 
 fn update_grad(d: &Data, c: &mut Ctx) {
     for i in 0..c.nv {
-        c.grad[i] = c.ma[i] - d.qfrc_smooth[i] - d.qfrc_constraint[i];
+        c.grad[i] = c.ma[i] - c.qfrc_smooth[i] - d.qfrc_constraint[i];
     }
 }
 
-fn update_mgrad(d: &Data, c: &mut Ctx, newton: bool) {
+fn update_mgrad(m: &Model, d: &Data, c: &mut Ctx, newton: bool) {
     if newton {
         if let Some(f) = &c.sp {
             let l = if c.ncone > 0 { &c.lcone } else { &f.l };
@@ -229,7 +239,11 @@ fn update_mgrad(d: &Data, c: &mut Ctx, newton: bool) {
         c.mgrad = chol_solve(l, &c.grad, c.nv);
     } else {
         c.mgrad = c.grad.clone();
-        solve_m(d, &mut c.mgrad);
+        if c.flex {
+            c.mgrad = super::efm::prec(m, d, &c.grad);
+        } else {
+            solve_m(d, &mut c.mgrad);
+        }
     }
 }
 
@@ -269,7 +283,9 @@ fn make_hessian(d: &Data, c: &mut Ctx) {
     // Sparse: the pattern and its elimination order, once per solve.
     if !d.efc_cols.is_empty() && c.sp.is_none() {
         c.hrows = super::sparse::hessian_pattern(nv, &d.efc_cols, &d.m_rows);
-        c.sp = Some(super::sparse::Factor::symbolic(&super::sparse::upper_of(&c.hrows)));
+        c.sp = Some(super::sparse::Factor::symbolic(&super::sparse::upper_of(
+            &c.hrows,
+        )));
     }
 }
 
@@ -398,7 +414,7 @@ fn hessian_incremental(d: &Data, c: &mut Ctx, oldstate: &[EfcState]) {
 
 fn prepare(d: &Data, c: &mut Ctx) {
     let nv = c.nv;
-    c.quad_gauss[1] = mj_dot(&c.search, &c.ma, nv) - mj_dot(&d.qfrc_smooth, &c.search, nv);
+    c.quad_gauss[1] = mj_dot(&c.search, &c.ma, nv) - mj_dot(&c.qfrc_smooth, &c.search, nv);
     c.quad_gauss[2] = 0.5 * mj_dot(&c.search, &c.mv, nv);
     let mut i = 0;
     while i < c.nefc {
@@ -666,6 +682,9 @@ fn search(m: &Model, d: &Data, c: &mut Ctx) -> (f64, f64) {
     let tol = m.opt.tolerance * m.opt.ls_tolerance;
     let gtol = tol * snorm / c.scale;
     c.mv = mul_m(d, &c.search);
+    if c.flex {
+        super::efm::mul_add(m, d, &mut c.mv, &c.search);
+    }
     c.jv = constraint::mul_jac(d, nv, &c.search);
     prepare(d, c);
     let mut it = 0;
@@ -735,6 +754,8 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
         nf: d.nf,
         qacc: d.qacc.clone(),
         ma: mul_m(d, &d.qacc),
+        flex: false,
+        qfrc_smooth: d.qfrc_smooth.clone(),
         jaref: Vec::new(),
         grad: vec![0.0; nv],
         mgrad: vec![0.0; nv],
@@ -750,11 +771,18 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
         hrows: Vec::new(),
         sp: None,
     };
+    if !island && !elliptic && !newton && d.efm.is_some() {
+        c.flex = true;
+        let shift = &d.efm.as_ref().unwrap().c;
+        c.qfrc_smooth = (0..nv).map(|i| d.qfrc_smooth[i] + shift[i]).collect();
+        let qacc = c.qacc.clone();
+        super::efm::mul_add(m, d, &mut c.ma, &qacc);
+    }
     let ja = constraint::mul_jac(d, nv, &c.qacc);
     c.jaref = (0..nefc).map(|i| ja[i] - d.efc_aref[i]).collect();
     update_constraint(m, d, &mut c, newton && elliptic);
     update_grad(d, &mut c);
-    update_mgrad(d, &mut c, false);
+    update_mgrad(m, d, &mut c, false);
     let dotgm = |c: &Ctx| mj_dot(&c.grad, &c.mgrad, nv);
     let gnorm = |c: &Ctx| mj_norm(&c.grad);
     let flg_gap = (0.5 * c.scale * dotgm(&c)).max(0.0) < m.opt.tolerance;
@@ -763,7 +791,7 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
     if !done && newton {
         make_hessian(d, &mut c);
         factorize_hessian(d, &mut c, false);
-        update_mgrad(d, &mut c, true);
+        update_mgrad(m, d, &mut c, true);
         done = flg_gradient && (0.5 * c.scale * dotgm(&c)).max(0.0) < m.opt.tolerance;
     }
     if !done {
@@ -793,7 +821,7 @@ fn primal(m: &Model, d: &mut Data, newton: bool, island: bool) {
             hessian_incremental(d, &mut c, &oldstate);
         }
         update_grad(d, &mut c);
-        update_mgrad(d, &mut c, newton);
+        update_mgrad(m, d, &mut c, newton);
         let improvement = c.scale * improvement;
         let gradient = c.scale * gnorm(&c);
         let decrement = if newton {

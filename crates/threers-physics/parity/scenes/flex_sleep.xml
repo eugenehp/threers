@@ -1,0 +1,30 @@
+<mujoco model="flex_sleep">
+  <!-- Sleeping with flexes: a cloth held by edge equalities (so its trees
+       may sleep) and a box settle on the floor and fall asleep; a ball
+       dropped later wakes the cloth through its contact; an
+       unconstrained cable never sleeps. -->
+  <option timestep="0.002">
+    <flag sleep="enable"/>
+  </option>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <flexcomp name="mat" type="grid" dim="2" count="4 4 1" spacing="0.06 0.06 0.06"
+              pos="0 0 0.02" mass="0.1" radius="0.005">
+      <edge equality="true"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <body name="crate" pos="0.5 0 0.05">
+      <freejoint/>
+      <geom type="box" size="0.04 0.04 0.04" mass="0.2"/>
+    </body>
+    <body name="ball" pos="0.03 0.02 1.2">
+      <freejoint/>
+      <geom type="sphere" size="0.03" mass="0.05"/>
+    </body>
+    <flexcomp name="rope" type="grid" dim="1" count="5 1 1" spacing="0.04 0.04 0.04"
+              pos="-0.5 0 0.02" mass="0.05" radius="0.005">
+      <edge stiffness="50" damping="0.02"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

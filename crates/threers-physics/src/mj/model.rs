@@ -53,6 +53,22 @@ pub(crate) fn fa(x: f32) -> f64 {
     f(x)
 }
 
+/// The compiler's `mjuu_normvec`: divided by the norm, left alone within
+/// `mjEPS` of unit length.
+pub(crate) fn uu_normvec(v: &mut V3) -> f64 {
+    let nrm = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if nrm < 1e-14 {
+        return 0.0;
+    }
+    let nrm = nrm.sqrt();
+    if (nrm - 1.0).abs() > 1e-14 {
+        for x in v.iter_mut() {
+            *x /= nrm;
+        }
+    }
+    nrm
+}
+
 fn v3(v: Vector3) -> V3 {
     [f(v.x), f(v.y), f(v.z)]
 }
@@ -381,6 +397,11 @@ pub enum EqType {
     Tendon,
     /// Every non-rigid edge of a flex held at its length (`mjEQ_FLEX`).
     Flex,
+    /// A cloth's vertices' strain invariants held at zero (`mjEQ_FLEXVERT`).
+    FlexVert,
+    /// One element of an interpolated flex held to its rest shape, mode by
+    /// mode (`mjEQ_FLEXSTRAIN`; `data` its cell, or its face then -1).
+    FlexStrain,
 }
 
 #[derive(Debug, Clone)]
@@ -597,6 +618,8 @@ pub struct Model {
     /// Each body's geoms' hierarchy (`body_bvhadr`), empty without
     /// colliding geoms.
     pub body_bvh: Vec<super::sdf_build::Bvh>,
+    /// The constant bending factor of the implicit flex metric (`efm0_*`).
+    pub efm0: Option<super::efm::Efm0>,
     pub nq: usize,
     pub nv: usize,
     pub na: usize,
@@ -790,11 +813,11 @@ impl Model {
                         qpos_spring.push(f(j.spring_reference));
                     }
                 }
-                let mut axis = v3(j.axis);
+                let mut axis = j.axis_exact.unwrap_or_else(|| v3(j.axis));
                 if ty == JointType::Ball || ty == JointType::Free {
                     axis = [0.0, 0.0, 1.0];
                 }
-                normalize(&mut axis);
+                uu_normvec(&mut axis);
                 joints.push(Joint {
                     name: j.name.clone(),
                     ty,
@@ -877,10 +900,15 @@ impl Model {
         // Flex vertex bodies: a share of the flex's mass, a small inertia
         // box, at the body's own frame.
         for p in &flex_plans {
-            for rb in p.first_body..p.first_body + p.nbody {
+            for (k, rb) in (p.first_body..p.first_body + p.nbody).enumerate() {
                 let b = &mut bodies[body_of[rb]];
-                b.mass = p.bodymass;
-                b.inertia = [p.bodyinertia; 3];
+                let (mass, inertia) = p
+                    .masses
+                    .get(k)
+                    .copied()
+                    .unwrap_or((p.bodymass, p.bodyinertia));
+                b.mass = mass;
+                b.inertia = [inertia; 3];
                 b.ipos = [0.0; 3];
                 b.iquat = [1.0, 0.0, 0.0, 0.0];
             }
@@ -1426,12 +1454,57 @@ impl Model {
         let flexes = super::flex::compile(model, &flex_plans, &body_of);
         // A flexcomp's `<edge equality>`, ahead of the file's own.
         for (fi, f) in flexes.iter().enumerate() {
-            if f.edge_equality == 1 && !f.rigid {
+            // Strain: one per element, a shell's faces or a solid's
+            // non-empty cells.
+            if f.edge_equality == 3 && f.order > 0 && !f.rigid && !f.exact.explicit_eq {
+                let [cx, cy, cz] = f.cellnum;
+                let elems: Vec<[f64; 3]> = if f.shell {
+                    (0..2 * (cy * cz + cx * cz + cx * cy)).map(|fe| [fe as f64, -1.0, -1.0]).collect()
+                } else {
+                    let mut v = Vec::new();
+                    for ci in 0..cx {
+                        for cj in 0..cy {
+                            for ck in 0..cz {
+                                let e = ci * cy * cz + cj * cz + ck;
+                                if f.cell_empty.get(e).copied().unwrap_or(false) {
+                                    continue;
+                                }
+                                v.push([ci as f64, cj as f64, ck as f64]);
+                            }
+                        }
+                    }
+                    v
+                };
+                for el in elems {
+                    let mut data = [0.0; 11];
+                    data[..3].copy_from_slice(&el);
+                    data[10] = 1.0;
+                    equalities.push(Equality {
+                        name: String::new(),
+                        ty: EqType::FlexStrain,
+                        obj1: fi,
+                        obj2: None,
+                        sites: false,
+                        data,
+                        sol: Sol {
+                            solref: f.exact.edge_solref,
+                            solimp: f.exact.edge_solimp,
+                        },
+                        active0: true,
+                    });
+                }
+                continue;
+            }
+            if (f.edge_equality == 1 || f.edge_equality == 2) && !f.rigid && !f.exact.explicit_eq {
                 let mut data = [0.0; 11];
                 data[10] = 1.0;
                 equalities.push(Equality {
                     name: String::new(),
-                    ty: EqType::Flex,
+                    ty: if f.edge_equality == 1 {
+                        EqType::Flex
+                    } else {
+                        EqType::FlexVert
+                    },
                     obj1: fi,
                     obj2: None,
                     sites: false,
@@ -1456,6 +1529,21 @@ impl Model {
                 }
             };
             let (ty, obj1, obj2, sites) = match &e.kind {
+                EqualityKind::Flex { flex, kind, cell } => {
+                    if *kind == 3 {
+                        data[..3].copy_from_slice(cell);
+                    }
+                    let fi = flexes
+                        .iter()
+                        .position(|f| f.name == *flex)
+                        .ok_or_else(|| format!("equality {:?}: no flex {flex:?}", e.name))?;
+                    let ty = match kind {
+                        1 => EqType::Flex,
+                        2 => EqType::FlexVert,
+                        _ => EqType::FlexStrain,
+                    };
+                    (ty, fi, None, false)
+                }
                 EqualityKind::Connect {
                     body1,
                     body2,
@@ -1765,6 +1853,7 @@ impl Model {
         let nv = dofs.len();
         let mut m = Model {
             body_bvh: Vec::new(),
+            efm0: None,
             nq,
             nv,
             na,
@@ -1883,7 +1972,14 @@ impl Model {
                         let geom = &m.geoms[g];
                         geom.body == b && (geom.contype != 0 || geom.conaffinity != 0)
                     })
-                    .map(|g| (g, m.geoms[g].pos, m.geoms[g].quat, super::sdf::geom_aabb(&m, g)))
+                    .map(|g| {
+                        (
+                            g,
+                            m.geoms[g].pos,
+                            m.geoms[g].quat,
+                            super::sdf::geom_aabb(&m, g),
+                        )
+                    })
                     .collect();
                 let body = &m.bodies[b];
                 super::sdf_build::body_bvh(body.ipos, body.iquat, &geoms)
@@ -2041,6 +2137,20 @@ fn sleep_policy(m: &mut Model, robot: &RobotModel) {
         }
         for &tr in trees {
             never(&mut policy, Some(tr));
+        }
+    }
+    // A flex without an equality holding it never sleeps on its own.
+    for f in &m.flexes {
+        if f.edge_equality != 0 {
+            continue;
+        }
+        let bodies = if f.order > 0 {
+            &f.nodebody
+        } else {
+            &f.vertbody
+        };
+        for &b in bodies {
+            never(&mut policy, m.body_treeid[b]);
         }
     }
     for p in &mut policy {

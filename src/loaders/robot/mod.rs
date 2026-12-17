@@ -253,6 +253,9 @@ pub struct RobotJoint {
     pub position: Vector3,
     /// Unit, in the child body's frame.
     pub axis: Vector3,
+    /// The axis in double precision, when the loader works it out (a
+    /// flexcomp's radial slider).
+    pub axis_exact: Option<[f64; 3]>,
     /// In radians or metres, measured from the joint's reference (`reference`).
     /// A ball joint's is a cone: `.1` is the most it may turn from the
     /// model's pose.
@@ -289,6 +292,7 @@ impl RobotJoint {
             kind,
             position: Vector3::ZERO,
             axis: Vector3::new(0.0, 0.0, 1.0),
+            axis_exact: None,
             range: None,
             reference: 0.0,
             damping: 0.0,
@@ -625,6 +629,10 @@ pub enum EqualityKind {
         tendon2: Option<String>,
         poly: [f32; 5],
     },
+    /// A flex's edges held at their lengths (`kind` 1, `<flex>`), its
+    /// vertex-based form (2, `<flexvert>`), or one interpolated cell's
+    /// strain (3, `<flexstrain>` at `cell`).
+    Flex { flex: String, kind: u8, cell: [f64; 3] },
 }
 
 /// An MJCF tendon: a length made of joint coordinates or of a path.
@@ -1327,6 +1335,79 @@ pub(super) fn vec3(s: &str) -> Result<Vector3, RobotLoadError> {
 }
 
 /// Read a mesh file by its extension: STL (binary or ASCII), OBJ, COLLADA.
+/// An OBJ file's vertices in file order and its first shape's triangles
+/// (quads split `0 1 2`, `0 2 3`), as MuJoCo's OBJ decoder (tinyobj)
+/// hands them over: coordinates read as doubles, kept as floats.
+pub(super) fn obj_raw(text: &str) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    let mut faces: Vec<[u32; 3]> = Vec::new();
+    let mut shape_started = false;
+    let mut done = false;
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        match it.next() {
+            Some("v") => {
+                let c: Vec<f32> = it
+                    .take(3)
+                    .map(|t| t.parse::<f64>().unwrap_or(0.0) as f32)
+                    .collect();
+                if c.len() == 3 {
+                    verts.push([c[0], c[1], c[2]]);
+                }
+            }
+            Some("o") | Some("g") => {
+                if shape_started {
+                    done = true;
+                }
+            }
+            Some("f") if !done => {
+                shape_started = true;
+                let n = verts.len() as i64;
+                let idx: Vec<u32> = it
+                    .filter_map(|t| t.split('/').next()?.parse::<i64>().ok())
+                    .map(|i| {
+                        if i < 0 {
+                            (n + i) as u32
+                        } else {
+                            (i - 1) as u32
+                        }
+                    })
+                    .collect();
+                if idx.len() >= 3 {
+                    faces.push([idx[0], idx[1], idx[2]]);
+                }
+                if idx.len() == 4 {
+                    faces.push([idx[0], idx[2], idx[3]]);
+                }
+            }
+            _ => {}
+        }
+    }
+    (verts, faces)
+}
+
+/// Vertices merged as MuJoCo's `ProcessVertices` merges them: each
+/// distinct one where it first appears in the list, the faces renumbered.
+pub(super) fn merge_repeated(
+    verts: &[[f32; 3]],
+    faces: &[[u32; 3]],
+) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+    let mut seen: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    let mut remap = Vec::with_capacity(verts.len());
+    for v in verts {
+        // Float equality: a zero of either sign is one key.
+        let key = v.map(|x| if x == 0.0 { 0u32 } else { x.to_bits() });
+        let id = *seen.entry(key).or_insert_with(|| {
+            out.push(*v);
+            (out.len() - 1) as u32
+        });
+        remap.push(id);
+    }
+    let faces = faces.iter().map(|f| f.map(|k| remap[k as usize])).collect();
+    (out, faces)
+}
+
 pub(super) fn mesh_from_bytes(name: &str, bytes: &[u8]) -> Result<BufferGeometry, RobotLoadError> {
     let lower = name.to_ascii_lowercase();
     let text = || {
@@ -1866,4 +1947,16 @@ pub struct FlexExact {
     /// How many of the parent's child bodies come before the flexcomp:
     /// its point bodies go there among them, as MuJoCo adds them.
     pub bodies_before: usize,
+    /// A `direct` flexcomp: its points unused by any element are dropped.
+    pub direct: bool,
+    /// `cellcount`: the interpolation grid's cells along each axis
+    /// (`trilinear` and `quadratic` dofs).
+    pub cellcount: [i32; 3],
+    /// A raw `<deformable><flex>`: its vertices' bodies (one, or one per
+    /// vertex), existing bodies rather than ones made for it; `points` are
+    /// the vertices in those bodies' frames.
+    pub raw_bodies: Vec<usize>,
+    /// Its edge equality comes from an `<equality>` element naming it,
+    /// placed among the file's, not made with it.
+    pub explicit_eq: bool,
 }

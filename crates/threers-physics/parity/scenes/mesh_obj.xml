@@ -1,0 +1,12 @@
+<mujoco model="mesh_obj">
+  <!-- A mesh from an OBJ file, its vertices in the file's order as
+       MuJoCo's decoder keeps them: octahedra dropped onto a sphere and
+       onto each other (GJK on the hull). -->
+  <compiler meshdir="assets"/>
+  <asset><mesh name="octa" file="octa.obj" scale="2 2 2"/></asset>
+  <worldbody>
+    <geom type="sphere" size="0.2" pos="0 0 0"/>
+    <body name="a" pos="0.02 0.01 0.4" euler="20 30 10"><freejoint/><geom type="mesh" mesh="octa" mass="0.3"/></body>
+    <body name="b" pos="0.05 -0.02 0.7" euler="-15 40 70"><freejoint/><geom type="mesh" mesh="octa" mass="0.2"/></body>
+  </worldbody>
+</mujoco>

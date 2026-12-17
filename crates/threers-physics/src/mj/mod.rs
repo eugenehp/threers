@@ -28,6 +28,7 @@ pub mod api;
 pub mod collision;
 pub mod constraint;
 pub mod derivative;
+pub mod efm;
 pub mod flex;
 pub mod forward;
 pub mod gjk;
@@ -40,12 +41,12 @@ pub mod model;
 pub mod rollout;
 pub mod sdf;
 pub mod sdf_build;
-pub mod sparse;
 pub mod sensor;
 mod setconst;
 pub mod sleep;
 pub mod smooth;
 pub mod solver;
+pub mod sparse;
 pub mod spawn;
 
 pub use constraint::Contact;
@@ -82,6 +83,10 @@ pub struct Data {
     pub flexelem_aabb: Vec<Vec<[f64; 6]>>,
     pub flex_bvh: Vec<Vec<[f64; 6]>>,
     pub flexedge_length: Vec<Vec<f64>>,
+    /// The vertex constraint's invariants and Jacobians (two rows per
+    /// vertex, `nv` wide).
+    pub flexvert_length: Vec<Vec<[f64; 2]>>,
+    pub flexvert_j: Vec<Vec<f64>>,
     pub flexedge_velocity: Vec<Vec<f64>>,
     pub flexedge_j: Vec<Vec<f64>>,
     /// Bad states `step` found and reset from (`mj_checkPos`, …).
@@ -95,6 +100,8 @@ pub struct Data {
     pub ntree_awake: usize,
     pub body_awake: Vec<sleep::State>,
     pub islands: Option<island::Islands>,
+    /// The implicit effective metric of this step (`efm_*`), when on.
+    pub efm: Option<Box<efm::Efm>>,
     /// Equalities, dofs and joints whose rows sleep this step.
     pub(crate) sleep_skip: [Vec<bool>; 3],
     pub sensordata: Vec<f64>,
@@ -220,6 +227,8 @@ impl Data {
                 .map(|f| vec![[0.0; 3]; f.vertbody.len()])
                 .collect(),
             flexelem_aabb: vec![Vec::new(); m.flexes.len()],
+            flexvert_length: vec![Vec::new(); m.flexes.len()],
+            flexvert_j: vec![Vec::new(); m.flexes.len()],
             flex_bvh: vec![Vec::new(); m.flexes.len()],
             flexedge_length: m.flexes.iter().map(|f| vec![0.0; f.edges.len()]).collect(),
             flexedge_velocity: m.flexes.iter().map(|f| vec![0.0; f.edges.len()]).collect(),
@@ -290,6 +299,7 @@ impl Data {
             efc_id: Vec::new(),
             efc_j: Vec::new(),
             efc_cols: Vec::new(),
+            efm: None,
             efc_pos: Vec::new(),
             efc_margin: Vec::new(),
             efc_frictionloss: Vec::new(),

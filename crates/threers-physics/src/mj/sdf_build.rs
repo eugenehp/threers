@@ -110,7 +110,14 @@ pub fn body_bvh(ipos: V3, iquat: [f64; 4], geoms: &[(usize, V3, [f64; 4], [f64; 
             aabb[1] + aabb[4],
             aabb[2] + aabb[5],
         ];
-        let mut mm = [f64::MAX, f64::MAX, f64::MAX, -f64::MAX, -f64::MAX, -f64::MAX];
+        let mut mm = [
+            f64::MAX,
+            f64::MAX,
+            f64::MAX,
+            -f64::MAX,
+            -f64::MAX,
+            -f64::MAX,
+        ];
         for v in 0..8 {
             let vert = [
                 if v & 1 != 0 { a[3] } else { a[0] },

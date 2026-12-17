@@ -30,6 +30,8 @@ pub fn fwd_position(m: &Model, d: &mut Data) {
     }
     constraint::make_constraint(m, d);
     smooth::transmission(m, d);
+    // The implicit flex metric for this step (`mjd_effBuild`).
+    super::efm::build(m, d);
 }
 
 /// Velocity-dependent stages (`mj_fwdVelocity`).
@@ -61,6 +63,7 @@ pub fn fwd_velocity(m: &Model, d: &mut Data) {
             }
         }
     }
+    super::efm::shift(m, d);
 }
 
 /// `J̇·v` of a tendon, by differencing its Jacobian along the velocity.
@@ -1066,6 +1069,14 @@ fn pid_terms(m: &Model, d: &Data, i: usize, p: &threers::loaders::robot::PidPlug
 /// The unconstrained acceleration (`mj_fwdAcceleration`).
 pub fn fwd_acceleration(m: &Model, d: &mut Data) {
     let nv = m.nv;
+    // Sleeping dofs keep their last smooth force and acceleration.
+    let awake: Vec<bool> = if super::sleep::filtering(m, d) {
+        (0..nv).map(|i| d.tree_awake[m.dof_treeid[i]]).collect()
+    } else {
+        vec![true; nv]
+    };
+    let old_frc = d.qfrc_smooth.clone();
+    let old_acc = d.qacc_smooth.clone();
     for i in 0..nv {
         d.qfrc_smooth[i] =
             d.qfrc_passive[i] - d.qfrc_bias[i] + d.qfrc_applied[i] + d.qfrc_actuator[i];
@@ -1087,8 +1098,25 @@ pub fn fwd_acceleration(m: &Model, d: &mut Data) {
             d.qfrc_smooth = q;
         }
     }
+    for i in 0..nv {
+        if !awake[i] {
+            d.qfrc_smooth[i] = old_frc[i];
+        }
+    }
+    // With the implicit flex metric: `(M + K)·a = f + c`.
+    if d.efm.is_some() {
+        let c = d.efm.as_ref().unwrap().c.clone();
+        let f: Vec<f64> = (0..nv).map(|i| d.qfrc_smooth[i] + c[i]).collect();
+        d.qacc_smooth = super::efm::solve(m, d, &f);
+        return;
+    }
     let mut x = d.qfrc_smooth.clone();
     smooth::solve_m(m, d, &mut x);
+    for i in 0..nv {
+        if !awake[i] {
+            x[i] = old_acc[i];
+        }
+    }
     d.qacc_smooth = x;
 }
 
@@ -1617,6 +1645,14 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
 /// and solves each free body's 6×6 block, with its bias derivative, on
 /// its own.
 fn implicit(m: &Model, d: &mut Data) {
+    // The implicit flex metric: the constraint solver's acceleration already
+    // carries the implicit flex force (`mj_implicitSkip`'s `flexcg`).
+    if super::efm::flex_cg(m) {
+        let qacc = d.qacc.clone();
+        let act_dot = d.act_dot.clone();
+        advance(m, d, &act_dot, &qacc, None);
+        return;
+    }
     let nv = m.nv;
     let h = m.opt.timestep;
     let mut qderiv = vec![0.0; nv * nv];
@@ -1887,7 +1923,16 @@ pub fn inverse(m: &Model, d: &mut Data) {
     if m.opt.sensor {
         sensor::sensor_acc(m, d);
     }
-    let ma = smooth::mul_m(m, d, &d.qacc);
+    let mut ma = smooth::mul_m(m, d, &d.qacc);
+    // The implicit flex metric: forward solved `(M + K)·a = f + c + Jᵀλ`.
+    if d.efm.is_some() {
+        let qacc = d.qacc.clone();
+        super::efm::mul_add(m, d, &mut ma, &qacc);
+        let c = &d.efm.as_ref().unwrap().c;
+        for i in 0..nv {
+            ma[i] -= c[i];
+        }
+    }
     d.qfrc_inverse = (0..nv)
         .map(|i| d.qfrc_bias[i] + ma[i] - d.qfrc_passive[i] - d.qfrc_constraint[i])
         .collect();

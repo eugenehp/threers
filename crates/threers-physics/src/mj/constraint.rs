@@ -64,6 +64,9 @@ impl Contact {
                 return Some(m.geoms[self.geom[k]].body);
             }
             let f = &m.flexes[self.flex[k]?];
+            if f.order > 0 {
+                return None;
+            }
             Some(f.vertbody[self.vert[k]?])
         };
         Some([side(0)?, side(1)?])
@@ -79,6 +82,9 @@ impl Contact {
         let fi = self.flex[side].expect("a flex side");
         let f = &m.flexes[fi];
         if let Some(v) = self.vert[side] {
+            if f.order > 0 {
+                return super::flex::node_weights(f, &[(v, 1.0)]);
+            }
             return vec![(f.vertbody[v], 1.0)];
         }
         let e = self.elem[side].expect("a flex element");
@@ -102,6 +108,20 @@ impl Contact {
         let inv = 1.0 / sum;
         for w in &mut out {
             w.1 *= inv;
+        }
+        if f.order > 0 {
+            // Vertices, not bodies: on to the nodes. (`out` holds vertex
+            // bodies; redo it by vertex.)
+            let mut verts = Vec::new();
+            let mut k = 0;
+            for &v in ev {
+                if Some(v) == other {
+                    continue;
+                }
+                verts.push((v, out[k].1));
+                k += 1;
+            }
+            return super::flex::node_weights(f, &verts);
         }
         out
     }
@@ -170,6 +190,11 @@ fn body_chain(m: &Model, b: usize) -> Vec<usize> {
     }
     out.reverse();
     out
+}
+
+/// A body's dof chain, ascending (`mj_bodyChain`).
+pub fn body_chain_pub(m: &Model, b: usize) -> Vec<usize> {
+    body_chain(m, b)
 }
 
 /// Two bodies' chains merged (`mj_mergeChain`), the dofs both share left
@@ -292,6 +317,51 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                     let ed = f.edges[k];
                     let cols = super::flex::chain_pair(m, f.vertbody[ed[0]], f.vertbody[ed[1]]);
                     set_pattern(d, nv, from, &cols);
+                }
+            }
+            EqType::FlexStrain => {
+                for (cpos, jac, cols) in super::flex::strain_rows(m, d, e.obj1, &data[..3]) {
+                    if is_sparse(nv) {
+                        if cols.is_empty() {
+                            continue;
+                        }
+                        d.efc_cols.push(cols);
+                        d.efc_j.extend_from_slice(&jac);
+                        d.efc_pos.push(cpos);
+                        d.efc_margin.push(0.0);
+                        d.efc_frictionloss.push(0.0);
+                        d.efc_type.push(EfcType::Equality);
+                        d.efc_id.push(i);
+                        d.ne += 1;
+                    } else {
+                        add_rows(d, nv, &jac, &[cpos], &[0.0], 0.0, 1, EfcType::Equality, i);
+                    }
+                }
+            }
+            EqType::FlexVert => {
+                // Two strain invariants per vertex held at zero
+                // (`mjEQ_FLEXVERT`).
+                let f = &m.flexes[e.obj1];
+                for v in 0..f.vertbody.len() {
+                    for r in 0..2 {
+                        let cpos = d.flexvert_length[e.obj1][v][r];
+                        let row = 2 * v + r;
+                        let jac = d.flexvert_j[e.obj1][row * nv..(row + 1) * nv].to_vec();
+                        let cols = &f.vert_cols[v];
+                        // Sparse: a row with any dofs stays, zeros or not.
+                        if is_sparse(nv) && !cols.is_empty() {
+                            d.efc_cols.push(cols.clone());
+                            d.efc_j.extend_from_slice(&jac);
+                            d.efc_pos.push(cpos);
+                            d.efc_margin.push(0.0);
+                            d.efc_frictionloss.push(0.0);
+                            d.efc_type.push(EfcType::Equality);
+                            d.efc_id.push(i);
+                            d.ne += 1;
+                        } else if !is_sparse(nv) {
+                            add_rows(d, nv, &jac, &[cpos], &[0.0], 0.0, 1, EfcType::Equality, i);
+                        }
+                    }
                 }
             }
             EqType::Connect => {
@@ -665,6 +735,46 @@ fn diag_approx(m: &Model, d: &mut Data) {
                             v += m.dofs[m.joints[o2].dofadr].invweight0;
                         }
                         d.efc_diag_approx[i] = v;
+                    }
+                    EqType::FlexStrain => {
+                        // Each mode: the element's nodes' average weight.
+                        let f = &m.flexes[e.obj1];
+                        let o = f.order;
+                        let (g, fe) = if f.shell {
+                            let fe = e.data[0] as usize;
+                            (super::flex::face_nodes(o, f.cellnum, fe).0, fe)
+                        } else {
+                            let c = [e.data[0] as usize, e.data[1] as usize, e.data[2] as usize];
+                            let [_, cy, cz] = f.cellnum;
+                            (super::flex::cell_nodes(o, f.cellnum, c), c[0] * cy * cz + c[1] * cz + c[2])
+                        };
+                        let mut avg = 0.0;
+                        for &k in &g {
+                            avg += m.bodies[f.nodebody[k]].invweight0[0];
+                        }
+                        avg /= g.len() as f64;
+                        let nc = f.cell_stiffness.get(fe).map_or(0, |k| k[0] as usize);
+                        for c in 0..nc {
+                            if i + c < n {
+                                d.efc_diag_approx[i + c] = avg;
+                            }
+                        }
+                        i += nc.max(1) - 1;
+                    }
+                    EqType::FlexVert => {
+                        // Two rows per vertex, its body's translation weight.
+                        let f = &m.flexes[e.obj1];
+                        let mut k = 0;
+                        for v in 0..f.vertbody.len() {
+                            let w = m.bodies[f.vertbody[v]].invweight0[0];
+                            for _ in 0..2 {
+                                if i + k < n {
+                                    d.efc_diag_approx[i + k] = w;
+                                }
+                                k += 1;
+                            }
+                        }
+                        i += k.max(1) - 1;
                     }
                     EqType::Flex => {
                         // One row per non-rigid edge, each its own weight.

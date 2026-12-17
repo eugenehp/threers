@@ -157,6 +157,25 @@ fn body_flex(m: &Model, d: &mut Data, b: usize, fi: usize, geomadr: usize, geomn
     if !can(bb.contype, bb.conaffinity) {
         return;
     }
+    // Sleep (`mj_broadphase`): the world or a static plane's body meets a
+    // flex unless the flex sleeps; any other body only when it or the
+    // flex is awake.
+    if super::sleep::filtering(m, d) {
+        use super::sleep::State;
+        let fstate = super::sleep::flex(m, d, fi);
+        let always = (b == 0 && geomnum > 0)
+            || (m.bodies[m.bodies[b].weldid].dofnum == 0
+                && (geomadr..geomadr + geomnum).any(|g| m.geoms[g].ty == GeomType::Plane));
+        let body_awake = d.body_awake[b] == State::Awake && m.body_treeid[b].is_some();
+        let keep = if always {
+            fstate != State::Asleep || body_awake
+        } else {
+            fstate == State::Awake || body_awake
+        };
+        if !keep {
+            return;
+        }
+    }
     let before = d.contacts.len();
     if m.bodies[m.bodies[b].weldid].dofnum == 0 {
         for g in geomadr..geomadr + geomnum {
@@ -358,7 +377,8 @@ fn collide_obb(
                     for j in 0..2 {
                         for k in 0..3 {
                             for l in 0..3 {
-                                product[18 * i + 9 * j + 3 * k + l] = d3(normal[i][l], normal[j][k]);
+                                product[18 * i + 9 * j + 3 * k + l] =
+                                    d3(normal[i][l], normal[j][k]);
                             }
                             offset[6 * i + 3 * j + k] =
                                 frames[i].map_or(0.0, |(p, _)| d3(p, normal[j][k]));
@@ -498,8 +518,7 @@ fn contact_param_sides(a: &Side, b: &Side) -> (usize, [f64; 5], Sol, f64) {
         } else {
             [0, 1].map(|i| r1[i].min(r2[i]))
         };
-        let solimp =
-            [0, 1, 2, 3, 4].map(|i| mix * a.sol.solimp[i] + (1.0 - mix) * b.sol.solimp[i]);
+        let solimp = [0, 1, 2, 3, 4].map(|i| mix * a.sol.solimp[i] + (1.0 - mix) * b.sol.solimp[i]);
         (
             a.condim.max(b.condim),
             [0, 1, 2].map(|i| a.friction[i].max(b.friction[i])),
@@ -616,7 +635,11 @@ fn push_ff_contact(
         solimp,
         mu: 0.0,
         h: [0.0; 36],
-        dim: if adhesion != 0.0 && pre.dist >= margin { 1 } else { condim },
+        dim: if adhesion != 0.0 && pre.dist >= margin {
+            1
+        } else {
+            condim
+        },
         geom: ids.geom,
         exclude: (pre.dist >= margin && adhesion == 0.0) as u8,
         efc_address: None,
@@ -639,15 +662,21 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
         margin = 0.0;
         gap = 0.0;
     }
-    if boxes_apart(&d.flexelem_aabb[f1][e1], &d.flexelem_aabb[f2][e2], margin + gap) {
+    if boxes_apart(
+        &d.flexelem_aabb[f1][e1],
+        &d.flexelem_aabb[f2][e2],
+        margin + gap,
+    ) {
         return;
     }
     let (d1, d2) = (fa.dim, fb.dim);
     let v1 = &fa.elem[(d1 + 1) * e1..(d1 + 1) * (e1 + 1)];
     let v2 = &fb.elem[(d2 + 1) * e2..(d2 + 1) * (e2 + 1)];
-    if v1
-        .iter()
-        .any(|&a| v2.iter().any(|&b| fa.vertbody[a] == fb.vertbody[b]))
+    if fa.order == 0
+        && fb.order == 0
+        && v1
+            .iter()
+            .any(|&a| v2.iter().any(|&b| fa.vertbody[a] == fb.vertbody[b]))
     {
         return;
     }
@@ -659,8 +688,16 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
     } else {
         let pts1: Vec<V3> = v1.iter().map(|&v| x1[v]).collect();
         let pts2: Vec<V3> = v2.iter().map(|&v| x2[v]).collect();
-        let c1 = [d.flexelem_aabb[f1][e1][0], d.flexelem_aabb[f1][e1][1], d.flexelem_aabb[f1][e1][2]];
-        let c2 = [d.flexelem_aabb[f2][e2][0], d.flexelem_aabb[f2][e2][1], d.flexelem_aabb[f2][e2][2]];
+        let c1 = [
+            d.flexelem_aabb[f1][e1][0],
+            d.flexelem_aabb[f1][e1][1],
+            d.flexelem_aabb[f1][e1][2],
+        ];
+        let c2 = [
+            d.flexelem_aabb[f2][e2][0],
+            d.flexelem_aabb[f2][e2][1],
+            d.flexelem_aabb[f2][e2][2],
+        ];
         let mut o1 = gjk::Obj::flex(pts1, c1, fa.radius, margin + gap);
         let mut o2 = gjk::Obj::flex(pts2, c2, fb.radius, margin + gap);
         penetrate(m, &mut o1, &mut o2, 1, margin + gap)
@@ -685,7 +722,11 @@ fn edge_capsule(x: &[V3], v: &[usize], radius: f64) -> (V3, M3, V3) {
     let (a, b) = (x[v[0]], x[v[1]]);
     let mut dif = sub(a, b);
     let half = 0.5 * normalize(&mut dif);
-    (scl(add(a, b), 0.5), quat_to_mat(quat_z2vec(dif)), [radius, half, 0.0])
+    (
+        scl(add(a, b), 0.5),
+        quat_to_mat(quat_z2vec(dif)),
+        [radius, half, 0.0],
+    )
 }
 
 /// A flex vertex against one of its own elements (`mj_collideElemVert`).
@@ -811,7 +852,14 @@ fn flex_sap(m: &Model, d: &mut Data, fi: usize) {
         .iter()
         .map(|&e| {
             let b = d.flexelem_aabb[fi][e];
-            [b[0] - b[3], b[1] - b[4], b[2] - b[5], b[0] + b[3], b[1] + b[4], b[2] + b[5]]
+            [
+                b[0] - b[3],
+                b[1] - b[4],
+                b[2] - b[5],
+                b[0] + b[3],
+                b[1] + b[4],
+                b[2] + b[5],
+            ]
         })
         .collect();
     let root = d.flex_bvh[fi][0];
@@ -841,7 +889,8 @@ fn flex_sap(m: &Model, d: &mut Data, fi: usize) {
         if !ismax {
             for &id1 in &active {
                 let (a, b) = (&aamm[id1], &aamm[id]);
-                if a[ay] > b[ay + 3] || b[ay] > a[ay + 3] || a[az] > b[az + 3] || b[az] > a[az + 3] {
+                if a[ay] > b[ay + 3] || b[ay] > a[ay + 3] || a[az] > b[az + 3] || b[az] > a[az + 3]
+                {
                     continue;
                 }
                 pairs.push((id1, id));
@@ -925,11 +974,22 @@ fn flex_flex(m: &Model, d: &mut Data) {
             if !can(&m.flexes[f1], &m.flexes[f2]) {
                 continue;
             }
+            if super::sleep::filtering(m, d)
+                && super::sleep::flex(m, d, f1) != super::sleep::State::Awake
+                && super::sleep::flex(m, d, f2) != super::sleep::State::Awake
+            {
+                continue;
+            }
             let before = d.contacts.len();
             flex_tree(m, d, f1, f2);
             let mut added: Vec<Contact> = d.contacts.drain(before..).collect();
             filter_flex_contacts(&mut added);
-            let key = |c: &Contact| (c.elem[0].or(c.vert[0]).unwrap_or(0), c.elem[1].or(c.vert[1]).unwrap_or(0));
+            let key = |c: &Contact| {
+                (
+                    c.elem[0].or(c.vert[0]).unwrap_or(0),
+                    c.elem[1].or(c.vert[1]).unwrap_or(0),
+                )
+            };
             added.sort_by_key(key);
             d.contacts.extend(added);
         }
@@ -937,6 +997,11 @@ fn flex_flex(m: &Model, d: &mut Data) {
     for fi in 0..nf {
         let f = &m.flexes[fi];
         if f.rigid || (f.contype & f.conaffinity) == 0 {
+            continue;
+        }
+        if super::sleep::filtering(m, d)
+            && super::sleep::flex(m, d, fi) == super::sleep::State::Asleep
+        {
             continue;
         }
         if f.exact.internal {
@@ -1015,7 +1080,8 @@ fn geom_elem(m: &Model, d: &mut Data, g: usize, fi: usize, e: usize) {
     let dim = f.dim;
     let ev = &f.elem[(dim + 1) * e..(dim + 1) * (e + 1)];
     // Not against an element with a vertex on the geom's own body.
-    if ev.iter().any(|&v| f.vertbody[v] == geom.body) {
+    // (An interpolated flex's vertices have no body.)
+    if f.order == 0 && ev.iter().any(|&v| f.vertbody[v] == geom.body) {
         return;
     }
     let x = &d.flexvert_xpos[fi];
@@ -1135,7 +1201,11 @@ fn hfield_elem(m: &Model, d: &Data, g: usize, pts: &[V3], radius: f64, margin: f
         let y = dy * (r + dr) as f64 - size[1];
         prism[2][0] = x;
         prism[2][1] = y;
-        prism[5] = [x, y, hf.elevation[(r + dr) * ncol + c] as f64 * size[2] + margin];
+        prism[5] = [
+            x,
+            y,
+            hf.elevation[(r + dr) * ncol + c] as f64 * size[2] + margin,
+        ];
     };
     let mut out = Vec::new();
     'rows: for r in rmin..rmax {
@@ -1197,7 +1267,9 @@ fn fix_normal(m: &Model, d: &Data, con: &mut Pre, g1: Option<usize>, g2: Option<
     let mut normal = [con.normal, scl(con.normal, -1.0)];
     let mut processed = [false; 2];
     for i in 0..2 {
-        let (Some(t), Some(g)) = (types[i], gid[i]) else { continue };
+        let (Some(t), Some(g)) = (types[i], gid[i]) else {
+            continue;
+        };
         let mat = &d.geom_xmat[g];
         let size = m.geoms[g].size;
         let pos1 = mat_t_vec(mat, sub(con.pos, d.geom_xpos[g]));
@@ -1267,15 +1339,17 @@ fn ellipsoid_inside(nrm: &mut V3, pos: V3, size: V3) -> bool {
         1.0 / (size[1] * size[1]),
         1.0 / (size[2] * size[2]),
     ];
-    let c = pos[0] * pos[0] * s2inv[0] + pos[1] * pos[1] * s2inv[1] + pos[2] * pos[2] * s2inv[2]
-        - 1.0;
+    let c =
+        pos[0] * pos[0] * s2inv[0] + pos[1] * pos[1] * s2inv[1] + pos[2] * pos[2] * s2inv[2] - 1.0;
     if c > 0.0 {
         return false;
     }
     normalize(nrm);
     for iter in 0..30 {
-        let a = nrm[0] * nrm[0] * s2inv[0] + nrm[1] * nrm[1] * s2inv[1] + nrm[2] * nrm[2] * s2inv[2];
-        let b = pos[0] * nrm[0] * s2inv[0] + pos[1] * nrm[1] * s2inv[1] + pos[2] * nrm[2] * s2inv[2];
+        let a =
+            nrm[0] * nrm[0] * s2inv[0] + nrm[1] * nrm[1] * s2inv[1] + nrm[2] * nrm[2] * s2inv[2];
+        let b =
+            pos[0] * nrm[0] * s2inv[0] + pos[1] * nrm[1] * s2inv[1] + pos[2] * nrm[2] * s2inv[2];
         let det = b * b - a * c;
         if det < MINVAL || a < MINVAL {
             return iter > 0;
@@ -1301,7 +1375,11 @@ fn ellipsoid_inside(nrm: &mut V3, pos: V3, size: V3) -> bool {
 /// Newton on the Lagrange multiplier (`mjc_ellipsoidOutside`).
 fn ellipsoid_outside(nrm: &mut V3, pos: V3, size: V3) -> bool {
     let s2 = [size[0] * size[0], size[1] * size[1], size[2] * size[2]];
-    let ps2 = [pos[0] * pos[0] * s2[0], pos[1] * pos[1] * s2[1], pos[2] * pos[2] * s2[2]];
+    let ps2 = [
+        pos[0] * pos[0] * s2[0],
+        pos[1] * pos[1] * s2[1],
+        pos[2] * pos[2] * s2[2],
+    ];
     let mut la = 0.0;
     for _ in 0..30 {
         let r = [1.0 / (s2[0] + la), 1.0 / (s2[1] + la), 1.0 / (s2[2] + la)];
@@ -1310,7 +1388,9 @@ fn ellipsoid_outside(nrm: &mut V3, pos: V3, size: V3) -> bool {
             break;
         }
         let deriv = -2.0
-            * (ps2[0] * r[0] * r[0] * r[0] + ps2[1] * r[1] * r[1] * r[1] + ps2[2] * r[2] * r[2] * r[2]);
+            * (ps2[0] * r[0] * r[0] * r[0]
+                + ps2[1] * r[1] * r[1] * r[1]
+                + ps2[2] * r[2] * r[2] * r[2]);
         if deriv > -MINVAL {
             break;
         }
@@ -1320,7 +1400,11 @@ fn ellipsoid_outside(nrm: &mut V3, pos: V3, size: V3) -> bool {
         }
         la += delta;
     }
-    *nrm = [pos[0] / (s2[0] + la), pos[1] / (s2[1] + la), pos[2] / (s2[2] + la)];
+    *nrm = [
+        pos[0] / (s2[0] + la),
+        pos[1] / (s2[1] + la),
+        pos[2] / (s2[2] + la),
+    ];
     normalize(nrm);
     true
 }

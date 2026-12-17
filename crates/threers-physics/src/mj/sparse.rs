@@ -165,7 +165,11 @@ impl Factor {
         for i in 0..n {
             let (adr, nnz) = (self.rowadr[i], self.rownnz[i]);
             if nnz > 1 {
-                let dot = mj_dot_sparse(&l[adr..adr + nnz - 1], &res, &self.colind[adr..adr + nnz - 1]);
+                let dot = mj_dot_sparse(
+                    &l[adr..adr + nnz - 1],
+                    &res,
+                    &self.colind[adr..adr + nnz - 1],
+                );
                 res[i] -= dot;
             }
             res[i] /= l[adr + nnz - 1];
@@ -221,7 +225,11 @@ impl Factor {
 /// each pair of columns two constraint rows share, each dof a row
 /// touches, and the mass matrix's (`m_rows[i]`: the dofs below `i` it
 /// couples).
-pub fn hessian_pattern(nv: usize, efc_cols: &[Vec<usize>], m_rows: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub fn hessian_pattern(
+    nv: usize,
+    efc_cols: &[Vec<usize>],
+    m_rows: &[Vec<usize>],
+) -> Vec<Vec<usize>> {
     let mut rows: Vec<Vec<usize>> = vec![Vec::new(); nv];
     // Columns per dof: which constraint rows touch it.
     let mut by_col: Vec<Vec<usize>> = vec![Vec::new(); nv];

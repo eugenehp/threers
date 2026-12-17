@@ -1,0 +1,20 @@
+<mujoco model="flex_mesh">
+  <!-- Flexcomps from a mesh file: an octahedron as a solid (tetrahedra
+       fanned from its origin) and as a surface of triangles, dropped on
+       the floor. -->
+  <compiler meshdir="assets"/>
+  <option solver="CG" tolerance="1e-10" timestep="0.001"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <flexcomp name="gem" type="mesh" file="octa.obj" dim="3" origin="0 0 0" pos="0 0 0.15" euler="10 20 0"
+              mass="0.3" radius="0.003">
+      <elasticity young="3e3" poisson="0.2" damping="0.002"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="hull" type="mesh" file="octa.obj" dim="2" pos="0.4 0 0.15" euler="0 15 5"
+              mass="0.2" radius="0.003">
+      <elasticity young="2e3" poisson="0.2" thickness="0.004" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

@@ -333,12 +333,185 @@ pub(super) fn from_element(
                 if let Some(skin) = read_skin(e, &ctx, &mut model)? {
                     model.skins.push(skin);
                 }
+            } else if e.name == "flex" {
+                read_raw_flex(e, &ctx, &mut model)?;
             } else {
                 model.warn_once(format!("MJCF: ignored deformable <{}>", e.name));
             }
         }
     }
+    // A flex's edge equality is whichever `<equality>` names it first
+    // (`flex_edgeequality`).
+    let named: Vec<(String, u8)> = model
+        .equalities
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EqualityKind::Flex { flex, kind, .. } => Some((flex.clone(), *kind)),
+            _ => None,
+        })
+        .collect();
+    for f in &mut model.flexes {
+        if let Some((_, kind)) = named.iter().find(|(n, _)| *n == f.name)
+            && let Some(ex) = f.exact.as_deref_mut()
+        {
+            if ex.rigid || (ex.raw_bodies.len() == 1 && !f.points.is_empty()) {
+                return Err(RobotLoadError::Invalid(format!(
+                    "rigid flex {:?} in equality constraint",
+                    f.name
+                )));
+            }
+            ex.edge_equality = *kind;
+            ex.explicit_eq = true;
+            f.edge_equality = *kind == 1;
+        }
+    }
     Ok(model)
+}
+
+/// A raw `<deformable><flex>` (`mjXReader::OneFlex`): elements over
+/// vertices on bodies already in the model — one body per vertex, or one
+/// body holding them all (a rigid flex); without `vertex`, each vertex
+/// is its body's origin. MuJoCo reads these before the bodies' flexcomps,
+/// so they come first.
+fn read_raw_flex(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), RobotLoadError> {
+    let a = &e.attributes;
+    let name = a.get("name").cloned().unwrap_or_default();
+    let dim = a.get("dim").and_then(|v| v.trim().parse().ok()).unwrap_or(2usize);
+    if !(1..=3).contains(&dim) {
+        return Err(RobotLoadError::Invalid(format!("flex {name:?}: dim must be 1, 2 or 3")));
+    }
+    if a.contains_key("node") || a.contains_key("dof") {
+        model.warn_once(format!(
+            "MJCF: flex {name:?}: interpolated raw flexes are not read; left out"
+        ));
+        return Ok(());
+    }
+    let bodies: Vec<usize> = a
+        .get("body")
+        .map(|v| v.split_whitespace().collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|n| {
+            model.bodies.iter().position(|b| b.name == n).ok_or_else(|| {
+                RobotLoadError::Invalid(format!("flex {name:?}: unknown body {n:?}"))
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let vertex: Vec<f64> = a
+        .get("vertex")
+        .map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect())
+        .unwrap_or_default();
+    let elem: Vec<usize> = a
+        .get("element")
+        .map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect())
+        .unwrap_or_default();
+    if elem.is_empty() || elem.len() % (dim + 1) != 0 {
+        return Err(RobotLoadError::Invalid(format!(
+            "flex {name:?}: elem size must be a nonzero multiple of (dim+1)"
+        )));
+    }
+    if bodies.is_empty() {
+        return Err(RobotLoadError::Invalid(format!("flex {name:?}: vertbody is empty")));
+    }
+    if vertex.len() % 3 != 0 {
+        return Err(RobotLoadError::Invalid(format!(
+            "flex {name:?}: vert size must be a multiple of 3"
+        )));
+    }
+    let nvert = if vertex.is_empty() { bodies.len() } else { vertex.len() / 3 };
+    if !vertex.is_empty() && bodies.len() != 1 && bodies.len() != nvert {
+        return Err(RobotLoadError::Invalid(format!(
+            "flex {name:?}: vertbody size must be 1 or nvert"
+        )));
+    }
+    if nvert < dim + 1 {
+        return Err(RobotLoadError::Invalid(format!("flex {name:?}: not enough vertices")));
+    }
+    if elem.iter().any(|&v| v >= nvert) {
+        return Err(RobotLoadError::Invalid(format!(
+            "flex {name:?}: elem vertex id out of range"
+        )));
+    }
+    let points: Vec<[f64; 3]> = if vertex.is_empty() {
+        vec![[0.0; 3]; nvert]
+    } else {
+        vertex.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+    };
+    let edge = e.find_child("edge").map(|x| x.attributes.clone()).unwrap_or_default();
+    if dim > 1 && edge.get("stiffness").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) != 0.0 {
+        return Err(RobotLoadError::Invalid(format!(
+            "flex {name:?}: edge stiffness only available for dim=1"
+        )));
+    }
+    let elasticity = e.find_child("elasticity").map(|x| x.attributes.clone()).unwrap_or_default();
+    let contact_attrs = e.find_child("contact").map(|x| x.attributes.clone()).unwrap_or_default();
+    let one = |m: &HashMap<String, String>, key: &str, d: f32| -> f32 {
+        m.get(key)
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap_or(d)
+    };
+    let contact = geom_contact(
+        &contact_attrs,
+        one(&contact_attrs, "contype", 1.0) as i64,
+        one(&contact_attrs, "conaffinity", 1.0) as i64,
+    )?;
+    // No pose, no scale: the points are as given.
+    let mut attrs = a.clone();
+    for k in ["pos", "quat", "euler", "axisangle", "xyaxes", "zaxis", "scale", "dof"] {
+        attrs.remove(k);
+    }
+    let mut ex = flex_exact(
+        &attrs,
+        &edge,
+        &elasticity,
+        &contact_attrs,
+        ctx,
+        dim,
+        &[1, 1, 1],
+        "mesh",
+        Some(points.clone()),
+    )
+    .ok_or_else(|| RobotLoadError::Invalid(format!("flex {name:?} could not be read")))?;
+    ex.direct = false;
+    ex.dof = 0;
+    ex.rigid = false;
+    ex.edge_equality = 0;
+    ex.raw_bodies = bodies;
+    let at = model.flexes.iter().take_while(|f| f.exact.as_deref().is_some_and(|x| !x.raw_bodies.is_empty())).count();
+    model.flexes.insert(
+        at,
+        RobotFlex {
+            name,
+            body: 0,
+            dim,
+            points: points
+                .iter()
+                .map(|p| Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                .collect(),
+            elements: elem.chunks_exact(dim + 1).map(|c| c.to_vec()).collect(),
+            pinned: Vec::new(),
+            mass: 0.0,
+            radius: one(a, "radius", 0.005),
+            edge_equality: false,
+            edge_stiffness: one(&edge, "stiffness", 0.0),
+            edge_damping: one(&edge, "damping", 0.0),
+            young: one(&elasticity, "young", 0.0),
+            poisson: one(&elasticity, "poisson", 0.0),
+            thickness: one(&elasticity, "thickness", -1.0),
+            damping: one(&elasticity, "damping", 0.0),
+            elastic2d: match elasticity.get("elastic2d").map(String::as_str) {
+                Some("bend") => 1,
+                Some("stretch") => 2,
+                Some("both") => 3,
+                _ => 0,
+            },
+            rgba: a.get("rgba").map(|c| floats(c)).transpose()?.map(|c| linear_rgba(&c)),
+            material: a.get("material").cloned(),
+            contact,
+            exact: Some(ex),
+        },
+    );
+    Ok(())
 }
 
 /// Splice each `<include file>`'s children in its place, recursively.
@@ -712,13 +885,23 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
             None => Vector3::ONE,
         };
         let raw = mesh_from_bytes(&path, &bytes)?;
-        ctx.mesh_sources.insert(
-            name.clone(),
-            Arc::new(super::MeshSource::from_geometry(
-                &raw,
-                [scale.x, scale.y, scale.z],
-            )),
-        );
+        // An OBJ's vertices in file order, as MuJoCo's decoder keeps them;
+        // other formats' as their triangles list them.
+        let source = if path.to_ascii_lowercase().ends_with(".obj")
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            let (v, f) = super::obj_raw(text);
+            let (vertices, faces) = super::merge_repeated(&v, &f);
+            super::MeshSource {
+                vertices,
+                faces,
+                scale: [scale.x, scale.y, scale.z],
+                ..Default::default()
+            }
+        } else {
+            super::MeshSource::from_geometry(&raw, [scale.x, scale.y, scale.z])
+        };
+        ctx.mesh_sources.insert(name.clone(), Arc::new(source));
         ctx.meshes.insert(name, Arc::new(scaled(raw, scale)));
     }
     for t in a.find_children("texture") {
@@ -1378,7 +1561,7 @@ fn body_geoms(
         let mut fromto = None;
         if let Some(ft) = a.get("fromto") {
             let v = floats(ft)?;
-            if v.len() >= 6 && matches!(ty, "capsule" | "cylinder") {
+            if v.len() >= 6 && matches!(ty, "capsule" | "cylinder" | "box" | "ellipsoid") {
                 fromto = Some([v[0], v[1], v[2], v[3], v[4], v[5]]);
                 let from = Vector3::new(v[0], v[1], v[2]);
                 let to = Vector3::new(v[3], v[4], v[5]);
@@ -1391,9 +1574,10 @@ fn body_geoms(
                     Quaternion::identity()
                 };
             } else if v.len() >= 6 {
-                model.warn_once(format!(
-                    "MJCF: fromto on a {ty} geom is not read; its pos is used"
-                ));
+                return Err(RobotLoadError::Invalid(format!(
+                    "geom {:?}: fromto requires capsule, cylinder, box or ellipsoid",
+                    a.get("name").cloned().unwrap_or_default()
+                )));
             }
         }
 
@@ -1406,6 +1590,14 @@ fn body_geoms(
             "cylinder" => GeomShape::Cylinder {
                 radius: s(0),
                 half_length,
+            },
+            // With `fromto`, a box or ellipsoid is `size[0]` across and
+            // half the span long (MuJoCo's `size[1] = size[0]`).
+            "box" if fromto.is_some() => GeomShape::Box {
+                half_extents: Vector3::new(s(0), s(0), half_length),
+            },
+            "ellipsoid" if fromto.is_some() => GeomShape::Ellipsoid {
+                radii: Vector3::new(s(0), s(0), half_length),
             },
             "box" => GeomShape::Box {
                 half_extents: Vector3::new(s(0), s(1), s(2)),
@@ -2521,6 +2713,26 @@ fn read_equalities(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(),
                 tendon2: get("tendon2"),
                 poly: poly()?,
             },
+            "flex" | "flexvert" | "flexstrain" => {
+                let flex = get("flex").unwrap_or_default();
+                let kind = match c.name.as_str() {
+                    "flex" => 1,
+                    "flexvert" => 2,
+                    _ => 3,
+                };
+                let cv = match a.get("cell") {
+                    Some(v) => floats(v)?,
+                    None => Vec::new(),
+                };
+                let cell = [0, 1, 2].map(|i| cv.get(i).copied().unwrap_or(0.0) as f64);
+                EqualityKind::Flex { flex, kind, cell }
+            }
+            "distance" => {
+                return Err(RobotLoadError::Invalid(
+                    "support for distance equality constraints was removed in MuJoCo 2.2.2"
+                        .into(),
+                ));
+            }
             other => {
                 model.warn_once(format!(
                     "MJCF: {other} equality constraints are not modelled"
@@ -3380,7 +3592,7 @@ fn read_flexcomps(
                 .unwrap_or(d))
         };
         let name = a.get("name").cloned().unwrap_or_else(|| format!("flex{k}"));
-        let dim = one(&a, "dim", 2.0)? as usize;
+        let mut dim = one(&a, "dim", 2.0)? as usize;
         let ty = a.get("type").map(String::as_str).unwrap_or("grid");
         let count = match a.get("count") {
             Some(c) => floats(c)?,
@@ -3388,6 +3600,8 @@ fn read_flexcomps(
         };
         let n = [0, 1, 2].map(|i| count.get(i).copied().unwrap_or(1.0).max(1.0) as usize);
         let (mut points, mut elements): (Vec<Vector3>, Vec<Vec<usize>>) = (Vec::new(), Vec::new());
+        // A mesh flexcomp's points in double precision.
+        let mut mesh_points: Option<Vec<[f64; 3]>> = None;
         match ty {
             "grid" => {
                 let spacing = match a.get("spacing") {
@@ -3487,11 +3701,143 @@ fn read_flexcomps(
                     .map(|c| c.iter().map(|&x| x as usize).collect())
                     .collect();
             }
+            "gmsh" => {
+                let Some(file) = a.get("file") else {
+                    return Err(RobotLoadError::Invalid(format!(
+                        "flexcomp {name:?}: a gmsh flexcomp needs a file"
+                    )));
+                };
+                let path = if ctx.compiler.meshdir.is_empty() {
+                    file.clone()
+                } else {
+                    format!("{}/{}", ctx.compiler.meshdir.trim_end_matches('/'), file)
+                };
+                let Some(bytes) = ctx.assets.resolve(&path) else {
+                    model.warn_once(format!(
+                        "MJCF: flexcomp gmsh {path:?} could not be read; left out"
+                    ));
+                    continue;
+                };
+                let (d2, pts, els) = gmsh_read(&bytes)
+                    .map_err(|m| RobotLoadError::Invalid(format!("flexcomp {name:?}: {m}")))?;
+                dim = d2;
+                elements = els;
+                points = pts
+                    .iter()
+                    .map(|p| Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                    .collect();
+                mesh_points = Some(pts);
+            }
+            "mesh" => {
+                let Some(file) = a.get("file") else {
+                    return Err(RobotLoadError::Invalid(format!(
+                        "flexcomp {name:?}: a mesh flexcomp needs a file"
+                    )));
+                };
+                let path = if ctx.compiler.meshdir.is_empty() {
+                    file.clone()
+                } else {
+                    format!("{}/{}", ctx.compiler.meshdir.trim_end_matches('/'), file)
+                };
+                let Some(bytes) = ctx.assets.resolve(&path) else {
+                    model.warn_once(format!(
+                        "MJCF: flexcomp mesh {path:?} could not be read; left out"
+                    ));
+                    continue;
+                };
+                // Vertices merged as MuJoCo merges them (`ProcessVertices`):
+                // an OBJ's in file order, others' as their triangles list
+                // them.
+                let (verts, faces) = if path.to_ascii_lowercase().ends_with(".obj") {
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| RobotLoadError::Invalid(format!("{path}: not text")))?;
+                    let (v, f) = super::obj_raw(text);
+                    super::merge_repeated(&v, &f)
+                } else {
+                    let raw = mesh_from_bytes(&path, &bytes)?;
+                    let src = super::MeshSource::from_geometry(&raw, [1.0; 3]);
+                    (src.vertices.clone(), src.faces.clone())
+                };
+                let mut pts: Vec<[f64; 3]> = verts.iter().map(|v| v.map(f64::from)).collect();
+                let faces = &faces;
+                match dim {
+                    2 => {
+                        elements = faces
+                            .iter()
+                            .map(|f| f.iter().map(|&k| k as usize).collect())
+                            .collect()
+                    }
+                    1 => {
+                        elements = faces
+                            .iter()
+                            .map(|f| vec![f[0] as usize, f[1] as usize])
+                            .collect()
+                    }
+                    _ => {
+                        let origin = match a.get("origin") {
+                            Some(o) => {
+                                let v = floats(o)?;
+                                [0, 1, 2].map(|k| v.get(k).copied().unwrap_or(0.0) as f64)
+                            }
+                            None => {
+                                return Err(RobotLoadError::Invalid(format!(
+                                    "flexcomp {name:?}: origin must be specified for mesh flexcomps if dim=3"
+                                )));
+                            }
+                        };
+                        pts.insert(0, origin);
+                        for f in faces {
+                            let t = [f[0] as usize + 1, f[1] as usize + 1, f[2] as usize + 1];
+                            let e = |k: usize| [0, 1, 2].map(|i| pts[t[k]][i] - origin[i]);
+                            let (e1, e2, e3) = (e(0), e(1), e(2));
+                            let n = [
+                                e1[1] * e2[2] - e1[2] * e2[1],
+                                e1[2] * e2[0] - e1[0] * e2[2],
+                                e1[0] * e2[1] - e1[1] * e2[0],
+                            ];
+                            if n[0] * e3[0] + n[1] * e3[1] + n[2] * e3[2] < 1e-15 {
+                                continue;
+                            }
+                            elements.push(vec![0, t[0], t[1], t[2]]);
+                        }
+                    }
+                }
+                points = pts
+                    .iter()
+                    .map(|p| Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                    .collect();
+                mesh_points = Some(pts);
+            }
             other => {
-                model.warn_once(format!(
-                    "MJCF: flexcomp type {other:?} is not read; left out"
-                ));
-                continue;
+                let spacing = match a.get("spacing") {
+                    Some(c) => floats(c)?,
+                    None => vec![0.02; 3],
+                };
+                let sp = [0, 1, 2].map(|i| spacing.get(i).copied().unwrap_or(0.02) as f64);
+                let margin = e
+                    .find_children("contact")
+                    .first()
+                    .and_then(|c| c.attributes.get("margin"))
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                let minspace = 2.0 * one(&a, "radius", 0.005)? as f64 + margin;
+                if sp.iter().any(|&s| s < minspace) {
+                    return Err(RobotLoadError::Xml(format!(
+                        "flexcomp {name:?}: spacing must be larger than geometry size"
+                    )));
+                }
+                let Some((d2, pts, els)) = flexcomp_shape(other, dim, n, sp) else {
+                    model.warn_once(format!(
+                        "MJCF: flexcomp type {other:?} is not read; left out"
+                    ));
+                    continue;
+                };
+                dim = d2;
+                points = pts
+                    .iter()
+                    .map(|p| Vector3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                    .collect();
+                elements = els;
             }
         }
         if elements.iter().flatten().any(|&i| i >= points.len()) {
@@ -3536,6 +3882,12 @@ fn read_flexcomps(
             .find_child("edge")
             .map(|x| x.attributes.clone())
             .unwrap_or_default();
+        // MuJoCo: edge springs only on cables.
+        if dim > 1 && one(&edge, "stiffness", 0.0)? > 0.0 {
+            return Err(RobotLoadError::Invalid(format!(
+                "flexcomp {name:?}: edge stiffness only available for dim=1"
+            )));
+        }
         let elasticity = e
             .find_child("elasticity")
             .map(|x| x.attributes.clone())
@@ -3549,6 +3901,13 @@ fn read_flexcomps(
             one(&contact_attrs, "contype", 1.0)? as i64,
             one(&contact_attrs, "conaffinity", 1.0)? as i64,
         )?;
+        let has_unused = {
+            let mut used = vec![false; points.len()];
+            for &v in elements.iter().flatten() {
+                used[v] = true;
+            }
+            used.iter().any(|u| !u)
+        };
         model.flexes.push(RobotFlex {
             name,
             body,
@@ -3578,12 +3937,24 @@ fn read_flexcomps(
                 .map(|c| linear_rgba(&c)),
             material: a.get("material").cloned(),
             contact,
-            exact: flex_exact(&a, &edge, &elasticity, &contact_attrs, ctx, dim, &n, ty).map(
-                |mut x| {
-                    x.bodies_before = bodies_before(b, e);
-                    x
-                },
-            ),
+            exact: flex_exact(
+                &a,
+                &edge,
+                &elasticity,
+                &contact_attrs,
+                ctx,
+                dim,
+                &n,
+                ty,
+                mesh_points,
+            )
+            .map(|mut x| {
+                x.bodies_before = bodies_before(b, e);
+                // Only a direct flexcomp with points no element uses
+                // drops any.
+                x.direct = x.direct && has_unused;
+                x
+            }),
         });
     }
     Ok(())
@@ -3607,6 +3978,463 @@ fn bodies_before(parent: &Element, e: &Element) -> usize {
         .sum()
 }
 
+/// A GMSH mesh's points and elements and its dimension
+/// (`mjCFlexcomp::LoadGMSH`): format 4.1 (text or binary, one block of
+/// nodes and one of elements) or 2.2 text.
+fn gmsh_read(bytes: &[u8]) -> Result<(usize, Vec<[f64; 3]>, Vec<Vec<usize>>), String> {
+    let find =
+        |pat: &str| -> Option<usize> { bytes.windows(pat.len()).position(|w| w == pat.as_bytes()) };
+    if !bytes.starts_with(b"$MeshFormat") {
+        return Err("GMSH file must begin with $MeshFormat".into());
+    }
+    let head = String::from_utf8_lossy(&bytes[11..bytes.len().min(64)]).to_string();
+    let mut hw = head.split_whitespace();
+    let version: f64 = hw
+        .next()
+        .and_then(|t| t.parse().ok())
+        .ok_or("could not read GMSH header")?;
+    let binary: i32 = hw
+        .next()
+        .and_then(|t| t.parse().ok())
+        .ok_or("could not read GMSH header")?;
+    let v100 = (100.0 * version).round() as i64;
+    if v100 != 220 && v100 != 410 {
+        return Err("only GMSH file format versions 4.1 and 2.2 are supported".into());
+    }
+    let (nb, ne) = (
+        find("$Nodes").ok_or("GMSH file missing $Nodes")? + 7,
+        find("$EndNodes").ok_or("missing $EndNodes")?,
+    );
+    let (eb, ee) = (
+        find("$Elements").ok_or("GMSH file missing $Elements")? + 10,
+        find("$EndElements").ok_or("missing $EndElements")?,
+    );
+    let mut points = Vec::new();
+    let mut elements = Vec::new();
+    let dim;
+    if v100 == 410 && binary != 0 {
+        let rd = |at: usize| -> u64 { u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) };
+        let ri = |at: usize| -> i32 { i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) };
+        let (blocks, nnodes, mintag) = (rd(nb), rd(nb + 8) as usize, rd(nb + 16) as usize);
+        if blocks != 1 || rd(nb + 44) as usize != nnodes {
+            return Err("all nodes must be in a single block".into());
+        }
+        dim = ri(nb + 32) as usize;
+        let base = nb + 52 + 8 * nnodes;
+        for i in 0..nnodes {
+            let c = |k: usize| {
+                f64::from_le_bytes(
+                    bytes[base + 24 * i + 8 * k..base + 24 * i + 8 * k + 8]
+                        .try_into()
+                        .unwrap(),
+                )
+            };
+            points.push([c(0), c(1), c(2)]);
+        }
+        let nel = rd(eb + 8) as usize;
+        let mut at = eb + 52;
+        for _ in 0..nel {
+            at += 8;
+            let mut e = Vec::new();
+            for _ in 0..=dim {
+                e.push(rd(at) as usize - mintag);
+                at += 8;
+            }
+            elements.push(e);
+        }
+        return Ok((dim, points, elements));
+    }
+    if binary != 0 {
+        return Err("binary GMSH 2.2 files are not read".into());
+    }
+    let text = |a: usize, b: usize| String::from_utf8_lossy(&bytes[a..b]).to_string();
+    let nodes = text(nb, ne);
+    let elems = text(eb, ee);
+    let mut nt = nodes.split_whitespace();
+    let mut et = elems.split_whitespace();
+    let num = |it: &mut std::str::SplitWhitespace| -> Result<f64, String> {
+        it.next()
+            .and_then(|t| t.parse::<f64>().ok())
+            .ok_or_else(|| "error reading GMSH".to_string())
+    };
+    if v100 == 410 {
+        let (blocks, nnodes, mintag, maxtag) = (
+            num(&mut nt)?,
+            num(&mut nt)? as usize,
+            num(&mut nt)? as usize,
+            num(&mut nt)? as usize,
+        );
+        let (edim, _etag, _par, inblock) = (
+            num(&mut nt)? as usize,
+            num(&mut nt)?,
+            num(&mut nt)?,
+            num(&mut nt)? as usize,
+        );
+        if blocks != 1.0 || nnodes != inblock || maxtag != inblock {
+            return Err("all nodes must be in a single block".into());
+        }
+        dim = edim;
+        for i in 0..nnodes {
+            if num(&mut nt)? as usize != i + mintag {
+                return Err("node tags must be sequential".into());
+            }
+        }
+        for _ in 0..nnodes {
+            points.push([num(&mut nt)?, num(&mut nt)?, num(&mut nt)?]);
+        }
+        let (_b, nel, _mn, _mx) = (
+            num(&mut et)?,
+            num(&mut et)? as usize,
+            num(&mut et)?,
+            num(&mut et)?,
+        );
+        let (_d, _t, _ty, _inb) = (num(&mut et)?, num(&mut et)?, num(&mut et)?, num(&mut et)?);
+        for _ in 0..nel {
+            num(&mut et)?;
+            let mut e = Vec::new();
+            for _ in 0..=dim {
+                e.push(num(&mut et)? as usize - mintag);
+            }
+            elements.push(e);
+        }
+    } else {
+        let nnodes = num(&mut nt)? as usize;
+        for _ in 0..nnodes {
+            num(&mut nt)?;
+            points.push([num(&mut nt)?, num(&mut nt)?, num(&mut nt)?]);
+        }
+        let nel = num(&mut et)? as usize;
+        // The first element's type sets the dimension for all.
+        let mut nodes_per = 0;
+        let mut d = 0;
+        for i in 0..nel {
+            num(&mut et)?;
+            let ty = num(&mut et)? as usize;
+            let ntags = num(&mut et)? as usize;
+            if i == 0 {
+                (d, nodes_per) = match ty {
+                    2 => (2, 3),
+                    4 => (3, 4),
+                    _ => return Err("invalid number of node tags".into()),
+                };
+            }
+            if ntags > 0 {
+                num(&mut et)?;
+                num(&mut et)?;
+            }
+            let mut e = Vec::new();
+            for _ in 0..nodes_per {
+                e.push(num(&mut et)? as usize - 1);
+            }
+            elements.push(e);
+        }
+        return Ok((d, points, elements));
+    }
+    Ok((dim, points, elements))
+}
+
+/// `mjuu_normvec` over the first `n` components.
+fn normvec_n(v: &mut [f64], n: usize) -> f64 {
+    let mut nrm = 0.0;
+    for x in &v[..n] {
+        nrm += x * x;
+    }
+    if nrm < 1e-14 {
+        return 0.0;
+    }
+    let nrm = nrm.sqrt();
+    if (nrm - 1.0).abs() > 1e-14 {
+        for x in &mut v[..n] {
+            *x /= nrm;
+        }
+    }
+    nrm
+}
+
+/// A generated flexcomp's points (before its pose) and elements, in
+/// double precision, and its dimension (`MakeGrid` for `circle`,
+/// `MakeSquare` for `square` and `disc`, `MakeBox` for `box`, `cylinder`
+/// and `ellipsoid`).
+fn flexcomp_shape(
+    ty: &str,
+    dim: usize,
+    count: [usize; 3],
+    sp: [f64; 3],
+) -> Option<(usize, Vec<[f64; 3]>, Vec<Vec<usize>>)> {
+    let c = count.map(|x| x as f64);
+    let mut points = Vec::new();
+    let mut elements: Vec<Vec<usize>> = Vec::new();
+    match ty {
+        "circle" => {
+            if dim != 1 {
+                return None;
+            }
+            for ix in 0..count[0] {
+                if ix + 1 >= count[0] {
+                    continue;
+                }
+                let theta = 2.0 * std::f64::consts::PI / (c[0] - 1.0);
+                let radius = sp[0] / (theta / 2.0).sin() / 2.0;
+                points.push([
+                    radius * (theta * ix as f64).cos(),
+                    radius * (theta * ix as f64).sin(),
+                    0.0,
+                ]);
+                elements.push(vec![ix, if ix == count[0] - 2 { 0 } else { ix + 1 }]);
+            }
+            Some((1, points, elements))
+        }
+        "square" | "disc" => {
+            let disc = ty == "disc";
+            for ix in 0..count[0] {
+                for iy in 0..count[1] {
+                    let mut q2t = [[0, 1, 2], [0, 2, 3]];
+                    let pos = [
+                        sp[0] * (ix as f64 - 0.5 * (c[0] - 1.0)),
+                        sp[1] * (iy as f64 - 0.5 * (c[1] - 1.0)),
+                    ];
+                    points.push([pos[0], pos[1], 0.0]);
+                    let eps = 1e-14;
+                    if disc
+                        && ((pos[0] < -eps && pos[1] > -eps) || (pos[0] > -eps && pos[1] < -eps))
+                    {
+                        q2t[0][2] = 3;
+                        q2t[1][0] = 1;
+                    }
+                    if ix + 1 < count[0] && iy + 1 < count[1] {
+                        let id = |x: usize, y: usize| count[2] * count[1] * x + count[2] * y;
+                        let v = [
+                            id(ix, iy),
+                            id(ix + 1, iy),
+                            id(ix + 1, iy + 1),
+                            id(ix, iy + 1),
+                        ];
+                        for t in q2t {
+                            elements.push(t.iter().map(|&k| v[k]).collect());
+                        }
+                    }
+                }
+            }
+            if disc {
+                let size = [0.5 * sp[0] * (c[0] - 1.0), 0.5 * sp[1] * (c[1] - 1.0)];
+                for p in &mut points {
+                    let l0 = p[0].abs().max(p[1].abs());
+                    normvec_n(p, 2);
+                    p[0] *= size[0] * l0;
+                    p[1] *= size[1] * l0;
+                }
+            }
+            Some((2, points, elements))
+        }
+        "box" | "cylinder" | "ellipsoid" => {
+            if count.iter().any(|&k| k < 2) {
+                return None;
+            }
+            let size = [0, 1, 2].map(|k| 0.5 * sp[k] * (c[k] - 1.0));
+            let project = |ix: usize, iy: usize, iz: usize| -> [f64; 3] {
+                let mut p = [
+                    2.0 * ix as f64 / (c[0] - 1.0) - 1.0,
+                    2.0 * iy as f64 / (c[1] - 1.0) - 1.0,
+                    2.0 * iz as f64 / (c[2] - 1.0) - 1.0,
+                ];
+                match ty {
+                    "box" => {
+                        for k in 0..3 {
+                            p[k] *= size[k];
+                        }
+                    }
+                    "cylinder" => {
+                        let l0 = p[0].abs().max(p[1].abs());
+                        normvec_n(&mut p, 2);
+                        p[0] *= size[0] * l0;
+                        p[1] *= size[1] * l0;
+                        p[2] *= size[2];
+                    }
+                    _ => {
+                        normvec_n(&mut p, 3);
+                        for k in 0..3 {
+                            p[k] *= size[k];
+                        }
+                    }
+                }
+                p
+            };
+            let [n0, n1, n2] = count;
+            let box_id = |ix: usize, iy: usize, iz: usize| -> usize {
+                if iz == 0 {
+                    ix * n1 + iy + 1
+                } else if iz == n2 - 1 {
+                    n0 * n1 + ix * n1 + iy + 1
+                } else if iy == 0 {
+                    2 * n0 * n1 + ix * (n2 - 2) + iz - 1 + 1
+                } else if iy == n1 - 1 {
+                    2 * n0 * n1 + n0 * (n2 - 2) + ix * (n2 - 2) + iz - 1 + 1
+                } else if ix == 0 {
+                    2 * n0 * n1 + 2 * n0 * (n2 - 2) + (iy - 1) * (n2 - 2) + iz - 1 + 1
+                } else {
+                    2 * n0 * n1 + 2 * n0 * (n2 - 2) + (n1 - 2) * (n2 - 2) + (iy - 1) * (n2 - 2) + iz
+                        - 1
+                        + 1
+                }
+            };
+            let lin = |ix: usize, iy: usize, iz: usize| ix * n1 * n2 + iy * n2 + iz;
+            if dim == 3 {
+                points.push([0.0; 3]);
+            }
+            // `MakeBox`'s `open` (true as flexcomp calls it): a surface
+            // leaves out its top face.
+            let open2 = dim == 2;
+            let mut idx = vec![0usize; n0 * n1 * n2];
+            let mut n = 0;
+            for iz in [0, n2 - 1] {
+                for ix in 0..n0 {
+                    for iy in 0..n1 {
+                        if open2 && iz != 0 {
+                            continue;
+                        }
+                        points.push(project(ix, iy, iz));
+                        idx[lin(ix, iy, iz)] = n;
+                        n += 1;
+                    }
+                }
+            }
+            for iy in [0, n1 - 1] {
+                for ix in 0..n0 {
+                    for iz in 0..n2 {
+                        if iz > 0 && (open2 || iz < n2 - 1) {
+                            points.push(project(ix, iy, iz));
+                            idx[lin(ix, iy, iz)] = n;
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            for ix in [0, n0 - 1] {
+                for iy in 0..n1 {
+                    for iz in 0..n2 {
+                        if iz > 0 && (open2 || iz < n2 - 1) && iy > 0 && iy < n1 - 1 {
+                            points.push(project(ix, iy, iz));
+                            idx[lin(ix, iy, iz)] = n;
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            for iz in [0, n2 - 1] {
+                for ix in 0..n0 {
+                    for iy in 0..n1 {
+                        if open2 && iz != 0 {
+                            continue;
+                        }
+                        if ix + 1 < n0 && iy + 1 < n1 {
+                            if dim == 3 {
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix + 1, iy, iz),
+                                    box_id(ix + 1, iy + 1, iz),
+                                ]);
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix, iy + 1, iz),
+                                    box_id(ix + 1, iy + 1, iz),
+                                ]);
+                            } else {
+                                let (s1, s2) = if iz == 0 { (1, 0) } else { (0, 1) };
+                                elements.push(vec![
+                                    idx[lin(ix, iy, iz)],
+                                    idx[lin(ix + 1, iy + s1, iz)],
+                                    idx[lin(ix + 1, iy + s2, iz)],
+                                ]);
+                                elements.push(vec![
+                                    idx[lin(ix, iy, iz)],
+                                    idx[lin(ix + s2, iy + 1, iz)],
+                                    idx[lin(ix + s1, iy + 1, iz)],
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+            for iy in [0, n1 - 1] {
+                for ix in 0..n0 {
+                    for iz in 0..n2 {
+                        if ix + 1 < n0 && iz + 1 < n2 {
+                            if dim == 3 {
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix + 1, iy, iz),
+                                    box_id(ix + 1, iy, iz + 1),
+                                ]);
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix, iy, iz + 1),
+                                    box_id(ix + 1, iy, iz + 1),
+                                ]);
+                            } else {
+                                let (ix0, dx): (usize, i64) =
+                                    if iy == 0 { (ix, 1) } else { (ix + 1, -1) };
+                                let x1 = (ix0 as i64 + dx) as usize;
+                                elements.push(vec![
+                                    idx[lin(ix0, iy, iz)],
+                                    idx[lin(x1, iy, iz)],
+                                    idx[lin(x1, iy, iz + 1)],
+                                ]);
+                                elements.push(vec![
+                                    idx[lin(ix0, iy, iz)],
+                                    idx[lin(x1, iy, iz + 1)],
+                                    idx[lin(ix0, iy, iz + 1)],
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+            for ix in [0, n0 - 1] {
+                for iy in 0..n1 {
+                    for iz in 0..n2 {
+                        if iy + 1 < n1 && iz + 1 < n2 {
+                            if dim == 3 {
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix, iy + 1, iz),
+                                    box_id(ix, iy + 1, iz + 1),
+                                ]);
+                                elements.push(vec![
+                                    0,
+                                    box_id(ix, iy, iz),
+                                    box_id(ix, iy, iz + 1),
+                                    box_id(ix, iy + 1, iz + 1),
+                                ]);
+                            } else {
+                                let (iy0, dy): (usize, i64) =
+                                    if ix != 0 { (iy, 1) } else { (iy + 1, -1) };
+                                let y1 = (iy0 as i64 + dy) as usize;
+                                elements.push(vec![
+                                    idx[lin(ix, iy0, iz)],
+                                    idx[lin(ix, y1, iz)],
+                                    idx[lin(ix, y1, iz + 1)],
+                                ]);
+                                elements.push(vec![
+                                    idx[lin(ix, iy0, iz)],
+                                    idx[lin(ix, y1, iz + 1)],
+                                    idx[lin(ix, iy0, iz + 1)],
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+            Some((dim, points, elements))
+        }
+        _ => None,
+    }
+}
+
 /// A flexcomp's points and numbers in double precision, as MuJoCo's
 /// `mjCFlexcomp::Make` computes them (grid and direct types).
 #[allow(clippy::too_many_arguments)]
@@ -3619,6 +4447,7 @@ fn flex_exact(
     dim: usize,
     n: &[usize; 3],
     ty: &str,
+    mesh_points: Option<Vec<[f64; 3]>>,
 ) -> Option<Box<super::FlexExact>> {
     let nums = |m: &HashMap<String, String>, k: &str| -> Option<Vec<f64>> {
         m.get(k).map(|v| {
@@ -3676,7 +4505,16 @@ fn flex_exact(
             let p = nums(&a_map, "point")?;
             points = p.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
         }
-        _ => return None,
+        "mesh" | "gmsh" => {
+            direct = true;
+            points = mesh_points?;
+        }
+        other => {
+            direct = false;
+            let sp = nums(&a_map, "spacing").unwrap_or(vec![0.02; 3]);
+            let sp = [0, 1, 2].map(|i| sp.get(i).copied().unwrap_or(0.02));
+            points = flexcomp_shape(other, dim, *n, sp)?.1;
+        }
     }
     // Direct points are scaled; then every point is placed by the pose
     // (`mjuu_trnVecPose`).
@@ -3748,6 +4586,7 @@ fn flex_exact(
         edge_equality: match edge.get("equality").map(String::as_str) {
             Some("true") => 1,
             Some("vert") => 2,
+            Some("strain") => 3,
             _ => 0,
         },
         edge_solref: pair2(edge, "solref", [0.02, 1.0]),
@@ -3772,5 +4611,16 @@ fn flex_exact(
         internal: contact.get("internal").is_some_and(|v| v == "true"),
         activelayers: num(contact, "activelayers", 1.0) as i32,
         bodies_before: 0,
+        direct,
+        raw_bodies: Vec::new(),
+        explicit_eq: false,
+        cellcount: {
+            let c = nums(&a_map, "cellcount").unwrap_or_default();
+            if c.len() == 3 && c[0] >= 0.0 {
+                [c[0] as i32, c[1] as i32, c[2] as i32]
+            } else {
+                [1, 1, 1]
+            }
+        },
     }))
 }

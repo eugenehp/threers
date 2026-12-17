@@ -744,7 +744,10 @@ fn dump_contacts() {
         let mut t = String::new();
         for i in 0..b.nodeid.len() {
             let a = data.flex_bvh[fi][i];
-            t += &format!("{i} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n", b.child[i][0], b.child[i][1], b.nodeid[i], a[0], a[1], a[2], a[3], a[4], a[5]);
+            t += &format!(
+                "{i} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                b.child[i][0], b.child[i][1], b.nodeid[i], a[0], a[1], a[2], a[3], a[4], a[5]
+            );
         }
         std::fs::write("/tmp/rs_bvh.txt", t).unwrap();
     }

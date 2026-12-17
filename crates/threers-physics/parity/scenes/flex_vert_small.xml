@@ -1,0 +1,19 @@
+<mujoco model="flex_vert_small">
+  <!-- A cloth held by the vertex-based constraint (edge equality="vert":
+       each vertex's two strain invariants kept at zero; Chen, Kry and
+       Vouga 2019, solved by CG as MuJoCo's poncho is) and pinned at its corners, a ball dropped on it.
+       Under 60 dofs: dense rows. -->
+  <option timestep="0.001" solver="CG" tolerance="1e-10"/>
+  <worldbody>
+    <flexcomp name="cloth" type="grid" dim="2" count="4 4 1" spacing="0.06 0.06 0.06"
+              pos="0 0 0.3" mass="0.2" radius="0.005">
+      <edge equality="vert"/>
+      <contact selfcollide="none"/>
+      <pin id="0 3"/>
+    </flexcomp>
+    <body name="ball" pos="0.02 0.01 0.4">
+      <freejoint/>
+      <geom type="sphere" size="0.03" mass="0.05"/>
+    </body>
+  </worldbody>
+</mujoco>

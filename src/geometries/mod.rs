@@ -16,6 +16,7 @@ pub(crate) mod displacement;
 mod edges_geometry;
 mod extrude_geometry;
 pub mod frenet;
+mod kagome_basket;
 mod kirigami;
 mod lathe_geometry;
 pub mod lattice;
@@ -58,6 +59,7 @@ pub use edges_geometry::{EdgesGeometry, WireframeGeometry};
 pub use extrude_geometry::{
     ExtrudeBuffers, ExtrudeFace, ExtrudeGeometry, ExtrudeOptions, ExtrudePath,
 };
+pub use kagome_basket::KagomeBasket;
 pub use kirigami::{
     KirigamiAssembly, KirigamiCell, KirigamiCoreLattice, KirigamiCrease, KirigamiCreaseKind,
     KirigamiExpandedMiura, KirigamiFace, KirigamiFaceKind, KirigamiMesh, KirigamiNet,

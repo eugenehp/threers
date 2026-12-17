@@ -631,10 +631,18 @@ fn mjcf_equalities() {
         }
     );
     assert!(matches!(kinds[6], EqualityKind::Tendon { .. }));
-    assert_eq!(m.equalities.len(), 7);
+    assert_eq!(
+        kinds[7],
+        &EqualityKind::Flex {
+            flex: "f".into(),
+            kind: 1,
+            cell: [0.0; 3]
+        }
+    );
+    assert_eq!(m.equalities.len(), 8);
     assert!(!m.equalities[0].active, "inactive by default class");
     assert!(m.equalities[1].active);
-    for what in ["relpose", "flex equality"] {
+    for what in ["relpose"] {
         assert!(
             m.warnings.iter().any(|w| w.contains(what)),
             "{what}: {:?}",

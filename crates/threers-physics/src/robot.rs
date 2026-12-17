@@ -956,6 +956,8 @@ pub fn spawn_robot(
             _ => None,
         };
         let built = match &eq.kind {
+            // A flex's edge equality goes with the flex (`edge_equality`).
+            EqualityKind::Flex { .. } => continue,
             EqualityKind::Connect { .. }
             | EqualityKind::ConnectSites { .. }
             | EqualityKind::Weld { .. }

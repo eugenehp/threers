@@ -157,6 +157,7 @@ pub fn set_const(m: &mut Model) {
     // Flexes: rest lengths and edge weights.
     super::flex::kinematics(m, &mut d);
     super::flex::set_const(m, &d, &minv_dot);
+    super::efm::set_const(m, &d);
     for t in 0..m.tendons.len() {
         m.tendons[t].length0 = d.ten_length[t];
         if nv > 0 {

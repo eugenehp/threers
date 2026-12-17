@@ -1,0 +1,83 @@
+<mujoco model="flex_raw">
+  <!-- Raw <deformable><flex> elements: a cloth over twelve existing
+       three-slide bodies held by an explicit <equality><flex>, and a rigid
+       tetrahedron's vertices on one free body. Box and ellipsoid geoms
+       placed by fromto. A joint equality first, to fix the order. -->
+  <option timestep="0.002" solver="Newton"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom type="box" fromto="-0.3 -0.3 0.02 0.3 -0.25 0.05" size="0.03"/>
+    <geom type="ellipsoid" fromto="-0.2 0.25 0.02 0.25 0.3 0.06" size="0.04"/>
+    <body name="anchor" pos="0 -0.15 0.4">
+      <joint name="hinge" type="hinge" axis="1 0 0" damping="0.01"/>
+      <geom type="capsule" fromto="0 0 0 0 0.05 0" size="0.01"/>
+    </body>
+    <body name="v00" pos="-0.060 -0.080 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v01" pos="-0.060 -0.025 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v02" pos="-0.060 0.030 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v03" pos="-0.060 0.085 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v10" pos="0.000 -0.080 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v11" pos="0.000 -0.025 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v12" pos="0.000 0.030 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v13" pos="0.000 0.085 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v20" pos="0.060 -0.080 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v21" pos="0.060 -0.025 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v22" pos="0.060 0.030 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="v23" pos="0.060 0.085 0.35">
+      <inertial pos="0 0 0" mass="0.02" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="rock" pos="0.3 0.1 0.3" euler="10 20 30">
+      <freejoint/>
+      <geom type="sphere" size="0.02" mass="0.1"/>
+    </body>
+  </worldbody>
+  <deformable>
+    <flex name="cloth" dim="2" radius="0.005" body="v00 v01 v02 v03 v10 v11 v12 v13 v20 v21 v22 v23"
+          element="0 4 5 0 5 1 1 5 6 1 6 2 2 6 7 2 7 3 4 8 9 4 9 5 5 9 10 5 10 6 6 10 11 6 11 7">
+      <elasticity young="3e3" poisson="0.2" thickness="0.002" damping="0.002" elastic2d="bend"/>
+      <contact selfcollide="none"/>
+    </flex>
+    <flex name="tet" dim="3" radius="0.004" body="rock"
+          vertex="0.05 0 0  0 0.05 0  0 0 0.05  -0.03 -0.03 -0.03" element="0 1 2 3">
+      <contact selfcollide="none"/>
+    </flex>
+  </deformable>
+  <equality>
+    <joint joint1="hinge" polycoef="0.1 0 0 0 0"/>
+    <flex flex="cloth"/>
+  </equality>
+</mujoco>

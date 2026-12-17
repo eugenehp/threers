@@ -1,0 +1,34 @@
+<mujoco model="flex_strain">
+  <!-- Interpolated flexes held by strain equalities (edge equality=
+       "strain"): each element kept to its rest shape mode by mode (the
+       eigenmodes of its linear stiffness, a shell's face also its twist).
+       Two boxes cantilevered from four pinned nodes, one trilinear, one
+       quadratic, and a shell dropped on the floor. -->
+  <compiler meshdir="assets"/>
+  <option timestep="0.001"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <body name="post" pos="0 0 0.4">
+      <flexcomp type="box" count="4 3 3" pos="0.12 0 0" dim="3" spacing="0.04 0.02 0.02"
+                radius="0.001" mass="0.3" name="beam" dof="trilinear">
+        <edge equality="strain"/>
+        <contact selfcollide="none"/>
+        <pin id="0 1 2 3"/>
+      </flexcomp>
+    </body>
+    <body name="post2" pos="0 0.4 0.4">
+      <flexcomp type="box" count="4 3 3" pos="0.12 0 0" dim="3" spacing="0.04 0.02 0.02"
+                radius="0.001" mass="0.3" name="qbeam" dof="quadratic">
+        <edge equality="strain"/>
+        <contact selfcollide="none"/>
+        <pin id="0 1 2 3 4 5 6 7 8"/>
+      </flexcomp>
+    </body>
+    <flexcomp name="hull" type="mesh" file="octa.obj" dim="2" dof="trilinear" cellcount="2 2 2" scale="2 2 2"
+              pos="0.5 0 0.2" euler="0 15 5" mass="0.3" radius="0.003">
+      <elasticity thickness="0.01" elastic2d="both"/>
+      <edge equality="strain"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

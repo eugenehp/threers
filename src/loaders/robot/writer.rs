@@ -550,21 +550,19 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             );
         }
         let c = f.contact;
-        ft = ft.child(
-            {
-                let mut ct = contact(Tag::new("contact"), &c)
-                    .attr("contype", c.contype)
-                    .attr("conaffinity", c.conaffinity);
-                if let Some(ex) = &f.exact {
-                    let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
-                    ct = ct
-                        .attr("selfcollide", mode)
-                        .attr("internal", ex.internal)
-                        .attr("activelayers", ex.activelayers);
-                }
-                ct
-            },
-        );
+        ft = ft.child({
+            let mut ct = contact(Tag::new("contact"), &c)
+                .attr("contype", c.contype)
+                .attr("conaffinity", c.conaffinity);
+            if let Some(ex) = &f.exact {
+                let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
+                ct = ct
+                    .attr("selfcollide", mode)
+                    .attr("internal", ex.internal)
+                    .attr("activelayers", ex.activelayers);
+            }
+            ct
+        });
         ft
     };
     // Bodies, children within their parents. The MJCF world body's own
@@ -581,7 +579,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
     ) -> Tag {
         let at = |f: &super::RobotFlex| f.exact.as_ref().map_or(0, |x| x.bodies_before);
         for slot in 0..=kids.len() {
-            for f in model.flexes.iter().filter(|f| f.body == owner) {
+            let raw = |f: &&super::RobotFlex| f.exact.as_ref().is_some_and(|x| !x.raw_bodies.is_empty());
+            for f in model.flexes.iter().filter(|f| f.body == owner && !raw(f)) {
                 if at(f).min(kids.len()) == slot {
                     t = t.child(flex_tag(f));
                 }
@@ -712,6 +711,59 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
     }
 
     // Equalities.
+    // Raw flexes: vertices on the model's own bodies.
+    let mut deformable = Tag::new("deformable");
+    for f in &model.flexes {
+        let Some(ex) = f.exact.as_ref().filter(|x| !x.raw_bodies.is_empty()) else {
+            continue;
+        };
+        let bodies: Vec<&str> = ex.raw_bodies.iter().map(|&b| model.bodies[b].name.as_str()).collect();
+        let elements: Vec<f32> = f.elements.iter().flatten().map(|&k| k as f32).collect();
+        let mut t = Tag::new("flex")
+            .attr("name", &f.name)
+            .attr("dim", f.dim)
+            .attr("body", bodies.join(" "))
+            .attr("element", nums(&elements))
+            .attr("radius", f.radius)
+            .opt("rgba", f.rgba.map(srgba))
+            .opt("material", f.material.as_ref());
+        if ex.points.iter().any(|p| *p != [0.0; 3]) {
+            let v: Vec<String> = ex.points.iter().flatten().map(|x| x.to_string()).collect();
+            t = t.attr("vertex", v.join(" "));
+        }
+        if f.edge_stiffness != 0.0 || f.edge_damping != 0.0 {
+            t = t.child(
+                Tag::new("edge")
+                    .attr("stiffness", f.edge_stiffness)
+                    .attr("damping", f.edge_damping),
+            );
+        }
+        if f.young > 0.0 {
+            let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
+            t = t.child(
+                Tag::new("elasticity")
+                    .attr("young", f.young)
+                    .attr("poisson", f.poisson)
+                    .attr("thickness", f.thickness)
+                    .attr("damping", f.damping)
+                    .attr("elastic2d", mode),
+            );
+        }
+        let c = f.contact;
+        let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
+        t = t.child(
+            contact(Tag::new("contact"), &c)
+                .attr("contype", c.contype)
+                .attr("conaffinity", c.conaffinity)
+                .attr("selfcollide", mode)
+                .attr("internal", ex.internal)
+                .attr("activelayers", ex.activelayers),
+        );
+        deformable = deformable.child(t);
+    }
+    if !deformable.children.is_empty() {
+        root = root.child(deformable);
+    }
     let mut eq = Tag::new("equality");
     for e in &model.equalities {
         let t = match &e.kind {
@@ -753,6 +805,15 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("tendon1", tendon1)
                 .opt("tendon2", tendon2.as_ref())
                 .attr("polycoef", nums(poly)),
+            EqualityKind::Flex { flex, kind, cell } => {
+                let t = Tag::new(match kind {
+                    1 => "flex",
+                    2 => "flexvert",
+                    _ => "flexstrain",
+                })
+                .attr("flex", flex);
+                if *kind == 3 { t.attr("cell", nums(&cell.map(|c| c as f32))) } else { t }
+            }
         };
         let t = if e.name.is_empty() {
             t

@@ -392,26 +392,55 @@ hull's, in qhull's order, which orders its triangle hierarchy). This
 crate's own body-coordinate world is tracked beside it: it strays by
 millimetres to radians within a second.
 
-Flexcomps with `full` dofs are in the joint-space engine: each point a
-body of three slides, placed among its parent's children where the
-flexcomp stands (as MuJoCo adds them, so dofs line up), with cloth
-stretch and bending, solid stretch, edge springs and edge equalities.
-Their vertices touch planes as spheres of the flex's radius; spheres,
-capsules and boxes collide with cloth triangles and cable segments, and
-such a contact's push is spread over the element's vertices by inverse
-distance. `flex_basic`, `flex_floor` and `flex_geoms` hold them to
-MuJoCo. From 60 dofs on MuJoCo keeps constraint rows sparse; the rows
-here carry its column patterns, so `J·v` sums in its order, but the
-Newton step still factors a dense Hessian where MuJoCo factors a sparse
-one, so such models agree to about 1e-12 rather than bit for bit.
+Flexcomps of every MuJoCo type — `grid`, `box`, `cylinder`, `ellipsoid`,
+`square`, `disc`, `circle`, `direct`, `mesh` (an OBJ's vertices in file
+order, as MuJoCo's decoder reads them) and `gmsh` (format 4.1, or 2.2
+text) — are in the joint-space engine with `full`, `radial` and `2d`
+point dofs, and interpolated flexes (`trilinear`, `quadratic`): a grid
+of node bodies whose shape functions move the vertices, each cell's
+linear stiffness acting in its corotated frame, contacts pushing the
+nodes. An interpolated shell (`elastic2d`) keeps only its box's boundary
+nodes, the interior carried by transfinite interpolation, its face quads
+membranes with bending across their edges; `edge equality="strain"`
+holds each element to its rest shape mode by mode (its stiffness's
+eigenmodes, by MuJoCo's own Jacobi iteration). Otherwise each point is a body of slides, placed among its parent's
+children where the flexcomp stands (as MuJoCo adds them, so dofs line up;
+a `direct` flexcomp's unused points dropped), with cloth stretch and
+bending, solid stretch, edge springs, and edge equalities by edge or by
+vertex (`equality="vert"`, each vertex's strain invariants). Flexes
+collide as MuJoCo has them collide: vertices with static planes; spheres,
+capsules and boxes with cloth triangles and cable segments by their own
+colliders, every other convex geom by GJK on the element, height fields
+cell by cell, SDF geoms by sampling each triangle; flexes with flexes and
+with themselves (sweep and prune, their hierarchies, or every pair), and
+internal element-vertex pairs. A contact on an element pushes its vertices
+by inverse distance. The bodies' and the flexes' bounding-volume
+hierarchies are MuJoCo's, walked in its order, so the contacts come in its
+order and the 50 kept per pair are its. From 60 dofs on the constraint
+rows are sparse as MuJoCo's are and the Newton step factors its sparse
+Hessian with MuJoCo's reverse Cholesky, so large models match it bit for
+bit too. `flex_basic`, `flex_floor`, `flex_geoms`, `flex_convex`,
+`flex_terrain`, `flex_self`, `flex_dofs`, `flex_vert_*`, `flex_trilinear`,
+`flex_sleep`, `flex_shapes`, `flex_mesh`, `flex_gmsh`, `flex_shell` and
+`flex_strain` hold all this to
+MuJoCo, sleep included (a flex without
+an equality never sleeps; a sleeping one is woken through its contacts
+and equalities).
 
-Not in the joint-space engine yet: flex self-collision and flex-flex
-contacts, ellipsoids, cylinders and meshes against flex elements (MuJoCo's
-GJK on a flex element), flex-SDF and height-field-flex collisions,
-interpolated (`trilinear`, `quadratic`) flexes and `radial`/`2d` dofs,
-the solid, membrane and shell elasticity plugins, the tactile sensor's
-slip channels (they need per-vertex tangent frames), MuJoCo's sparse
-Newton factorization, and the MJB file format.
+With the CG solver, an implicit integrator and pyramidal cones, flex
+stiffness goes into the solver's metric as MuJoCo's implicit flex path
+(`mj_flexCG`) does: the solver works in `M + (h² + h·damping)·K`, with
+the stiffness assembled by vertex (or, with only bending, a constant
+factor worked out once), preconditioned by its 3×3 vertex blocks, the
+smooth acceleration a preconditioned CG solve, and the integrator taking
+the solver's acceleration as it is (`mj/efm.rs`; `flex_implicit`,
+`flex_implicit_bend`). Raw `<deformable><flex>` elements, whose vertices
+sit on bodies already in the model, and `<equality>`'s `flex`,
+`flexvert` and `flexstrain` are read as MuJoCo reads them (`flex_raw`).
+
+Not in the joint-space engine yet: raw flexes with interpolation nodes,
+the flex `passive` contact flag, the tactile sensor's slip channels
+(they need per-vertex tangent frames), and the MJB file format.
 
 # Mechanisms
 

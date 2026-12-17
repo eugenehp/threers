@@ -1,0 +1,23 @@
+$MeshFormat
+4.1 0 8
+$EndMeshFormat
+$Nodes
+1 5 1 5
+3 1 0 5
+1
+2
+3
+4
+5
+0 0 0
+0.06 0 0
+0 0.06 0
+0 0 0.06
+0.06 0.06 0.06
+$EndNodes
+$Elements
+1 2 1 2
+3 1 4 2
+1 1 2 3 4
+2 2 3 4 5
+$EndElements

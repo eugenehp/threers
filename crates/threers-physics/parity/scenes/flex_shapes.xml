@@ -1,0 +1,40 @@
+<mujoco model="flex_shapes">
+  <!-- Flexcomp shapes MuJoCo generates: a solid box and cylinder (each a
+       fan of tetrahedra about the centre), a hollow ellipsoid of
+       triangles, a disc, a square and a ring of segments, all dropped on
+       the floor. -->
+  <option solver="CG" tolerance="1e-10" timestep="0.001"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <flexcomp name="cube" type="box" dim="3" count="3 3 3" spacing="0.05 0.05 0.05"
+              pos="0 0 0.15" euler="5 10 0" mass="0.5" radius="0.003">
+      <elasticity young="3e3" poisson="0.2" damping="0.002"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="can" type="cylinder" dim="3" count="4 4 3" spacing="0.04 0.04 0.05"
+              pos="0.4 0 0.15" mass="0.5" radius="0.003">
+      <elasticity young="3e3" poisson="0.2" damping="0.002"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="egg" type="ellipsoid" dim="2" count="4 4 4" spacing="0.04 0.04 0.04"
+              pos="0.8 0 0.15" mass="0.3" radius="0.003">
+      <elasticity young="2e3" poisson="0.2" thickness="0.004" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="plate" type="disc" count="5 5 1" spacing="0.03 0.03 0.03"
+              pos="0 0.5 0.1" mass="0.1" radius="0.003">
+      <elasticity young="2e3" poisson="0.2" thickness="0.004" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="tile" type="square" count="4 4 1" spacing="0.03 0.03 0.03"
+              pos="0.4 0.5 0.1" mass="0.1" radius="0.003">
+      <elasticity young="2e3" poisson="0.2" thickness="0.004" damping="0.002" elastic2d="stretch"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="ring" type="circle" dim="1" count="9 1 1" spacing="0.03 0.03 0.03"
+              pos="0.8 0.5 0.1" mass="0.05" radius="0.004">
+      <edge stiffness="20" damping="0.01"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

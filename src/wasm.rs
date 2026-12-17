@@ -2899,6 +2899,27 @@ impl WebGeometry {
         }
     }
 
+    /// One part of a [`KagomeBasket`](crate::KagomeBasket), in place: `part`
+    /// 0 is the horizontal rounds, 1 and 2 the diagonal families, 3 the top
+    /// rim and 4 the bottom one. The rest of the basket keeps its defaults.
+    #[wasm_bindgen(js_name = kagomeBasket)]
+    pub fn kagome_basket(part: u32, around: u32, width: f32, flare: f32) -> WebGeometry {
+        let basket = crate::KagomeBasket {
+            around: (around as usize).clamp(3, 64),
+            width: if width.is_finite() { width.clamp(0.05, 0.9) } else { 0.44 },
+            flare: if flare.is_finite() { flare.clamp(-0.5, 1.0) } else { 0.22 },
+            ..crate::KagomeBasket::default()
+        };
+        let geom = match part {
+            0..=2 => basket.strips(part as usize),
+            3 => basket.rim(true),
+            _ => basket.rim(false),
+        };
+        WebGeometry {
+            inner: Arc::new(geom),
+        }
+    }
+
     /// Kirigami Expanded Miura plate lattice.
     ///
     /// `variant`: preset index with slot [`KIRIGAMI_NET_VARIANT`] = developed 2D net.

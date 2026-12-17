@@ -1,0 +1,21 @@
+<mujoco model="flex_trilinear">
+  <!-- Interpolated solids: a block of tetrahedra moved by a trilinear
+       grid of eight nodes, and one by a 3x3x3 quadratic grid, dropped on
+       the floor. The nodes carry the dofs; each cell's linear stiffness
+       acts in its corotated frame; contacts push the nodes through the
+       shape functions. CG, as MuJoCo's own examples of these run. -->
+  <option solver="CG" tolerance="1e-10" timestep="0.001"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <flexcomp name="lin" type="grid" dim="3" count="3 3 3" spacing="0.07 0.07 0.07"
+              pos="0 0 0.2" euler="10 5 0" dof="trilinear" mass="2" radius="0.002">
+      <elasticity young="5e3" poisson="0.1" damping="0.001"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="quad" type="grid" dim="3" count="3 3 3" spacing="0.07 0.07 0.07"
+              pos="0.6 0 0.2" euler="5 10 0" dof="quadratic" mass="2" radius="0.002">
+      <elasticity young="5e3" poisson="0.1" damping="0.001"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

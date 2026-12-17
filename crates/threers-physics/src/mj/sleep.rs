@@ -158,9 +158,24 @@ pub fn wake_collision(m: &Model, d: &mut Data) -> bool {
     }
     let mut n = 0;
     for i in 0..d.contacts.len() {
-        let Some([b1, b2]) = d.contacts[i].bodies(m) else {
-            continue;
+        // A flex side by a representative body (`mj_flexBody`).
+        let c = &d.contacts[i];
+        let side = |k: usize| -> usize {
+            if c.geom[k] != usize::MAX {
+                return m.geoms[c.geom[k]].body;
+            }
+            let fi = c.flex[k].unwrap();
+            let f = &m.flexes[fi];
+            if f.order > 0 {
+                return f.nodebody[0];
+            }
+            match (c.vert[k], c.elem[k]) {
+                (Some(v), _) => f.vertbody[v],
+                (None, Some(e)) => f.vertbody[f.elem[e * (f.dim + 1)]],
+                _ => f.vertbody[0],
+            }
         };
+        let (b1, b2) = (side(0), side(1));
         let (t1, t2) = (m.body_treeid[b1], m.body_treeid[b2]);
         let (t1, t2) = match (t1, t2) {
             (Some(a), Some(b)) => (a, b),
@@ -242,6 +257,26 @@ pub fn wake_equality(m: &Model, d: &mut Data) -> bool {
                 Some(m.joints[e.obj1].body),
                 e.obj2.map(|j| m.joints[j].body),
             ),
+            // A flex's equality: when any of its trees is awake, wake the
+            // first sleeping one (its island with it).
+            EqType::Flex | EqType::FlexVert | EqType::FlexStrain => {
+                let bodies = flex_bodies(m, e.obj1);
+                let awake = bodies
+                    .iter()
+                    .filter_map(|&b| m.body_treeid[b])
+                    .find(|&t| d.tree_awake[t]);
+                if let Some(t) = awake {
+                    let wakeval = d.tree_asleep[t];
+                    if let Some(s) = bodies
+                        .iter()
+                        .filter_map(|&b| m.body_treeid[b])
+                        .find(|&t| !d.tree_awake[t])
+                    {
+                        n += wake_island(&mut d.tree_asleep, s, wakeval);
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         let state = |b: Option<usize>| match b {
@@ -402,6 +437,26 @@ pub fn tendon(m: &Model, d: &Data, i: usize) -> State {
 }
 
 /// An equality's (`mj_equalitySleepState`): asleep unless a side is awake.
+/// The bodies carrying a flex's dofs: its nodes, or its vertices.
+fn flex_bodies(m: &Model, fi: usize) -> Vec<usize> {
+    let f = &m.flexes[fi];
+    if f.order > 0 {
+        f.nodebody.clone()
+    } else {
+        f.vertbody.clone()
+    }
+}
+
+/// A flex's sleep state: its first moving body's (`mjOBJ_FLEX`).
+pub fn flex(m: &Model, d: &Data, fi: usize) -> State {
+    for b in flex_bodies(m, fi) {
+        if m.body_treeid[b].is_some() {
+            return d.body_awake[b];
+        }
+    }
+    State::Static
+}
+
 pub fn equality(m: &Model, d: &Data, i: usize) -> State {
     let e = &m.equalities[i];
     let side = |o: Option<usize>| -> State {
@@ -410,7 +465,7 @@ pub fn equality(m: &Model, d: &Data, i: usize) -> State {
             EqType::Connect | EqType::Weld => body(d, if e.sites { m.sites[o].body } else { o }),
             EqType::Joint => body(d, m.joints[o].body),
             EqType::Tendon => tendon(m, d, o),
-            EqType::Flex => State::Awake,
+            EqType::Flex | EqType::FlexVert | EqType::FlexStrain => flex(m, d, o),
         }
     };
     let s2 = match e.ty {
