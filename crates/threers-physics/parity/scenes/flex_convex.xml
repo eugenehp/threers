@@ -1,0 +1,44 @@
+<mujoco model="flex_convex">
+  <!-- Smooth and meshed geoms on flexes, found by GJK against each
+       element: an ellipsoid, a cylinder and a mesh on a cloth hung by its
+       corners, an ellipsoid on a cable pinned at its ends. The geoms pass
+       through each other (contype 2, conaffinity 1) but not the flexes. -->
+  <option timestep="0.001"/>
+  <default>
+    <geom contype="2" conaffinity="1"/>
+  </default>
+  <asset>
+    <mesh name="gem" vertex="0.03 0 0  -0.03 0 0  0 0.025 0  0 -0.025 0  0 0 0.02  0 0 -0.02"
+          face="0 2 4  2 1 4  1 3 4  3 0 4  2 0 5  1 2 5  3 1 5  0 3 5"/>
+  </asset>
+  <worldbody>
+    <flexcomp name="cloth" type="grid" dim="2" count="7 7 1" spacing="0.05 0.05 0.05"
+              pos="0 0 0.3" mass="0.3" radius="0.004">
+      <elasticity young="3000" poisson="0.2" thickness="0.002" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+      <pin id="0 6 42 48"/>
+    </flexcomp>
+    <body name="egg" pos="0.02 0.01 0.4" euler="20 30 0">
+      <freejoint/>
+      <geom type="ellipsoid" size="0.03 0.02 0.025" mass="0.05"/>
+    </body>
+    <body name="can" pos="-0.09 0.08 0.42" euler="80 20 30">
+      <freejoint/>
+      <geom type="cylinder" size="0.02 0.025" mass="0.04"/>
+    </body>
+    <body name="gem" pos="0.08 -0.09 0.45" euler="10 40 0">
+      <freejoint/>
+      <geom type="mesh" mesh="gem" mass="0.03"/>
+    </body>
+    <flexcomp name="cable" type="grid" dim="1" count="9 1 1" spacing="0.04 0.04 0.04"
+              pos="0.6 0 0.3" mass="0.1" radius="0.005">
+      <edge stiffness="500" damping="0.05"/>
+      <contact selfcollide="none"/>
+      <pin id="0 8"/>
+    </flexcomp>
+    <body name="bean" pos="0.61 0.005 0.38" euler="0 10 20">
+      <freejoint/>
+      <geom type="ellipsoid" size="0.025 0.015 0.015" mass="0.03"/>
+    </body>
+  </worldbody>
+</mujoco>

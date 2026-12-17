@@ -1,0 +1,17 @@
+<mujoco model="implicit_rne">
+  <!-- The implicit integrator's bias derivative (mjd_rne_vel): a spinning
+       free body and a damped three-link chain, both implicitfast-style
+       gyroscopic and Coriolis terms, on integrator="implicit". -->
+  <option integrator="implicit" timestep="0.004"/>
+  <worldbody>
+    <body name="top" pos="0 0 1"><freejoint/>
+      <geom type="box" size="0.2 0.05 0.02" mass="1"/></body>
+    <body name="l1" pos="1 0 1"><joint axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/>
+      <body name="l2" pos="0.3 0 0"><joint axis="0 0 1" damping="0.05"/>
+        <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/>
+        <body name="l3" pos="0.3 0 0"><joint type="ball" damping="0.05"/>
+          <geom type="capsule" fromto="0 0 0 0 0 -0.3" size="0.03"/></body></body></body>
+  </worldbody>
+  <keyframe><key qvel="0 0 0 3 7 1  2 -3  1 2 0"/></keyframe>
+</mujoco>

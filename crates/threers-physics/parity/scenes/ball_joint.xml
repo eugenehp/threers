@@ -1,0 +1,14 @@
+<mujoco model="ball_joint">
+  <!-- A spherical pendulum, started tilted and spinning about its own axis. -->
+  <worldbody>
+    <body name="bob" pos="0 0 1">
+      <joint name="ball" type="ball" damping="0.01"/>
+      <geom type="capsule" fromto="0 0 0 0.1 0 -0.6" size="0.04" mass="1.5" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <keyframe><key name="init" qpos="0.9659 0.2588 0 0" qvel="0 0.5 2"/></keyframe>
+  <sensor>
+    <ballquat name="q" joint="ball"/>
+    <ballangvel name="w" joint="ball"/>
+  </sensor>
+</mujoco>

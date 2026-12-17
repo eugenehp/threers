@@ -1,0 +1,34 @@
+<mujoco model="contact_sensors">
+  <!-- A pad on a slider presses on a cube and pulls it with an adhesion
+       actuator; a ball with geom adhesion sticks to the floor. Contact
+       sensors watch them every way MuJoCo reports: all fields, sorted by
+       distance and by force, the net force over a subtree, inside a site. -->
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1"/>
+    <body name="gripper" pos="0 0 0.15">
+      <joint name="lift" type="slide" axis="0 0 1" damping="5"/>
+      <geom name="pad" type="box" size="0.08 0.08 0.02" margin="0.01" gap="0.005" mass="0.5"/>
+    </body>
+    <body name="box" pos="0.01 0 0.05">
+      <freejoint/>
+      <geom name="cube" type="box" size="0.05 0.05 0.05" mass="0.2"/>
+      <site name="top" pos="0 0 0.05" size="0.04 0.04 0.01" type="box"/>
+    </body>
+    <body name="ball" pos="0.4 0 0.2">
+      <freejoint/>
+      <geom name="sticky" type="sphere" size="0.05" adhesion="2" margin="0.02" gap="0.02" mass="0.1"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <adhesion name="glue" body="gripper" ctrlrange="0 1" gain="5"/>
+    <position name="lift" joint="lift" kp="50" ctrlrange="-0.05 0.1"/>
+  </actuator>
+  <sensor>
+    <contact name="cube_all" geom1="cube" num="4" data="found force torque dist pos normal tangent"/>
+    <contact name="cube_floor" geom1="cube" geom2="floor" num="2" data="found dist pos" reduce="mindist"/>
+    <contact name="box_max" body1="box" num="1" data="force" reduce="maxforce"/>
+    <contact name="net" subtree2="box" data="found force torque pos normal tangent" reduce="netforce"/>
+    <contact name="top" site="top" data="found force"/>
+    <contact name="sticky" geom1="sticky" data="found force dist normal"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,12 @@
+<mujoco model="box_stack">
+  <!-- Box on box on a floor: box-box faces, condim 4, CG solver. -->
+  <option solver="CG" iterations="200"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="lower" pos="0 0 0.1"><freejoint/><geom type="box" size="0.2 0.15 0.1" mass="2" condim="4"/></body>
+    <body name="upper" pos="0.03 0.02 0.32" euler="0 0 20"><freejoint/><geom type="box" size="0.1 0.1 0.1" mass="1" condim="4"/></body>
+  </worldbody>
+  <sensor>
+    <framepos name="upper_pos" objtype="body" objname="upper"/>
+  </sensor>
+</mujoco>

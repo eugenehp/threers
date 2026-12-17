@@ -1,0 +1,19 @@
+<mujoco model="flex_floor">
+  <!-- Flexes on the floor: a cloth (stretch and bending) and a cable of
+       edge springs dropped onto a plane, their vertices touching it as
+       spheres of the flex's radius. -->
+  <option timestep="0.001"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <flexcomp name="cloth" type="grid" dim="2" count="5 5 1" spacing="0.05 0.05 0.05"
+              pos="0 0 0.1" euler="10 5 0" mass="0.2" radius="0.005">
+      <elasticity young="2000" poisson="0.2" thickness="0.002" damping="0.001" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <flexcomp name="cable" type="grid" dim="1" count="8 1 1" spacing="0.04 0.04 0.04"
+              pos="0.6 0 0.2" euler="0 20 0" mass="0.1" radius="0.006">
+      <edge stiffness="300" damping="0.05"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

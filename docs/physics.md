@@ -271,13 +271,147 @@ times π, the factor three.js's physical lights need for the same brightness,
 unless the file gives `intensity` in candela; specular colours, `reflectance`
 and image lights' images are not used.
 
-Not carried over, and listed in `RobotModel::warnings` (or the spawned
-robot's) when a file uses them: height fields on moving bodies, the
-`tactile` and plugin sensors, frame sensors on a camera that tracks or aims,
-skins, planes on moving bodies, equality
-polynomials beyond their linear term, and a free joint combined with others
-on one body, `<composite>`. Read but not yet acted on: the `integrator` —
-this engine's own runs.
+Not carried over by `spawn_robot`, and listed in `RobotModel::warnings` (or
+the spawned robot's) when a file uses them: height fields on moving bodies,
+the `tactile` and plugin sensors, frame sensors on a camera that tracks or
+aims, skins, planes on moving bodies, equality polynomials beyond their
+linear term, and a free joint combined with others on one body. Read but not
+acted on there: the `integrator` — this engine's own runs. The joint-space
+engine below runs all of those that MuJoCo itself has.
+
+## MuJoCo's pipeline, ported: the joint-space engine
+
+`threers_physics::mj` is MuJoCo's own pipeline in Rust, function for
+function after its C, in double precision, down to the order of its
+arithmetic: forward kinematics, composite rigid-body inertia and MuJoCo's
+sparse `L'·D·L` factorization of it, recursive Newton-Euler, tendons
+(fixed, and spatial ones through sites, pulleys and around spheres and
+cylinders with side sites), actuator transmissions (joint, tendon, site with
+`refsite`, body for adhesion), MuJoCo's actuator model (gains, biases,
+filter, integrator and muscle dynamics, `acc0`, the `mujoco.pid` plugin),
+passive forces (springs, dampers, gravity compensation, both fluid models,
+contact adhesion), collisions in MuJoCo's order (its plane, sphere, capsule,
+cylinder and box colliders, and its native convex collider — GJK, EPA and
+the polygon clipping that finds several contacts between flat faces — for
+every other convex pair, meshes and height-field prisms; meshes compiled as
+MuJoCo compiles them: hull graph, polygons, centred on their centre of mass
+and turned to their principal axes), constraints (equalities with `J̇·v`,
+dry friction, joint and tendon limits, contacts with condim 1–6, pyramidal
+or elliptic cones, adhesive contacts across their gap) with MuJoCo's
+impedance and reference acceleration, constraint islands solved one at a
+time, the Newton, CG and PGS solvers with MuJoCo's line search, incremental
+Hessian updates and warm start, the no-slip pass, the Euler, RK4,
+`implicit` and `implicitfast` integrators (with MuJoCo's analytic velocity
+derivatives: actuators, dampers, fluid, and the bias forces' `mjd_rne_vel`),
+its sensors read in its three stages (the `contact` sensor among them),
+sleeping (islands that have rested fall asleep and wake whole when touched,
+tied to by a tendon limit or an equality, or moved from outside; `sleep`
+policies on root bodies, `sleep_tolerance`), signed-distance collisions
+(`type="sdf"` geoms: a mesh's octree as MuJoCo's compiler builds it, or a
+`mujoco.sdf.*` plugin's function — torus, bowl, bolt, nut, gear — meshed by
+marching cubes for its mass and hull; primitive- and mesh-vs-SDF as
+`engine_collision_sdf.c` descends them), the `tactile` sensor, MuJoCo 3.11's
+actuators (the built-in `<pid>` with several inputs, `<dcmotor>` with
+inductance, thermal and LuGre states, the `<orientation>` SO(3) servo on a
+ball joint or a site pair, `dampratio`, `inheritrange`, `actearly`, actuator
+`armature` and `damping`), polynomial joint springs and dampers, delays
+(`delay`, `nsample`, `interp` on actuators and sensors, sensor `interval`s, from MuJoCo's history
+buffers), the state API, Jacobians of named frames, `mjd_transitionFD` and
+`mjd_inverseFD` (`mj::api`), and `mj_step`'s reset on a bad state,
+`mj_step1`/`mj_step2`, and inverse dynamics (`mj_inverse`, discrete or
+not). The compiler's constants come from the file's own numbers: geom and
+mesh masses in double precision, `fromto` placed as MuJoCo places it, poses
+from the attributes' text as `ResolveOrientation` reads them, degree ranges
+recovered from their decimals.
+
+```rust
+use threers_physics::mj::{Data, Model, MjRobot};
+
+let model = Model::compile(&robot_model)?;
+let mut data = Data::new(&model);
+data.reset_to_keyframe(&model, 0);
+data.ctrl[0] = 0.5;
+data.step(&model);                     // mj_step
+let tip = data.sensor(&model, "tip");  // sensordata, MuJoCo's layout
+data.inverse(&model);                  // mj_inverse: data.qfrc_inverse
+
+// Many states side by side (rayon with the `parallel` feature).
+let runs = threers_physics::mj::rollout::rollout(&model, &mut states, &controls, 500);
+
+// Or mirrored into a world and a scene: kinematic bodies other bodies
+// collide with, nodes that follow, and skins bent over them.
+let mut arm = MjRobot::spawn(&robot_model, &mut world, Some((&mut arena, root)))?;
+arm.set_control("shoulder", 0.3);
+arm.step(&mut world, Some(&mut arena), dt);
+```
+
+MJCF composition: `<include>`, and `<asset><model>` with `<attach model
+body prefix>`, which grafts another file's body with everything below it —
+its names prefixed, its default classes, assets, actuators, sensors,
+tendons, equalities and contact elements along. `<composite type="cable">`
+expands to its chain of bodies, with the `mujoco.elasticity.cable` plugin;
+`<deformable><skin>` (inline or `.skn`) follows its bones as MuJoCo's
+`mjv_updateActiveSkin` bends it.
+
+### Parity with MuJoCo
+
+`tests/parity.rs` holds the engine to MuJoCo's own runs. Each scene in
+`crates/threers-physics/parity/manifest.txt` — pendulums, ball joints, a
+tumbling box, contacts (boxes, spheres, stacked boxes, capsule piles,
+meshes on the floor and on each other, a height field, elliptic cones with
+torsion and rolling), actuators (a muscle, PID plugins, adhesion),
+limits, tendons, a four-bar closed by a connect, welds and joint couplings,
+RK4, `implicit` and `implicitfast`, the fluid models, PGS and CG, no-slip
+on both cones, a sensor zoo, contact sensors, a cable, attached models,
+islands falling asleep and woken, rings of both kinds of distance field
+with primitives and meshes dropped on them, a tactile fingertip, PID and
+DC-motor and orientation servos, delays,
+and MuJoCo's humanoid — has MuJoCo's trajectory beside it (`parity/golden`,
+written by `scripts/parity-reference.sh /path/to/mujoco`). MuJoCo is built
+for it with `-ffp-contract=off`: left to itself the compiler fuses
+multiply-adds on arm64, and the goldens would hold one compiler's rounding
+rather than MuJoCo's source arithmetic. `parity/inverse.txt` adds inverse
+dynamics on four scenes. The test prints, per scene, the largest qpos,
+qvel and sensor differences, when they first exceed 1e-3 and 1e-2, the
+compiled masses' difference, and MuJoCo's own noise floor (MuJoCo against
+itself with every qpos nudged by 1e-9), and fails past a scene's bound.
+`mjref` also dumps contacts, states and constraint rows step by step
+(`contacts`, `state`, `inverse` modes), with `dump_contacts` the same on
+this side, for finding where two runs part.
+
+What it shows: the compiled masses match MuJoCo's to the last digit; the
+scenes match MuJoCo bit for bit or to 1e-14 over seconds — contacts in
+MuJoCo's order, the same constraint rows, the same solver iterates, the
+capsule pile included; the humanoid, chaotic and long, stays near MuJoCo's
+own noise floor. Where MuJoCo leans on qhull's ordering of a hull, this
+crate cannot follow: a mesh of fewer than ten vertices on a plane (MuJoCo
+reads its last support vertex as an index into that ordering), the order
+of the extra contacts a mesh lying on a plane gets (its hull graph's
+neighbour order), and the triangles of a mesh given only by vertices (its
+hull's, in qhull's order, which orders its triangle hierarchy). This
+crate's own body-coordinate world is tracked beside it: it strays by
+millimetres to radians within a second.
+
+Flexcomps with `full` dofs are in the joint-space engine: each point a
+body of three slides, placed among its parent's children where the
+flexcomp stands (as MuJoCo adds them, so dofs line up), with cloth
+stretch and bending, solid stretch, edge springs and edge equalities.
+Their vertices touch planes as spheres of the flex's radius; spheres,
+capsules and boxes collide with cloth triangles and cable segments, and
+such a contact's push is spread over the element's vertices by inverse
+distance. `flex_basic`, `flex_floor` and `flex_geoms` hold them to
+MuJoCo. From 60 dofs on MuJoCo keeps constraint rows sparse; the rows
+here carry its column patterns, so `J·v` sums in its order, but the
+Newton step still factors a dense Hessian where MuJoCo factors a sparse
+one, so such models agree to about 1e-12 rather than bit for bit.
+
+Not in the joint-space engine yet: flex self-collision and flex-flex
+contacts, ellipsoids, cylinders and meshes against flex elements (MuJoCo's
+GJK on a flex element), flex-SDF and height-field-flex collisions,
+interpolated (`trilinear`, `quadratic`) flexes and `radial`/`2d` dofs,
+the solid, membrane and shell elasticity plugins, the tactile sensor's
+slip channels (they need per-vertex tangent frames), MuJoCo's sparse
+Newton factorization, and the MJB file format.
 
 # Mechanisms
 

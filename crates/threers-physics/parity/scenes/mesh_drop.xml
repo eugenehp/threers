@@ -1,0 +1,18 @@
+<mujoco model="mesh_drop">
+  <!-- Convex meshes (icosahedra) falling onto a floor and onto each other,
+       and an ellipsoid onto a sphere: plane-mesh, mesh-mesh with clipped
+       faces, and the general convex path. Meshes with fewer than ten
+       vertices are left out: MuJoCo's plane-mesh collider reads their last
+       support vertex as an index into qhull's ordering of the hull, which
+       no other hull builder reproduces. -->
+  <asset>
+    <mesh name="ico" vertex="0 -0.08 -0.129443  -0.08 -0.129443 0  -0.129443 0 -0.08  0 -0.08 0.129443  -0.08 0.129443 0  0.129443 0 -0.08  0 0.08 -0.129443  0.08 -0.129443 0  -0.129443 0 0.08  0 0.08 0.129443  0.08 0.129443 0  0.129443 0 0.08"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom type="sphere" size="0.1" pos="0.4 0 0.1"/>
+    <body name="b1" pos="0 0 0.4" euler="20 30 10"><freejoint/><geom type="mesh" mesh="ico" mass="0.5"/></body>
+    <body name="b3" pos="0.03 0.05 0.9" euler="-15 40 70"><freejoint/><geom type="mesh" mesh="ico" mass="0.3"/></body>
+    <body name="b2" pos="0.4 0.02 0.5"><freejoint/><geom type="ellipsoid" size="0.05 0.08 0.04" mass="0.2"/></body>
+  </worldbody>
+</mujoco>

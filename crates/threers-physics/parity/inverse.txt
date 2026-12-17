@@ -1,0 +1,8 @@
+# scene            steps  bound
+#
+# Inverse dynamics: after each step, mj_forward then mj_inverse, and
+# qfrc_inverse compared (absolute, in the dofs' force units).
+arm_actuators      300    1e-9
+box_stack          300    1e-8
+humanoid           100    1e-9
+friction_weld      300    1e-9

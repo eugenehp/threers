@@ -1,0 +1,28 @@
+<mujoco model="spatial_tendon">
+  <!-- A cable from the world over a cylinder to an arm, with a limit and a
+       muscle pulling it. -->
+  <worldbody>
+    <site name="anchor" pos="0 0 1.5"/>
+    <geom name="pulley" type="cylinder" size="0.05 0.02" pos="0.25 0 1.25" euler="90 0 0" contype="0" conaffinity="0"/>
+    <body name="arm" pos="0 0 1">
+      <joint name="hinge" axis="0 1 0" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0.5 0 0" size="0.03" mass="1" contype="0" conaffinity="0"/>
+      <site name="hook" pos="0.45 0 0"/>
+      <site name="side" pos="0.4 0 0.4"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="cable" limited="true" range="0 0.9" stiffness="20">
+      <site site="anchor"/>
+      <geom geom="pulley" sidesite="side"/>
+      <site site="hook"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    <muscle name="muscle" tendon="cable" lengthrange="0.4 0.9" force="40"/>
+  </actuator>
+  <sensor>
+    <tendonpos name="length" tendon="cable"/>
+    <actuatorfrc name="pull" actuator="muscle"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,18 @@
+<mujoco model="rk4_gravcomp">
+  <!-- RK4 with gravity compensation and a filtered, integrating actuator. -->
+  <option integrator="RK4"/>
+  <worldbody>
+    <body name="upper" pos="0 0 1" gravcomp="0.5">
+      <joint name="j1" axis="0 1 0" damping="0.1"/>
+      <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.04" mass="1" contype="0" conaffinity="0"/>
+      <body name="lower" pos="0.4 0 0">
+        <joint name="j2" axis="0 1 0"/>
+        <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.5" contype="0" conaffinity="0"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <general name="filtered" joint="j1" dyntype="filter" dynprm="0.05" gainprm="5" ctrlrange="-1 1"/>
+    <general name="integrating" joint="j2" dyntype="integrator" gainprm="2" actlimited="true" actrange="-1 1" ctrlrange="-1 1"/>
+  </actuator>
+</mujoco>

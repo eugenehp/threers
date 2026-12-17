@@ -1,0 +1,44 @@
+<mujoco model="actuators311">
+  <!-- MuJoCo 3.11's actuators: the built-in PID servo (position and velocity
+       setpoints, an integral with its clamp, a slew limit), a DC motor with
+       inductance, a thermal model, cogging and LuGre friction, a servo whose
+       damping is a ratio of critical and whose range comes from its joint,
+       actuator armature and damping, and joints with polynomial springs and
+       dampers. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="pid" type="hinge" axis="0 1 0" damping="0.05 0.02 0.01"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.5"/>
+    </body>
+    <body name="b" pos="0.6 0 1">
+      <joint name="pidi" type="hinge" axis="0 1 0" stiffness="0.5 0.3 0.2"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.3" size="0.03" mass="0.5"/>
+    </body>
+    <body name="c" pos="1.2 0 1">
+      <joint name="motor" type="hinge" axis="1 0 0"/>
+      <geom type="box" size="0.05 0.2 0.02" mass="0.4"/>
+    </body>
+    <body name="d" pos="1.8 0 1">
+      <joint name="servo" type="hinge" axis="0 1 0" range="-60 45"/>
+      <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.03" mass="0.3"/>
+    </body>
+    <body name="e" pos="2.4 0 1">
+      <joint name="slide" type="slide" axis="0 0 1" stiffness="20 0 50" damping="0.3 0.1 0"/>
+      <geom type="sphere" size="0.05" mass="0.2"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <pid name="pid" joint="pid" kp="20" kv="1" slewmax="3" posrange="-1 1" velrange="-2 2"/>
+    <pid name="pidi" joint="pidi" kp="15" dampratio="0.7" ki="4" imax="0.3" input="pos ff" ffrange="-0.5 0.5"/>
+    <dcmotor name="dc" joint="motor" motorconst="0.05" resistance="2" inductance="0.004"
+             saturation="0.4" cogging="0.01 6 0.2" thermal="5 20 0 0.004 25 25"
+             lugre="200 0.5 0.02 0.03 0.1" ctrlrange="-12 12" damping="0.002"/>
+    <position name="servo" joint="servo" kp="8" dampratio="1" inheritrange="0.8"
+              armature="0.01" damping="0.05"/>
+  </actuator>
+  <sensor>
+    <actuatorfrc actuator="dc"/>
+    <jointvel joint="motor"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,8 @@
+<mujoco model="pgs_pyramid">
+  <!-- PGS on a box sliding to rest on a ramp: the dual solver. -->
+  <option solver="PGS" iterations="200"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1" euler="0 15 0" friction="0.6"/>
+    <body name="b1" pos="0 0 0.15" euler="0 15 0"><freejoint/><geom type="box" size="0.1 0.1 0.05" mass="1"/></body>
+  </worldbody>
+</mujoco>

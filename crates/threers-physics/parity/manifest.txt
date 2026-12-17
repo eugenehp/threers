@@ -1,0 +1,57 @@
+# scene            steps  every  bound
+#
+# Each scene runs `steps` steps of its own timestep in MuJoCo and here, and
+# is compared every `every` steps. `bound` is the largest qpos difference the
+# test allows the joint-space engine over the run (metres or radians;
+# quaternions by the angle between them); "-" tracks the scene in the report
+# without failing on it; a fifth column `mj-only` leaves out the
+# body-coordinate world, whose run would take minutes on the scene. The
+# humanoid, chaotic and long, is bounded near MuJoCo's own noise floor.
+#
+# The references come from MuJoCo built with -ffp-contract=off (see
+# scripts/parity-reference.sh): fused multiply-adds would otherwise put
+# MuJoCo's own rounding, not its source arithmetic, in the goldens.
+pendulum           1500   5      1e-12
+double_pendulum    1000   5      1e-12
+slider_spring      1500   5      1e-12
+ball_joint         1500   5      1e-12
+tumbling_box       2500   5      1e-12
+box_drop           1000   5      1e-12
+sphere_roll        1000   5      1e-12
+arm_actuators      1500   5      1e-12
+joint_limit        1000   5      1e-12
+fixed_tendon       1500   5      1e-12
+four_bar           1500   5      1e-12
+humanoid           400    2      1e-3
+elliptic_torsion   1000   5      1e-12
+box_stack          1000   5      1e-12
+capsule_pile       1000   5      1e-12
+friction_weld      1500   5      1e-12
+spatial_tendon     1500   5      1e-7
+rk4_gravcomp       1500   5      1e-11
+implicitfast_servo 600    2      1e-12
+implicit_fluid     1000   5      1e-12
+pgs_pyramid        1000   5      1e-12
+sensors            1000   5      1e-12
+mesh_drop          1000   5      1e-11
+cable              1000   5      1e-8
+height_field       1000   5      1e-12
+contact_sensors    1000   5      1e-12
+noslip              1000   5      1e-9
+noslip_elliptic     1000   5      1e-9
+implicit_rne       500    5      1e-12
+pid                1500   5      1e-12
+attach             1000   5      1e-12
+sleep              1500   5      1e-12
+sdf_torus          400    5      1e-12
+tactile            800    5      1e-12
+sdf_plugin         550    5      1e-12  mj-only
+actuators311       1000   5      1e-12
+delays             1000   5      1e-12
+orientation        1000   5      1e-12
+flex_basic         1000   5      1e-12  mj-only
+flex_floor         1000   5      1e-12  mj-only
+flex_geoms         1500   5      1e-12  mj-only
+flex_convex        1500   5      1e-10  mj-only
+flex_terrain       800    5      1e-10  mj-only
+flex_self          1000   5      1e-10  mj-only

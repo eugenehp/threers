@@ -1,0 +1,24 @@
+<mujoco model="pid">
+  <!-- MuJoCo's mujoco.pid actuator plugin: a plain PID, one with an
+       integral limit and a slew limit, and one behind a control filter. -->
+  <extension>
+    <plugin plugin="mujoco.pid">
+      <instance name="plain"><config key="kp" value="40"/><config key="ki" value="10"/><config key="kd" value="2"/></instance>
+      <instance name="limited"><config key="kp" value="30"/><config key="ki" value="20"/><config key="kd" value="1"/><config key="imax" value="2"/><config key="slewmax" value="3"/></instance>
+      <instance name="filtered"><config key="kp" value="25"/><config key="kd" value="1.5"/></instance>
+    </plugin>
+  </extension>
+  <worldbody>
+    <body name="a" pos="0 0 1"><joint name="ja" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/></body>
+    <body name="b" pos="0.6 0 1"><joint name="jb" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/></body>
+    <body name="c" pos="1.2 0 1"><joint name="jc" type="slide" axis="0 0 1"/>
+      <geom type="box" size="0.05 0.05 0.05" mass="0.5"/></body>
+  </worldbody>
+  <actuator>
+    <plugin joint="ja" plugin="mujoco.pid" instance="plain" actdim="1" ctrlrange="-1 1"/>
+    <plugin joint="jb" plugin="mujoco.pid" instance="limited" actdim="2" ctrlrange="-1 1"/>
+    <plugin joint="jc" plugin="mujoco.pid" instance="filtered" actdim="1" dyntype="filter" dynprm="0.05" ctrlrange="-0.2 0.2"/>
+  </actuator>
+</mujoco>

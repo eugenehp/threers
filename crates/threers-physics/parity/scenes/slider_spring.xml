@@ -1,0 +1,15 @@
+<mujoco model="slider_spring">
+  <!-- A mass on a horizontal spring with damping and dry friction. -->
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="cart" pos="0 0 0.5">
+      <joint name="slide" type="slide" axis="1 0 0" stiffness="40" damping="0.4" frictionloss="0.2" springref="0"/>
+      <geom type="box" size="0.1 0.1 0.1" mass="2" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <keyframe><key name="init" qpos="0.3"/></keyframe>
+  <sensor>
+    <jointpos name="x" joint="slide"/>
+    <jointvel name="v" joint="slide"/>
+  </sensor>
+</mujoco>

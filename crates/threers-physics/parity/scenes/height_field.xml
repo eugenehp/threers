@@ -1,0 +1,14 @@
+<mujoco model="height_field">
+  <!-- A ball, a capsule and an ellipsoid dropped on a height field: convex
+       against MuJoCo's cell prisms. (A box resting on the prisms' flat tops
+       is left out: which corner EPA reports there turns on the last bit,
+       in MuJoCo as here.) -->
+  <asset><hfield name="terrain" nrow="5" ncol="6" size="1 1 0.2 0.1"
+    elevation="0 0.1 0.3 0.2 0.1 0  0.2 0.5 0.8 0.4 0.2 0.1  0.1 0.4 1 0.6 0.3 0.1  0 0.2 0.5 0.3 0.1 0  0 0 0.1 0.1 0 0"/></asset>
+  <worldbody>
+    <geom type="hfield" hfield="terrain"/>
+    <body name="ball" pos="0.1 -0.05 0.5"><freejoint/><geom type="sphere" size="0.08" mass="0.3"/></body>
+    <body name="capsule" pos="-0.4 0.3 0.5" euler="10 20 30"><freejoint/><geom type="capsule" size="0.04 0.08" mass="0.3"/></body>
+    <body name="egg" pos="0.5 0.4 0.45" euler="30 10 0"><freejoint/><geom type="ellipsoid" size="0.07 0.05 0.04" mass="0.2"/></body>
+  </worldbody>
+</mujoco>

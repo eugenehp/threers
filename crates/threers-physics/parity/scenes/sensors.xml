@@ -1,0 +1,31 @@
+<mujoco model="sensors">
+  <!-- A sensor zoo on a swinging, colliding arm. -->
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="arm" pos="0 0 0.5">
+      <joint name="hinge" axis="0 1 0" damping="0.05" range="-60 60"/>
+      <geom type="capsule" fromto="0 0 0 0.45 0 0" size="0.03" mass="1"/>
+      <site name="tip" pos="0.45 0 0" size="0.05"/>
+      <site name="root" pos="0 0 0" euler="0 0 30"/>
+    </body>
+  </worldbody>
+  <keyframe><key qpos="0.5"/></keyframe>
+  <sensor>
+    <accelerometer site="tip"/>
+    <velocimeter site="tip"/>
+    <gyro site="tip"/>
+    <force site="root"/>
+    <torque site="root"/>
+    <touch site="tip"/>
+    <framelinacc objtype="site" objname="tip"/>
+    <frameangacc objtype="body" objname="arm"/>
+    <framepos objtype="site" objname="tip" reftype="site" refname="root"/>
+    <framelinvel objtype="site" objname="tip" reftype="site" refname="root"/>
+    <subtreecom body="arm"/>
+    <subtreelinvel body="arm"/>
+    <subtreeangmom body="arm"/>
+    <magnetometer site="tip"/>
+    <rangefinder site="tip"/>
+    <jointlimitfrc joint="hinge"/>
+  </sensor>
+</mujoco>

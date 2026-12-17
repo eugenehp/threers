@@ -1,0 +1,11 @@
+<mujoco model="capsule_pile">
+  <!-- Capsules and cylinders tumbling onto a box and the floor: capsule-box,
+       capsule-capsule, plane-cylinder. -->
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom type="box" size="0.3 0.3 0.05" pos="0 0 0.05"/>
+    <body name="b1" pos="0 0 0.4" euler="10 80 0"><freejoint/><geom type="capsule" size="0.04 0.2" mass="0.5"/></body>
+    <body name="b2" pos="0.05 0 0.6" euler="70 20 0"><freejoint/><geom type="capsule" size="0.05 0.15" mass="0.4"/></body>
+    <body name="b3" pos="0.5 0.2 0.3" euler="30 40 0"><freejoint/><geom type="cylinder" size="0.08 0.05" mass="0.3"/></body>
+  </worldbody>
+</mujoco>

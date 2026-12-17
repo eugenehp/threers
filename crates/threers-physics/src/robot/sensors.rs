@@ -1264,6 +1264,9 @@ impl SpawnedRobot {
                     long = Some(self.contact_reading(world, spec, contact_dt));
                 }
                 SensorKind::Clock => v[0] = world.time() as f32,
+                // Taxels need signed-distance queries; only the joint-space
+                // engine reads them.
+                SensorKind::Tactile { .. } => {}
             }
 
             let sensor = &self.sensors[k];
@@ -1784,6 +1787,7 @@ impl SpawnedRobot {
                     self.frames.sites.contains_key(site) && self.has_camera(camera)
                 }
                 SensorKind::Clock => true,
+                SensorKind::Tactile { .. } => false,
             };
             let known = known
                 && spec

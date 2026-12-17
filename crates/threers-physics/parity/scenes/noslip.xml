@@ -1,0 +1,14 @@
+<mujoco model="noslip">
+  <!-- MuJoCo's no-slip pass after the main solve: a box sliding to rest, a
+       ball rolling, and a hinge with friction loss, on pyramidal cones.
+       noslip_elliptic.xml does the same on elliptic cones. -->
+  <option noslip_iterations="10"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1" friction="0.6"/>
+    <body name="box" pos="0 0 0.05"><freejoint/><geom type="box" size="0.05 0.05 0.05" mass="0.3"/></body>
+    <body name="ball" pos="0.5 0.3 0.06"><freejoint/><geom type="sphere" size="0.06" mass="0.2"/></body>
+    <body name="arm" pos="-0.5 0 0.5"><joint name="hinge" axis="0 1 0" frictionloss="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/></body>
+  </worldbody>
+  <keyframe><key qvel="1.5 0.4 0 0 0 2  0.8 -0.6 0 0 0 0  3"/></keyframe>
+</mujoco>

@@ -1,0 +1,16 @@
+<mujoco model="tumbling_box">
+  <!-- A free box in zero gravity spinning near its intermediate axis:
+       the gyroscopic term, and the flip it causes. -->
+  <option gravity="0 0 0"/>
+  <worldbody>
+    <body name="box" pos="0 0 1">
+      <freejoint name="free"/>
+      <geom type="box" size="0.3 0.15 0.05" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <keyframe><key name="init" qpos="0 0 1 1 0 0 0" qvel="0.1 0 0 0.05 4 0.05"/></keyframe>
+  <sensor>
+    <framequat name="attitude" objtype="body" objname="box"/>
+    <frameangvel name="spin" objtype="body" objname="box"/>
+  </sensor>
+</mujoco>

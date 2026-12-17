@@ -1,0 +1,262 @@
+// MuJoCo's side of the parity harness: step a model and write its trajectory.
+//
+//     mjref scene.xml steps every out.txt
+//     mjref scene.xml steps every out.txt perturb
+//     mjref scene.xml bodies out.txt
+//     mjref scene.xml contacts steps out.txt
+//     mjref scene.xml inverse steps out.txt
+//     mjref scene.xml state steps out.txt
+//
+// With `perturb`, every qpos is nudged by up to that much at the start
+// (quaternions renormalized): MuJoCo against itself, the scene's noise
+// floor — how far a run strays from a difference that small.
+//
+// The contacts form is for debugging collisions: after each step's
+// mj_forward, one line per contact — step, geoms, distance, position and
+// normal.
+//
+// The inverse form steps the model and after each step runs mj_forward
+// then mj_inverse at that state, one line per step: step and qfrc_inverse.
+//
+// The state form, for debugging, writes after each step's mj_forward one
+// line per quantity: "step name values...", for qpos, qvel, qacc,
+// qfrc_actuator, qfrc_passive, qfrc_constraint and actuator_force.
+//
+// The bodies form writes the compiled bodies, one line each: name, mass,
+// centre of mass in the body's frame, and principal moments (sorted).
+//
+// A model with keyframes starts from its first. Every `every` steps (and at step 0) one line: time, qpos, qvel, sensordata
+// and the contact count. Controls follow `parity_ctrl`, the same formula the
+// Rust side uses, so both runs see the same inputs. Built and run by
+// scripts/parity-reference.sh against a MuJoCo build.
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <mujoco/mujoco.h>
+
+// Actuator k's control at time t: a slow sine per actuator, inside its
+// control range when it has one.
+static double parity_ctrl(const mjModel* m, int k, double t) {
+  double s = sin(2.0 * mjPI * 0.5 * (k + 1) * t);
+  if (m->actuator_ctrllimited[k]) {
+    double lo = m->actuator_ctrlrange[2 * k], hi = m->actuator_ctrlrange[2 * k + 1];
+    return 0.5 * (lo + hi) + 0.5 * (hi - lo) * s;
+  }
+  return s;
+}
+
+static void row(FILE* f, const mjModel* m, const mjData* d) {
+  fprintf(f, "%.17g", d->time);
+  for (int i = 0; i < m->nq; i++) fprintf(f, " %.17g", d->qpos[i]);
+  for (int i = 0; i < m->nv; i++) fprintf(f, " %.17g", d->qvel[i]);
+  for (int i = 0; i < m->nsensordata; i++) fprintf(f, " %.17g", d->sensordata[i]);
+  fprintf(f, " %lld\n", (long long)d->ncon);
+}
+
+static int cmp(const void* a, const void* b) {
+  double x = *(const double*)a, y = *(const double*)b;
+  return (x > y) - (x < y);
+}
+
+static int bodies(const mjModel* m, const char* path) {
+  FILE* f = fopen(path, "w");
+  if (!f) {
+    perror(path);
+    return 1;
+  }
+  for (int b = 1; b < m->nbody; b++) {
+    double moments[3] = {m->body_inertia[3 * b], m->body_inertia[3 * b + 1],
+                         m->body_inertia[3 * b + 2]};
+    qsort(moments, 3, sizeof(double), cmp);
+    fprintf(f, "%s %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", mj_id2name(m, mjOBJ_BODY, b),
+            m->body_mass[b], m->body_ipos[3 * b], m->body_ipos[3 * b + 1], m->body_ipos[3 * b + 2],
+            moments[0], moments[1], moments[2]);
+  }
+  fclose(f);
+  return 0;
+}
+
+int main(int argc, char** argv) {
+  // MuJoCo's first-party plugins (elasticity, actuators, sensors), when built.
+  const char* plugins = getenv("MUJOCO_PLUGIN_DIR");
+  if (plugins) mj_loadAllPluginLibraries(plugins, NULL);
+  if (argc == 4 && !strcmp(argv[2], "bodies")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    int r = bodies(m, argv[3]);
+    mj_deleteModel(m);
+    return r;
+  }
+  if (argc == 5 && !strcmp(argv[2], "inverse")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s <= steps; s++) {
+      if (s > 0) {
+        for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+        mj_step(m, d);
+      }
+      mj_forward(m, d);
+      mj_inverse(m, d);
+      fprintf(f, "%d", s);
+      for (int i = 0; i < m->nv; i++) fprintf(f, " %.17g", d->qfrc_inverse[i]);
+      fprintf(f, "\n");
+    }
+    fclose(f);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+  if (argc == 5 && !strcmp(argv[2], "state")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s <= steps; s++) {
+      if (s > 0) {
+        for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+        mj_step(m, d);
+      }
+      for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+      mj_forward(m, d);
+      const char* names[10] = {"qpos", "qvel", "qacc", "qfrc_actuator", "qfrc_passive",
+                               "qfrc_constraint", "actuator_force", "act", "act_dot",
+                               "sensordata"};
+      const mjtNum* vals[10] = {d->qpos, d->qvel, d->qacc, d->qfrc_actuator, d->qfrc_passive,
+                                d->qfrc_constraint, d->actuator_force, d->act, d->act_dot,
+                                d->sensordata};
+      int sizes[10] = {(int)m->nq, (int)m->nv, (int)m->nv, (int)m->nv, (int)m->nv, (int)m->nv,
+                       (int)m->nout, (int)m->na, (int)m->na, (int)m->nsensordata};
+      for (int q = 0; q < 10; q++) {
+        fprintf(f, "%d %s", s, names[q]);
+        for (int i = 0; i < sizes[q]; i++) fprintf(f, " %.17g", vals[q][i]);
+        fprintf(f, "\n");
+      }
+      fprintf(f, "%d niter %d %d %d %d\n", s, d->nisland, d->solver_niter[0], d->solver_niter[1],
+              d->solver_niter[2]);
+      const char* enames[6] = {"efc_pos", "efc_margin", "efc_D", "efc_R", "efc_aref", "efc_force"};
+      const mjtNum* evals[6] = {d->efc_pos, d->efc_margin, d->efc_D, d->efc_R, d->efc_aref,
+                                d->efc_force};
+      for (int q = 0; q < 6; q++) {
+        fprintf(f, "%d %s", s, enames[q]);
+        for (int i = 0; i < d->nefc; i++) fprintf(f, " %.17g", evals[q][i]);
+        fprintf(f, "\n");
+      }
+    }
+    fclose(f);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+  if (argc == 5 && !strcmp(argv[2], "contacts")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s <= steps; s++) {
+      if (s > 0) {
+        for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+        mj_step(m, d);
+      }
+      mj_forward(m, d);
+      for (int c = 0; c < d->ncon; c++) {
+        const mjContact* con = d->contact + c;
+        // a flex side as -1000 - element, or -100000 - vertex
+        int id[2];
+        for (int k = 0; k < 2; k++) {
+          id[k] = con->geom[k] >= 0 ? con->geom[k] :
+                  con->elem[k] >= 0 ? -1000 - con->elem[k] : -100000 - con->vert[k];
+        }
+        fprintf(f, "%d %d %d %.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", s, id[0],
+                id[1], con->dist, con->pos[0], con->pos[1], con->pos[2], con->frame[0],
+                con->frame[1], con->frame[2]);
+      }
+    }
+    fclose(f);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+  if (argc != 5 && argc != 6) {
+    fprintf(stderr, "usage: %s scene.xml steps every out.txt [perturb]\n", argv[0]);
+    return 2;
+  }
+  char error[1000] = "";
+  mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+  if (!m) {
+    fprintf(stderr, "%s: %s\n", argv[1], error);
+    return 1;
+  }
+  mjData* d = mj_makeData(m);
+  int steps = atoi(argv[2]), every = atoi(argv[3]);
+  FILE* f = fopen(argv[4], "w");
+  if (!f) {
+    perror(argv[4]);
+    return 1;
+  }
+  fprintf(f, "# mujoco %s nq %lld nv %lld nsensordata %lld nu %lld timestep %.17g\n",
+          mj_versionString(), (long long)m->nq, (long long)m->nv,
+          (long long)m->nsensordata, (long long)m->nu, m->opt.timestep);
+  if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+  if (argc == 6) {
+    double eps = atof(argv[5]);
+    unsigned int seed = 12345;
+    for (int i = 0; i < m->nq; i++) {
+      seed = seed * 1103515245u + 12345u;
+      d->qpos[i] += eps * (2.0 * ((seed >> 8) & 0xFFFF) / 65535.0 - 1.0);
+    }
+    for (int j = 0; j < m->njnt; j++) {
+      if (m->jnt_type[j] == mjJNT_FREE) mju_normalize4(d->qpos + m->jnt_qposadr[j] + 3);
+      if (m->jnt_type[j] == mjJNT_BALL) mju_normalize4(d->qpos + m->jnt_qposadr[j]);
+    }
+  }
+  mj_forward(m, d);
+  row(f, m, d);
+  for (int s = 1; s <= steps; s++) {
+    for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+    mj_step(m, d);
+    if (s % every == 0) row(f, m, d);
+  }
+  fclose(f);
+  mj_deleteData(d);
+  mj_deleteModel(m);
+  return 0;
+}

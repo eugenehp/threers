@@ -1,0 +1,16 @@
+<mujoco model="elliptic_torsion">
+  <!-- Elliptic cones with torsional and rolling friction (condim 6): a
+       spinning ball on a tilted floor. -->
+  <option cone="elliptic" impratio="2"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="3 3 .1" euler="8 0 0" condim="6" friction="0.8 0.02 0.002"/>
+    <body name="ball" pos="0 0 0.2">
+      <freejoint/>
+      <geom type="sphere" size="0.1" mass="1" condim="6"/>
+    </body>
+  </worldbody>
+  <keyframe><key qpos="0 0 0.115 1 0 0 0" qvel="0.5 0 0 0 0 20"/></keyframe>
+  <sensor>
+    <frameangvel name="spin" objtype="body" objname="ball"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,20 @@
+<mujoco model="implicitfast_servo">
+  <!-- implicitfast: stiff velocity servos and damping integrated implicitly;
+       a free body's gyroscopic term solved on its own. -->
+  <option integrator="implicitfast" timestep="0.005"/>
+  <worldbody>
+    <body name="arm" pos="0 0 1">
+      <joint name="j" axis="0 1 0" damping="5"/>
+      <geom type="box" size="0.3 0.03 0.03" pos="0.3 0 0" mass="0.3" contype="0" conaffinity="0"/>
+    </body>
+    <body name="spinner" pos="1 0 1">
+      <freejoint/>
+      <geom type="box" size="0.3 0.15 0.05" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="servo" joint="j" kv="20" ctrlrange="-2 2"/>
+  </actuator>
+  <keyframe><key qpos="0 1 0 1 1 0 0 0" qvel="0 0 0 0 0.05 6 0.05"/></keyframe>
+  <option gravity="0 0 -9.81"/>
+</mujoco>

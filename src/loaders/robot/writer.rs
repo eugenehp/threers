@@ -503,63 +503,101 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("range", l.range);
             t = t.child(camlight_mode(lt, &l.mode));
         }
-        for f in model.flexes.iter().filter(|f| f.body == i) {
-            let points: Vec<f32> = f.points.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
-            let elements: Vec<f32> = f.elements.iter().flatten().map(|&k| k as f32).collect();
-            let mut ft = Tag::new("flexcomp")
-                .attr("name", &f.name)
-                .attr("type", "direct")
-                .attr("dim", f.dim)
-                .attr("point", nums(&points))
-                .attr("element", nums(&elements))
-                .attr("mass", f.mass)
-                .attr("radius", f.radius)
-                .opt("rgba", f.rgba.map(srgba))
-                .opt("material", f.material.as_ref());
-            if !f.pinned.is_empty() {
-                ft = ft.child(
-                    Tag::new("pin").attr(
-                        "id",
-                        f.pinned
-                            .iter()
-                            .map(|k| k.to_string())
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    ),
-                );
-            }
-            if f.edge_equality || f.edge_stiffness != 0.0 || f.edge_damping != 0.0 {
-                ft = ft.child(
-                    Tag::new("edge")
-                        .attr("equality", f.edge_equality)
-                        .attr("stiffness", f.edge_stiffness)
-                        .attr("damping", f.edge_damping),
-                );
-            }
-            if f.young > 0.0 {
-                let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
-                ft = ft.child(
-                    Tag::new("elasticity")
-                        .attr("young", f.young)
-                        .attr("poisson", f.poisson)
-                        .attr("thickness", f.thickness)
-                        .attr("damping", f.damping)
-                        .attr("elastic2d", mode),
-                );
-            }
-            let c = f.contact;
-            ft = ft.child(
-                contact(Tag::new("contact"), &c)
-                    .attr("contype", c.contype)
-                    .attr("conaffinity", c.conaffinity),
-            );
-            t = t.child(ft);
-        }
         t
+    };
+    let flex_tag = |f: &super::RobotFlex| -> Tag {
+        let points: Vec<f32> = f.points.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+        let elements: Vec<f32> = f.elements.iter().flatten().map(|&k| k as f32).collect();
+        let mut ft = Tag::new("flexcomp")
+            .attr("name", &f.name)
+            .attr("type", "direct")
+            .attr("dim", f.dim)
+            .attr("point", nums(&points))
+            .attr("element", nums(&elements))
+            .attr("mass", f.mass)
+            .attr("radius", f.radius)
+            .opt("rgba", f.rgba.map(srgba))
+            .opt("material", f.material.as_ref());
+        if !f.pinned.is_empty() {
+            ft = ft.child(
+                Tag::new("pin").attr(
+                    "id",
+                    f.pinned
+                        .iter()
+                        .map(|k| k.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            );
+        }
+        if f.edge_equality || f.edge_stiffness != 0.0 || f.edge_damping != 0.0 {
+            ft = ft.child(
+                Tag::new("edge")
+                    .attr("equality", f.edge_equality)
+                    .attr("stiffness", f.edge_stiffness)
+                    .attr("damping", f.edge_damping),
+            );
+        }
+        if f.young > 0.0 {
+            let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
+            ft = ft.child(
+                Tag::new("elasticity")
+                    .attr("young", f.young)
+                    .attr("poisson", f.poisson)
+                    .attr("thickness", f.thickness)
+                    .attr("damping", f.damping)
+                    .attr("elastic2d", mode),
+            );
+        }
+        let c = f.contact;
+        ft = ft.child(
+            {
+                let mut ct = contact(Tag::new("contact"), &c)
+                    .attr("contype", c.contype)
+                    .attr("conaffinity", c.conaffinity);
+                if let Some(ex) = &f.exact {
+                    let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
+                    ct = ct
+                        .attr("selfcollide", mode)
+                        .attr("internal", ex.internal)
+                        .attr("activelayers", ex.activelayers);
+                }
+                ct
+            },
+        );
+        ft
     };
     // Bodies, children within their parents. The MJCF world body's own
     // contents go straight in <worldbody>.
-    fn body_tag(model: &RobotModel, i: usize, fill: &dyn Fn(usize, Tag) -> Tag) -> Tag {
+    // A body's flexcomps go among its child bodies where they stood.
+    type Flexes<'a> = &'a dyn Fn(&super::RobotFlex) -> Tag;
+    fn nest(
+        model: &RobotModel,
+        mut t: Tag,
+        owner: usize,
+        kids: &[usize],
+        fill: &dyn Fn(usize, Tag) -> Tag,
+        flex_tag: Flexes,
+    ) -> Tag {
+        let at = |f: &super::RobotFlex| f.exact.as_ref().map_or(0, |x| x.bodies_before);
+        for slot in 0..=kids.len() {
+            for f in model.flexes.iter().filter(|f| f.body == owner) {
+                if at(f).min(kids.len()) == slot {
+                    t = t.child(flex_tag(f));
+                }
+            }
+            if let Some(&c) = kids.get(slot) {
+                t = t.child(body_tag(model, c, fill, flex_tag));
+            }
+        }
+        t
+    }
+    fn body_tag(
+        model: &RobotModel,
+        i: usize,
+        fill: &dyn Fn(usize, Tag) -> Tag,
+        flex_tag: Flexes,
+    ) -> Tag {
         let b = &model.bodies[i];
         let mut t = placed(Tag::new("body").attr("name", &b.name), &b.pose);
         if b.mocap {
@@ -569,21 +607,31 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             t = t.attr("gravcomp", b.gravcomp);
         }
         t = fill(i, t);
-        for c in (0..model.bodies.len()).filter(|&c| model.bodies[c].parent == Some(i)) {
-            t = t.child(body_tag(model, c, fill));
-        }
-        t
+        let kids: Vec<usize> = (0..model.bodies.len())
+            .filter(|&c| model.bodies[c].parent == Some(i))
+            .collect();
+        nest(model, t, i, &kids, fill, flex_tag)
     }
     let mut world = Tag::new("worldbody");
-    for i in (0..model.bodies.len()).filter(|&i| model.bodies[i].parent.is_none()) {
+    let tops: Vec<usize> = (0..model.bodies.len())
+        .filter(|&i| model.bodies[i].parent.is_none())
+        .collect();
+    let is_world = |i: usize| {
         let b = &model.bodies[i];
-        if b.name == "world" && b.joints.is_empty() && b.pose == Pose::IDENTITY {
-            world = fill(i, world);
-            for c in (0..model.bodies.len()).filter(|&c| model.bodies[c].parent == Some(i)) {
-                world = world.child(body_tag(model, c, &fill));
-            }
-        } else {
-            world = world.child(body_tag(model, i, &fill));
+        b.name == "world" && b.joints.is_empty() && b.pose == Pose::IDENTITY
+    };
+    if let Some(&w) = tops.iter().find(|&&i| is_world(i)) {
+        // The world's children: the top-level bodies and any it parents.
+        world = fill(w, world);
+        let kids: Vec<usize> = (0..model.bodies.len())
+            .filter(|&c| {
+                c != w && (model.bodies[c].parent.is_none() || model.bodies[c].parent == Some(w))
+            })
+            .collect();
+        world = nest(model, world, w, &kids, &fill, &flex_tag);
+    } else {
+        for &i in &tops {
+            world = world.child(body_tag(model, i, &fill, &flex_tag));
         }
     }
     root = root.child(world);
@@ -877,6 +925,9 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             SensorKind::EnergyPotential => Tag::new("e_potential"),
             SensorKind::EnergyKinetic => Tag::new("e_kinetic"),
             SensorKind::Clock => Tag::new("clock"),
+            SensorKind::Tactile { geom, mesh, .. } => {
+                Tag::new("tactile").attr("geom", geom).attr("mesh", mesh)
+            }
             SensorKind::Contact(c) => {
                 let names = [
                     "found", "force", "torque", "dist", "pos", "normal", "tangent",

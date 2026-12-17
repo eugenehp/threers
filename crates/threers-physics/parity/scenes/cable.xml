@@ -1,0 +1,20 @@
+<mujoco model="cable">
+  <!-- A cable composite with the elasticity plugin, pinned at one end,
+       sagging under gravity and settling. -->
+  <extension>
+    <plugin plugin="mujoco.elasticity.cable"/>
+  </extension>
+  <worldbody>
+    <body name="anchor" pos="0 0 1">
+      <composite type="cable" curve="s 0 0" count="21 1 1" size="1 0.1 2" offset="0 0 0" initial="none">
+        <plugin plugin="mujoco.elasticity.cable">
+          <config key="twist" value="1e6"/>
+          <config key="bend" value="1e6"/>
+          <config key="vmax" value="0"/>
+        </plugin>
+        <joint kind="main" damping="0.02"/>
+        <geom type="capsule" size=".005" rgba=".8 .2 .1 1" density="1000"/>
+      </composite>
+    </body>
+  </worldbody>
+</mujoco>

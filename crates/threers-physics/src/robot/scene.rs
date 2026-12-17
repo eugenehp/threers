@@ -38,7 +38,7 @@ pub(super) struct LightRig {
 
 /// Textures turned into this renderer's, made once each.
 #[derive(Default)]
-pub(super) struct Looks {
+pub(crate) struct Looks {
     flat: HashMap<String, Arc<Texture>>,
     atlases: HashMap<String, Arc<Texture>>,
 }

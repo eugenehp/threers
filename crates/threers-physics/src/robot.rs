@@ -59,8 +59,8 @@ mod flex;
 pub use dynamics::{Jacobians, TransitionDerivatives};
 #[cfg(test)]
 mod option_tests;
-mod passive;
-mod scene;
+pub(crate) mod passive;
+pub(crate) mod scene;
 mod sensors;
 mod state;
 
@@ -1418,7 +1418,7 @@ fn height_field(
 }
 
 /// A geom's contact settings as this engine's contact model.
-fn contact_model(c: &threers::loaders::robot::GeomContact) -> crate::contact_model::ContactModel {
+pub(crate) fn contact_model(c: &threers::loaders::robot::GeomContact) -> crate::contact_model::ContactModel {
     crate::contact_model::ContactModel {
         condim: c.condim.clamp(1, 6) as u8,
         friction: c.friction,
@@ -1435,7 +1435,7 @@ fn y_to_z() -> Quaternion {
     Quaternion::from_axis_angle(Vector3::new(1.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2)
 }
 
-fn collider(g: &RobotGeom, local: &Pose, fixed: bool, contacts: bool) -> Result<Collider, String> {
+pub(crate) fn collider(g: &RobotGeom, local: &Pose, fixed: bool, contacts: bool) -> Result<Collider, String> {
     let mut rotation = local.rotation;
     let shape = match &g.shape {
         GeomShape::Sphere { radius } => Shape::ball(*radius),
@@ -1526,7 +1526,7 @@ fn collider(g: &RobotGeom, local: &Pose, fixed: bool, contacts: bool) -> Result<
     Ok(c)
 }
 
-fn visual(
+pub(crate) fn visual(
     g: &RobotGeom,
     local: &Pose,
     model: &RobotModel,
@@ -2469,7 +2469,7 @@ mod tests {
     #[test]
     fn height_field_ground() {
         let model = parse_mjcf(
-            r#"<mujoco><asset><hfield name="ramp" nrow="5" ncol="2" elevation="0 0 1 1 2 2 3 3 4 4" size="2 2 1 .1"/></asset>
+            r#"<mujoco><asset><hfield name="ramp" nrow="5" ncol="2" elevation="4 4 3 3 2 2 1 1 0 0" size="2 2 1 .1"/></asset>
               <worldbody><geom name="ground" type="hfield" hfield="ramp"/>
                 <body name="ball" pos="0 1 1.2"><freejoint/><geom size=".1"/></body>
                 <body name="cart" pos="5 0 1"><freejoint/><geom size=".1"/><geom type="hfield" hfield="ramp"/></body></worldbody></mujoco>"#,

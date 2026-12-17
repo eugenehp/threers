@@ -12,6 +12,10 @@
 //! transmissions, tendons, URDF `<transmission>` — is not dropped silently:
 //! each kind is named once in [`RobotModel::warnings`].
 
+mod attach;
+pub mod sdf_plugin;
+pub use sdf_plugin::{SdfPlugin, SdfShape};
+mod inertia;
 mod mjcf;
 mod urdf;
 mod visual;
@@ -30,6 +34,10 @@ pub use urdf::parse_urdf;
 pub struct Pose {
     pub position: Vector3,
     pub rotation: Quaternion,
+    /// The same pose in double precision — position, then the quaternion
+    /// `[w, x, y, z]` — when it was read straight from the file, for
+    /// engines that need the file's numbers rather than their `f32`s.
+    pub exact: Option<[f64; 7]>,
 }
 
 impl Default for Pose {
@@ -47,10 +55,15 @@ impl Pose {
             z: 0.0,
             w: 1.0,
         },
+        exact: Some([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]),
     };
 
     pub fn new(position: Vector3, rotation: Quaternion) -> Self {
-        Self { position, rotation }
+        Self {
+            position,
+            rotation,
+            exact: None,
+        }
     }
 
     /// `self` then `local`: the pose `local` is given in, placed by `self`.
@@ -58,6 +71,7 @@ impl Pose {
         Pose {
             position: self.transform_point(local.position),
             rotation: self.rotation.multiply(local.rotation).normalize(),
+            exact: None,
         }
     }
 
@@ -74,6 +88,7 @@ impl Pose {
         Pose {
             position: (-self.position).apply_quaternion(r),
             rotation: r,
+            exact: None,
         }
     }
 }
@@ -127,6 +142,8 @@ pub struct RobotModel {
     pub pairs: Vec<ContactPair>,
     /// MJCF `<flexcomp>`s: deformable objects.
     pub flexes: Vec<RobotFlex>,
+    /// MJCF `<skin>`s: meshes whose vertices follow bodies.
+    pub skins: Vec<RobotSkin>,
     /// What the file says that the model has no place for, one line per kind.
     pub warnings: Vec<String>,
 }
@@ -188,6 +205,30 @@ pub struct RobotBody {
     /// The fraction of its weight held up by a force at its centre of mass
     /// (MuJoCo's `gravcomp`).
     pub gravcomp: f32,
+    /// The orientation of the inertia's principal axes, when the file fixes
+    /// it (an `<inertial>` with `diaginertia`, or a body whose mass is one
+    /// geom's: that geom's); `None` for MuJoCo's eigen-decomposition.
+    pub inertial_frame: Option<Quaternion>,
+    /// Whether `inertial` was worked out from the geoms (MJCF, no
+    /// `<inertial>` or `inertiafromgeom="true"`).
+    pub inertia_from_geoms: bool,
+    /// MuJoCo's cable elasticity plugin (`mujoco.elasticity.cable`), on a
+    /// `<composite type="cable">`'s bodies.
+    pub cable: Option<CableElasticity>,
+    /// MJCF `sleep`: the tree's sleep policy, on its root body — `auto`
+    /// (empty), `never`, `allowed` or `init`.
+    pub sleep: String,
+}
+
+/// The cable plugin's parameters: twisting and bending moduli, and whether
+/// the cable rests straight (`flat`) rather than as built.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CableElasticity {
+    /// The plugin instance, shared by one cable's bodies.
+    pub instance: String,
+    pub twist: f64,
+    pub bend: f64,
+    pub flat: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,11 +261,25 @@ pub struct RobotJoint {
     pub reference: f32,
     /// Torque or force per unit of joint speed.
     pub damping: f32,
+    /// The damper's higher terms: `b₂|v|`, `b₃v²` added to `damping`
+    /// (MJCF `damping`'s second and third numbers).
+    pub damping_poly: [f32; 2],
     /// Torque or force per unit of displacement from `spring_reference`.
     pub stiffness: f32,
+    /// The spring's higher terms (MJCF `stiffness`'s second and third numbers).
+    pub stiffness_poly: [f32; 2],
     pub spring_reference: f32,
     /// Dry friction (MJCF `frictionloss`, URDF `dynamics friction`).
     pub friction: f32,
+    /// Inertia added to the joint's coordinate (MJCF `armature`): a rotor's,
+    /// seen through its gearbox.
+    pub armature: f32,
+    /// The limit engages this far before it is reached (MJCF `margin`).
+    pub margin: f32,
+    /// How soft the limit is (`solreflimit`, `solimplimit`) and the dry
+    /// friction (`solreffriction`, `solimpfriction`).
+    pub limit_softness: Softness,
+    pub friction_softness: Softness,
 }
 
 impl RobotJoint {
@@ -237,9 +292,15 @@ impl RobotJoint {
             range: None,
             reference: 0.0,
             damping: 0.0,
+            damping_poly: [0.0; 2],
             stiffness: 0.0,
+            stiffness_poly: [0.0; 2],
             spring_reference: 0.0,
             friction: 0.0,
+            armature: 0.0,
+            margin: 0.0,
+            limit_softness: Softness::default(),
+            friction_softness: Softness::default(),
         }
     }
 }
@@ -403,6 +464,102 @@ pub struct RobotActuator {
     pub force_range: Option<(f32, f32)>,
     /// What it acts on is its control this long ago.
     pub delay: Delay,
+    /// MuJoCo's `mujoco.pid` actuator plugin, when this is one (its `kind`
+    /// is then a general actuator of no force, its dynamics the plugin's
+    /// input filter).
+    pub pid: Option<PidPlugin>,
+    /// An actuator in MuJoCo's own terms (the built-in `<pid>` servo, the
+    /// `<dcmotor>`), for a simulator that models them; `kind` is then the
+    /// nearest simple actuator.
+    pub native: Option<Box<NativeActuator>>,
+    /// Its force from the activation after this step's update (`actearly`).
+    pub actearly: bool,
+    /// Damping it adds to its joint or tendon: linear, then the polynomial's
+    /// higher terms (`damping`); and armature (`armature`). Both scale with
+    /// the gear squared.
+    pub damping: [f32; 3],
+    pub armature: f32,
+    /// A position-like servo's damping as a ratio of critical (`dampratio`),
+    /// worked out from the inertia it drives; overrides `kv`.
+    pub dampratio: Option<f32>,
+    /// `inheritrange`: the setpoint's range is this fraction of the joint's
+    /// or tendon's, about its middle (`ctrl_range` holds it worked out in
+    /// single precision).
+    pub inheritrange: Option<f32>,
+}
+
+/// MuJoCo's dynamics, gain and bias types for actuators it models beyond
+/// the general shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeKind {
+    /// `<pid>`: position, velocity and feed-forward inputs; integral and
+    /// slew-rate states (`mjGAIN_PID`, `mjDYN_PID`).
+    Pid,
+    /// `<dcmotor>`: voltage (or a built-in controller's setpoint) in; current,
+    /// temperature, friction-bristle and controller states
+    /// (`mjGAIN_DCMOTOR`, `mjDYN_DCMOTOR`, `mjBIAS_DCMOTOR`).
+    DcMotor,
+    /// `<orientation>`: a geodesic servo turning a ball joint, or a site
+    /// relative to another, toward a target orientation given as an
+    /// exponential map (3 controls) or a quaternion (4); three torques out
+    /// (`mjGAIN_SO3`, `mjBIAS_SO3`, `mjTRN_SO3`).
+    So3,
+}
+
+/// An actuator in MuJoCo's parameters (`dynprm`, `gainprm`, `biasprm`, as
+/// the compiler's `mjs_setToPID` and `mjs_setToDCMotor` lay them out).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeActuator {
+    pub kind: NativeKind,
+    pub dynprm: [f64; 10],
+    pub gainprm: [f64; 10],
+    pub biasprm: [f64; 10],
+    /// Activation states.
+    pub actdim: usize,
+    /// Which inputs (PID: bits 1 position, 2 velocity, 4 feed-forward).
+    pub ctrlspec: u8,
+    /// Each input's range, when limited.
+    pub ctrlranges: Vec<Option<(f64, f64)>>,
+}
+
+/// An MJCF `<skin>`: a surface whose vertices are bound to bodies (bones),
+/// each vertex a weighted mix of where its bones carry it from their bind
+/// poses. As the file gives it, in single precision.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RobotSkin {
+    pub name: String,
+    pub material: Option<String>,
+    /// Linear-light RGBA.
+    pub rgba: [f32; 4],
+    /// Pushed out along the vertex normals by this much.
+    pub inflate: f32,
+    pub group: i32,
+    pub vertices: Vec<[f32; 3]>,
+    pub texcoord: Vec<[f32; 2]>,
+    pub faces: Vec<[u32; 3]>,
+    pub bones: Vec<SkinBone>,
+}
+
+/// One bone of a [`RobotSkin`]: its body, the body's pose the vertices are
+/// given in, and the vertices it moves with their weights.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SkinBone {
+    pub body: String,
+    pub bindpos: [f32; 3],
+    pub bindquat: [f32; 4],
+    pub vertid: Vec<u32>,
+    pub vertweight: Vec<f32>,
+}
+
+/// The `mujoco.pid` actuator plugin's settings: gains, the integral's
+/// force limit, the control's rate limit.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PidPlugin {
+    pub kp: f64,
+    pub ki: f64,
+    pub kd: f64,
+    pub imax: Option<f64>,
+    pub slewmax: Option<f64>,
 }
 
 /// An MJCF `<key>`: a state, in MuJoCo's layout. `qpos` takes each joint in
@@ -433,6 +590,7 @@ pub struct RobotEquality {
     pub kind: EqualityKind,
     /// Whether it holds from the start (MJCF `active`).
     pub active: bool,
+    pub softness: Softness,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -483,6 +641,12 @@ pub struct RobotTendon {
     pub spring_length: Option<f32>,
     /// Dry friction along the length (MJCF `frictionloss`).
     pub friction: f32,
+    /// Inertia along the length (MJCF `armature`).
+    pub armature: f32,
+    /// The limit engages this far before it is reached.
+    pub margin: f32,
+    pub limit_softness: Softness,
+    pub friction_softness: Softness,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -689,6 +853,14 @@ pub enum SensorKind {
     Contact(ContactSpec),
     /// Simulated time (1).
     Clock,
+    /// MuJoCo's `tactile` sensor: a taxel at each vertex of `mesh`, placed
+    /// by `geom`'s frame, reading how deep it sits in what the geom's body
+    /// touches, and its two tangential slip speeds (3 × vertices).
+    Tactile {
+        geom: String,
+        mesh: String,
+        source: Option<Arc<MeshSource>>,
+    },
 }
 
 impl SensorKind {
@@ -719,6 +891,7 @@ impl SensorKind {
             Self::GeomFromTo { .. } => 6,
             Self::User { dim } => *dim,
             Self::Contact(c) => c.num * c.slot_size(),
+            Self::Tactile { source, .. } => 3 * source.as_ref().map_or(0, |m| m.vertices.len()),
             _ => 1,
         }
     }
@@ -791,6 +964,9 @@ pub struct RobotSensor {
     pub cutoff: f32,
     /// It reports its reading this long ago.
     pub delay: Delay,
+    /// It reads only every `interval[0]` seconds (offset by the phase
+    /// `interval[1]`), holding its reading between (MJCF `interval`).
+    pub interval: [f32; 2],
 }
 
 /// Mass and inertia, about the centre of mass.
@@ -890,6 +1066,76 @@ pub struct RobotGeom {
     pub density: Option<f32>,
     /// This geom's mass, when given instead of a density.
     pub mass: Option<f32>,
+    /// MJCF `fromto`, as written, when the geom was placed by it.
+    pub fromto: Option<[f32; 6]>,
+    /// MJCF `shellinertia`: its mass on its surface, not through its volume.
+    pub shell_inertia: bool,
+    /// Whether its mass counts toward its body's (its group is in the
+    /// compiler's `inertiagrouprange`).
+    pub counts_for_mass: bool,
+    /// A mesh geom's mesh as the file gives it, for a simulator that
+    /// processes meshes itself, as MuJoCo's compiler does.
+    pub mesh: Option<Arc<MeshSource>>,
+    /// MJCF `type="sdf"`: the mesh collides through its signed distance
+    /// field rather than as its convex hull.
+    pub sdf: bool,
+    /// An `sdf` geom's distance-field plugin, when the field is a function.
+    pub sdf_plugin: Option<SdfPlugin>,
+}
+
+/// A mesh as its file gives it: single-precision vertices before any
+/// scaling, triangles (none for a `vertex`-only mesh, whose hull is its
+/// surface), and the asset's `scale`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeshSource {
+    pub vertices: Vec<[f32; 3]>,
+    pub faces: Vec<[u32; 3]>,
+    pub scale: [f32; 3],
+    /// Keep the vertices' own frame rather than moving them to their
+    /// centre of mass and principal axes (a mesh made from a distance
+    /// field, whose function is in that frame).
+    pub keep_frame: bool,
+}
+
+impl MeshSource {
+    /// The vertices and triangles of `geometry` (indexed or not), repeated
+    /// vertices merged as MuJoCo merges them when it reads a file.
+    pub fn from_geometry(geometry: &BufferGeometry, scale: [f32; 3]) -> Self {
+        let Some(p) = geometry.get_attribute("position") else {
+            return Self {
+                scale,
+                ..Default::default()
+            };
+        };
+        let raw: Vec<[f32; 3]> = p.array.as_chunks::<3>().0.to_vec();
+        let index: Vec<u32> = match &geometry.index {
+            Some(i) => i.clone(),
+            None => (0..raw.len() as u32).collect(),
+        };
+        let mut seen: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();
+        let mut vertices = Vec::new();
+        let mut remap = Vec::with_capacity(raw.len());
+        for v in &raw {
+            let key = v.map(f32::to_bits);
+            let id = *seen.entry(key).or_insert_with(|| {
+                vertices.push(*v);
+                vertices.len() as u32 - 1
+            });
+            remap.push(id);
+        }
+        let faces = index
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(|i| remap[i as usize]))
+            .collect();
+        Self {
+            vertices,
+            faces,
+            scale,
+            keep_frame: false,
+        }
+    }
 }
 
 /// A geom's shape, in its own frame. Capsules and cylinders lie along Z, as
@@ -1348,6 +1594,43 @@ pub struct ModelOptions {
     pub wind: Vector3,
     /// `<flag>`s, by name, and whether each is on — those the file sets.
     pub flags: Vec<(String, bool)>,
+    /// The constraint solver and how hard it works: MuJoCo's `solver`,
+    /// `iterations`, `tolerance`, `ls_iterations`, `ls_tolerance`,
+    /// `noslip_iterations` and `noslip_tolerance`.
+    pub solver: SolverKind,
+    pub iterations: usize,
+    pub tolerance: f32,
+    pub ls_iterations: usize,
+    pub ls_tolerance: f32,
+    pub noslip_iterations: usize,
+    pub noslip_tolerance: f32,
+    /// How slowly a tree must move to fall asleep (`sleep_tolerance`).
+    pub sleep_tolerance: f32,
+    /// The convex collider's tolerance and iteration cap (`ccd_tolerance`,
+    /// `ccd_iterations`).
+    pub ccd_tolerance: f32,
+    pub ccd_iterations: usize,
+    /// Signed-distance collisions: descent steps, and starting points
+    /// (`sdf_iterations`, `sdf_initpoints`).
+    pub sdf_iterations: usize,
+    pub sdf_initpoints: usize,
+    /// The `override` flag's values: every contact's margin, softness and
+    /// friction.
+    pub o_margin: f32,
+    pub o_softness: Softness,
+    pub o_friction: [f32; 5],
+}
+
+/// MuJoCo's constraint solvers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SolverKind {
+    /// Projected Gauss-Seidel, on the dual.
+    PGS,
+    /// Conjugate gradient, on the primal.
+    CG,
+    /// Newton's method, on the primal.
+    #[default]
+    Newton,
 }
 
 impl Default for ModelOptions {
@@ -1361,6 +1644,21 @@ impl Default for ModelOptions {
             viscosity: 0.0,
             wind: Vector3::ZERO,
             flags: Vec::new(),
+            solver: SolverKind::Newton,
+            iterations: 100,
+            tolerance: 1e-8,
+            ls_iterations: 50,
+            ls_tolerance: 0.01,
+            noslip_iterations: 0,
+            noslip_tolerance: 1e-6,
+            ccd_tolerance: 1e-6,
+            sleep_tolerance: 1e-3,
+            ccd_iterations: 35,
+            sdf_iterations: 10,
+            sdf_initpoints: 40,
+            o_margin: 0.0,
+            o_softness: Softness::default(),
+            o_friction: [1.0, 1.0, 0.005, 0.0001, 0.0001],
         }
     }
 }
@@ -1373,7 +1671,7 @@ impl ModelOptions {
             Some((_, on)) => *on,
             None => !matches!(
                 name,
-                "override" | "energy" | "fwdinv" | "invdiscrete" | "multiccd" | "island" | "sleep"
+                "override" | "energy" | "fwdinv" | "invdiscrete" | "sleep" | "diagexact"
             ),
         }
     }
@@ -1391,6 +1689,24 @@ pub enum Integrator {
     ImplicitFast,
 }
 
+/// MuJoCo's constraint softness: `solref` (a time constant and damping
+/// ratio, or — negative — a stiffness and damping) and `solimp` (the
+/// impedance curve).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Softness {
+    pub solref: [f32; 2],
+    pub solimp: [f32; 5],
+}
+
+impl Default for Softness {
+    fn default() -> Self {
+        Self {
+            solref: [0.02, 1.0],
+            solimp: [0.9, 0.95, 0.001, 0.5, 2.0],
+        }
+    }
+}
+
 /// How a geom touches others (MuJoCo's contact parameters).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GeomContact {
@@ -1406,6 +1722,9 @@ pub struct GeomContact {
     /// Contacts start at this distance; `gap` of it is left untouched.
     pub margin: f32,
     pub gap: f32,
+    /// MJCF `adhesion`: a constant pull along the contact normal, kept up
+    /// across the gap.
+    pub adhesion: f32,
     /// Which of two geoms' parameters a contact takes: the higher's, or —
     /// equal — mixed by `solmix`.
     pub priority: i32,
@@ -1424,6 +1743,7 @@ impl Default for GeomContact {
             friction: [1.0, 0.005, 0.0001],
             margin: 0.0,
             gap: 0.0,
+            adhesion: 0.0,
             priority: 0,
             solmix: 1.0,
             solref: [0.02, 1.0],
@@ -1444,6 +1764,7 @@ pub struct ContactPair {
     pub friction: [f32; 5],
     pub margin: f32,
     pub gap: f32,
+    pub adhesion: f32,
     pub solref: [f32; 2],
     pub solimp: [f32; 5],
 }
@@ -1502,4 +1823,47 @@ pub struct RobotFlex {
     pub rgba: Option<[f32; 4]>,
     pub material: Option<String>,
     pub contact: GeomContact,
+    /// The same flexcomp in MuJoCo's double precision, for an engine that
+    /// builds it as MuJoCo's compiler does.
+    pub exact: Option<Box<FlexExact>>,
+}
+
+/// A `<flexcomp>` in double precision: its points in the parent body's
+/// frame (placed and scaled as MuJoCo places them), and the numbers the
+/// compiler reads.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FlexExact {
+    pub points: Vec<[f64; 3]>,
+    pub mass: f64,
+    pub inertiabox: f64,
+    pub radius: f64,
+    /// `dof`: 0 full (three slides per point), 1 radial, 2 planar (`2d`).
+    pub dof: u8,
+    pub rigid: bool,
+    pub young: f64,
+    pub poisson: f64,
+    pub thickness: f64,
+    pub damping: f64,
+    pub edge_stiffness: f64,
+    pub edge_damping: f64,
+    /// `<edge equality>`: 0 none, 1 every edge, 2 the vertex-based form.
+    pub edge_equality: u8,
+    pub edge_solref: [f64; 2],
+    pub edge_solimp: [f64; 5],
+    /// Contact parameters in double precision.
+    pub friction: [f64; 3],
+    pub solref: [f64; 2],
+    pub solimp: [f64; 5],
+    pub margin: f64,
+    pub gap: f64,
+    pub solmix: f64,
+    /// `selfcollide`: 0 none, 1 narrow, 2 bvh, 3 sap, 4 auto; `internal`.
+    pub selfcollide: u8,
+    pub internal: bool,
+    /// `activelayers`: a solid's element layers, from its surface in, that
+    /// collide.
+    pub activelayers: i32,
+    /// How many of the parent's child bodies come before the flexcomp:
+    /// its point bodies go there among them, as MuJoCo adds them.
+    pub bodies_before: usize,
 }

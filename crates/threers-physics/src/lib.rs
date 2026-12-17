@@ -107,6 +107,7 @@ pub mod math;
 pub mod mechanism;
 pub mod narrowphase;
 pub mod query;
+pub mod mj;
 pub mod robot;
 #[cfg(feature = "openscad")]
 pub mod scad;

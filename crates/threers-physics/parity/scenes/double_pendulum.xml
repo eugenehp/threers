@@ -1,0 +1,17 @@
+<mujoco model="double_pendulum">
+  <!-- Two hinges in a chain: the velocity-product (Coriolis) terms. -->
+  <worldbody>
+    <body name="upper" pos="0 0 2">
+      <joint name="shoulder" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03" mass="1" contype="0" conaffinity="0"/>
+      <body name="lower" pos="0 0 -0.5">
+        <joint name="elbow" axis="0 1 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03" mass="1" contype="0" conaffinity="0"/>
+      </body>
+    </body>
+  </worldbody>
+  <keyframe><key name="init" qpos="1.2 -0.6"/></keyframe>
+  <sensor>
+    <framepos name="tip" objtype="body" objname="lower"/>
+  </sensor>
+</mujoco>

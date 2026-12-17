@@ -1,0 +1,34 @@
+<mujoco model="sdf_plugin">
+  <!-- MuJoCo's distance-field plugins: two tori (mujoco.sdf.torus, meshed
+       by marching cubes for their mass and hull) drop onto a slanted peg
+       and the floor; SDF-SDF by gradient descent on the plugin's own
+       function, plane-SDF on the marching-cubes hull. The run stops at
+       1.1 s: just after, a ring lies on the floor with three vertices below
+       it, and MuJoCo lists the two beside the deepest in the order qhull's
+       hull graph keeps its neighbours, which no other hull reproduces. The
+       contacts are the same; their rows come in another order. -->
+  <extension>
+    <plugin plugin="mujoco.sdf.torus">
+      <instance name="ring">
+        <config key="radius1" value="0.2"/>
+        <config key="radius2" value="0.06"/>
+      </instance>
+    </plugin>
+  </extension>
+  <asset>
+    <mesh name="ring"><plugin instance="ring"/></mesh>
+  </asset>
+  <option sdf_iterations="10" sdf_initpoints="20"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom name="peg" type="cylinder" size="0.05" fromto="0.05 0 0 -0.05 0 0.6"/>
+    <body name="ring1" pos="0.02 0.01 0.8" euler="5 10 0">
+      <freejoint/>
+      <geom type="sdf" mesh="ring" mass="0.3"><plugin instance="ring"/></geom>
+    </body>
+    <body name="ring2" pos="0.5 0.05 0.3" euler="60 20 0">
+      <freejoint/>
+      <geom type="sdf" mesh="ring" mass="0.3"><plugin instance="ring"/></geom>
+    </body>
+  </worldbody>
+</mujoco>

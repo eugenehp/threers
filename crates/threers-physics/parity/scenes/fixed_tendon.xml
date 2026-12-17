@@ -1,0 +1,23 @@
+<mujoco model="fixed_tendon">
+  <!-- Two hinges tied by a fixed tendon with a spring: one drags the other. -->
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="ja" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.03" mass="1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="b" pos="0.5 0 1">
+      <joint name="jb" axis="0 1 0" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.03" mass="0.5" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <fixed name="tie" stiffness="5" damping="0.1">
+      <joint joint="ja" coef="1"/>
+      <joint joint="jb" coef="-0.5"/>
+    </fixed>
+  </tendon>
+  <keyframe><key name="init" qpos="0.8 0"/></keyframe>
+  <sensor>
+    <tendonpos name="length" tendon="tie"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,14 @@
+<mujoco model="pendulum">
+  <!-- One damped hinge swinging from 60 degrees. -->
+  <worldbody>
+    <body name="arm" pos="0 0 1">
+      <joint name="hinge" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <keyframe><key name="init" qpos="1.0472"/></keyframe>
+  <sensor>
+    <jointpos name="angle" joint="hinge"/>
+    <jointvel name="rate" joint="hinge"/>
+  </sensor>
+</mujoco>

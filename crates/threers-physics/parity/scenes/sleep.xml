@@ -1,0 +1,17 @@
+<mujoco model="sleep">
+  <!-- MuJoCo's sleeping: two stacked boxes and a damped pendulum settle and
+       fall asleep, an island at a time; a ball dropped from high up lands on
+       the stack later and wakes it. -->
+  <option><flag sleep="enable"/></option>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <body name="low" pos="0 0 0.1"><freejoint/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body>
+    <body name="high" pos="0.02 0 0.31"><freejoint/><geom type="box" size="0.08 0.08 0.08" mass="0.5"/>
+      <site name="top" pos="0 0 0.08"/></body>
+    <body name="ball" pos="0.03 0.01 4"><freejoint/><geom type="sphere" size="0.05" mass="0.3"/></body>
+    <body name="arm" pos="1 0 1"><joint name="hinge" axis="0 1 0" damping="0.5"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03"/></body>
+  </worldbody>
+  <keyframe><key qpos="0 0 0.1 1 0 0 0  0.02 0 0.31 1 0 0 0  0.03 0.01 4 1 0 0 0  0.3"/></keyframe>
+  <sensor><framepos name="top" objtype="site" objname="top"/><jointpos name="angle" joint="hinge"/></sensor>
+</mujoco>

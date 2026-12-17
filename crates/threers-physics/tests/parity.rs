@@ -1,0 +1,813 @@
+//! Parity with MuJoCo: every scene in `parity/manifest.txt` run here and
+//! compared, frame by frame, with the trajectory MuJoCo wrote for it
+//! (`parity/golden`, from `scripts/parity-reference.sh`).
+//!
+//! The run prints a table — per scene, the largest qpos, qvel and sensor
+//! differences and when qpos first strays by 1 mm (or mrad) and by 1 cm —
+//! and fails only on scenes whose manifest line gives a bound. Each scene
+//! runs on both engines: the joint-space port of MuJoCo's pipeline
+//! (`threers_physics::mj`), which the bounds hold, and this crate's
+//! body-coordinate world, which is tracked. With
+//! `PARITY_REPORT=path` it also writes the table there as Markdown. Beside
+//! each scene, MuJoCo's own noise floor: how far MuJoCo strays from itself
+//! when every qpos starts up to 1e-9 off — a chaotic scene's floor is high,
+//! and no engine can be held closer than that.
+//!
+//! Both sides drive actuator `k` with the same control, a sine of frequency
+//! `(k + 1) / 2` Hz spanning its control range, and start from the model's
+//! first keyframe when it has one.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use threers::loaders::robot::{parse_mjcf, FileAssets, RobotJointKind, RobotModel};
+use threers_physics::mj::{Data, Model};
+use threers_physics::robot::{spawn_robot, RobotOptions, SpawnedRobot};
+use threers_physics::world::World;
+
+fn parity_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("parity")
+}
+
+/// One manifest line.
+struct Scene {
+    name: String,
+    steps: usize,
+    every: usize,
+    bound: Option<f64>,
+    /// `mj-only`: the body-coordinate world is not run (its hull contacts
+    /// would take minutes on the scene's meshes).
+    mj_only: bool,
+}
+
+fn manifest() -> Vec<Scene> {
+    let text = std::fs::read_to_string(parity_dir().join("manifest.txt")).unwrap();
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            Scene {
+                name: f[0].to_string(),
+                steps: f[1].parse().unwrap(),
+                every: f[2].parse().unwrap(),
+                bound: f[3].parse().ok(),
+                mj_only: f.get(4) == Some(&"mj-only"),
+            }
+        })
+        .collect()
+}
+
+/// MuJoCo's trajectory: per frame, time, qpos, qvel and sensordata.
+struct Golden {
+    nq: usize,
+    nv: usize,
+    frames: Vec<Vec<f64>>,
+}
+
+fn golden(name: &str) -> Golden {
+    let text = std::fs::read_to_string(parity_dir().join("golden").join(format!("{name}.txt")))
+        .unwrap_or_else(|e| panic!("{name}: {e} (run scripts/parity-reference.sh)"));
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+    let field = |key: &str| -> usize {
+        let i = header.iter().position(|&h| h == key).unwrap();
+        header[i + 1].parse().unwrap()
+    };
+    Golden {
+        nq: field("nq"),
+        nv: field("nv"),
+        frames: lines
+            .map(|l| l.split_whitespace().map(|x| x.parse().unwrap()).collect())
+            .collect(),
+    }
+}
+
+/// Where the quaternions sit in qpos, in MuJoCo's order.
+fn quaternion_slots(model: &RobotModel) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for body in &model.bodies {
+        for j in &body.joints {
+            match j.kind {
+                RobotJointKind::Free => {
+                    out.push(at + 3);
+                    at += 7;
+                }
+                RobotJointKind::Ball => {
+                    out.push(at);
+                    at += 4;
+                }
+                RobotJointKind::Hinge | RobotJointKind::Slide => at += 1,
+                RobotJointKind::Planar => {}
+            }
+        }
+    }
+    out
+}
+
+/// The angle between two quaternions, precise near zero (`acos` of their
+/// dot product cannot resolve below ~1e-8).
+fn quat_angle(a: [f64; 4], b: [f64; 4]) -> f64 {
+    // a⁻¹·b's vector part and scalar part.
+    let w = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    let v = [
+        a[0] * b[1] - a[1] * b[0] - a[2] * b[3] + a[3] * b[2],
+        a[0] * b[2] + a[1] * b[3] - a[2] * b[0] - a[3] * b[1],
+        a[0] * b[3] - a[1] * b[2] + a[2] * b[1] - a[3] * b[0],
+    ];
+    2.0 * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        .sqrt()
+        .atan2(w.abs())
+}
+
+/// The largest qpos difference: coordinates by their difference,
+/// quaternions by the angle between them.
+fn qpos_error(ours: &[f32], theirs: &[f64], quats: &[usize]) -> f64 {
+    let mut worst = 0.0f64;
+    let mut i = 0;
+    while i < theirs.len() {
+        if quats.contains(&i) {
+            let q = |x: &[f64]| [x[0], x[1], x[2], x[3]];
+            let o: Vec<f64> = ours[i..i + 4].iter().map(|x| *x as f64).collect();
+            worst = worst.max(quat_angle(q(&o), q(&theirs[i..i + 4])));
+            i += 4;
+        } else {
+            worst = worst.max((ours[i] as f64 - theirs[i]).abs());
+            i += 1;
+        }
+    }
+    worst
+}
+
+fn max_difference(ours: &[f32], theirs: &[f64]) -> f64 {
+    ours.iter()
+        .zip(theirs)
+        .map(|(&a, &b)| (a as f64 - b).abs())
+        .fold(0.0, f64::max)
+}
+
+/// The sensors' largest difference; four-wide readings (quaternions) up to sign.
+fn sensor_error(robot: &SpawnedRobot, theirs: &[f64]) -> f64 {
+    let mut worst = 0.0f64;
+    for s in &robot.sensors {
+        let Some(ours) = robot.sensor(&s.spec.name) else {
+            continue;
+        };
+        let at = robot
+            .sensors
+            .iter()
+            .take_while(|t| !std::ptr::eq(*t, s))
+            .map(|t| t.dim())
+            .sum::<usize>();
+        let Some(theirs) = theirs.get(at..at + ours.len()) else {
+            continue;
+        };
+        let mut e = max_difference(ours, theirs);
+        if ours.len() == 4 {
+            let flipped: Vec<f32> = ours.iter().map(|x| -x).collect();
+            e = e.min(max_difference(&flipped, theirs));
+        }
+        worst = worst.max(e);
+    }
+    worst
+}
+
+/// MuJoCo's harness control for actuator `k` at time `t` (see `mjref.c`).
+fn parity_ctrl(range: Option<(f32, f32)>, k: usize, t: f64) -> f32 {
+    let s = (2.0 * std::f64::consts::PI * 0.5 * (k + 1) as f64 * t).sin();
+    match range {
+        Some((lo, hi)) => (0.5 * (lo + hi) as f64 + 0.5 * (hi - lo) as f64 * s) as f32,
+        None => s as f32,
+    }
+}
+
+/// A symmetric tensor `[xx, yy, zz, xy, xz, yz]`'s eigenvalues, sorted
+/// (Jacobi rotations).
+fn moments(t: [f32; 6]) -> [f64; 3] {
+    let mut a = [
+        [t[0] as f64, t[3] as f64, t[4] as f64],
+        [t[3] as f64, t[1] as f64, t[5] as f64],
+        [t[4] as f64, t[5] as f64, t[2] as f64],
+    ];
+    for _ in 0..50 {
+        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-30 {
+                continue;
+            }
+            let theta = 0.5 * (a[q][q] - a[p][p]) / a[p][q];
+            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let (c, s) = (1.0 / (t * t + 1.0).sqrt(), t / (t * t + 1.0).sqrt());
+            for k in 0..3 {
+                let (akp, akq) = (a[k][p], a[k][q]);
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let (apk, aqk) = (a[p][k], a[q][k]);
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+        }
+    }
+    let mut d = [a[0][0], a[1][1], a[2][2]];
+    d.sort_by(f64::total_cmp);
+    d
+}
+
+/// The joint-space engine's compiled bodies against MuJoCo's: mass,
+/// centre and principal moments, relative, and the body.
+fn engine_body_error(model: &Model, name: &str) -> (f64, String) {
+    let Ok(text) = std::fs::read_to_string(
+        parity_dir()
+            .join("golden")
+            .join(format!("{name}.bodies.txt")),
+    ) else {
+        return (f64::NAN, String::new());
+    };
+    let mut worst = (0.0f64, String::new());
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let v: Vec<f64> = f[1..].iter().map(|x| x.parse().unwrap()).collect();
+        let Some(b) = model.body(f[0]) else {
+            worst = (f64::INFINITY, format!("{} missing", f[0]));
+            continue;
+        };
+        let b = &model.bodies[b];
+        // A massless body has no centre or moments to compare.
+        if v[0] == 0.0 && b.mass == 0.0 {
+            continue;
+        }
+        let scale = v[0].abs().max(1e-9);
+        let mut e = (b.mass - v[0]).abs() / scale;
+        let size = (v[6] / scale).sqrt().max(1e-3);
+        for k in 0..3 {
+            e = e.max((b.ipos[k] - v[1 + k]).abs() / size);
+        }
+        let mut m = b.inertia;
+        m.sort_by(f64::total_cmp);
+        let big = v[6].abs().max(1e-12);
+        for k in 0..3 {
+            e = e.max((m[k] - v[4 + k]).abs() / big);
+        }
+        if e > worst.0 {
+            worst = (e, f[0].to_string());
+        }
+    }
+    worst
+}
+
+/// The compiled bodies' largest relative difference from MuJoCo's — mass,
+/// centre and principal moments — and the body it was in.
+fn body_error(model: &RobotModel, name: &str) -> (f64, String) {
+    let Ok(text) = std::fs::read_to_string(
+        parity_dir()
+            .join("golden")
+            .join(format!("{name}.bodies.txt")),
+    ) else {
+        return (f64::NAN, String::new());
+    };
+    let mut worst = (0.0f64, String::new());
+    for line in text.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let v: Vec<f64> = f[1..].iter().map(|x| x.parse().unwrap()).collect();
+        let Some(body) = model.bodies.iter().find(|b| b.name == f[0]) else {
+            worst = (f64::INFINITY, format!("{} missing", f[0]));
+            continue;
+        };
+        if v[0] == 0.0 && body.inertial.is_none_or(|i| i.mass == 0.0) {
+            continue;
+        }
+        let i = body.inertial.unwrap_or(threers::loaders::robot::Inertial {
+            mass: 0.0,
+            center: threers::math::Vector3::ZERO,
+            inertia: [0.0; 6],
+        });
+        let scale = v[0].abs().max(1e-9);
+        let mut e = (i.mass as f64 - v[0]).abs() / scale;
+        let size = (v[6] / scale).sqrt().max(1e-3);
+        for (k, c) in [i.center.x, i.center.y, i.center.z].into_iter().enumerate() {
+            e = e.max((c as f64 - v[1 + k]).abs() / size);
+        }
+        let m = moments(i.inertia);
+        let big = v[6].abs().max(1e-12);
+        for k in 0..3 {
+            e = e.max((m[k] - v[4 + k]).abs() / big);
+        }
+        if e > worst.0 {
+            worst = (e, f[0].to_string());
+        }
+    }
+    worst
+}
+
+/// What one scene came to on one engine.
+struct Outcome {
+    name: String,
+    engine: &'static str,
+    bound: Option<f64>,
+    qpos: f64,
+    qvel: f64,
+    sensors: f64,
+    /// When qpos first strayed by 1e-3 and by 1e-2, in seconds.
+    stray_fine: Option<f64>,
+    stray_coarse: Option<f64>,
+    final_qpos: f64,
+    seconds: f64,
+    /// The compiled masses' largest relative difference, and where.
+    bodies: (f64, String),
+    note: String,
+}
+
+impl Outcome {
+    fn new(scene: &Scene, engine: &'static str, seconds: f64, bodies: (f64, String)) -> Self {
+        Outcome {
+            name: scene.name.clone(),
+            engine,
+            bound: scene.bound,
+            qpos: 0.0,
+            qvel: 0.0,
+            sensors: 0.0,
+            stray_fine: None,
+            stray_coarse: None,
+            final_qpos: 0.0,
+            seconds,
+            bodies,
+            note: String::new(),
+        }
+    }
+
+    /// Fold in one frame: qpos error, qvel and sensor differences.
+    fn record(&mut self, t: f64, qpos: f64, qvel: f64, sensors: f64) {
+        let e = if qpos.is_finite() {
+            qpos
+        } else {
+            f64::INFINITY
+        };
+        self.qpos = self.qpos.max(e);
+        self.final_qpos = e;
+        self.qvel = self.qvel.max(if qvel.is_finite() {
+            qvel
+        } else {
+            f64::INFINITY
+        });
+        self.sensors = self.sensors.max(if sensors.is_finite() {
+            sensors
+        } else {
+            f64::INFINITY
+        });
+        if e > 1e-3 && self.stray_fine.is_none() {
+            self.stray_fine = Some(t);
+        }
+        if e > 1e-2 && self.stray_coarse.is_none() {
+            self.stray_coarse = Some(t);
+        }
+    }
+}
+
+/// MuJoCo against itself, every qpos nudged by up to 1e-9: the largest
+/// qpos difference a run that close strays to — the scene's noise floor.
+fn noise_floor(name: &str, model: &RobotModel) -> Option<f64> {
+    let text = std::fs::read_to_string(
+        parity_dir()
+            .join("golden")
+            .join(format!("{name}.floor.txt")),
+    )
+    .ok()?;
+    let g = golden(name);
+    let quats = quaternion_slots(model);
+    let mut worst = 0.0f64;
+    for (a, line) in g.frames.iter().zip(text.lines().skip(1)) {
+        let b: Vec<f64> = line
+            .split_whitespace()
+            .map(|x| x.parse().unwrap())
+            .collect();
+        let mut i = 0;
+        while i < g.nq {
+            if quats.contains(&i) {
+                let q = |x: &[f64]| [x[0], x[1], x[2], x[3]];
+                worst = worst.max(quat_angle(q(&a[1 + i..]), q(&b[1 + i..])));
+                i += 4;
+            } else {
+                worst = worst.max((a[1 + i] - b[1 + i]).abs());
+                i += 1;
+            }
+        }
+    }
+    Some(worst)
+}
+
+/// A contact side as the debug dumps name it: its geom, or a flex's
+/// `-1000 - element` or `-100000 - vertex`.
+fn side_id(c: &threers_physics::mj::constraint::Contact, k: usize) -> i64 {
+    if c.geom[k] != usize::MAX {
+        c.geom[k] as i64
+    } else if let Some(e) = c.elem[k] {
+        -1000 - e as i64
+    } else {
+        -100000 - c.vert[k].unwrap_or(0) as i64
+    }
+}
+
+fn load(scene: &Scene) -> RobotModel {
+    let path = parity_dir()
+        .join("scenes")
+        .join(format!("{}.xml", scene.name));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let assets = FileAssets {
+        base: path.parent().unwrap().to_path_buf(),
+        packages: Vec::new(),
+    };
+    parse_mjcf(&text, &assets).unwrap()
+}
+
+/// The scene on this crate's body-coordinate world.
+fn run_world(scene: &Scene) -> Outcome {
+    let model = load(scene);
+    let golden = golden(&scene.name);
+    let mut world = World::new();
+    let options = RobotOptions {
+        use_model_gravity: true,
+        use_model_options: true,
+        visuals: false,
+        ..Default::default()
+    };
+    let mut robot = spawn_robot(&model, &mut world, None, &options);
+    if let Some(key) = robot.keyframes.first().map(|k| k.name.clone()) {
+        robot.reset_to_keyframe(&mut world, &key);
+    }
+    let quats = quaternion_slots(&model);
+    let (nq, nv) = (golden.nq, golden.nv);
+    let dt = world.timestep as f64;
+    let mut out = Outcome::new(
+        scene,
+        "world",
+        scene.steps as f64 * dt,
+        body_error(&model, &scene.name),
+    );
+    let ours_nq = robot.qpos(&world).len();
+    if ours_nq != nq || robot.nv() != nv {
+        out.note = format!("nq/nv {ours_nq}/{} vs MuJoCo's {nq}/{nv}", robot.nv());
+        out.qpos = f64::INFINITY;
+        return out;
+    }
+    let compare = |robot: &SpawnedRobot, world: &World, frame: &[f64], out: &mut Outcome| {
+        out.record(
+            frame[0],
+            qpos_error(&robot.qpos(world), &frame[1..1 + nq], &quats),
+            max_difference(&robot.qvel(world), &frame[1 + nq..1 + nq + nv]),
+            sensor_error(robot, &frame[1 + nq + nv..frame.len() - 1]),
+        );
+    };
+    robot.update_sensors(&world);
+    compare(&robot, &world, &golden.frames[0], &mut out);
+    let ranges: Vec<Option<(f32, f32)>> =
+        robot.actuators.iter().map(|a| a.spec.ctrl_range).collect();
+    let names: Vec<String> = robot
+        .actuators
+        .iter()
+        .map(|a| a.spec.name.clone())
+        .collect();
+    for step in 1..=scene.steps {
+        let t = (step - 1) as f64 * dt;
+        for (k, name) in names.iter().enumerate() {
+            robot.set_control(&mut world, name, parity_ctrl(ranges[k], k, t));
+        }
+        robot.step_fixed(&mut world);
+        if step % scene.every == 0
+            && let Some(frame) = golden.frames.get(step / scene.every)
+        {
+            compare(&robot, &world, frame, &mut out);
+        }
+    }
+    out
+}
+
+/// The scene on the joint-space engine, [`threers_physics::mj`].
+fn run_mj(scene: &Scene) -> Outcome {
+    let robot = load(scene);
+    let golden = golden(&scene.name);
+    let model = match Model::compile(&robot) {
+        Ok(m) => m,
+        Err(e) => {
+            let mut out = Outcome::new(scene, "joint-space", 0.0, (0.0, String::new()));
+            out.note = e;
+            out.qpos = f64::INFINITY;
+            return out;
+        }
+    };
+    let mut data = Data::new(&model);
+    if !model.keyframes.is_empty() {
+        data.reset_to_keyframe(&model, 0);
+    }
+    let quats = quaternion_slots(&robot);
+    let (nq, nv) = (golden.nq, golden.nv);
+    let dt = model.opt.timestep;
+    let mut out = Outcome::new(
+        scene,
+        "joint-space",
+        scene.steps as f64 * dt,
+        engine_body_error(&model, &scene.name),
+    );
+    if model.nq != nq || model.nv != nv {
+        out.note = format!("nq/nv {}/{} vs MuJoCo's {nq}/{nv}", model.nq, model.nv);
+        out.qpos = f64::INFINITY;
+        return out;
+    }
+    let dims: Vec<usize> = model.sensors.iter().map(|s| s.dim).collect();
+    let compare = |data: &Data, frame: &[f64], out: &mut Outcome| {
+        let qpos: Vec<f32> = data.qpos.iter().map(|x| *x as f32).collect();
+        // Compared in f64 for the velocities and sensors.
+        let qerr = {
+            let mut worst = qpos_error(&qpos, &frame[1..1 + nq], &quats);
+            // f32 rounding of qpos would floor the error at ~1e-7: use f64.
+            let mut i = 0;
+            let mut w64 = 0.0f64;
+            while i < nq {
+                if quats.contains(&i) {
+                    let q = |x: &[f64]| [x[0], x[1], x[2], x[3]];
+                    w64 = w64.max(quat_angle(q(&data.qpos[i..]), q(&frame[1 + i..])));
+                    i += 4;
+                } else {
+                    w64 = w64.max((data.qpos[i] - frame[1 + i]).abs());
+                    i += 1;
+                }
+            }
+            if w64.is_finite() {
+                worst = w64;
+            }
+            worst
+        };
+        let verr = (0..nv)
+            .map(|k| (data.qvel[k] - frame[1 + nq + k]).abs())
+            .fold(0.0, f64::max);
+        let theirs = &frame[1 + nq + nv..frame.len() - 1];
+        let mut serr = 0.0f64;
+        let mut at = 0;
+        for &dim in &dims {
+            let ours = &data.sensordata[at..at + dim];
+            let t = &theirs[at..at + dim];
+            let mut e = (0..dim).map(|k| (ours[k] - t[k]).abs()).fold(0.0, f64::max);
+            if dim == 4 {
+                e = e.min((0..dim).map(|k| (ours[k] + t[k]).abs()).fold(0.0, f64::max));
+            }
+            serr = serr.max(e);
+            at += dim;
+        }
+        out.record(frame[0], qerr, verr, serr);
+    };
+    data.forward(&model);
+    compare(&data, &golden.frames[0], &mut out);
+    for step in 1..=scene.steps {
+        set_ctrl(&model, &mut data);
+        data.step(&model);
+        if step % scene.every == 0
+            && let Some(frame) = golden.frames.get(step / scene.every)
+        {
+            compare(&data, frame, &mut out);
+        }
+    }
+    out
+}
+
+/// `mjref`'s `parity_ctrl` for every control: a slow sine per control,
+/// inside its range when it has one.
+fn set_ctrl(model: &Model, data: &mut Data) {
+    for a in &model.actuators {
+        for (j, r) in a.ctrlranges.iter().enumerate() {
+            let k = a.ctrladr + j;
+            let w = (2.0 * std::f64::consts::PI * 0.5 * (k + 1) as f64 * data.time).sin();
+            data.ctrl[k] = match r {
+                Some([lo, hi]) => 0.5 * (lo + hi) + 0.5 * (hi - lo) * w,
+                None => w,
+            };
+        }
+    }
+}
+
+fn time(t: Option<f64>) -> String {
+    t.map_or("—".into(), |t| format!("{t:.3}"))
+}
+
+#[test]
+fn parity_with_mujoco() {
+    let mut outcomes: Vec<Outcome> = Vec::new();
+    // `PARITY_ONLY=a,b` runs those scenes alone.
+    let only = std::env::var("PARITY_ONLY").ok();
+    for scene in manifest() {
+        if only
+            .as_ref()
+            .is_some_and(|o| !o.split(',').any(|n| n == scene.name))
+        {
+            continue;
+        }
+        outcomes.push(run_mj(&scene));
+        if !scene.mj_only {
+            outcomes.push(run_world(&scene));
+        }
+    }
+    let mut table = String::from(
+        "| scene | engine | seconds | masses | max qpos | MuJoCo's floor | final qpos | max qvel | max sensor | strays 1e-3 at | strays 1e-2 at | bound |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|\n",
+    );
+    for o in &outcomes {
+        let floor = noise_floor(
+            &o.name,
+            &load(&manifest().into_iter().find(|s| s.name == o.name).unwrap()),
+        );
+        writeln!(
+            table,
+            "| {} | {} | {:.2} | {} | {:.2e} | {} | {:.2e} | {:.2e} | {:.2e} | {} | {} | {}{} |",
+            o.name,
+            o.engine,
+            o.seconds,
+            if o.bodies.0 > 1e-4 {
+                format!("{:.1e} ({})", o.bodies.0, o.bodies.1)
+            } else {
+                format!("{:.0e}", o.bodies.0)
+            },
+            o.qpos,
+            floor.map_or("—".into(), |f| format!("{f:.2e}")),
+            o.final_qpos,
+            o.qvel,
+            o.sensors,
+            time(o.stray_fine),
+            time(o.stray_coarse),
+            o.bound.map_or("—".into(), |b| format!("{b:.0e}")),
+            if o.note.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", o.note)
+            },
+        )
+        .unwrap();
+    }
+    println!("{table}");
+    if let Ok(path) = std::env::var("PARITY_REPORT") {
+        std::fs::write(path, &table).unwrap();
+    }
+    // The compiler's masses are arithmetic, not simulation: they match.
+    let mut failed: Vec<String> = outcomes
+        .iter()
+        .filter(|o| !(o.bodies.0 <= 1e-4))
+        .map(|o| format!("{} masses: {:.3e} in {}", o.name, o.bodies.0, o.bodies.1))
+        .collect();
+    failed.extend(
+        outcomes
+            .iter()
+            .filter(|o| o.engine == "joint-space" && o.bound.is_some_and(|b| !(o.qpos <= b)))
+            .map(|o| format!("{}: {:.3e} > {:.0e}", o.name, o.qpos, o.bound.unwrap())),
+    );
+    assert!(failed.is_empty(), "past their bounds: {failed:?}");
+}
+
+/// For debugging collisions: `PARITY_CONTACTS=scene:steps cargo test
+/// --release --test parity dump_contacts -- --ignored` writes this
+/// engine's contacts after each step to `/tmp/rs_contacts.txt`, in the
+/// format of `mjref scene.xml contacts steps out.txt`, and its state to
+/// `/tmp/rs_state.txt` (`mjref scene.xml state steps out.txt`).
+#[test]
+#[ignore]
+fn dump_contacts() {
+    let spec = std::env::var("PARITY_CONTACTS").expect("PARITY_CONTACTS=scene:steps");
+    let (name, steps) = spec.split_once(':').unwrap();
+    let steps: usize = steps.parse().unwrap();
+    let scene = Scene {
+        name: name.to_string(),
+        steps,
+        every: 1,
+        bound: None,
+        mj_only: true,
+    };
+    let robot = load(&scene);
+    let model = Model::compile(&robot).unwrap();
+    let mut data = Data::new(&model);
+    if !model.keyframes.is_empty() {
+        data.reset_to_keyframe(&model, 0);
+    }
+    let mut out = String::new();
+    let mut state = String::new();
+    let set_ctrl = |data: &mut Data| set_ctrl(&model, data);
+    for s in 0..=steps {
+        if s > 0 {
+            set_ctrl(&mut data);
+            data.step(&model);
+        }
+        set_ctrl(&mut data);
+        data.forward(&model);
+        state += &format!("{s} niter {}\n", data.solver_niter);
+        for (name, vals) in [
+            ("qpos", &data.qpos),
+            ("qvel", &data.qvel),
+            ("qacc", &data.qacc),
+            ("qfrc_actuator", &data.qfrc_actuator),
+            ("qfrc_passive", &data.qfrc_passive),
+            ("qfrc_constraint", &data.qfrc_constraint),
+            ("actuator_force", &data.actuator_force),
+            ("act", &data.act),
+            ("act_dot", &data.act_dot),
+            ("sensordata", &data.sensordata),
+            ("efc_pos", &data.efc_pos),
+            ("efc_margin", &data.efc_margin),
+            ("efc_D", &data.efc_d),
+            ("efc_R", &data.efc_r),
+            ("efc_aref", &data.efc_aref),
+            ("efc_force", &data.efc_force),
+        ] {
+            state += &format!("{s} {name}");
+            for v in vals.iter() {
+                state += &format!(" {v:e}");
+            }
+            state += "\n";
+        }
+        for c in &data.contacts {
+            out += &format!(
+                "{s} {} {} {:e} {:e} {:e} {:e} {:e} {:e} {:e}\n",
+                side_id(c, 0),
+                side_id(c, 1),
+                c.dist,
+                c.pos[0],
+                c.pos[1],
+                c.pos[2],
+                c.frame[0],
+                c.frame[1],
+                c.frame[2]
+            );
+        }
+    }
+    std::fs::write("/tmp/rs_contacts.txt", out).unwrap();
+    // TEMPBVH
+    if let Ok(fs) = std::env::var("PARITY_FLEXBVH") {
+        let fi: usize = fs.parse().unwrap();
+        data.forward(&model);
+        let b = &model.flexes[fi].bvh;
+        let mut t = String::new();
+        for i in 0..b.nodeid.len() {
+            let a = data.flex_bvh[fi][i];
+            t += &format!("{i} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n", b.child[i][0], b.child[i][1], b.nodeid[i], a[0], a[1], a[2], a[3], a[4], a[5]);
+        }
+        std::fs::write("/tmp/rs_bvh.txt", t).unwrap();
+    }
+    std::fs::write("/tmp/rs_state.txt", state).unwrap();
+}
+
+/// Inverse dynamics against MuJoCo: after each step, forward then
+/// inverse, `qfrc_inverse` compared (scenes and bounds in
+/// `parity/inverse.txt`).
+#[test]
+fn inverse_dynamics_with_mujoco() {
+    let text = std::fs::read_to_string(parity_dir().join("inverse.txt")).unwrap();
+    let mut failures = Vec::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let (name, steps, bound): (&str, usize, f64) =
+            (f[0], f[1].parse().unwrap(), f[2].parse().unwrap());
+        let golden: Vec<Vec<f64>> =
+            std::fs::read_to_string(parity_dir().join(format!("golden/{name}.inverse.txt")))
+                .unwrap()
+                .lines()
+                .map(|l| {
+                    l.split_whitespace()
+                        .skip(1)
+                        .map(|x| x.parse().unwrap())
+                        .collect()
+                })
+                .collect();
+        let scene = Scene {
+            name: name.to_string(),
+            steps,
+            every: 1,
+            bound: None,
+            mj_only: true,
+        };
+        let robot = load(&scene);
+        let model = Model::compile(&robot).unwrap();
+        let mut data = Data::new(&model);
+        if !model.keyframes.is_empty() {
+            data.reset_to_keyframe(&model, 0);
+        }
+        let mut worst = 0.0f64;
+        for s in 0..=steps {
+            if s > 0 {
+                set_ctrl(&model, &mut data);
+                data.step(&model);
+            }
+            data.forward(&model);
+            data.inverse(&model);
+            for (a, b) in data.qfrc_inverse.iter().zip(&golden[s]) {
+                worst = worst.max((a - b).abs());
+            }
+        }
+        println!("inverse {name}: {worst:.2e} (bound {bound:e})");
+        if !(worst <= bound) {
+            failures.push(format!("{name}: {worst:e} > {bound:e}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "inverse dynamics strayed: {failures:?}"
+    );
+}

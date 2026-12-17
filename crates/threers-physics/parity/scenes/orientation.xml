@@ -1,0 +1,31 @@
+<mujoco model="orientation">
+  <!-- MuJoCo's orientation servo (SO(3) geodesic PD): a ball joint turned
+       toward exponential-map targets, and a hand on two hinges turned toward
+       quaternion targets relative to a reference site, its torque limited in
+       norm and its damping a ratio of critical. -->
+  <option gravity="0 0 -9.81" integrator="implicitfast"/>
+  <worldbody>
+    <site name="ref" pos="1 0 1" euler="10 0 20"/>
+    <body name="ballbody" pos="0 0 1">
+      <joint name="ball" type="ball" damping="0.02"/>
+      <geom type="capsule" fromto="0 0 0 0.25 0.05 0" size="0.03" mass="0.4"/>
+    </body>
+    <body name="arm" pos="1 0 1">
+      <joint name="h1" type="hinge" axis="0 0 1"/>
+      <geom type="capsule" fromto="0 0 0 0.1 0 0" size="0.02" mass="0.2"/>
+      <body name="hand" pos="0.1 0 0">
+        <joint name="h2" type="hinge" axis="0 1 0"/>
+        <geom type="box" size="0.05 0.03 0.02" mass="0.2"/>
+        <site name="grip" pos="0.05 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <orientation name="ball" joint="ball" kp="4" kv="0.3"/>
+    <orientation name="hand" site="grip" refsite="ref" kp="3" dampratio="0.8" input="quat" forcerange="0 0.5"/>
+  </actuator>
+  <sensor>
+    <actuatorfrc actuator="ball"/>
+    <actuatorpos actuator="hand"/>
+  </sensor>
+</mujoco>

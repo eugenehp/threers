@@ -1,0 +1,23 @@
+<mujoco model="friction_weld">
+  <!-- Dry joint friction, a joint coupling (equality polynomial), and a weld
+       holding a body to the world: rows for every equality type. -->
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="ja" axis="0 1 0" frictionloss="0.3"/>
+      <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.03" mass="1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="b" pos="0.6 0 1">
+      <joint name="jb" axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.5" contype="0" conaffinity="0"/>
+    </body>
+    <body name="c" pos="0 0.5 1">
+      <freejoint/>
+      <geom type="box" size="0.1 0.05 0.05" mass="0.7" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <equality>
+    <joint joint1="jb" joint2="ja" polycoef="0 0.5 0.2 0 0"/>
+    <weld body1="c" solref="0.05 1"/>
+  </equality>
+  <keyframe><key qpos="0.4 0 0 0.6 1.1 1 0 0 0"/></keyframe>
+</mujoco>

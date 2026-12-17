@@ -1,0 +1,39 @@
+<mujoco model="flex_terrain">
+  <!-- Cloths on a height field and on a distance field: one falls on
+       bumpy terrain (GJK of each element against the cells' prisms under
+       it), one over a torus (mujoco.sdf.torus) held still, its triangles
+       sampled and walked onto the field's surface. -->
+  <extension>
+    <plugin plugin="mujoco.sdf.torus">
+      <instance name="ring">
+        <config key="radius1" value="0.12"/>
+        <config key="radius2" value="0.04"/>
+      </instance>
+    </plugin>
+  </extension>
+  <asset>
+    <hfield name="terrain" nrow="6" ncol="7" size="0.4 0.4 0.08 0.05"
+            elevation="0 0.2 0.4 0.3 0.1 0 0.2
+                       0.1 0.5 0.8 0.6 0.3 0.2 0.1
+                       0.2 0.6 1.0 0.9 0.5 0.3 0
+                       0.1 0.4 0.7 0.8 0.6 0.2 0.1
+                       0 0.2 0.3 0.5 0.4 0.1 0
+                       0 0.1 0.1 0.2 0.1 0 0"/>
+    <mesh name="ring"><plugin instance="ring"/></mesh>
+  </asset>
+  <option timestep="0.001" sdf_iterations="10" sdf_initpoints="10"/>
+  <worldbody>
+    <geom type="hfield" hfield="terrain" pos="0 0 0"/>
+    <flexcomp name="sheet" type="grid" dim="2" count="6 6 1" spacing="0.06 0.06 0.06"
+              pos="0.02 0.01 0.18" euler="0 0 15" mass="0.2" radius="0.005">
+      <elasticity young="2000" poisson="0.2" thickness="0.002" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <geom type="sdf" mesh="ring" pos="1 0 0.1"><plugin instance="ring"/></geom>
+    <flexcomp name="veil" type="grid" dim="2" count="6 6 1" spacing="0.05 0.05 0.05"
+              pos="1.01 0.02 0.22" mass="0.2" radius="0.005">
+      <elasticity young="2000" poisson="0.2" thickness="0.002" damping="0.002" elastic2d="both"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

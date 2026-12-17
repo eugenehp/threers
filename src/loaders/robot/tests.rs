@@ -906,9 +906,10 @@ fn mjcf_height_fields() {
         (field.nrow, field.ncol, field.size),
         (2, 3, [1.0, 2.0, 0.5, 0.1])
     );
-    // Normalized: 2..10 onto 0..1.
-    assert_eq!(field.elevation, [0.0, 0.25, 0.5, 0.0, 0.25, 1.0]);
-    assert!(near(field.height(1, 2), 0.5));
+    // Normalized: 2..10 onto 0..1; written top row first, as MuJoCo reads
+    // it, so the last row written is row 0.
+    assert_eq!(field.elevation, [0.0, 0.25, 1.0, 0.0, 0.25, 0.5]);
+    assert!(near(field.height(1, 2), 0.25));
     let GeomShape::HeightField { field: bumps } = &m.bodies[0].geoms[1].shape else {
         panic!()
     };

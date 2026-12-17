@@ -140,7 +140,13 @@ fn added_mass_kappa(dx: f64, dy: f64, dz: f64) -> f64 {
 
 /// MuJoCo's `SetFluidCoefs`: the virtual mass and inertia of an ellipsoid.
 fn virtual_mass_and_inertia(s: [f32; 3]) -> ([f32; 3], [f32; 3]) {
-    let [dx, dy, dz] = s.map(f64::from);
+    let (m, i) = virtual_mass_and_inertia_f64(s.map(f64::from));
+    (m.map(|x| x as f32), i.map(|x| x as f32))
+}
+
+/// The same in double precision, for the joint-space engine.
+pub(crate) fn virtual_mass_and_inertia_f64(s: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let [dx, dy, dz] = s;
     let volume = 4.0 / 3.0 * std::f64::consts::PI * dx * dy * dz;
     let (kx, ky, kz) = (
         added_mass_kappa(dx, dy, dz),
@@ -155,13 +161,13 @@ fn virtual_mass_and_inertia(s: [f32; 3]) -> ([f32; 3], [f32; 3]) {
                 .abs()
                 .max(eps)
     };
-    let mass = [kx, ky, kz].map(|k| (volume * k / (2.0 - k).max(eps)) as f32);
+    let mass = [kx, ky, kz].map(|k| volume * k / (2.0 - k).max(eps));
     let inertia = [
         fac(dy, dz, ky, kz),
         fac(dz, dx, kz, kx),
         fac(dx, dy, kx, ky),
     ]
-    .map(|f| (volume * f / 5.0) as f32);
+    .map(|f| volume * f / 5.0);
     (mass, inertia)
 }
 

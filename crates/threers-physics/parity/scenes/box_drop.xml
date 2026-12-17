@@ -1,0 +1,14 @@
+<mujoco model="box_drop">
+  <!-- A tilted box falling onto a floor and settling. -->
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 0.1"/>
+    <body name="box" pos="0 0 0.4" euler="20 10 0">
+      <freejoint name="free"/>
+      <geom type="box" size="0.1 0.08 0.06" mass="1"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <framepos name="pos" objtype="body" objname="box"/>
+    <framelinvel name="vel" objtype="body" objname="box"/>
+  </sensor>
+</mujoco>

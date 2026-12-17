@@ -160,6 +160,12 @@ fn read_transmission(
         .filter(|e| *e > 0.0);
     model.actuators.push(RobotActuator {
         delay: Default::default(),
+        native: None,
+        actearly: false,
+        damping: [0.0; 3],
+        armature: 0.0,
+        dampratio: None,
+        inheritrange: None,
         name: actuator
             .attributes
             .get("name")
@@ -173,6 +179,7 @@ fn read_transmission(
             let f = (e / gear).abs();
             (-f, f)
         }),
+        pid: None,
     });
     Ok(())
 }
@@ -352,6 +359,12 @@ fn link_body(
                 friction: None,
                 density: None,
                 mass: None,
+                fromto: None,
+                shell_inertia: false,
+                counts_for_mass: true,
+                mesh: None,
+                sdf: false,
+                sdf_plugin: None,
             });
         }
     }

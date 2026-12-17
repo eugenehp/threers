@@ -1,0 +1,33 @@
+<mujoco model="delays">
+  <!-- Delays: actuators acting on their control as it was a while ago (held,
+       linear and cubic between samples), and sensors reporting what they
+       read a while ago, or only every so often, from MuJoCo's history
+       buffers. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="j1" type="hinge" axis="0 1 0" damping="0.1"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.5"/>
+    </body>
+    <body name="b" pos="0.6 0 1">
+      <joint name="j2" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.3" size="0.03" mass="0.5"/>
+    </body>
+    <body name="c" pos="1.2 0 1">
+      <joint name="j3" type="slide" axis="0 0 1" damping="0.5"/>
+      <geom type="sphere" size="0.05" mass="0.2"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor joint="j1" delay="0.01" nsample="8" interp="linear" ctrlrange="-1 1"/>
+    <position joint="j2" kp="5" kv="0.3" delay="0.007" nsample="6" interp="cubic" ctrlrange="-1 1"/>
+    <motor joint="j3" delay="0.004" nsample="3" ctrlrange="-3 3"/>
+  </actuator>
+  <sensor>
+    <jointpos joint="j1" delay="0.004" nsample="4"/>
+    <jointvel joint="j2" delay="0.005" nsample="6" interp="cubic"/>
+    <jointpos joint="j3" nsample="3"/>
+    <jointvel joint="j1" nsample="4" interval="0.01 -0.004" interp="linear"/>
+    <jointpos joint="j2" nsample="5" interval="0.006"/>
+  </sensor>
+</mujoco>

@@ -1,0 +1,22 @@
+<mujoco model="tactile">
+  <!-- MuJoCo's tactile sensor: a fingertip whose twelve vertices are taxels
+       lands on a box, then rolls off onto a capsule and the floor; each
+       taxel reads how deep it sits in what the fingertip touches, by that
+       geom's signed distance. -->
+  <asset>
+    <mesh name="tip" vertex="0 -0.04 -0.0647215  -0.04 -0.0647215 0  -0.0647215 0 -0.04  0 -0.04 0.0647215  -0.04 0.0647215 0  0.0647215 0 -0.04  0 0.04 -0.0647215  0.04 -0.0647215 0  -0.0647215 0 0.04  0 0.04 0.0647215  0.04 0.0647215 0  0.0647215 0 0.04"
+      face="0 1 2 0 7 1 0 2 6 0 6 5 0 5 7 1 8 2 1 7 3 1 3 8 2 4 6 2 8 4 3 7 11 3 9 8 3 11 9 4 10 6 4 8 9 4 9 10 5 6 10 5 11 7 5 10 11 9 11 10"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom name="table" type="box" size="0.1 0.1 0.05" pos="0 0 0.05"/>
+    <geom name="rail" type="capsule" fromto="0.1 -0.2 0.04 0.1 0.2 0.04" size="0.04"/>
+    <body name="finger" pos="0.07 0.01 0.3" euler="20 30 10">
+      <freejoint/>
+      <geom name="tip" type="mesh" mesh="tip" mass="0.1"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <tactile name="skin" geom="tip" mesh="tip"/>
+  </sensor>
+</mujoco>

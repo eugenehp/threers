@@ -1,0 +1,15 @@
+<mujoco model="attach">
+  <!-- MJCF model composition: one gripper file attached twice, under two
+       prefixes, to two arms; its default class, actuator and sensor come
+       along with each copy. -->
+  <asset><model name="g" file="attach_gripper.inc.xml"/></asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="left" pos="-0.3 0 0.6"><joint name="lhinge" axis="0 1 0" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.2" size="0.02"/>
+      <body name="lmount" pos="0 0 -0.25"><attach model="g" body="base" prefix="l_"/></body></body>
+    <body name="right" pos="0.3 0 0.6"><joint name="rhinge" axis="1 0 0" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.2" size="0.02"/>
+      <body name="rmount" pos="0 0 -0.25"><attach model="g" body="base" prefix="r_"/></body></body>
+  </worldbody>
+</mujoco>

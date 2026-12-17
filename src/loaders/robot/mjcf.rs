@@ -24,6 +24,13 @@ struct Compiler {
     meshdir: String,
     texturedir: String,
     autolimits: bool,
+    /// `inertiafromgeom`: `Some(true)` always, `Some(false)` never, `None`
+    /// ("auto") for bodies with no `<inertial>`.
+    inertiafromgeom: Option<bool>,
+    /// The geom groups that count toward a body's mass.
+    inertiagrouprange: (i64, i64),
+    boundmass: f32,
+    boundinertia: f32,
 }
 
 /// One default class: its parent and, per element kind, its attributes.
@@ -36,9 +43,15 @@ struct Ctx<'a> {
     compiler: Compiler,
     classes: HashMap<String, Class>,
     meshes: HashMap<String, Arc<BufferGeometry>>,
+    /// `<extension>` plugin instances: name to (plugin, config).
+    plugin_instances: HashMap<String, (String, HashMap<String, String>)>,
+    /// Each mesh as its file gives it, for the simulator's own processing.
+    mesh_sources: HashMap<String, Arc<super::MeshSource>>,
     hfields: HashMap<String, Arc<RobotHeightField>>,
     materials: HashMap<String, [f32; 4]>,
     assets: &'a dyn AssetResolver,
+    /// Body pairs a composite asks to exclude, applied once bodies exist.
+    pending_excludes: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 pub(super) fn from_element(
@@ -52,6 +65,11 @@ pub(super) fn from_element(
         )));
     }
     let root = expand_includes(root, assets, 0)?;
+    let root = super::attach::expand(root, assets, 0, &|text, assets| {
+        let e = crate::loaders::xml::parse(text)
+            .map_err(|err| RobotLoadError::Xml(format!("{err:?}")))?;
+        expand_includes(&e, assets, 0)
+    })?;
     let mut model = RobotModel {
         name: root.attributes.get("model").cloned().unwrap_or_default(),
         ..Default::default()
@@ -63,6 +81,10 @@ pub(super) fn from_element(
         meshdir: String::new(),
         texturedir: String::new(),
         autolimits: true,
+        inertiafromgeom: None,
+        inertiagrouprange: (0, 5),
+        boundmass: 0.0,
+        boundinertia: 0.0,
     };
     for c in root.find_children("compiler") {
         if let Some(a) = c.attributes.get("angle") {
@@ -84,17 +106,59 @@ pub(super) fn from_element(
         if let Some(a) = c.attributes.get("autolimits") {
             compiler.autolimits = a == "true";
         }
+        if let Some(a) = c.attributes.get("inertiafromgeom") {
+            compiler.inertiafromgeom = match a.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            };
+        }
+        if let Some(r) = c.attributes.get("inertiagrouprange") {
+            let v = floats(r)?;
+            if v.len() >= 2 {
+                compiler.inertiagrouprange = (v[0] as i64, v[1] as i64);
+            }
+        }
+        if let Some(m) = c.attributes.get("boundmass") {
+            compiler.boundmass = floats(m)?.first().copied().unwrap_or(0.0);
+        }
+        if let Some(m) = c.attributes.get("boundinertia") {
+            compiler.boundinertia = floats(m)?.first().copied().unwrap_or(0.0);
+        }
     }
     let mut ctx = Ctx {
         compiler,
         classes: HashMap::new(),
         meshes: HashMap::new(),
+        plugin_instances: HashMap::new(),
+        mesh_sources: HashMap::new(),
         hfields: HashMap::new(),
         materials: HashMap::new(),
         assets,
+        pending_excludes: Default::default(),
     };
     for d in root.find_children("default") {
         read_default(d, None, &mut ctx.classes);
+    }
+    // `<extension>` plugin instances and their configuration.
+    for ext in root.find_children("extension") {
+        for p in ext.find_children("plugin") {
+            let plugin = p.attributes.get("plugin").cloned().unwrap_or_default();
+            for inst in p.find_children("instance") {
+                let Some(name) = inst.attributes.get("name") else {
+                    continue;
+                };
+                let mut config = HashMap::new();
+                for c in inst.find_children("config") {
+                    if let (Some(k), Some(v)) = (c.attributes.get("key"), c.attributes.get("value"))
+                    {
+                        config.insert(k.clone(), v.clone());
+                    }
+                }
+                ctx.plugin_instances
+                    .insert(name.clone(), (plugin.clone(), config));
+            }
+        }
     }
     for a in root.find_children("asset") {
         read_assets(a, &mut ctx, &mut model)?;
@@ -137,7 +201,7 @@ pub(super) fn from_element(
     for w in &worlds {
         // The world's own geoms: a fixed body, when there are any.
         // The world's own geoms and sites: a fixed body, when there are any.
-        let geoms = body_geoms(w, "main", &ctx, &mut model)?;
+        let geoms = body_geoms(w, "main", &ctx, &mut model, &mut Vec::new())?;
         let framed = ["site", "camera", "light"]
             .iter()
             .any(|t| !w.find_children(t).is_empty());
@@ -170,6 +234,11 @@ pub(super) fn from_element(
         }
     }
 
+    for (a, b) in ctx.pending_excludes.borrow().iter() {
+        if let (Some(a), Some(b)) = (model.body(a), model.body(b)) {
+            model.excluded_pairs.push((a, b));
+        }
+    }
     for c in root.find_children("contact") {
         for e in c.find_children("exclude") {
             let get = |k: &str| e.attributes.get(k).and_then(|n| model.body(n));
@@ -217,6 +286,7 @@ pub(super) fn from_element(
                 friction: [f[0], f[1], f[2], f[3], f[4]],
                 margin: one("margin", 0.0)?,
                 gap: one("gap", 0.0)?,
+                adhesion: one("adhesion", 0.0)?,
                 solref: [sr[0], sr[1]],
                 solimp: [si[0], si[1], si[2], si[3], si[4]],
             });
@@ -255,14 +325,17 @@ pub(super) fn from_element(
         }
     }
     for s in root.find_children("sensor") {
-        read_sensors(s, &mut model);
+        read_sensors(s, &ctx.mesh_sources, &mut model);
     }
-    for (tag, what) in [
-        ("deformable", "deformable (flex and skin) elements"),
-        ("extension", "plugins"),
-    ] {
-        if !root.find_children(tag).is_empty() {
-            model.warn_once(format!("MJCF: ignored {what}"));
+    for d in root.find_children("deformable") {
+        for e in &d.children {
+            if e.name == "skin" {
+                if let Some(skin) = read_skin(e, &ctx, &mut model)? {
+                    model.skins.push(skin);
+                }
+            } else {
+                model.warn_once(format!("MJCF: ignored deformable <{}>", e.name));
+            }
         }
     }
     Ok(model)
@@ -436,7 +509,110 @@ impl Ctx<'_> {
             Some(s) => vec3(s)?,
             None => Vector3::ZERO,
         };
-        Ok(Pose::new(position, self.orientation(a)?))
+        let mut pose = Pose::new(position, self.orientation(a)?);
+        pose.exact = self.exact_pose(a);
+        Ok(pose)
+    }
+
+    /// The pose again in double precision, from the attributes' text, as
+    /// MuJoCo's compiler works it out (`mjuu_frame2quat` and friends).
+    fn exact_pose(&self, a: &Attrs) -> Option<[f64; 7]> {
+        let parse = |s: &str| -> Option<Vec<f64>> {
+            s.split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|t| !t.is_empty())
+                .map(|t| t.parse::<f64>().ok())
+                .collect()
+        };
+        let pos = match a.get("pos") {
+            Some(s) => {
+                let v = parse(s)?;
+                [*v.first()?, *v.get(1)?, *v.get(2)?]
+            }
+            None => [0.0; 3],
+        };
+        // MuJoCo's `ResolveOrientation`, operation for operation.
+        let angle = |v: f64| {
+            if self.compiler.degrees {
+                v / 180.0 * std::f64::consts::PI
+            } else {
+                v
+            }
+        };
+        // `mjuu_normvec`: left alone within 1e-14 of unit length.
+        let normvec = |q: &mut [f64]| {
+            let n2: f64 = q.iter().map(|x| x * x).sum();
+            if n2 < 1e-14 {
+                return 0.0;
+            }
+            let n = n2.sqrt();
+            if (n - 1.0).abs() > 1e-14 {
+                for x in q.iter_mut() {
+                    *x /= n;
+                }
+            }
+            n
+        };
+        let mul = |a: [f64; 4], b: [f64; 4]| {
+            let mut q = [
+                a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+            ];
+            normvec(&mut q);
+            q
+        };
+        let unit = |mut q: [f64; 4]| {
+            normvec(&mut q);
+            q
+        };
+        let axis_angle = |mut ax: [f64; 3], ang: f64| {
+            if normvec(&mut ax) < 1e-14 {
+                return [1.0, 0.0, 0.0, 0.0];
+            }
+            let ang2 = ang / 2.0;
+            [
+                ang2.cos(),
+                ang2.sin() * ax[0],
+                ang2.sin() * ax[1],
+                ang2.sin() * ax[2],
+            ]
+        };
+        let quat = if let Some(s) = a.get("quat") {
+            let v = parse(s)?;
+            unit([*v.first()?, *v.get(1)?, *v.get(2)?, *v.get(3)?])
+        } else if let Some(s) = a.get("axisangle") {
+            let v = parse(s)?;
+            axis_angle([*v.first()?, *v.get(1)?, *v.get(2)?], angle(*v.get(3)?))
+        } else if let Some(s) = a.get("euler") {
+            let v = parse(s)?;
+            let mut q = [1.0, 0.0, 0.0, 0.0];
+            for (k, c) in self.compiler.eulerseq.chars().take(3).enumerate() {
+                let ax = match c.to_ascii_lowercase() {
+                    'x' => [1.0, 0.0, 0.0],
+                    'y' => [0.0, 1.0, 0.0],
+                    _ => [0.0, 0.0, 1.0],
+                };
+                let e = angle(v.get(k).copied().unwrap_or(0.0));
+                let (co, sa) = ((e / 2.0).cos(), (e / 2.0).sin());
+                // Only the axis's own slot, as MuJoCo sets it (no -0).
+                let mut r = [co, 0.0, 0.0, 0.0];
+                let k = ax.iter().position(|x| *x != 0.0).unwrap_or(2);
+                r[1 + k] = sa;
+                q = if c.is_ascii_lowercase() {
+                    mul(q, r)
+                } else {
+                    mul(r, q)
+                };
+            }
+            unit(q)
+        } else if a.contains_key("xyaxes") || a.contains_key("zaxis") {
+            // Rarely written; the f32 frame stands.
+            return None;
+        } else {
+            [1.0, 0.0, 0.0, 0.0]
+        };
+        Some([pos[0], pos[1], pos[2], quat[0], quat[1], quat[2], quat[3]])
     }
 }
 
@@ -459,6 +635,30 @@ fn from_axes(x: Vector3, y: Vector3, z: Vector3) -> Quaternion {
 fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(), RobotLoadError> {
     for m in a.find_children("mesh") {
         let attrs = ctx.resolve(m, "mesh", "main");
+        // A mesh made from a distance-field plugin's level set.
+        if let (Some(name), Some(p)) = (attrs.get("name"), m.find_child("plugin")) {
+            let Some(plugin) = sdf_plugin_of(p, ctx) else {
+                model.warn_once(format!(
+                    "MJCF: mesh {name:?}'s plugin is not a distance field; left out"
+                ));
+                continue;
+            };
+            let (vertices, _normals, faces) = plugin.mesh();
+            let flat: Vec<f32> = vertices.iter().flatten().copied().collect();
+            let idx: Vec<f32> = faces.iter().flatten().map(|&i| i as f32).collect();
+            let g = mesh_from_data(&flat, Some(idx))?;
+            ctx.mesh_sources.insert(
+                name.clone(),
+                Arc::new(super::MeshSource {
+                    vertices,
+                    faces,
+                    scale: [1.0; 3],
+                    keep_frame: true,
+                }),
+            );
+            ctx.meshes.insert(name.clone(), Arc::new(g));
+            continue;
+        }
         let Some(file) = attrs.get("file") else {
             match (attrs.get("name"), attrs.get("vertex")) {
                 (Some(name), Some(v)) => {
@@ -466,10 +666,24 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
                         Some(s) => vec3(s)?,
                         None => Vector3::ONE,
                     };
-                    let g = mesh_from_data(
-                        &floats(v)?,
-                        attrs.get("face").map(|f| floats(f)).transpose()?,
-                    )?;
+                    let vertex = floats(v)?;
+                    let face = attrs.get("face").map(|f| floats(f)).transpose()?;
+                    let g = mesh_from_data(&vertex, face.clone())?;
+                    ctx.mesh_sources.insert(
+                        name.clone(),
+                        Arc::new(super::MeshSource {
+                            vertices: vertex.as_chunks::<3>().0.to_vec(),
+                            faces: face
+                                .unwrap_or_default()
+                                .as_chunks::<3>()
+                                .0
+                                .iter()
+                                .map(|t| t.map(|i| i as u32))
+                                .collect(),
+                            scale: [scale.x, scale.y, scale.z],
+                            keep_frame: false,
+                        }),
+                    );
                     ctx.meshes.insert(name.clone(), Arc::new(scaled(g, scale)));
                 }
                 _ => model.warn_once(
@@ -497,8 +711,15 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
             Some(s) => vec3(s)?,
             None => Vector3::ONE,
         };
-        let g = scaled(mesh_from_bytes(&path, &bytes)?, scale);
-        ctx.meshes.insert(name, Arc::new(g));
+        let raw = mesh_from_bytes(&path, &bytes)?;
+        ctx.mesh_sources.insert(
+            name.clone(),
+            Arc::new(super::MeshSource::from_geometry(
+                &raw,
+                [scale.x, scale.y, scale.z],
+            )),
+        );
+        ctx.meshes.insert(name, Arc::new(scaled(raw, scale)));
     }
     for t in a.find_children("texture") {
         if let Some(tex) =
@@ -565,9 +786,384 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
 
 /// Elements of a body the model has no place for.
 fn note_extras(b: &Element, model: &mut RobotModel) {
-    if !b.find_children("composite").is_empty() {
-        model.warn_once("MJCF: ignored composites".into());
+    for c in b.find_children("composite") {
+        let ty = c
+            .attributes
+            .get("type")
+            .map(String::as_str)
+            .unwrap_or("particle");
+        model.warn_once(format!(
+            "MJCF: the {ty:?} composite is not MuJoCo's any more (only \"cable\" is); left out"
+        ));
     }
+}
+
+/// MuJoCo's `cable` composite (`mjCComposite::MakeCable`) as the nested
+/// bodies it compiles to: one per edge along the curve, each turned by the
+/// curve's moving frame, ball-jointed to the last, its neighbour excluded
+/// from colliding with it, the cable plugin's elasticity on every body.
+fn cable(c: &Element, ctx: &Ctx) -> Result<Element, RobotLoadError> {
+    let a = &c.attributes;
+    let f64s = |k: &str| -> Option<Vec<f64>> {
+        a.get(k).map(|s| {
+            s.split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect()
+        })
+    };
+    let prefix = a.get("prefix").cloned().unwrap_or_default();
+    let count = f64s("count")
+        .and_then(|v| v.first().copied())
+        .unwrap_or(1.0) as usize;
+    let size = {
+        let v = f64s("size").unwrap_or_default();
+        [
+            v.first().copied().unwrap_or(1.0),
+            v.get(1).copied().unwrap_or(0.0),
+            v.get(2).copied().unwrap_or(0.0),
+        ]
+    };
+    let offset = {
+        let v = f64s("offset").unwrap_or_default();
+        [0, 1, 2].map(|k| v.get(k).copied().unwrap_or(0.0))
+    };
+    let cquat = {
+        let v = f64s("quat").unwrap_or_default();
+        if v.len() >= 4 {
+            [v[0], v[1], v[2], v[3]]
+        } else {
+            [1.0, 0.0, 0.0, 0.0]
+        }
+    };
+    let curve: Vec<String> = a
+        .get("curve")
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    let initial = a.get("initial").cloned().unwrap_or_else(|| "ball".into());
+    let qmul = |a: [f64; 4], b: [f64; 4]| {
+        [
+            a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+            a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+            a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+            a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+        ]
+    };
+    let rot = |v: [f64; 3], q: [f64; 4]| {
+        let r = qmul(
+            qmul(q, [0.0, v[0], v[1], v[2]]),
+            [q[0], -q[1], -q[2], -q[3]],
+        );
+        [r[1], r[2], r[3]]
+    };
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |v: [f64; 3]| -> ([f64; 3], f64) {
+        let n = dot(v, v).sqrt();
+        if n < 1e-15 {
+            (v, n)
+        } else {
+            ([v[0] / n, v[1] / n, v[2] / n], n)
+        }
+    };
+    let verts: Vec<[f64; 3]> = match f64s("vertex") {
+        Some(v) if v.len() >= 6 => v
+            .chunks_exact(3)
+            .map(|c| [c[0] as f32 as f64, c[1] as f32 as f64, c[2] as f32 as f64])
+            .collect(),
+        _ => (0..count)
+            .map(|ix| {
+                let mut v = [0.0; 3];
+                for k in 0..3 {
+                    let n = (count.max(2) - 1) as f64;
+                    v[k] = match curve.get(k).map(String::as_str) {
+                        Some("s") => ix as f64 * size[0] / n,
+                        Some("cos(s)") => {
+                            size[1] * (std::f64::consts::PI * ix as f64 * size[2] / n).cos()
+                        }
+                        Some("sin(s)") => {
+                            size[1] * (std::f64::consts::PI * ix as f64 * size[2] / n).sin()
+                        }
+                        _ => 0.0,
+                    };
+                }
+                // MuJoCo keeps the composite's vertices as floats.
+                rot(v, cquat).map(|x| x as f32 as f64)
+            })
+            .collect(),
+    };
+    let n = verts.len();
+    if n < 2 {
+        return Err(RobotLoadError::Invalid(
+            "a cable needs two vertices or more".into(),
+        ));
+    }
+    let child = |t: &str| {
+        c.find_child(t)
+            .map(|e| e.attributes.clone())
+            .unwrap_or_default()
+    };
+    let geom = child("geom");
+    let site = child("site");
+    let joints: Vec<Attrs> = c
+        .find_children("joint")
+        .iter()
+        .map(|j| j.attributes.clone())
+        .collect();
+    let plugin = c.find_child("plugin").map(|p| {
+        let mut cfg = HashMap::new();
+        for k in p.find_children("config") {
+            if let (Some(key), Some(v)) = (k.attributes.get("key"), k.attributes.get("value")) {
+                cfg.insert(key.clone(), v.clone());
+            }
+        }
+        format!(
+            "{} {} {} {}",
+            p.attributes
+                .get("instance")
+                .or(p.attributes.get("plugin"))
+                .cloned()
+                .unwrap_or_default()
+                .replace(' ', "_"),
+            cfg.get("twist").cloned().unwrap_or_else(|| "0".into()),
+            cfg.get("bend").cloned().unwrap_or_else(|| "0".into()),
+            cfg.get("flat").cloned().unwrap_or_else(|| "false".into()),
+        )
+    });
+    let gty = geom
+        .get("type")
+        .cloned()
+        .unwrap_or_else(|| "capsule".into());
+    let mut normal = [0.0, 1.0, 0.0];
+    let mut prev_quat = [1.0, 0.0, 0.0, 0.0];
+    let last = n - 2;
+    let name = |ix: usize| -> String {
+        if ix == 0 {
+            format!("{prefix}B_first")
+        } else if ix >= last {
+            format!("{prefix}B_last")
+        } else {
+            format!("{prefix}B_{ix}")
+        }
+    };
+    let mut bodies: Vec<Element> = Vec::new();
+    for ix in 0..n - 1 {
+        let (first, is_last) = (ix == 0, ix == last);
+        let edge = [0, 1, 2].map(|k| verts[ix + 1][k] - verts[ix][k]);
+        let (tprev, length_prev) = if first {
+            ([0.0; 3], 0.0)
+        } else {
+            unit([0, 1, 2].map(|k| verts[ix][k] - verts[ix - 1][k]))
+        };
+        let tnext = if is_last {
+            [0.0; 3]
+        } else {
+            unit([0, 1, 2].map(|k| verts[ix + 2][k] - verts[ix + 1][k])).0
+        };
+        // `mjuu_updateFrame`: the curve's moving frame.
+        let (tangent, length) = unit(edge);
+        let binormal;
+        if first {
+            let (b, _) = unit(cross(tangent, tnext));
+            normal = unit(cross(b, tangent)).0;
+            binormal = b;
+        } else {
+            let (axis, s) = unit(cross(tprev, tangent));
+            let angle = s.atan2(dot(tprev, tangent));
+            let (sh, ch) = (angle * 0.5).sin_cos();
+            let darboux = [ch, axis[0] * sh, axis[1] * sh, axis[2] * sh];
+            normal = unit(rot(normal, darboux)).0;
+            binormal = unit(cross(tangent, normal)).0;
+        }
+        // The frame's columns: tangent, normal, binormal.
+        let m = [
+            tangent[0],
+            normal[0],
+            binormal[0],
+            tangent[1],
+            normal[1],
+            binormal[1],
+            tangent[2],
+            normal[2],
+            binormal[2],
+        ];
+        let this_quat = {
+            let mut q = if m[0] + m[4] + m[8] > 0.0 {
+                let w = 0.5 * (1.0 + m[0] + m[4] + m[8]).sqrt();
+                [
+                    w,
+                    0.25 * (m[7] - m[5]) / w,
+                    0.25 * (m[2] - m[6]) / w,
+                    0.25 * (m[3] - m[1]) / w,
+                ]
+            } else if m[0] > m[4] && m[0] > m[8] {
+                let x = 0.5 * (1.0 + m[0] - m[4] - m[8]).sqrt();
+                [
+                    0.25 * (m[7] - m[5]) / x,
+                    x,
+                    0.25 * (m[1] + m[3]) / x,
+                    0.25 * (m[2] + m[6]) / x,
+                ]
+            } else if m[4] > m[8] {
+                let y = 0.5 * (1.0 - m[0] + m[4] - m[8]).sqrt();
+                [
+                    0.25 * (m[2] - m[6]) / y,
+                    0.25 * (m[1] + m[3]) / y,
+                    y,
+                    0.25 * (m[5] + m[7]) / y,
+                ]
+            } else {
+                let z = 0.5 * (1.0 - m[0] - m[4] + m[8]).sqrt();
+                [
+                    0.25 * (m[3] - m[1]) / z,
+                    0.25 * (m[2] + m[6]) / z,
+                    0.25 * (m[5] + m[7]) / z,
+                    z,
+                ]
+            };
+            let nq = (q.iter().map(|x| x * x).sum::<f64>()).sqrt();
+            q = q.map(|x| x / nq);
+            q
+        };
+        let mut b = Element {
+            name: "body".into(),
+            attributes: HashMap::new(),
+            children: Vec::new(),
+            text: String::new(),
+        };
+        b.attributes.insert("name".into(), name(ix));
+        let fmt = |v: &[f64]| {
+            v.iter()
+                .map(|x| format!("{x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if first {
+            b.attributes.insert(
+                "pos".into(),
+                fmt(&[
+                    offset[0] + verts[0][0],
+                    offset[1] + verts[0][1],
+                    offset[2] + verts[0][2],
+                ]),
+            );
+            b.attributes.insert("quat".into(), fmt(&this_quat));
+        } else {
+            b.attributes
+                .insert("pos".into(), fmt(&[length_prev, 0.0, 0.0]));
+            let neg = [prev_quat[0], -prev_quat[1], -prev_quat[2], -prev_quat[3]];
+            b.attributes
+                .insert("quat".into(), fmt(&qmul(neg, this_quat)));
+        }
+        if let Some(p) = &plugin {
+            b.attributes.insert("__cable".into(), p.clone());
+        }
+        let mut g = Element {
+            name: "geom".into(),
+            attributes: geom.clone(),
+            children: Vec::new(),
+            text: String::new(),
+        };
+        g.attributes.insert("name".into(), format!("{prefix}G{ix}"));
+        g.attributes.insert("type".into(), gty.clone());
+        if gty == "box" {
+            let sz: Vec<f64> = geom
+                .get("size")
+                .map(|s| {
+                    s.split_whitespace()
+                        .filter_map(|t| t.parse().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            g.attributes
+                .insert("pos".into(), fmt(&[length / 2.0, 0.0, 0.0]));
+            g.attributes.insert(
+                "size".into(),
+                fmt(&[
+                    length / 2.0,
+                    sz.get(1).copied().unwrap_or(0.0),
+                    sz.get(2).copied().unwrap_or(0.0),
+                ]),
+            );
+        } else {
+            g.attributes
+                .insert("fromto".into(), fmt(&[0.0, 0.0, 0.0, length, 0.0, 0.0]));
+        }
+        b.children.push(g);
+        prev_quat = this_quat;
+        if !first || initial != "none" {
+            let mut j = Element {
+                name: "joint".into(),
+                attributes: joints.first().cloned().unwrap_or_default(),
+                children: Vec::new(),
+                text: String::new(),
+            };
+            j.attributes.remove("kind");
+            let free = first && initial == "free";
+            j.attributes
+                .insert("type".into(), if free { "free" } else { "ball" }.into());
+            if free {
+                for k in ["damping", "armature", "frictionloss"] {
+                    j.attributes.remove(k);
+                }
+            }
+            j.attributes.insert(
+                "name".into(),
+                if first {
+                    format!("{prefix}J_first")
+                } else if is_last {
+                    format!("{prefix}J_last")
+                } else {
+                    format!("{prefix}J_{ix}")
+                },
+            );
+            b.children.insert(0, j);
+        }
+        if !is_last {
+            ctx.pending_excludes.borrow_mut().push((
+                name(ix),
+                if ix + 1 >= last {
+                    format!("{prefix}B_last")
+                } else {
+                    name(ix + 1)
+                },
+            ));
+        }
+        if first || is_last {
+            let mut st = Element {
+                name: "site".into(),
+                attributes: site.clone(),
+                children: Vec::new(),
+                text: String::new(),
+            };
+            st.attributes.insert(
+                "name".into(),
+                if first {
+                    format!("{prefix}S_first")
+                } else {
+                    format!("{prefix}S_last")
+                },
+            );
+            st.attributes.insert(
+                "pos".into(),
+                fmt(&[if is_last { length } else { 0.0 }, 0.0, 0.0]),
+            );
+            b.children.push(st);
+        }
+        bodies.push(b);
+    }
+    // Nest them: each body the last one's child.
+    let mut chain = bodies.pop().unwrap();
+    while let Some(mut b) = bodies.pop() {
+        b.children.push(chain);
+        chain = b;
+    }
+    Ok(chain)
 }
 
 fn read_body(
@@ -591,6 +1187,20 @@ fn read_body(
         parent,
         pose: ctx.pose(&attrs)?,
         mocap: attrs.get("mocap").is_some_and(|m| m == "true"),
+        sleep: attrs
+            .get("sleep")
+            .filter(|v| *v != "auto")
+            .cloned()
+            .unwrap_or_default(),
+        cable: attrs.get("__cable").map(|v| {
+            let f: Vec<&str> = v.split_whitespace().collect();
+            CableElasticity {
+                instance: f.first().map(|s| s.to_string()).unwrap_or_default(),
+                twist: f.get(1).and_then(|x| x.parse().ok()).unwrap_or(0.0),
+                bend: f.get(2).and_then(|x| x.parse().ok()).unwrap_or(0.0),
+                flat: f.get(3).is_some_and(|x| *x == "true"),
+            }
+        }),
         gravcomp: attrs
             .get("gravcomp")
             .map(|g| floats(g))
@@ -659,7 +1269,21 @@ fn read_body(
         joint.spring_reference = num("springref").map(unit).unwrap_or(0.0);
         joint.damping = num("damping").unwrap_or(0.0);
         joint.stiffness = num("stiffness").unwrap_or(0.0);
+        // The polynomials' higher terms, after the linear one.
+        let poly = |k: &str| -> Result<[f32; 2], RobotLoadError> {
+            let v = a.get(k).map(|v| floats(v)).transpose()?.unwrap_or_default();
+            Ok([
+                v.get(1).copied().unwrap_or(0.0),
+                v.get(2).copied().unwrap_or(0.0),
+            ])
+        };
+        joint.damping_poly = poly("damping")?;
+        joint.stiffness_poly = poly("stiffness")?;
         joint.friction = num("frictionloss").unwrap_or(0.0);
+        joint.armature = num("armature").unwrap_or(0.0);
+        joint.margin = num("margin").unwrap_or(0.0);
+        joint.limit_softness = softness(&a, "solreflimit", "solimplimit")?;
+        joint.friction_softness = softness(&a, "solreffriction", "solimpfriction")?;
         body.joints.push(joint);
     }
 
@@ -688,9 +1312,36 @@ fn read_body(
             center: pose.position,
             inertia,
         });
+        body.inertial_frame = (!a.contains_key("fullinertia")).then_some(pose.rotation);
     }
 
-    body.geoms = body_geoms(b, &class, ctx, model)?;
+    let mut masses = Vec::new();
+    body.geoms = body_geoms(b, &class, ctx, model, &mut masses)?;
+    // The mass from the geoms, as MuJoCo's compiler has it: for a body
+    // with no `<inertial>`, or every body with `inertiafromgeom="true"`.
+    if ctx
+        .compiler
+        .inertiafromgeom
+        .unwrap_or(body.inertial.is_none())
+    {
+        // MuJoCo leaves out geoms of no mass; one geom's frame is the body's
+        // principal frame, more are decomposed.
+        masses.retain(|(m, _)| m.mass > 1e-14);
+        body.inertial = super::inertia::combine(&masses);
+        body.inertia_from_geoms = true;
+        body.inertial_frame = match masses.as_slice() {
+            // A mesh's own principal frame is turned from its geom's.
+            [(m, pose)] if m.inertia[3..].iter().all(|x| *x == 0.0) => Some(pose.rotation),
+            _ => None,
+        };
+    }
+    if let Some(i) = &mut body.inertial {
+        let c = &ctx.compiler;
+        i.mass = i.mass.max(c.boundmass);
+        for k in 0..3 {
+            i.inertia[k] = i.inertia[k].max(c.boundinertia);
+        }
+    }
     note_extras(b, model);
     let me = model.bodies.len();
     model.bodies.push(body);
@@ -708,6 +1359,7 @@ fn body_geoms(
     class: &str,
     ctx: &Ctx,
     model: &mut RobotModel,
+    masses: &mut Vec<(Inertial, Pose)>,
 ) -> Result<Vec<RobotGeom>, RobotLoadError> {
     let mut out = Vec::new();
     for (k, g) in b.find_children("geom").into_iter().enumerate() {
@@ -723,9 +1375,11 @@ fn body_geoms(
 
         // `fromto`: a capsule or cylinder from one point to another.
         let mut half_length = s(1);
+        let mut fromto = None;
         if let Some(ft) = a.get("fromto") {
             let v = floats(ft)?;
             if v.len() >= 6 && matches!(ty, "capsule" | "cylinder") {
+                fromto = Some([v[0], v[1], v[2], v[3], v[4], v[5]]);
                 let from = Vector3::new(v[0], v[1], v[2]);
                 let to = Vector3::new(v[3], v[4], v[5]);
                 let d = to - from;
@@ -762,7 +1416,7 @@ fn body_geoms(
             "plane" => GeomShape::Plane {
                 half_size: (s(0), s(1)),
             },
-            "mesh" => {
+            "mesh" | "sdf" => {
                 let name = a.get("mesh").cloned().unwrap_or_default();
                 match ctx.meshes.get(&name) {
                     Some(g) => GeomShape::Mesh {
@@ -821,6 +1475,19 @@ fn body_geoms(
             }
             _ => None,
         };
+        let (lo, hi) = ctx.compiler.inertiagrouprange;
+        let counts_for_mass = (lo..=hi).contains(&group);
+        let shell_inertia = a.get("shellinertia").is_some_and(|v| v == "true");
+        if counts_for_mass
+            && let Some(m) = super::inertia::geom_inertial(
+                &shape,
+                num("mass"),
+                num("density").unwrap_or(1000.0),
+                shell_inertia,
+            )
+        {
+            masses.push((m, pose));
+        }
         out.push(RobotGeom {
             contact,
             fluid,
@@ -847,6 +1514,16 @@ fn body_geoms(
             friction: num("friction"),
             density: Some(num("density").unwrap_or(1000.0)),
             mass: num("mass"),
+            fromto,
+            shell_inertia,
+            counts_for_mass,
+            mesh: (ty == "mesh" || ty == "sdf")
+                .then(|| a.get("mesh").and_then(|n| ctx.mesh_sources.get(n).cloned()))
+                .flatten(),
+            sdf: ty == "sdf",
+            sdf_plugin: (ty == "sdf")
+                .then(|| g.find_child("plugin").and_then(|p| sdf_plugin_of(p, ctx)))
+                .flatten(),
         });
     }
     Ok(out)
@@ -857,6 +1534,7 @@ fn body_geoms(
 fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), RobotLoadError> {
     for e in &a.children {
         let tag = e.name.as_str();
+        let mut pid = None;
         let attrs = ctx.resolve(e, tag, "main");
         let num = |k: &str| attrs.get(k).and_then(|v| floats(v).ok()?.first().copied());
         let list = |k: &str| -> Result<Vec<f32>, RobotLoadError> {
@@ -887,17 +1565,167 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
         };
         let kp = num("kp").unwrap_or(1.0);
         let kv = num("kv").unwrap_or(0.0);
+        // Double-precision values, as MuJoCo's compiler reads them.
+        let num64 = |k: &str| -> Option<f64> {
+            attrs
+                .get(k)
+                .and_then(|v| v.split_whitespace().next()?.parse().ok())
+        };
+        let nums64 = |k: &str, n: usize| -> Option<Vec<f64>> {
+            attrs.get(k).map(|v| {
+                let mut x: Vec<f64> = v
+                    .split_whitespace()
+                    .filter_map(|t| t.parse().ok())
+                    .collect();
+                x.resize(n, 0.0);
+                x
+            })
+        };
+        let range64 = |r: &str, limited: Option<&str>| -> Option<(f64, f64)> {
+            let v = nums64(r, 2)?;
+            let on = match limited.and_then(|l| attrs.get(l)).map(String::as_str) {
+                Some("true") => true,
+                Some("false") => false,
+                _ => ctx.compiler.autolimits || limited.is_none(),
+            };
+            (on && v[0] < v[1]).then_some((v[0], v[1]))
+        };
+        // `inheritrange`: a servo's setpoint range from its joint's or
+        // tendon's, scaled about its middle.
+        let inherited = |scale: f64| -> Option<(f64, f64)> {
+            if scale <= 0.0 {
+                return None;
+            }
+            let r = if let Some(j) = attrs.get("joint") {
+                model
+                    .bodies
+                    .iter()
+                    .flat_map(|b| &b.joints)
+                    .find(|x| &x.name == j)?
+                    .range?
+            } else if let Some(t) = attrs.get("tendon") {
+                model.tendons.iter().find(|x| &x.name == t)?.range?
+            } else {
+                return None;
+            };
+            // The f32 range as the decimal it was written as.
+            let f = |x: f32| -> f64 { format!("{x}").parse().unwrap_or(x as f64) };
+            let (lo, hi) = (f(r.0), f(r.1));
+            let mean = 0.5 * (hi + lo);
+            let radius = 0.5 * (hi - lo) * scale;
+            Some((mean - radius, mean + radius))
+        };
+        let mut native = None;
         let kind = match tag {
+            "pid" => {
+                let kp = num64("kp").unwrap_or(0.0);
+                let mut biasprm = [0.0; 10];
+                biasprm[1] = -kp;
+                if let Some(kv) = num64("kv") {
+                    biasprm[2] = -kv;
+                }
+                if let Some(r) = num64("dampratio") {
+                    biasprm[2] = r;
+                }
+                let ki = num64("ki").unwrap_or(0.0);
+                let slew = num64("slewmax").unwrap_or(0.0);
+                let mut gainprm = [0.0; 10];
+                let mut dynprm = [0.0; 10];
+                gainprm[0] = ki;
+                dynprm[1] = slew;
+                if ki != 0.0 {
+                    dynprm[0] = num64("imax").unwrap_or(0.0);
+                }
+                let mut spec = 0u8;
+                for w in attrs
+                    .get("input")
+                    .map_or("", String::as_str)
+                    .split_whitespace()
+                {
+                    spec |= match w {
+                        "pos" => 1,
+                        "vel" => 2,
+                        "ff" => 4,
+                        _ => 0,
+                    };
+                }
+                if spec == 0 {
+                    spec = 1 | 2;
+                }
+                let pos = range64("posrange", Some("ctrllimited"))
+                    .or(range64("ctrlrange", Some("ctrllimited")))
+                    .or(inherited(num64("inheritrange").unwrap_or(0.0)));
+                let mut ranges = Vec::new();
+                if spec & 1 != 0 {
+                    ranges.push(pos);
+                }
+                if spec & 2 != 0 {
+                    ranges.push(range64("velrange", None));
+                }
+                if spec & 4 != 0 {
+                    ranges.push(range64("ffrange", None));
+                }
+                native = Some(Box::new(super::NativeActuator {
+                    kind: super::NativeKind::Pid,
+                    dynprm,
+                    gainprm,
+                    biasprm,
+                    actdim: (slew > 0.0) as usize + (ki > 0.0) as usize,
+                    ctrlspec: spec,
+                    ctrlranges: ranges,
+                }));
+                // Elsewhere, a plain servo on the position setpoint.
+                ActuatorKind::Position {
+                    kp: kp as f32,
+                    kv: (-biasprm[2]).max(0.0) as f32,
+                }
+            }
+            "orientation" => {
+                let kp = num64("kp").unwrap_or(1.0);
+                let mut gainprm = [0.0; 10];
+                let mut biasprm = [0.0; 10];
+                gainprm[0] = kp;
+                biasprm[1] = -kp;
+                if let Some(kv) = num64("kv") {
+                    biasprm[2] = -kv;
+                }
+                if let Some(r) = num64("dampratio") {
+                    biasprm[2] = r;
+                }
+                let quat = attrs.get("input").is_some_and(|v| v == "quat");
+                native = Some(Box::new(super::NativeActuator {
+                    kind: super::NativeKind::So3,
+                    dynprm: [0.0; 10],
+                    gainprm,
+                    biasprm,
+                    actdim: 0,
+                    ctrlspec: if quat { 2 } else { 1 },
+                    ctrlranges: vec![None; if quat { 4 } else { 3 }],
+                }));
+                // Not modelled by the body-coordinate world: no force there.
+                ActuatorKind::Motor { gain: 0.0 }
+            }
+            "dcmotor" => match dcmotor(
+                &num64,
+                &nums64,
+                match attrs.get("input").map(String::as_str) {
+                    Some("position") => 1.0,
+                    Some("velocity") => 2.0,
+                    _ => 0.0,
+                },
+            ) {
+                Ok(n) => {
+                    let k_over_r = (n.gainprm[1] / n.gainprm[0]) as f32;
+                    native = Some(Box::new(n));
+                    ActuatorKind::Motor { gain: k_over_r }
+                }
+                Err(e) => {
+                    model.warn_once(format!("MJCF: actuator {name:?}: {e}; left out"));
+                    continue;
+                }
+            },
             "motor" => ActuatorKind::Motor { gain: 1.0 },
             "position" => {
-                if attrs.contains_key("dampratio")
-                    || attrs.get("inheritrange").is_some_and(|v| v != "0")
-                {
-                    model.warn_once(
-                        "MJCF: position actuators' dampratio and inheritrange are not modelled"
-                            .into(),
-                    );
-                }
                 match num("timeconst").filter(|t| *t > 0.0) {
                     // Filtered: the setpoint follows the control.
                     Some(tau) => general(
@@ -1029,6 +1857,53 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
                     (d, g, b) => general(d, g, b)?,
                 }
             }
+            "plugin" => {
+                // An actuator plugin; MuJoCo's PID controller is modelled.
+                let (plugin, mut config) = match attrs
+                    .get("instance")
+                    .and_then(|n| ctx.plugin_instances.get(n))
+                {
+                    Some((p, c)) => (p.clone(), c.clone()),
+                    None => (
+                        attrs.get("plugin").cloned().unwrap_or_default(),
+                        HashMap::new(),
+                    ),
+                };
+                for c in e.find_children("config") {
+                    if let (Some(k), Some(v)) = (c.attributes.get("key"), c.attributes.get("value"))
+                    {
+                        config.insert(k.clone(), v.clone());
+                    }
+                }
+                if plugin != "mujoco.pid" {
+                    model.warn_once(format!("MJCF: actuator plugin {plugin:?} is not modelled"));
+                    continue;
+                }
+                let get = |k: &str| config.get(k).and_then(|v| v.trim().parse::<f64>().ok());
+                let ki = get("ki").unwrap_or(0.0);
+                pid = Some(super::PidPlugin {
+                    kp: get("kp").unwrap_or(0.0),
+                    ki,
+                    kd: get("kd").unwrap_or(0.0),
+                    // MuJoCo keeps the integral's limit, the force's over ki.
+                    imax: get("imax").filter(|_| ki != 0.0).map(|x| x / ki),
+                    slewmax: get("slewmax"),
+                });
+                let dyn0 = list("dynprm")?.first().copied().unwrap_or(1.0);
+                let dynamics = match attrs.get("dyntype").map_or("none", String::as_str) {
+                    "none" => ActuatorDynamics::None,
+                    "integrator" => ActuatorDynamics::Integrator,
+                    "filter" => ActuatorDynamics::Filter { tau: dyn0 },
+                    "filterexact" => ActuatorDynamics::FilterExact { tau: dyn0 },
+                    other => {
+                        model.warn_once(format!(
+                            "MJCF: PID input dynamics {other:?} are not modelled"
+                        ));
+                        continue;
+                    }
+                };
+                general(dynamics, ActuatorGain::Fixed(0.0), ActuatorBias::None)?
+            }
             other => {
                 model.warn_once(format!("MJCF: {other} actuators are not modelled"));
                 continue;
@@ -1065,14 +1940,56 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
         } else {
             gear6[0]
         };
+        let damping = list("damping")?;
+        let damping = [0, 1, 2].map(|i| damping.get(i).copied().unwrap_or(0.0));
+        let mut ctrl_range = range("ctrlrange", "ctrllimited")?;
+        let mut force_range = range("forcerange", "forcelimited")?;
+        let inheritrange = num64("inheritrange").unwrap_or(0.0);
+        if inheritrange > 0.0 && matches!(tag, "position" | "intvelocity") {
+            ctrl_range = inherited(inheritrange).map(|(a, b)| (a as f32, b as f32));
+        }
+        if let Some(n) = &native
+            && n.kind == super::NativeKind::Pid
+        {
+            ctrl_range = n
+                .ctrlranges
+                .first()
+                .copied()
+                .flatten()
+                .map(|(a, b)| (a as f32, b as f32));
+        }
+        if let Some(n) = &native {
+            // A DC motor's saturation is its force range.
+            if n.kind == super::NativeKind::DcMotor
+                && let Some(t) = n.ctrlranges.get(1).copied().flatten()
+            {
+                force_range = Some((t.0 as f32, t.1 as f32));
+            }
+        }
+        let mut native = native;
+        if let Some(n) = native.as_mut()
+            && n.kind == super::NativeKind::DcMotor
+        {
+            n.ctrlranges.truncate(1);
+            n.ctrlranges[0] = ctrl_range.map(|(a, b)| (a as f64, b as f64));
+        }
         model.actuators.push(RobotActuator {
             name,
             target,
             kind,
             gear,
-            ctrl_range: range("ctrlrange", "ctrllimited")?,
-            force_range: range("forcerange", "forcelimited")?,
+            ctrl_range,
+            force_range,
             delay: read_delay(&attrs)?,
+            pid,
+            native,
+            // A DC motor always reads its states' next values.
+            actearly: attrs.get("actearly").is_some_and(|v| v == "true") || tag == "dcmotor",
+            damping,
+            armature: num("armature").unwrap_or(0.0),
+            dampratio: num("dampratio").filter(|_| matches!(tag, "position" | "intvelocity")),
+            inheritrange: (inheritrange > 0.0 && matches!(tag, "position" | "intvelocity" | "pid"))
+                .then_some(inheritrange as f32),
         });
     }
     Ok(())
@@ -1123,9 +2040,161 @@ fn read_sites(
     Ok(())
 }
 
+/// `<dcmotor>` in MuJoCo's parameters (`mjs_setToDCMotor`): the motor
+/// constant and resistance (or what they follow from: a nominal voltage,
+/// stall torque and no-load speed), saturation, inductance, cogging, a
+/// built-in controller, a thermal model and LuGre friction. The force
+/// range, when saturation sets one, rides as the second `ctrlranges` entry.
+fn dcmotor(
+    num: &dyn Fn(&str) -> Option<f64>,
+    nums: &dyn Fn(&str, usize) -> Option<Vec<f64>>,
+    input_mode: f64,
+) -> Result<super::NativeActuator, String> {
+    let motorconst = nums("motorconst", 2);
+    let nominal = nums("nominal", 3);
+    let saturation = nums("saturation", 3);
+    let inductance = nums("inductance", 2);
+    let cogging = nums("cogging", 3);
+    let controller = nums("controller", 6);
+    let thermal = nums("thermal", 6);
+    let lugre = nums("lugre", 5);
+    let mut r = num("resistance").unwrap_or(0.0);
+    let kt = motorconst.as_ref().map_or(0.0, |m| m[0]);
+    let mut ke = motorconst.as_ref().map_or(0.0, |m| m[1]);
+    let (vn, tau0, omega0) = nominal
+        .as_ref()
+        .map_or((0.0, 0.0, 0.0), |n| (n[0], n[1], n[2]));
+    let b = nums("damping", 3).map_or(0.0, |d| d[0]);
+    if vn > 0.0 && ke <= 0.0 && omega0 > 0.0 {
+        if b > 0.0 && r > 0.0 {
+            let disc = vn * vn - 4.0 * r * b * omega0 * omega0;
+            ke = if disc > 0.0 {
+                (vn + disc.sqrt()) / (2.0 * omega0)
+            } else {
+                vn / omega0
+            };
+        } else if b > 0.0 && tau0 > 0.0 {
+            let exact = vn / omega0 - vn * b / tau0;
+            ke = if exact > 0.0 { exact } else { vn / omega0 };
+        } else {
+            ke = vn / omega0;
+        }
+    }
+    let k = if kt > 0.0 && ke > 0.0 {
+        (kt * ke).sqrt()
+    } else if kt > 0.0 {
+        kt
+    } else {
+        ke
+    };
+    if r == 0.0 && vn > 0.0 && tau0 > 0.0 && k > 0.0 {
+        r = k * vn / tau0;
+    }
+    if k <= 0.0 {
+        return Err("DC motor: motor constant K must be positive".into());
+    }
+    if r <= 0.0 {
+        return Err("DC motor: resistance R must be positive".into());
+    }
+    let (mut dynprm, mut gainprm, mut biasprm) = ([0.0; 10], [0.0; 10], [0.0; 10]);
+    gainprm[0] = r;
+    gainprm[1] = k;
+    let c = |i: usize| controller.as_ref().map_or(0.0, |c| c[i]);
+    gainprm[4] = c(0);
+    gainprm[5] = c(1);
+    gainprm[6] = c(2);
+    dynprm[7] = c(3);
+    dynprm[8] = c(4);
+    if c(5) > 0.0 {
+        gainprm[7] = c(5);
+    }
+    let mut force = None;
+    if let Some(s) = &saturation {
+        if s[0] > 0.0 || s[1] > 0.0 {
+            let mut tmax = s[0];
+            if tmax == 0.0 && s[1] > 0.0 {
+                tmax = k * s[1];
+            }
+            force = Some((-tmax, tmax));
+        }
+        if s[2] > 0.0 {
+            dynprm[1] = s[2];
+        }
+    }
+    if let Some(cg) = &cogging {
+        biasprm[..3].copy_from_slice(&cg[..3]);
+    }
+    let mut actdim = 0;
+    if let Some(ind) = &inductance {
+        if ind[0] < 0.0 {
+            return Err("DC motor: inductance must be non-negative".into());
+        }
+        if ind[1] < 0.0 {
+            return Err("DC motor: electrical time constant must be non-negative".into());
+        }
+    }
+    let te = match &inductance {
+        Some(ind) if ind[0] > 0.0 => ind[0] / r,
+        Some(ind) => ind[1],
+        None => 0.0,
+    };
+    dynprm[0] = te;
+    actdim += (te > 0.0) as usize;
+    actdim += (c(3) > 0.0) as usize;
+    actdim += (c(1) > 0.0) as usize;
+    if let Some(t) = &thermal
+        && (t[0] > 0.0 || t[1] > 0.0 || t[2] > 0.0)
+    {
+        let (mut rt, mut cap, tth) = (t[0], t[1], t[2]);
+        if tth > 0.0 && rt > 0.0 && cap == 0.0 {
+            cap = tth / rt;
+        } else if tth > 0.0 && cap > 0.0 && rt == 0.0 {
+            rt = tth / cap;
+        }
+        if rt <= 0.0 {
+            return Err("DC motor: thermal resistance must be positive".into());
+        }
+        if cap <= 0.0 {
+            return Err("DC motor: thermal capacitance must be positive".into());
+        }
+        dynprm[2] = rt;
+        dynprm[3] = cap;
+        dynprm[4] = t[5];
+        gainprm[2] = t[3];
+        gainprm[3] = t[4];
+        actdim += 1;
+    }
+    if let Some(l) = &lugre
+        && l[0] > 0.0
+    {
+        dynprm[5] = l[0];
+        dynprm[6] = l[1];
+        biasprm[3] = l[2];
+        biasprm[4] = l[3];
+        biasprm[5] = l[4];
+        actdim += 1;
+    }
+    Ok(super::NativeActuator {
+        kind: super::NativeKind::DcMotor,
+        dynprm,
+        gainprm: {
+            gainprm[8] = input_mode;
+            gainprm
+        },
+        biasprm,
+        actdim,
+        ctrlspec: 0,
+        ctrlranges: vec![None, force],
+    })
+}
+
 /// `<sensor>`: those that read what a rigid-body simulation has. The rest are
 /// named in the warnings.
-fn read_sensors(e: &Element, model: &mut RobotModel) {
+fn read_sensors(
+    e: &Element,
+    meshes: &HashMap<String, Arc<super::MeshSource>>,
+    model: &mut RobotModel,
+) {
     for (k, s) in e.children.iter().enumerate() {
         let a = &s.attributes;
         let get = |key: &str| a.get(key).cloned().unwrap_or_default();
@@ -1208,6 +2277,20 @@ fn read_sensors(e: &Element, model: &mut RobotModel) {
             "e_potential" => Some(SensorKind::EnergyPotential),
             "e_kinetic" => Some(SensorKind::EnergyKinetic),
             "clock" => Some(SensorKind::Clock),
+            "tactile" => match (opt("geom"), a.get("mesh").and_then(|n| meshes.get(n))) {
+                (Some(geom), Some(source)) => Some(SensorKind::Tactile {
+                    geom,
+                    mesh: get("mesh"),
+                    source: Some(source.clone()),
+                }),
+                _ => {
+                    model.warn_once(
+                        "MJCF: tactile sensors need a geom and a mesh; one without is left out"
+                            .into(),
+                    );
+                    None
+                }
+            },
             "user" => Some(SensorKind::User {
                 dim: a
                     .get("dim")
@@ -1285,6 +2368,16 @@ fn read_sensors(e: &Element, model: &mut RobotModel) {
                 .and_then(|v| floats(v).ok()?.first().copied())
                 .unwrap_or(0.0),
             delay: read_delay(a).unwrap_or_default(),
+            interval: {
+                let v = a
+                    .get("interval")
+                    .and_then(|v| floats(v).ok())
+                    .unwrap_or_default();
+                [
+                    v.first().copied().unwrap_or(0.0),
+                    v.get(1).copied().unwrap_or(0.0),
+                ]
+            },
         });
     }
 }
@@ -1361,6 +2454,10 @@ fn read_tendons(t: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), Ro
             damping: num("damping").unwrap_or(0.0),
             spring_length,
             friction,
+            armature: num("armature").unwrap_or(0.0),
+            margin: num("margin").unwrap_or(0.0),
+            limit_softness: softness(&a, "solreflimit", "solimplimit")?,
+            friction_softness: softness(&a, "solreffriction", "solimpfriction")?,
         });
     }
     Ok(())
@@ -1435,6 +2532,7 @@ fn read_equalities(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(),
             name: get("name").unwrap_or_else(|| format!("equality{k}")),
             kind,
             active: a.get("active").is_none_or(|v| v != "false"),
+            softness: softness(&a, "solref", "solimp")?,
         });
     }
     Ok(())
@@ -1624,7 +2722,19 @@ fn read_hfield(
     };
     let (mut nrow, mut ncol) = (count("nrow")?, count("ncol")?);
     let mut data: Vec<f32> = match a.get("elevation") {
-        Some(e) => floats(e)?,
+        // Written top row first, as MuJoCo reads it: row 0 is the last
+        // written, at −Y.
+        Some(e) => {
+            let v = floats(e)?;
+            if nrow > 0 && ncol > 0 && v.len() == nrow * ncol {
+                (0..nrow)
+                    .rev()
+                    .flat_map(|r| v[r * ncol..(r + 1) * ncol].to_vec())
+                    .collect()
+            } else {
+                v
+            }
+        }
         None => Vec::new(),
     };
     if let Some(file) = a.get("file") {
@@ -1750,6 +2860,7 @@ fn geom_contact(a: &Attrs, contype: i64, conaffinity: i64) -> Result<GeomContact
         friction: [f[0], f[1], f[2]],
         margin: one("margin", 0.0)?,
         gap: one("gap", 0.0)?,
+        adhesion: one("adhesion", 0.0)?,
         priority: one("priority", 0.0)? as i32,
         solmix: one("solmix", 1.0)?,
         solref: [sr[0], sr[1]],
@@ -1786,6 +2897,22 @@ fn read_delay(a: &Attrs) -> Result<Delay, RobotLoadError> {
 }
 
 /// `<option>` and its `<flag>`s.
+/// A `solref`/`solimp` pair of attributes, missing values defaulted.
+fn softness(a: &Attrs, solref: &str, solimp: &str) -> Result<Softness, RobotLoadError> {
+    let mut out = Softness::default();
+    if let Some(v) = a.get(solref) {
+        for (k, x) in floats(v)?.into_iter().take(2).enumerate() {
+            out.solref[k] = x;
+        }
+    }
+    if let Some(v) = a.get(solimp) {
+        for (k, x) in floats(v)?.into_iter().take(5).enumerate() {
+            out.solimp[k] = x;
+        }
+    }
+    Ok(out)
+}
+
 fn read_options(o: &Element, opt: &mut ModelOptions) -> Result<(), RobotLoadError> {
     let a = &o.attributes;
     let one = |k: &str| -> Result<Option<f32>, RobotLoadError> {
@@ -1820,11 +2947,195 @@ fn read_options(o: &Element, opt: &mut ModelOptions) -> Result<(), RobotLoadErro
     if let Some(c) = a.get("cone") {
         opt.elliptic_cones = c == "elliptic";
     }
+    if let Some(v) = a.get("solver") {
+        opt.solver = match v.as_str() {
+            "PGS" => SolverKind::PGS,
+            "CG" => SolverKind::CG,
+            _ => SolverKind::Newton,
+        };
+    }
+    let count = |k: &str, into: &mut usize| -> Result<(), RobotLoadError> {
+        if let Some(v) = one(k)? {
+            *into = v.max(0.0) as usize;
+        }
+        Ok(())
+    };
+    count("iterations", &mut opt.iterations)?;
+    count("ls_iterations", &mut opt.ls_iterations)?;
+    count("noslip_iterations", &mut opt.noslip_iterations)?;
+    count("ccd_iterations", &mut opt.ccd_iterations)?;
+    count("sdf_iterations", &mut opt.sdf_iterations)?;
+    count("sdf_initpoints", &mut opt.sdf_initpoints)?;
+    for (k, into) in [
+        ("ccd_tolerance", &mut opt.ccd_tolerance),
+        ("sleep_tolerance", &mut opt.sleep_tolerance),
+        ("tolerance", &mut opt.tolerance),
+        ("ls_tolerance", &mut opt.ls_tolerance),
+        ("noslip_tolerance", &mut opt.noslip_tolerance),
+        ("o_margin", &mut opt.o_margin),
+    ] {
+        if let Some(v) = one(k)? {
+            *into = v;
+        }
+    }
+    opt.o_softness = softness(a, "o_solref", "o_solimp")?;
+    if let Some(v) = a.get("o_friction") {
+        for (k, x) in floats(v)?.into_iter().take(5).enumerate() {
+            opt.o_friction[k] = x;
+        }
+    }
     for f in o.find_children("flag") {
         for (name, value) in &f.attributes {
             opt.flags.retain(|(n, _)| n != name);
             opt.flags.push((name.clone(), value == "enable"));
         }
+    }
+    Ok(())
+}
+
+/// An MJCF `<skin>`, from its attributes or its `.skn` file.
+fn read_skin(
+    e: &Element,
+    ctx: &Ctx,
+    model: &mut RobotModel,
+) -> Result<Option<RobotSkin>, RobotLoadError> {
+    let a = &e.attributes;
+    let mut skin = RobotSkin {
+        name: a.get("name").cloned().unwrap_or_default(),
+        material: a.get("material").cloned(),
+        rgba: match a.get("rgba") {
+            Some(v) => linear_rgba(&floats(v)?),
+            None => [0.5, 0.5, 0.5, 1.0],
+        },
+        inflate: a
+            .get("inflate")
+            .map(|v| floats(v))
+            .transpose()?
+            .and_then(|v| v.first().copied())
+            .unwrap_or(0.0),
+        group: a
+            .get("group")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0),
+        ..Default::default()
+    };
+    if let Some(file) = a.get("file") {
+        let path = if ctx.compiler.meshdir.is_empty() {
+            file.clone()
+        } else {
+            format!("{}/{}", ctx.compiler.meshdir.trim_end_matches('/'), file)
+        };
+        let Some(bytes) = ctx.assets.resolve(&path) else {
+            model.warn_once(format!("MJCF: skin {path:?} could not be read; left out"));
+            return Ok(None);
+        };
+        read_skn(&bytes, &mut skin).map_err(|m| RobotLoadError::Invalid(format!("{path}: {m}")))?;
+    } else {
+        let list = |k: &str| {
+            a.get(k)
+                .map(|v| floats(v))
+                .transpose()
+                .map(Option::unwrap_or_default)
+        };
+        skin.vertices = list("vertex")?.as_chunks::<3>().0.to_vec();
+        skin.texcoord = list("texcoord")?.as_chunks::<2>().0.to_vec();
+        skin.faces = list("face")?
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|f| f.map(|x| x as u32))
+            .collect();
+        for b in e.find_children("bone") {
+            let ba = &b.attributes;
+            let get = |k: &str| {
+                ba.get(k)
+                    .map(|v| floats(v))
+                    .transpose()
+                    .map(Option::unwrap_or_default)
+            };
+            let p = get("bindpos")?;
+            let q = get("bindquat")?;
+            skin.bones.push(SkinBone {
+                body: ba.get("body").cloned().unwrap_or_default(),
+                bindpos: [p[0], p[1], p[2]],
+                bindquat: [q[0], q[1], q[2], q[3]],
+                vertid: get("vertid")?.iter().map(|x| *x as u32).collect(),
+                vertweight: get("vertweight")?,
+            });
+        }
+    }
+    if skin.vertices.is_empty() || skin.faces.is_empty() || skin.bones.is_empty() {
+        model.warn_once(format!(
+            "MJCF: skin {:?} is missing data; left out",
+            skin.name
+        ));
+        return Ok(None);
+    }
+    Ok(Some(skin))
+}
+
+/// MuJoCo's binary skin (`.skn`): counts, vertices, texture coordinates,
+/// faces, then each bone's body name, bind pose and weighted vertices.
+fn read_skn(bytes: &[u8], skin: &mut RobotSkin) -> Result<(), String> {
+    let word = |i: usize| -> Result<[u8; 4], String> {
+        bytes
+            .get(4 * i..4 * i + 4)
+            .map(|b| [b[0], b[1], b[2], b[3]])
+            .ok_or_else(|| "truncated".to_string())
+    };
+    let int = |i: usize| word(i).map(i32::from_le_bytes);
+    let flt = |i: usize| word(i).map(f32::from_le_bytes);
+    let (nvert, ntex, nface, nbone) = (int(0)?, int(1)?, int(2)?, int(3)?);
+    if nvert < 0 || ntex < 0 || nface < 0 || nbone < 0 {
+        return Err("negative size in header".into());
+    }
+    let mut at = 4;
+    for _ in 0..nvert {
+        skin.vertices.push([flt(at)?, flt(at + 1)?, flt(at + 2)?]);
+        at += 3;
+    }
+    for _ in 0..ntex {
+        skin.texcoord.push([flt(at)?, flt(at + 1)?]);
+        at += 2;
+    }
+    for _ in 0..nface {
+        skin.faces
+            .push([int(at)? as u32, int(at + 1)? as u32, int(at + 2)? as u32]);
+        at += 3;
+    }
+    for _ in 0..nbone {
+        let raw = bytes
+            .get(4 * at..4 * at + 40)
+            .ok_or("truncated bone name")?;
+        let end = raw.iter().position(|&c| c == 0).unwrap_or(39).min(39);
+        let body = String::from_utf8_lossy(&raw[..end]).into_owned();
+        at += 10;
+        let bindpos = [flt(at)?, flt(at + 1)?, flt(at + 2)?];
+        at += 3;
+        let bindquat = [flt(at)?, flt(at + 1)?, flt(at + 2)?, flt(at + 3)?];
+        at += 4;
+        let n = int(at)?;
+        at += 1;
+        if n < 1 {
+            return Err("bone vertex count must be positive".into());
+        }
+        let mut vertid = Vec::new();
+        for k in 0..n as usize {
+            vertid.push(int(at + k)? as u32);
+        }
+        at += n as usize;
+        let mut vertweight = Vec::new();
+        for k in 0..n as usize {
+            vertweight.push(flt(at + k)?);
+        }
+        at += n as usize;
+        skin.bones.push(SkinBone {
+            body,
+            bindpos,
+            bindquat,
+            vertid,
+            vertweight,
+        });
     }
     Ok(())
 }
@@ -1842,6 +3153,9 @@ fn flatten(e: &Element, ctx: &Ctx) -> Result<Element, RobotLoadError> {
     };
     for c in &e.children {
         match c.name.as_str() {
+            "composite" if c.attributes.get("type").is_some_and(|t| t == "cable") => {
+                out.children.push(flatten(&cable(c, ctx)?, ctx)?);
+            }
             "frame" => {
                 let pose = ctx.pose(&c.attributes)?;
                 let class = c.attributes.get("childclass");
@@ -1988,6 +3302,25 @@ fn place(
 
 /// A mesh from its `vertex` list and, if given, its `face` list; without
 /// faces, the vertices' convex hull, as MuJoCo makes it.
+/// The distance-field plugin a `<plugin>` element names: an `instance`
+/// from `<extension>`, or a `plugin` configured in place.
+fn sdf_plugin_of(p: &Element, ctx: &Ctx) -> Option<super::SdfPlugin> {
+    let (name, mut config) = match p
+        .attributes
+        .get("instance")
+        .and_then(|n| ctx.plugin_instances.get(n))
+    {
+        Some((n, c)) => (n.clone(), c.clone()),
+        None => (p.attributes.get("plugin").cloned()?, HashMap::new()),
+    };
+    for c in p.find_children("config") {
+        if let (Some(k), Some(v)) = (c.attributes.get("key"), c.attributes.get("value")) {
+            config.insert(k.clone(), v.clone());
+        }
+    }
+    super::SdfPlugin::new(&name, &config)
+}
+
 fn mesh_from_data(
     vertex: &[f32],
     face: Option<Vec<f32>>,
@@ -2062,6 +3395,19 @@ fn read_flexcomps(
                     None => vec![0.02; 3],
                 };
                 let sp = [0, 1, 2].map(|i| spacing.get(i).copied().unwrap_or(0.02));
+                // MuJoCo's check: points at least a diameter (and margin) apart.
+                let margin = e
+                    .find_children("contact")
+                    .first()
+                    .and_then(|c| c.attributes.get("margin"))
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                let minspace = 2.0 * one(&a, "radius", 0.005)? as f64 + margin;
+                if sp.iter().any(|&s| (s as f64) < minspace) {
+                    return Err(RobotLoadError::Xml(format!(
+                        "flexcomp {name:?}: spacing must be larger than geometry size"
+                    )));
+                }
                 let at =
                     |i: usize, axis: usize| sp[axis] * (i as f32 - 0.5 * (n[axis] as f32 - 1.0));
                 match dim {
@@ -2232,7 +3578,199 @@ fn read_flexcomps(
                 .map(|c| linear_rgba(&c)),
             material: a.get("material").cloned(),
             contact,
+            exact: flex_exact(&a, &edge, &elasticity, &contact_attrs, ctx, dim, &n, ty).map(
+                |mut x| {
+                    x.bodies_before = bodies_before(b, e);
+                    x
+                },
+            ),
         });
     }
     Ok(())
+}
+
+/// The bodies an element's earlier siblings add to its parent: each
+/// `<body>`, and those inside a `<frame>`.
+fn bodies_before(parent: &Element, e: &Element) -> usize {
+    fn count(el: &Element) -> usize {
+        match el.name.as_str() {
+            "body" => 1,
+            "frame" => el.children.iter().map(count).sum(),
+            _ => 0,
+        }
+    }
+    parent
+        .children
+        .iter()
+        .take_while(|c| !std::ptr::eq(*c, e))
+        .map(count)
+        .sum()
+}
+
+/// A flexcomp's points and numbers in double precision, as MuJoCo's
+/// `mjCFlexcomp::Make` computes them (grid and direct types).
+#[allow(clippy::too_many_arguments)]
+fn flex_exact(
+    a: &Attrs,
+    edge: &HashMap<String, String>,
+    elasticity: &HashMap<String, String>,
+    contact: &HashMap<String, String>,
+    ctx: &Ctx,
+    dim: usize,
+    n: &[usize; 3],
+    ty: &str,
+) -> Option<Box<super::FlexExact>> {
+    let nums = |m: &HashMap<String, String>, k: &str| -> Option<Vec<f64>> {
+        m.get(k).map(|v| {
+            v.split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect()
+        })
+    };
+    let num = |m: &HashMap<String, String>, k: &str, d: f64| {
+        nums(m, k).and_then(|v| v.first().copied()).unwrap_or(d)
+    };
+    let a_map: HashMap<String, String> = a.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let direct;
+    match ty {
+        "grid" => {
+            direct = false;
+            let sp = nums(&a_map, "spacing").unwrap_or(vec![0.02; 3]);
+            let sp = [0, 1, 2].map(|i| sp.get(i).copied().unwrap_or(0.02));
+            let c = n.map(|x| x as f64);
+            match dim {
+                1 => {
+                    for ix in 0..n[0] {
+                        points.push([sp[0] * (ix as f64 - 0.5 * (c[0] - 1.0)), 0.0, 0.0]);
+                    }
+                }
+                2 => {
+                    for ix in 0..n[0] {
+                        for iy in 0..n[1] {
+                            points.push([
+                                sp[0] * (ix as f64 - 0.5 * (c[0] - 1.0)),
+                                sp[1] * (iy as f64 - 0.5 * (c[1] - 1.0)),
+                                0.0,
+                            ]);
+                        }
+                    }
+                }
+                _ => {
+                    for ix in 0..n[0] {
+                        for iy in 0..n[1] {
+                            for iz in 0..n[2] {
+                                points.push([
+                                    sp[0] * (ix as f64 - 0.5 * (c[0] - 1.0)),
+                                    sp[1] * (iy as f64 - 0.5 * (c[1] - 1.0)),
+                                    sp[2] * (iz as f64 - 0.5 * (c[2] - 1.0)),
+                                ]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "direct" => {
+            direct = true;
+            let p = nums(&a_map, "point")?;
+            points = p.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        }
+        _ => return None,
+    }
+    // Direct points are scaled; then every point is placed by the pose
+    // (`mjuu_trnVecPose`).
+    if direct && let Some(sc) = nums(&a_map, "scale") {
+        for p in &mut points {
+            for k in 0..3 {
+                p[k] *= sc.get(k).copied().unwrap_or(1.0);
+            }
+        }
+    }
+    let pose = ctx
+        .exact_pose(a)
+        .unwrap_or([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let (pos, q) = (
+        [pose[0], pose[1], pose[2]],
+        [pose[3], pose[4], pose[5], pose[6]],
+    );
+    for p in &mut points {
+        let v = *p;
+        let r = if v == [0.0; 3] {
+            [0.0; 3]
+        } else if q == [1.0, 0.0, 0.0, 0.0] {
+            v
+        } else {
+            let t = [
+                q[0] * v[0] + q[2] * v[2] - q[3] * v[1],
+                q[0] * v[1] + q[3] * v[0] - q[1] * v[2],
+                q[0] * v[2] + q[1] * v[1] - q[2] * v[0],
+            ];
+            [
+                v[0] + 2.0 * (q[2] * t[2] - q[3] * t[1]),
+                v[1] + 2.0 * (q[3] * t[0] - q[1] * t[2]),
+                v[2] + 2.0 * (q[1] * t[1] - q[2] * t[0]),
+            ]
+        };
+        *p = [r[0] + pos[0], r[1] + pos[1], r[2] + pos[2]];
+    }
+    let pair2 = |m: &HashMap<String, String>, k: &str, d: [f64; 2]| {
+        let v = nums(m, k).unwrap_or_default();
+        [
+            v.first().copied().unwrap_or(d[0]),
+            v.get(1).copied().unwrap_or(d[1]),
+        ]
+    };
+    let five = |m: &HashMap<String, String>, k: &str, d: [f64; 5]| {
+        let v = nums(m, k).unwrap_or_default();
+        [0, 1, 2, 3, 4].map(|i| v.get(i).copied().unwrap_or(d[i]))
+    };
+    let fr = nums(contact, "friction").unwrap_or_default();
+    Some(Box::new(super::FlexExact {
+        points,
+        mass: num(&a_map, "mass", 1.0),
+        inertiabox: num(&a_map, "inertiabox", 0.005),
+        radius: num(&a_map, "radius", 0.005),
+        dof: match a.get("dof").map(String::as_str) {
+            Some("radial") => 1,
+            Some("2d") => 2,
+            Some("trilinear") => 3,
+            Some("quadratic") => 4,
+            _ => 0,
+        },
+        rigid: a.get("rigid").is_some_and(|v| v == "true"),
+        young: num(elasticity, "young", 0.0),
+        poisson: num(elasticity, "poisson", 0.0),
+        thickness: num(elasticity, "thickness", -1.0),
+        damping: num(elasticity, "damping", 0.0),
+        edge_stiffness: num(edge, "stiffness", 0.0),
+        edge_damping: num(edge, "damping", 0.0),
+        edge_equality: match edge.get("equality").map(String::as_str) {
+            Some("true") => 1,
+            Some("vert") => 2,
+            _ => 0,
+        },
+        edge_solref: pair2(edge, "solref", [0.02, 1.0]),
+        edge_solimp: five(edge, "solimp", [0.9, 0.95, 0.001, 0.5, 2.0]),
+        friction: [
+            fr.first().copied().unwrap_or(1.0),
+            fr.get(1).copied().unwrap_or(0.005),
+            fr.get(2).copied().unwrap_or(0.0001),
+        ],
+        solref: pair2(contact, "solref", [0.02, 1.0]),
+        solimp: five(contact, "solimp", [0.9, 0.95, 0.001, 0.5, 2.0]),
+        margin: num(contact, "margin", 0.0),
+        gap: num(contact, "gap", 0.0),
+        solmix: num(contact, "solmix", 1.0),
+        selfcollide: match contact.get("selfcollide").map(String::as_str) {
+            Some("none") => 0,
+            Some("narrow") => 1,
+            Some("bvh") => 2,
+            Some("sap") => 3,
+            _ => 4,
+        },
+        internal: contact.get("internal").is_some_and(|v| v == "true"),
+        activelayers: num(contact, "activelayers", 1.0) as i32,
+        bodies_before: 0,
+    }))
 }

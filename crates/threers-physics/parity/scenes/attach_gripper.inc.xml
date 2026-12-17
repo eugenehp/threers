@@ -1,0 +1,14 @@
+<mujoco model="gripper">
+  <default><joint damping="0.7"/><geom friction="0.8"/></default>
+  <worldbody>
+    <body name="base">
+      <geom type="box" size="0.05 0.02 0.02" mass="0.2"/>
+      <body name="finger" pos="0 0 -0.05">
+        <joint name="slide" type="slide" axis="1 0 0" range="-0.04 0.04"/>
+        <geom name="pad" type="box" size="0.01 0.01 0.03" mass="0.05"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator><position name="close" joint="slide" kp="20" ctrlrange="-0.04 0.04"/></actuator>
+  <sensor><jointpos name="opening" joint="slide"/></sensor>
+</mujoco>

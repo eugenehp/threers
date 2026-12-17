@@ -1,0 +1,24 @@
+<mujoco model="four_bar">
+  <!-- A four-bar linkage closed by an equality connect. -->
+  <worldbody>
+    <body name="crank" pos="0 0 1">
+      <joint name="j1" axis="0 1 0" damping="0.02"/>
+      <geom type="capsule" fromto="0 0 0 0.2 0 0" size="0.02" mass="0.3" contype="0" conaffinity="0"/>
+      <body name="coupler" pos="0.2 0 0">
+        <joint name="j2" axis="0 1 0"/>
+        <geom type="capsule" fromto="0 0 0 0.5 0 0.3" size="0.02" mass="0.5" contype="0" conaffinity="0"/>
+      </body>
+    </body>
+    <body name="rocker" pos="0.6 0 1">
+      <joint name="j3" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0.1 0 0.3" size="0.02" mass="0.4" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <equality>
+    <connect body1="coupler" body2="rocker" anchor="0.5 0 0.3"/>
+  </equality>
+  <sensor>
+    <jointpos name="crank_angle" joint="j1"/>
+    <jointpos name="rocker_angle" joint="j3"/>
+  </sensor>
+</mujoco>

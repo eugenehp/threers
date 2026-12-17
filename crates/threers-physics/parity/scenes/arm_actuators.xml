@@ -1,0 +1,28 @@
+<mujoco model="arm_actuators">
+  <!-- A two-link arm: a position servo at the shoulder, a motor at the elbow,
+       a velocity servo on the wrist, all driven by the harness's sines. -->
+  <worldbody>
+    <body name="upper" pos="0 0 1">
+      <joint name="shoulder" axis="0 1 0" damping="0.1"/>
+      <geom type="capsule" fromto="0 0 0 0.4 0 0" size="0.04" mass="1" contype="0" conaffinity="0"/>
+      <body name="fore" pos="0.4 0 0">
+        <joint name="elbow" axis="0 1 0" damping="0.1"/>
+        <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.035" mass="0.6" contype="0" conaffinity="0"/>
+        <body name="hand" pos="0.3 0 0">
+          <joint name="wrist" axis="1 0 0"/>
+          <geom type="box" size="0.03 0.08 0.02" mass="0.2" contype="0" conaffinity="0"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="shoulder_servo" joint="shoulder" kp="40" kv="2" ctrlrange="-1 1"/>
+    <motor name="elbow_motor" joint="elbow" gear="2" ctrlrange="-1 1"/>
+    <velocity name="wrist_servo" joint="wrist" kv="0.05" ctrlrange="-3 3"/>
+  </actuator>
+  <sensor>
+    <actuatorfrc name="shoulder_force" actuator="shoulder_servo"/>
+    <actuatorfrc name="elbow_force" actuator="elbow_motor"/>
+    <jointvel name="wrist_rate" joint="wrist"/>
+  </sensor>
+</mujoco>
