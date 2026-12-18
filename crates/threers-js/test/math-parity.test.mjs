@@ -44,6 +44,7 @@ const S = ready ? await loadShimOver(pkgDir) : null;
 const THREE = ready ? await import(pathToFileURL(join(threePath, 'build/three.module.js')).href) : null;
 const OBB3 = ready ? (await import(pathToFileURL(join(threePath, 'examples/jsm/math/OBB.js')).href)).OBB : null;
 const skip = !S && `no wasm with the bounds bindings in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // ---- comparison ----
 const TOL = 1e-12;

@@ -1,0 +1,71 @@
+<mujoco model="flex_raw_interp">
+  <!-- A raw interpolated flex: a trilinear solid whose vertices (on the
+       world) ride twelve node bodies the file defines itself, cellcount
+       2 1 1, with corotated stiffness. It drops on the floor, a little
+       turned by a push. -->
+  <option timestep="0.002" solver="CG" iterations="200" tolerance="1e-10"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="n000" pos="-0.1000 -0.0500 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n001" pos="-0.1000 -0.0500 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n010" pos="-0.1000 0.0600 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n011" pos="-0.1000 0.0600 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n100" pos="0.0000 -0.0500 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n101" pos="0.0000 -0.0500 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n110" pos="0.0000 0.0600 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n111" pos="0.0000 0.0600 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n200" pos="0.1000 -0.0500 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n201" pos="0.1000 -0.0500 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n210" pos="0.1000 0.0600 0.1500">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+    <body name="n211" pos="0.1000 0.0600 0.2300">
+      <inertial pos="0 0 0" mass="0.05" diaginertia="1e-5 1e-5 1e-5"/>
+      <joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+    </body>
+  </worldbody>
+  <deformable>
+    <flex name="solid" dim="3" radius="0.004" dof="trilinear" cellcount="2 1 1"
+          body="world world world world world world world world world world world world"
+          vertex="-0.1000 -0.0500 0.1500 -0.1000 -0.0500 0.2300 -0.1000 0.0600 0.1500 -0.1000 0.0600 0.2300 0.0000 -0.0500 0.1500 0.0000 -0.0500 0.2300 0.0000 0.0600 0.1500 0.0000 0.0600 0.2300 0.1000 -0.0500 0.1500 0.1000 -0.0500 0.2300 0.1000 0.0600 0.1500 0.1000 0.0600 0.2300"
+          node="n000 n001 n010 n011 n100 n101 n110 n111 n200 n201 n210 n211"
+          element="0 2 4 3 0 4 1 3 4 2 6 3 4 6 7 3 4 5 1 3 4 7 5 3 4 6 8 7 4 8 5 7 8 6 10 7 8 10 11 7 8 9 5 7 8 11 9 7">
+      <elasticity young="3e3" poisson="0.3" damping="0.002"/>
+      <contact selfcollide="none"/>
+    </flex>
+  </deformable>
+  <keyframe>
+    <key qvel="0.3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

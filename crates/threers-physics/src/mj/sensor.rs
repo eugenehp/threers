@@ -425,9 +425,10 @@ pub fn ray(m: &Model, d: &Data, p: V3, v: V3, exclude_body: usize) -> f64 {
 
 /// MuJoCo's `tactile` sensor: for each taxel (a mesh vertex placed by
 /// `geom`), how deep it sits in any geom touching `geom`'s body, by that
-/// geom's signed distance. The two slip channels need per-vertex tangent
-/// frames, which meshes read here do not carry, and stay zero.
-fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]]) -> Vec<f64> {
+/// geom's signed distance; and, when the mesh gives each taxel a frame
+/// (a `wedge` or `plate`, or three normals per vertex), the speeds it
+/// slides at along the frame's two tangents, summed over what it touches.
+fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]], frames: Option<&[[f32; 3]]>, mquat: Q4) -> Vec<f64> {
     let n = taxels.len();
     let mut out = vec![0.0; 3 * n];
     let weld = |g: usize| m.bodies[m.geoms[g].body].weldid;
@@ -461,6 +462,16 @@ fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]]) -> Vec<f64> {
                 continue;
             }
             out[j] = out[j].max(-depth);
+            if let Some(fr) = frames {
+                let body = m.geoms[g].body;
+                let vs = super::smooth::transform_motion(&d.cvel[own], xpos, d.subtree_com[m.bodies[own].rootid], None);
+                let vo = super::smooth::transform_motion(&d.cvel[body], d.geom_xpos[g], d.subtree_com[m.bodies[body].rootid], None);
+                let rel = [vs[3] - vo[3], vs[4] - vo[4], vs[5] - vo[5]];
+                let t1 = rot_vec_quat(fr[3 * j + 1].map(f64::from), mquat);
+                let t2 = rot_vec_quat(fr[3 * j + 2].map(f64::from), mquat);
+                out[n + j] += dot(rel, t1).abs();
+                out[2 * n + j] += dot(rel, t2).abs();
+            }
         }
     }
     out
@@ -712,7 +723,9 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
                 num,
                 reduce,
             } => contact_sensor(m, d, *obj1, *obj2, data, *num, *reduce),
-            SensorType::Tactile { geom, taxels } => tactile(m, d, *geom, taxels),
+            SensorType::Tactile { geom, taxels, frames, quat } => {
+                tactile(m, d, *geom, taxels, frames.as_deref().map(|v| v.as_slice()), *quat)
+            }
             SensorType::Touch(site) => {
                 let body = m.sites[*site].body;
                 let mut total = 0.0;

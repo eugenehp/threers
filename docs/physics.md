@@ -438,9 +438,28 @@ the solver's acceleration as it is (`mj/efm.rs`; `flex_implicit`,
 sit on bodies already in the model, and `<equality>`'s `flex`,
 `flexvert` and `flexstrain` are read as MuJoCo reads them (`flex_raw`).
 
-Not in the joint-space engine yet: raw flexes with interpolation nodes,
-the flex `passive` contact flag, the tactile sensor's slip channels
-(they need per-vertex tangent frames), and the MJB file format.
+A flex with `<contact passive="true">` turns its contacts with other
+flexes and with geometry welded to the world into springs along the
+normal (stiffness `5e7` times the smallest vertex mass involved), carried
+by the implicit metric rather than the constraint solver, as MuJoCo does
+(`flex_passive`); MuJoCo requires CG with an implicit integrator for it.
+
+Raw flexes may be interpolated too (`node`, `nodecoord`, `dof`,
+`cellcount`): their vertices ride a grid of the model's own bodies, empty
+cells found from the vertices as MuJoCo finds them, a grid that is not
+square rejected (`flex_raw_interp`). MuJoCo's built-in meshes
+(`<mesh builtin=... params=...>`: `sphere`, `hemisphere`, `supersphere`,
+`supertorus`, `cone`, `wedge`, `plate`) are made as its compiler makes
+them, and mesh `scale` is read in double precision. A tactile sensor
+whose mesh gives each vertex a frame (a `wedge`, a `plate`, or three
+normals per vertex) reads its two slip channels — each taxel's sliding
+speed along the frame's tangents, summed over what it touches
+(`mesh_builtin`). Meshes whose hulls have large flat faces (a cone, a
+supersphere, a supertorus) compile exactly but collide in an order that
+follows qhull's, which this does not reproduce.
+
+Not in the joint-space engine yet: the MJB file format; a mesh's normals
+and tangent frames are not written back by `write_mjcf`.
 
 # Mechanisms
 

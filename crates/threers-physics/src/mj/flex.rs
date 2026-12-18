@@ -80,6 +80,9 @@ pub struct Flex {
     /// edges (`flex_bending`: count, then 10 per edge).
     pub shell: bool,
     pub shell_bending: Vec<f64>,
+    /// What MuJoCo's compiler would reject the flex for, found while
+    /// finishing it (reported by `Model::compile`).
+    pub error: Option<String>,
 }
 
 impl Flex {
@@ -305,20 +308,34 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
         };
         let nvert = ex.points.len();
         let body = |i: usize| map[ex.raw_bodies[if ex.raw_bodies.len() == 1 { 0 } else { i }]];
-        let rigid = (0..nvert).all(|i| body(i) == body(0));
-        let centered = ex.points.iter().all(|p| *p == [0.0; 3]);
+        let interp = !ex.raw_nodes.is_empty();
+        // Rigid: given vertices on one body, or (not interpolated) all on
+        // the same body. Centered: no offsets (nodes' when interpolated).
+        let one = ex.raw_bodies.len() == 1 && ex.points.iter().any(|p| *p != [0.0; 3]);
+        let rigid = one || (!interp && (0..nvert).all(|i| body(i) == body(0)));
+        let centered = if interp {
+            ex.raw_node.iter().all(|p| *p == [0.0; 3])
+        } else {
+            ex.points.iter().all(|p| *p == [0.0; 3])
+        };
+        let order = if !interp { 0 } else if ex.dof == 3 { 1 } else { 2 };
+        let nn = ex.raw_nodes.len();
         plans.push(Plan {
             flex: fi,
             vertbody: (0..nvert).map(body).collect(),
             vert: ex.points.clone(),
             elements: f.elements.iter().flatten().copied().collect(),
             masses: Vec::new(),
-            order: 0,
-            cellnum: [0; 3],
-            nodebody: Vec::new(),
-            node: Vec::new(),
+            order,
+            cellnum: if interp { ex.cellcount.map(|c| c as usize) } else { [0; 3] },
+            nodebody: ex.raw_nodes.iter().map(|&b| map[b]).collect(),
+            node: if centered || ex.raw_node.len() != nn {
+                vec![[0.0; 3]; nn]
+            } else {
+                ex.raw_node.clone()
+            },
             cell_empty: Vec::new(),
-            shell: false,
+            shell: interp && f.elastic2d != 0,
             rigid,
             centered,
             bodymass: 0.0,
@@ -620,6 +637,7 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             cell_stiffness: Vec::new(),
             shell: p.shell,
             shell_bending: Vec::new(),
+            error: None,
         });
     }
     out
@@ -789,6 +807,84 @@ fn vert_strain(m: &Model, d: &mut Data, fi: usize) {
 /// first non-empty cell's edges, every node and vertex in that frame, the
 /// vertices' coordinates in the nodes' box, and each cell's linear
 /// stiffness (`ComputeLinearStiffness`).
+/// `mjCFlex::ComputeCellEmpty`: the cells no element's box reaches; a
+/// triangle surface's empty cells are those reached from the border
+/// through cells without elements.
+fn cell_empty_of(vpos: &[V3], elem: &[usize], dim: usize, cell: [usize; 3]) -> Vec<bool> {
+    let [cx, cy, cz] = cell;
+    let ncells = cx * cy * cz;
+    let (mut lo, mut hi) = ([1e30; 3], [-1e30; 3]);
+    for p in vpos {
+        for j in 0..3 {
+            lo[j] = f64::min(lo[j], p[j]);
+            hi[j] = f64::max(hi[j], p[j]);
+        }
+    }
+    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+    let idx = |coord: f64, j: usize, nc: usize| -> usize {
+        if d[j] <= 0.0 {
+            return 0;
+        }
+        let c = ((coord - lo[j]) / d[j] * nc as f64) as i64;
+        c.clamp(0, nc as i64 - 1) as usize
+    };
+    let nvpe = dim + 1;
+    let mut has = vec![false; ncells];
+    for e in elem.chunks(nvpe) {
+        let (mut elo, mut ehi) = ([1e30; 3], [-1e30; 3]);
+        for &v in e {
+            for j in 0..3 {
+                elo[j] = f64::min(elo[j], vpos[v][j]);
+                ehi[j] = f64::max(ehi[j], vpos[v][j]);
+            }
+        }
+        for ci in idx(elo[0], 0, cx)..=idx(ehi[0], 0, cx) {
+            for cj in idx(elo[1], 1, cy)..=idx(ehi[1], 1, cy) {
+                for ck in idx(elo[2], 2, cz)..=idx(ehi[2], 2, cz) {
+                    has[ci * cy * cz + cj * cz + ck] = true;
+                }
+            }
+        }
+    }
+    let mut empty = vec![false; ncells];
+    if dim == 2 && !elem.is_empty() {
+        let mut visited = vec![false; ncells];
+        let mut bfs = std::collections::VecDeque::new();
+        for ci in 0..cx {
+            for cj in 0..cy {
+                for ck in 0..cz {
+                    let border = ci == 0 || ci == cx - 1 || cj == 0 || cj == cy - 1 || ck == 0 || ck == cz - 1;
+                    let i = ci * cy * cz + cj * cz + ck;
+                    if border && !has[i] && !visited[i] {
+                        visited[i] = true;
+                        empty[i] = true;
+                        bfs.push_back([ci as i64, cj as i64, ck as i64]);
+                    }
+                }
+            }
+        }
+        while let Some([ci, cj, ck]) = bfs.pop_front() {
+            for dd in [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] {
+                let (ni, nj, nk) = (ci + dd[0], cj + dd[1], ck + dd[2]);
+                if ni < 0 || ni >= cx as i64 || nj < 0 || nj >= cy as i64 || nk < 0 || nk >= cz as i64 {
+                    continue;
+                }
+                let i = ni as usize * cy * cz + nj as usize * cz + nk as usize;
+                if !visited[i] && !has[i] {
+                    visited[i] = true;
+                    empty[i] = true;
+                    bfs.push_back([ni, nj, nk]);
+                }
+            }
+        }
+    } else {
+        for c in 0..ncells {
+            empty[c] = !has[c];
+        }
+    }
+    empty
+}
+
 fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
     let order = f.order;
     let [cx, cy, cz] = f.cellnum;
@@ -817,6 +913,15 @@ fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
         let mut v = sub(nodexpos[gc], nodexpos[g000]);
         super::model::uu_normvec(&mut v);
         r0[3 * row..3 * row + 3].copy_from_slice(&v);
+    }
+    for a in 0..3 {
+        for b in a..3 {
+            let dot = r0[3 * a] * r0[3 * b] + r0[3 * a + 1] * r0[3 * b + 1] + r0[3 * a + 2] * r0[3 * b + 2];
+            let expected = if a == b { 1.0 } else { 0.0 };
+            if (dot - expected).abs() > 1e-8 {
+                f.error = Some(format!("flex {:?}: flex grid rotation R0 is not orthonormal", f.name));
+            }
+        }
     }
     // `mjuu_mulvecmat`: each row dotted with the point.
     let local = |p: V3| {
@@ -1954,6 +2059,12 @@ fn finish_shape(m: &mut Model, d: &Data) {
         // Interpolated: the grid's own frame (`ComputeUnrotatedNodePositions`),
         // the vertices' coordinates in its box, each cell's stiffness.
         if f.order > 0 {
+            // A raw flex's empty cells come from its vertices
+            // (`ComputeCellEmpty`, volume mode only).
+            let [cx, cy, cz] = f.cellnum;
+            if !f.exact.raw_bodies.is_empty() && !f.shell && f.cell_empty.is_empty() && cx * cy * cz > 1 {
+                f.cell_empty = cell_empty_of(&pos, &f.elem, dim, f.cellnum);
+            }
             interp_rest(f, &nodexpos, &pos);
         }
         // Unit coordinates in the reference box (`vert0_`, `size`).

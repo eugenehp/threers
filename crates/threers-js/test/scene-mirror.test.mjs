@@ -46,6 +46,7 @@ const THREE = haveThree ? await import(pathToFileURL(join(threeDir, 'build/three
 const ThreeDrag = haveThree
   ? (await import(pathToFileURL(join(threeDir, 'examples/jsm/controls/DragControls.js')).href)).DragControls : null;
 const skip = (!S && `no wasm build with the scene-graph mirror in ${pkgDir}`) || (!haveThree && 'three missing');
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 const TOL = 64 * 2 ** -24;
 function nearArray(a, b, what, scale = 1) {
@@ -344,6 +345,19 @@ describe('the wasm scene graph mirrors the JS one', { skip }, () => {
     assert.equal(hits.length, 1);
     assert.equal(hits[0].object, b);
     assert.equal(hits[0].batchId, id);
+  });
+  it('BatchedMesh raycast skips hidden draws and tags each hit with its draw', () => {
+    const b = new S.BatchedMesh(4, 100, 100, new S.MeshBasicMaterial());
+    const scene = new S.Scene(); scene.add(b);
+    const near = b.addGeometry(new S.BoxGeometry(1, 1, 1));
+    const far = b.addGeometry(new S.BoxGeometry(1, 1, 1));
+    b.setMatrixAt(far, new S.Matrix4().makeTranslation(0, 0, -3));
+    b.position.x = 2;
+    scene.updateMatrixWorld();
+    const r = new S.Raycaster(new S.Vector3(2.1, 0.2, 5), new S.Vector3(0, 0, -1));
+    assert.deepEqual(r.intersectObject(scene).map((h) => h.batchId), [near, far]);
+    b.setVisibleAt(near, false);
+    assert.deepEqual(r.intersectObject(scene).map((h) => h.batchId), [far]);
   });
 });
 

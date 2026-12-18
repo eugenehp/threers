@@ -1,0 +1,20 @@
+{
+  "Object3D.constructor": "scene graph: the `_object3DId++` id counter three.js keeps in JS",
+  "Object3D.add": "scene graph: parent/children arrays and added/childadded events",
+  "Object3D.remove": "scene graph: parent/children arrays and removed/childremoved events",
+  "Object3D.getObjectByProperty": "scene graph: a walk over JS objects comparing a property",
+  "Object3D.getObjectsByProperty": "scene graph: a walk over JS objects comparing a property",
+  "Object3D.traverse": "scene graph: a walk calling a JS callback",
+  "Object3D.traverseVisible": "scene graph: a walk calling a JS callback",
+  "Object3D.copy": "scene graph: clones the children recursively",
+  "patchWebGpuDeviceLimits": "browser API: rewrites the WebGPU device request's limits",
+  "initThreers": "browser API: fetches and instantiates the wasm",
+  "_gunzipWasm": "browser API: fetch + DecompressionStream",
+  "_jsRandom": "browser API: Math.random, the JS stream three.js draws from and seedRandom replaces",
+  "EventDispatcher": "three.js's listener registry: JS callbacks, nothing to compute in Rust",
+  "EventDispatcherMixin": "three.js's listener registry: JS callbacks, nothing to compute in Rust",
+  "FileLoader.load": "browser API: fetch",
+  "ImageLoader.load": "browser API: Image element loading",
+  "TrackballControls.constructor": "browser API: attaches the DOM pointer / wheel listeners and reads event coordinates",
+  "QuadView.connect": "browser API: attaches the DOM pointer / wheel listeners and reads event coordinates"
+}

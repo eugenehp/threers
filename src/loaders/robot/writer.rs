@@ -559,7 +559,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 ct = ct
                     .attr("selfcollide", mode)
                     .attr("internal", ex.internal)
-                    .attr("activelayers", ex.activelayers);
+                    .attr("activelayers", ex.activelayers)
+                    .attr("passive", ex.passive);
             }
             ct
         });
@@ -757,7 +758,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("conaffinity", c.conaffinity)
                 .attr("selfcollide", mode)
                 .attr("internal", ex.internal)
-                .attr("activelayers", ex.activelayers),
+                .attr("activelayers", ex.activelayers)
+                .attr("passive", ex.passive),
         );
         deformable = deformable.child(t);
     }

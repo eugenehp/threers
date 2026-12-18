@@ -1,0 +1,168 @@
+{
+  "note": "web/scripts/bench-shim-math.mjs --save; CPU time per iteration, median and spread over the runs",
+  "date": "2026-12-17",
+  "node": "v26.0.0",
+  "platform": "darwin-arm64",
+  "pkg": {
+    "variant": "mini",
+    "buildId": "1797491696"
+  },
+  "min_iterations": 1000000,
+  "min_run_ms": 50,
+  "runs": 9,
+  "results": {
+    "Vector3.add": {
+      "iterations": 64000000,
+      "median_ns": 1.25,
+      "min_ns": 1.21,
+      "max_ns": 1.28,
+      "runs_ns": [
+        1.27,
+        1.26,
+        1.23,
+        1.24,
+        1.28,
+        1.24,
+        1.21,
+        1.25,
+        1.25
+      ]
+    },
+    "Vector3.applyMatrix4": {
+      "iterations": 8000000,
+      "median_ns": 7.16,
+      "min_ns": 6.85,
+      "max_ns": 7.38,
+      "runs_ns": [
+        7.11,
+        7.27,
+        7.38,
+        7.08,
+        6.85,
+        6.94,
+        7.27,
+        7.16,
+        7.17
+      ]
+    },
+    "Vector3.normalize": {
+      "iterations": 16000000,
+      "median_ns": 4.53,
+      "min_ns": 4.45,
+      "max_ns": 4.58,
+      "runs_ns": [
+        4.53,
+        4.52,
+        4.51,
+        4.58,
+        4.52,
+        4.53,
+        4.45,
+        4.55,
+        4.53
+      ]
+    },
+    "Matrix4.multiply": {
+      "iterations": 4000000,
+      "median_ns": 14.88,
+      "min_ns": 14.53,
+      "max_ns": 15.3,
+      "runs_ns": [
+        15.3,
+        14.67,
+        15.02,
+        14.97,
+        14.53,
+        14.62,
+        14.72,
+        14.88,
+        15.17
+      ]
+    },
+    "Matrix4.invert": {
+      "iterations": 4000000,
+      "median_ns": 19.3,
+      "min_ns": 18.46,
+      "max_ns": 19.99,
+      "runs_ns": [
+        19.3,
+        18.46,
+        19.74,
+        19.96,
+        19.99,
+        19.93,
+        18.82,
+        19.21,
+        18.46
+      ]
+    },
+    "Matrix4.compose": {
+      "iterations": 8000000,
+      "median_ns": 8.78,
+      "min_ns": 8.12,
+      "max_ns": 9.11,
+      "runs_ns": [
+        8.12,
+        8.97,
+        8.63,
+        8.92,
+        8.78,
+        8.7,
+        8.48,
+        9.11,
+        8.89
+      ]
+    },
+    "Quaternion.slerp": {
+      "iterations": 2000000,
+      "median_ns": 45.2,
+      "min_ns": 43.28,
+      "max_ns": 47.07,
+      "runs_ns": [
+        45.31,
+        44.66,
+        47.07,
+        45.51,
+        45.66,
+        43.71,
+        43.28,
+        44.58,
+        45.2
+      ]
+    },
+    "Quaternion.setFromEuler": {
+      "iterations": 2000000,
+      "median_ns": 28.79,
+      "min_ns": 26.86,
+      "max_ns": 30.76,
+      "runs_ns": [
+        29.71,
+        28.31,
+        30.34,
+        28.79,
+        26.86,
+        30.76,
+        28.71,
+        28.62,
+        29.96
+      ]
+    },
+    "Object3D.updateMatrixWorld (100 nodes)": {
+      "iterations": 1000000,
+      "median_ns": 2918.1,
+      "min_ns": 2801.05,
+      "max_ns": 2977.23,
+      "runs_ns": [
+        2941.9,
+        2801.05,
+        2867.89,
+        2918.1,
+        2910.39,
+        2850.77,
+        2957.85,
+        2931.07,
+        2977.23
+      ]
+    }
+  }
+}

@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { shimKernels } from './shim-kernels.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const shim = readFileSync(join(repo, 'web/threejs-shim.js'), 'utf8');
@@ -26,6 +27,9 @@ if (existsSync(join(pkgDir, 'threers.js')) && existsSync(join(pkgDir, 'threers_b
   if (typeof mod.WebPass?.glitchPass === 'function') pkg = mod;
 }
 const skip = !pkg && `no wasm build with WebPass in ${pkgDir} (build one and set THREERS_PKG_DIR)`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
+// `Color` computes in Rust: the shim's kernels from the same build.
+const K = pkg && await shimKernels();
 
 /// Source of a top-level `export class` / `class` / `function` / `const`,
 /// with the `export` dropped.
@@ -149,9 +153,10 @@ describe('the seeded random stream', { skip }, () => {
 describe('pass properties and uniforms forward to the Rust pass', { skip }, () => {
   // The shim's forwarding over the real wasm, with its own vector and colour
   // classes.
-  const lib = skip ? null : new Function('WebColor', 'WebPass',
+  const lib = skip ? null : new Function(...K.names, 'WebColor', 'WebPass',
     `${['Vector2', 'Vector3', 'Vector4', 'Color', '_ppMakeLive', '_ppToArray', '_ppObjectIds',
-      '_ppTextureHandle', '_ppForward', '_ppSync', '_Pass'].map(extract).join('\n')}
+      '_ppTextureHandle', '_ppAccessors', '_ppAccessorsGet', '_ppAccessorsSet', '_ppForward', '_ppDefine', '_ppSync', '_ppSyncHeld',
+      '_Pass'].map(extract).join('\n')}
      class UnrealBloomPass extends _Pass {
        constructor(res, s, r, t) { super(WebPass.unrealBloomPass(res.x, res.y, s, r, t)); }
      }
@@ -165,7 +170,7 @@ describe('pass properties and uniforms forward to the Rust pass', { skip }, () =
        constructor(res) { super(WebPass.outlinePass(res.x, res.y)); }
      }
      return { Vector2, Color, UnrealBloomPass, DotScreenPass, FilmPass, OutlinePass, _ppSync };`,
-  )(pkg.WebColor, pkg.WebPass);
+  )(...K.values, pkg.WebColor, pkg.WebPass);
 
   it('a property assignment reaches the pass at once', () => {
     const b = new lib.UnrealBloomPass(new lib.Vector2(800, 600), 1.5, 0.4, 0.85);
@@ -215,6 +220,24 @@ describe('pass properties and uniforms forward to the Rust pass', { skip }, () =
     const fxaa = pkg.WebPass.shaderPass('FXAAShader');
     assert.deepEqual(Array.from(fxaa.get('resolution')).map(Math.fround), [1 / 1024, 1 / 512].map(Math.fround));
     assert.equal(pkg.WebPass.isKnownShader('MyOwnShader'), false);
+  });
+
+  it('the pass table: defaults for missing arguments, renames, falsy rules', () => {
+    const b = pkg.shimPassNew('UnrealBloomPass', [undefined, null, 2]);
+    assert.equal(b.get('strength'), 2);
+    assert.deepEqual(Array.from(b.bloomMipSizes()).slice(0, 2), [128, 128]);
+    const g = pkg.shimPassNew('GTAOPass', [64, 64]);
+    pkg.shimPassApply(g, 'GTAOPass', 'pd', { radius: 3, rings: 4 });
+    assert.equal(g.get('pdRadius'), 3);
+    assert.equal(g.get('pdRings'), 4);
+    const a = pkg.shimPassNew('AdaptiveToneMappingPass', []);
+    assert.equal(a.get('adaptive'), true);
+    pkg.shimPassSet(a, 'AdaptiveToneMappingPass', 'set', 'adaptionRate', -3);
+    pkg.shimPassSet(a, 'AdaptiveToneMappingPass', 'set', 'middleGrey', 0);
+    assert.equal(a.get('adaptionRate'), 3);
+    assert.equal(Math.fround(a.get('middleGrey')), Math.fround(0.6));
+    assert.deepEqual(Array.from(pkg.shimPassGroupNames('SAOPass', 'params')).slice(0, 2), ['output', 'saoBias']);
+    assert.equal(pkg.shimPassNew('MyOwnPass', []), undefined);
   });
 
   it('UnrealBloomPass\'s mips are three.js\'s sizes', () => {

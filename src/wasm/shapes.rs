@@ -381,6 +381,14 @@ pub fn shape_utils_triangulate(contour: &[f64], holes: &[f64], hole_lengths: &[u
     out
 }
 
+/// Which of the `contours` (the contour, then each hole) of a
+/// [`shape_utils_triangulate`] result `r` had a repeated closing point
+/// dropped: the arrays three.js pops one from.
+#[wasm_bindgen(js_name = shapeUtilsTrimmed)]
+pub fn shape_utils_trimmed(r: &[u32], contours: usize) -> Vec<u32> {
+    (0..contours.min(r.len())).filter(|&i| r[i] != 0).map(|i| i as u32).collect()
+}
+
 /// What [`WebGeometry::extrude`] built: the geometry, and the raw unindexed
 /// vertices plus the face sequence for a caller with its own UV generator.
 #[wasm_bindgen]

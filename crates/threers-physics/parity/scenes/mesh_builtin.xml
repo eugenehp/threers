@@ -1,0 +1,42 @@
+<mujoco model="mesh_builtin">
+  <!-- MuJoCo's built-in meshes (`builtin` with `params`): a subdivided
+       icosphere, a hemisphere, a supersphere, a supertorus and a cone
+       dropped on a table; and a fingertip dragged across the table whose
+       taxels are a `wedge`, each with a tangent frame, so the tactile
+       sensor's two slip channels read. The supersphere, supertorus and cone stand
+       still, off to the side: their compiled masses are checked, but
+       their hulls' flat faces follow qhull's order, which this does not
+       reproduce. -->
+  <asset>
+    <mesh name="ico" builtin="sphere" params="2" scale="0.04 0.04 0.04"/>
+    <mesh name="dome" builtin="hemisphere" params="3" scale="0.05 0.05 0.03"/>
+    <mesh name="blob" builtin="supersphere" params="8 0.6 1.4" scale="0.04 0.05 0.035"/>
+    <mesh name="ring" builtin="supertorus" params="10 0.35 1.2 0.8" scale="0.05 0.05 0.05"/>
+    <mesh name="spike" builtin="cone" params="7 0.3" scale="0.03 0.03 0.04"/>
+    <mesh name="skin" builtin="wedge" params="5 3 60 40 0.3" scale="0.03 0.03 0.03"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom name="table" type="box" size="0.4 0.3 0.05" pos="0 0 0.05"/>
+    <body name="b_ico" pos="-0.25 -0.15 0.3" euler="10 20 30"><freejoint/><geom type="mesh" mesh="ico"/></body>
+    <body name="b_dome" pos="-0.1 -0.15 0.3" euler="170 5 0"><freejoint/><geom type="mesh" mesh="dome"/></body>
+    <body name="b_blob" pos="0.6 0.5 0.3" euler="0 40 10"><geom type="mesh" mesh="blob"/></body>
+    <body name="b_ring" pos="1.0 0.5 0.3" euler="30 10 0"><geom type="mesh" mesh="ring"/></body>
+    <body name="b_spike" pos="0.8 0.5 0.3" euler="15 0 25"><geom type="mesh" mesh="spike"/></body>
+    <body name="finger" pos="-0.2 0.12 0.128">
+      <joint name="fx" type="slide" axis="1 0 0" damping="0.5"/>
+      <joint name="fz" type="slide" axis="0 0 1" damping="0.5"/>
+      <geom name="tip" type="sphere" size="0.03" mass="0.05"/>
+      <geom name="pad" type="sphere" size="0.002" pos="0 0 -0.029" contype="0" conaffinity="0" mass="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor joint="fx" gear="1"/>
+  </actuator>
+  <keyframe>
+    <key qvel="0 0 0 0 0 0  0 0 0 0 0 0  0.3 0" ctrl="0.2"/>
+  </keyframe>
+  <sensor>
+    <tactile name="pad" geom="pad" mesh="skin"/>
+  </sensor>
+</mujoco>

@@ -37,6 +37,7 @@ const ready = existsSync(join(pkgDir, 'threers_bg.wasm')) && existsSync(join(thr
 const T = ready ? await loadShimOver(pkgDir) : null;
 const THREE = ready ? await import(pathToFileURL(join(threePath, 'build/three.module.js')).href) : null;
 const skip = !T && `no wasm with WebCurve in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // f64 results agree to 1e-12. Rust's libm and V8's sin / cos / acos / pow
 // can round an ulp apart (about one call in a hundred for sin / cos), and

@@ -235,6 +235,7 @@ pub mod loaders;
 pub mod marks;
 pub mod materials;
 pub mod math;
+pub mod three_shim;
 pub mod origami;
 pub mod particles;
 #[cfg(feature = "render")]

@@ -31,6 +31,7 @@ async function loadShimOver(dir) {
 
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const skip = !S && 'wasm build missing or older than WebFurMaterial';
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 describe('shim Fur', { skip }, () => {
   it('mirrors as fur, with its options, and steps', () => {

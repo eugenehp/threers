@@ -1,6 +1,7 @@
 import init, {
     // renderer + scene + camera
     WebRenderer, WebRenderTarget, WebCubeRenderTarget, WebScene, WebCamera, WebObjectHandle,
+    WebSceneMirror, shimSameNumbers, shimChangedSlots, shimFlagged,
     // geometries
     WebGeometry, WebBufferGeometry, WebBufferAttribute, WebGeometryNodesSimulator,
     MeshBuilder as WebMeshBuilder, meshReport as _wasmMeshReport,
@@ -12,16 +13,38 @@ import init, {
     // math
     WebColor, WebVector2, WebVector3, WebVector4, WebBox3,
     materialPreset as _wasmMaterialPreset,
+    // material options (src/wasm/shim_materials.rs)
+    shimMaterialBaseOptions, shimMaterialNextVersion, shimMaterialCopyKeys, shimPhysicalOptions,
+    shimPhysicalKeys, shimPhysicalMapKeys, shimPresetColorKeys, shimIorToReflectivity,
+    shimReflectivityToIor, shimTransparencyMode, shimAtmosphereOptions, shimShaderMaterialApply,
+    shimIsNoRendererError, shimTextureUvRows, shimTextureUvSyncSlots, shimTextureFilterSyncSlots,
+    shimTextureRebindSlots, shimTextureLiveSlots, shimTextureStaleSlots,
+    shimColorSlotKeys, shimColorSlotSetters, shimShaderVolumeSlots, shimVolumeClearSlots,
+    shimVolumeUploadSlots, shimVolumeIsF32, shimVolumeChannels, shimCubeFacesReady, shimCubeFaceSize,
+    shimCubeFaceRawSlots, shimCubeFaceDrawnSlots,
     // textures
     WebTexture, WebCubeTexture, WebDataTexture,
+    // lights, SphericalHarmonics3 and texture bookkeeping (src/wasm/shim_textures.rs)
+    shimLightDirection, shimPointLightPower, shimPointLightIntensity, shimSpotLightPower,
+    shimSpotLightIntensity, shimSpotLightDefaultAngle, shimRectAreaLightPower,
+    shimRectAreaLightIntensity, shimShadowCameraDefaults, shimShadowDefaults, shimLightMapNextId,
+    shimLightMapKey, shimSh3GetAt, shimSh3GetIrradianceAt, shimSh3BasisAt, shimSh3Add,
+    shimSh3AddScaled, shimSh3Scale, shimSh3Lerp, shimSh3Equals, shimTextureDefaults,
+    shimData3DTextureDefaults, shimTextureNextVersion, shimTextureWhitePixel,
+    shimCubeTextureIsRefraction, shimCubeTextureDefaultMapping, shimRgba8Css, shimRgba8Hex,
+    shimVideoGpuPlan, shimVideoShouldCopy, shimVideoHasFrame, shimVideoCanvasSize,
     // curves
     WebCurve,
-    WebShapeCurvePath, WebShapeList, WebFont, shapeUtilsArea, shapeUtilsTriangulate,
+    WebShapeCurvePath, WebShapeList, WebFont, shapeUtilsArea, shapeUtilsTriangulate, shapeUtilsTrimmed,
     // animation
     WebAnimClip, WebAnimTrack, WebInterpolant, WebAnimationMixer, WebAnimationObjectGroup, WebPropertyMixer,
     setAnimationCallbacks, setAnimationNodeUuid, dropAnimationNode, takeAnimationWrites, takeAnimationStringWrites,
     takeAnimationReleased, animationWritesPending, trackModifierRemapTime, trackModifierApplyValue,
     parseTrackName, sanitizeNodeName, getKeyframeOrder,
+    animInterpolantFactoryName, animInterpolationOf, animValueSize, animEncodeTrackModifiers, animFindIndexBy,
+    animSortedSourceIndices, animFlattenJSON, animUncachedIds, animAnyUnlike,
+    animNewNodeKey, animObjectPath, animObjectError, animVersionKey, animCopyCount, animArrayWidth,
+    animWriteRecords, animSplitPairs, animSameItems,
     // controls
     WebOrbitControls, WebTrackballControls, WebFirstPersonControls,
     WebPointerLockControls, WebArcballControls,
@@ -49,9 +72,142 @@ import init, {
     // stats
     WebStats,
     // raycaster + clock
-    WebRaycaster, WebClock,
+    WebRaycaster, WebTreeWalk, shimDistanceOrder, WebClock,
     // geometry generators (src/wasm/generators.rs)
     WebConvexHull,
+    // the scratch buffer the src/wasm/shim_*.rs kernels pass numbers through
+    shimScratchPtr, shimScratchLen, shimMemory,
+    // renderer, cameras and render targets (src/wasm/shim_renderer.rs)
+    shimPerspectiveProjection, shimOrthographicProjection, shimViewAspect, shimFilmWidth,
+    shimFilmHeight, shimFovFromFocalLength, shimFocalLength, shimEffectiveFov, shimStereoEyes,
+    shimCubeCameraFaces, shimCubeFaceTarget,shimRenderTargetSize, shimDrawingBufferSize,
+    shimUploadBudget, shimBufferPoolBytes, shimNextFrame, shimSkipFrame, shimFurStep,
+    shimClearBackground, shimClearColorHex, shimClearColorRgbHex, shimClearAlpha,
+    shimEnvironmentMethod, shimPmremEquirectPlan, shimPmremSceneSize,
+    // Post-processing passes and the composer (src/wasm/shim_postfx.rs)
+    shimPassNew, shimPassSet, shimPassApply, shimPassAssign, shimPassGroupNames, shimPassSetSize,
+    shimPassSetLut, shimPassSchema, shimComposerSetSize, shimComposerIsLastEnabled, shimComposerSlots,
+    // Color + ColorManagement (src/wasm/shim_color.rs)
+    shimColorManagementSetEnabled, shimColorManagementSetWorking, shimColorSpaceInfo,
+    shimColorConvert, shimColorWorking, shimColorTransfer, shimColorSetHex, shimColorSetHSL,
+    shimColorSetStyle, shimColorSetColorName, shimColorGetHex, shimColorGetHexString,
+    shimColorGetStyle, shimColorGetHSL, shimColorOffsetHSL, shimColorLerpHSL, shimColorLerp,
+    shimColorCombine, shimColorScalar, shimColorApplyMatrix3, shimColorNames,
+    // Box2, Box3, Sphere, Ray, Plane, Triangle, Frustum, Spherical, Cylindrical,
+    // Line3 and OBB (src/wasm/shim_bounds.rs)
+    shimBox2ClampPoint, shimBox2ContainsBox, shimBox2ContainsPoint, shimBox2DistanceToPoint,
+    shimBox2ExpandByPoint, shimBox2ExpandByScalar, shimBox2ExpandByVector, shimBox2GetCenter,
+    shimBox2GetParameter, shimBox2GetSize, shimBox2Intersect, shimBox2IntersectsBox,
+    shimBox2IsEmpty, shimBox2SetFromCenterAndSize, shimBox2SetFromPoints, shimBox2Translate,
+    shimBox2Union, shimBox3ApplyMatrix4, shimBox3ClampPoint, shimBox3ContainsBox,
+    shimBox3ContainsPoint, shimBox3DistanceToPoint, shimBox3ExpandByPoint, shimBox3ExpandByScalar,
+    shimBox3ExpandByVector, shimBox3GetBoundingSphere, shimBox3GetCenter, shimBox3GetParameter,
+    shimBox3GetSize, shimBox3Intersect, shimBox3IntersectsBox, shimBox3IntersectsPlane,
+    shimBox3IntersectsSphere, shimBox3IntersectsTriangle, shimBox3IsEmpty, shimBox3SetFromArray,
+    shimBox3SetFromCenterAndSize, shimBox3Translate, shimBox3Union, shimBox3UnionTransformed,
+    shimCylindricalSetFromCartesianCoords, shimFrustumContainsPoint, shimFrustumIntersectsBox,
+    shimFrustumIntersectsSphere, shimFrustumIntersectsSphereTransformed,
+    shimFrustumIntersectsSprite, shimFrustumSetFromProjectionMatrix, shimLine3ApplyMatrix4,
+    shimLine3At, shimLine3ClosestPointToPoint, shimLine3ClosestPointToPointParameter,
+    shimLine3Delta, shimLine3Distance, shimLine3DistanceSq, shimLine3GetCenter, shimObbApplyMatrix4,
+    shimObbClampPoint, shimObbContainsPoint, shimObbFromBox3, shimObbGetSize, shimObbIntersectRay,
+    shimObbIntersectsBox3, shimObbIntersectsObb, shimObbIntersectsPlane, shimObbIntersectsRay,
+    shimObbIntersectsSphere, shimPlaneApplyMatrix4, shimPlaneCoplanarPoint,
+    shimPlaneDistanceToPoint, shimPlaneDistanceToSphere, shimPlaneIntersectLine,
+    shimPlaneIntersectsLine, shimPlaneNegate, shimPlaneNormalize, shimPlaneProjectPoint,
+    shimPlaneSetFromCoplanarPoints, shimPlaneSetFromNormalAndCoplanarPoint, shimPlaneTranslate,
+    shimRayApplyMatrix4, shimRayAt, shimRayClosestPointToPoint, shimRayDistanceSqToPoint,
+    shimRayDistanceSqToSegment, shimRayDistanceToPlane, shimRayDistanceToPoint, shimRayIntersectBox,
+    shimRayIntersectPlane, shimRayIntersectSphere, shimRayIntersectTriangle, shimRayIntersectsBox,
+    shimRayIntersectsPlane, shimRayIntersectsSphere, shimRayLookAt, shimRayRecast,
+    shimSphereApplyMatrix4, shimSphereClampPoint, shimSphereContainsPoint,
+    shimSphereDistanceToPoint, shimSphereExpandByPoint, shimSphereGetBoundingBox,
+    shimSphereIntersectsPlane, shimSphereIntersectsSphere, shimSphereIsEmpty,
+    shimSphereSetFromPoints, shimSphereTranslate, shimSphereUnion, shimSphericalMakeSafe,
+    shimSphericalSetFromCartesianCoords, shimTriangleClosestPointToPoint, shimTriangleContainsPoint,
+    shimTriangleGetArea, shimTriangleGetBarycoord, shimTriangleGetInterpolation,
+    shimTriangleGetMidpoint, shimTriangleGetNormal, shimTriangleIsFrontFacing,
+} from './pkg/threers.js';
+// BufferAttribute, InterleavedBuffer(Attribute), BufferGeometry kernels
+// (src/wasm/shim_geometry.rs): typed arrays in as slices, one set a type.
+import {
+    shimAttrTransformF32, shimAttrNormalizeF32, shimAttrGatherF32, shimAttrPackedF32, shimAttrValuesF32, shimAttrScatterF32, shimAttrExpandF32,
+    shimAttrTransformF64, shimAttrNormalizeF64, shimAttrGatherF64, shimAttrPackedF64, shimAttrValuesF64, shimAttrScatterF64, shimAttrExpandF64,
+    shimAttrTransformI8, shimAttrNormalizeI8, shimAttrGatherI8, shimAttrPackedI8, shimAttrValuesI8, shimAttrScatterI8, shimAttrExpandI8,
+    shimAttrTransformU8, shimAttrNormalizeU8, shimAttrGatherU8, shimAttrPackedU8, shimAttrValuesU8, shimAttrScatterU8, shimAttrExpandU8,
+    shimAttrTransformI16, shimAttrNormalizeI16, shimAttrGatherI16, shimAttrPackedI16, shimAttrValuesI16, shimAttrScatterI16, shimAttrExpandI16,
+    shimAttrTransformU16, shimAttrNormalizeU16, shimAttrGatherU16, shimAttrPackedU16, shimAttrValuesU16, shimAttrScatterU16, shimAttrExpandU16,
+    shimAttrTransformI32, shimAttrNormalizeI32, shimAttrGatherI32, shimAttrPackedI32, shimAttrValuesI32, shimAttrScatterI32, shimAttrExpandI32,
+    shimAttrTransformU32, shimAttrNormalizeU32, shimAttrGatherU32, shimAttrPackedU32, shimAttrValuesU32, shimAttrScatterU32, shimAttrExpandU32,
+    shimAttrDecode, shimAttrEncode, shimAttrItemCount, shimNextVersion,
+    shimGeomComputeVertexNormals, shimGeomComputeVertexNormalsF64, shimGeomComputeTangents, shimGeomTriangleCount,
+    shimGeomCheckPolygons, shimGeomMergeLength, shimGeomInferQuadsAngle, shimGeomSegments, shimGeomQuadCorners,
+    shimGeomExtrudeUvPlan, shimGeomParametricSamples, shimGeomParametric, shimGeomParametricDefault,
+    shimGeomRoundedBoxDivisions, shimGeomRoundedBoxSegments,
+} from './pkg/threers.js';
+// Camera paths, animators, shot timelines, Tween / Spring / Timeline / PoseBlend
+// and QuadView's layout size (src/wasm/shim_controls.rs).
+import {
+    shimCamClamp01, shimCamNonNeg, shimCamLerp, shimCamSpeedRamp, shimCamEase, shimCamSampleCurve,
+    shimCamArcLengths, shimCamArcParameter, shimCamPathTarget, shimCamLerpPose, shimCamAnimatorStep,
+    shimCamOrbitBy, shimCamVertigo, shimCamShotsDuration, shimCamShotsSeek, shimCamShotAt,
+    shimCamShotProgress, shimCamShotBlend, shimCamTweenStep, shimCamSpringSettled, shimCamSpringStep,
+    shimCamTimelineEnd, shimCamTimelineWrap, shimCamTimelineAdvance, shimCamTimelineRemap,
+    shimCamTimelineProgress, shimCamMarkerOrder, shimCamMarkerAt, shimCamPoseBlendStep, shimQuadViewSize, shimControlViewport,
+} from './pkg/threers.js';
+// Vector2/3/4 (src/wasm/shim_math.rs): operands and results through the scratch buffer.
+import {
+    v2Add, v2AddScalar, v2AddScaledVector, v2Sub, v2SubScalar, v2Multiply, v2MultiplyScalar,
+    v2DivideScalar, v2Min, v2Max, v2Clamp, v2ClampScalar, v2ClampLength, v2Floor, v2Ceil, v2Round,
+    v2RoundToZero, v2Negate, v2Dot, v2LengthSq, v2Length, v2ManhattanLength, v2Normalize, v2SetLength,
+    v2Lerp, v2Divide, v2ApplyMatrix3, v2Cross, v2Angle, v2AngleTo, v2DistanceTo, v2DistanceToSquared,
+    v2ManhattanDistanceTo, v2RotateAround,
+    v3Add, v3AddScalar, v3AddScaledVector, v3Sub, v3SubScalar, v3Multiply, v3MultiplyScalar,
+    v3DivideScalar, v3Min, v3Max, v3Clamp, v3ClampScalar, v3ClampLength, v3Floor, v3Ceil, v3Round,
+    v3RoundToZero, v3Negate, v3Dot, v3LengthSq, v3Length, v3ManhattanLength, v3Normalize, v3SetLength,
+    v3Lerp, v3Divide, v3ApplyMatrix3, v3ApplyNormalMatrix, v3ApplyMatrix4, v3ApplyQuaternion,
+    v3TransformDirection, v3Cross, v3ProjectOnVector, v3ProjectOnPlane, v3Reflect, v3AngleTo,
+    v3DistanceTo, v3DistanceToSquared, v3ManhattanDistanceTo, v3SetFromSphericalCoords,
+    v3SetFromCylindricalCoords, v3SetFromMatrixScale, v3RandomDirection,
+    v4Add, v4AddScalar, v4AddScaledVector, v4Sub, v4SubScalar, v4Multiply, v4MultiplyScalar,
+    v4DivideScalar, v4Min, v4Max, v4Clamp, v4ClampScalar, v4ClampLength, v4Floor, v4Ceil, v4Round,
+    v4RoundToZero, v4Negate, v4Dot, v4LengthSq, v4Length, v4ManhattanLength, v4Normalize, v4SetLength,
+    v4Lerp, v4ApplyMatrix4, v4SetAxisAngleFromQuaternion, v4SetAxisAngleFromRotationMatrix,
+} from './pkg/threers.js';
+import {
+    // Euler, Quaternion, Matrix3, Matrix4, MathUtils (src/wasm/shim_math.rs)
+    eulerSetFromRotationMatrix, eulerSetFromQuaternion,
+    quatSetFromEuler, quatSetFromAxisAngle, quatSetFromRotationMatrix, quatSetFromUnitVectors,
+    quatAngleTo, quatRotateTowards, quatConjugate, quatNormalize, quatMultiply, quatSlerp,
+    quatSlerpFlat, quatRandom, v4Dot as _qDot, v4LengthSq as _qLengthSq, v4Length as _qLength,
+    m3Multiply, m3MultiplyScalar, m3Determinant, m3Invert, m3GetNormalMatrix, m3SetUvTransform,
+    m3MakeRotation, m3Scale, m3Rotate, m3Translate, m3Equals, m4Equals,
+    m4Multiply, m4MultiplyScalar, m4Determinant, m4Invert, m4Compose, m4Decompose,
+    m4MakeRotationFromQuaternion, m4MakeRotationFromEuler, m4LookAt, m4ExtractRotation, m4Scale,
+    m4GetMaxScaleOnAxis, m4MakeRotationX, m4MakeRotationY, m4MakeRotationZ, m4MakeRotationAxis,
+    m4MakePerspective, m4MakePerspectiveFov, m4MakeOrthographic,
+    mathUtilsClamp, mathUtilsEuclideanModulo, mathUtilsMapLinear, mathUtilsInverseLerp, mathUtilsLerp,
+    mathUtilsDamp, mathUtilsPingpong, mathUtilsSmoothstep, mathUtilsSmootherstep, mathUtilsRandInt,
+    mathUtilsRandFloat, mathUtilsRandFloatSpread, mathUtilsDegToRad, mathUtilsRadToDeg,
+    mathUtilsIsPowerOfTwo, mathUtilsCeilPowerOfTwo, mathUtilsFloorPowerOfTwo, mathUtilsSeededRandom,
+    mathUtilsSeedUuid, mathUtilsGenerateUuid, mathUtilsSetQuaternionFromProperEuler,
+} from './pkg/threers.js';
+import {
+    // Skeleton, SkinnedMesh, InstancedMesh, Line, LOD, Particles, SoftBody
+    // (src/wasm/shim_object3d.rs, src/three_shim/object3d/kinds.rs)
+    shimSkeletonInvertAll, shimSkeletonLocals, shimSkeletonBoneMatrices, shimSkinNormalizeWeights,
+    shimSkinBindInverse, shimSkinApplyBoneTransform, shimInstanceIdentities, shimInstanceDrawCount,
+    shimInstancedBoundingBox, shimInstancedBoundingSphere, shimLineDistances, shimLineSegmentDistances,
+    shimLodInsert, shimLodCameraDistance, shimLodSentLevels, shimLodReadBack, shimParticlesPreset, shimSoftBodyEdges,
+} from './pkg/threers.js';
+import {
+    // Object3D and Layers (src/wasm/shim_object3d.rs)
+    object3dWorldBuffer, object3dWorldCapacity, object3dWorldLength, object3dWorldAncestors, object3dWorldChildStarts,
+    object3dUpdateWorldMatrices, object3dApplyMatrix4, object3dAttach, object3dApplyQuaternion,
+    object3dRotateOnAxis, object3dRotateOnWorldAxis, object3dTranslateOnAxis, object3dLocalToWorld,
+    object3dWorldToLocal, object3dLookAt, object3dWorldQuaternion, object3dWorldScale,
+    object3dWorldDirection, layersSet, layersEnable, layersToggle, layersDisable, layersTest,
+    layersIsEnabled, object3dJsonKeys, object3dJsonLibraries, object3dJsonLibraryKeys, object3dJsonMetadata,
 } from './pkg/threers.js';
 // Bindings that exist only when the wasm bundle was built with the matching
 // Cargo feature. A named import of one of these would fail at load time for
@@ -183,6 +339,72 @@ async function _gunzipWasm(url) {
     return new Response(r.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } });
 }
 
+let _scratchView = null;
+/// The `Float64Array` over the wasm scratch buffer (src/wasm/shim_abi.rs):
+/// write a kernel's inputs, call it, read its outputs. Memory growth detaches
+/// the old view, so take it again after any call that might allocate.
+function _shimScratch() {
+    if (_scratchView === null || _scratchView.byteLength === 0) {
+        _scratchView = new Float64Array(shimMemory().buffer, shimScratchPtr(), shimScratchLen());
+    }
+    return _scratchView;
+}
+
+/// `v.x`, `v.y`[, `v.z`, `v.w`] into scratch slots `at`.. — anything shaped
+/// like the vector (a Quaternion goes through `_v4Put`).
+function _v2Put( s, at, v ) {
+    s[ at ] = v.x;
+    s[ at + 1 ] = v.y;
+}
+function _v3Put( s, at, v ) {
+    s[ at ] = v.x;
+    s[ at + 1 ] = v.y;
+    s[ at + 2 ] = v.z;
+}
+function _v4Put( s, at, v ) {
+    s[ at ] = v.x;
+    s[ at + 1 ] = v.y;
+    s[ at + 2 ] = v.z;
+    s[ at + 3 ] = v.w;
+}
+/// The first `n` of `e` (a matrix's `elements`) into scratch slots `at`...
+function _elementsPut( s, at, e, n ) {
+    for ( let i = 0; i < n; i ++ ) s[ at + i ] = e[ i ];
+}
+/// A VectorN kernel's operands: the receiver `a` at slot 0, `b` at N and `c`
+/// at 2N (src/wasm/shim_math.rs), each only when given.
+function _v2In( a, b, c ) {
+    const s = _shimScratch();
+    _v2Put( s, 0, a );
+    if ( b !== undefined ) _v2Put( s, 2, b );
+    if ( c !== undefined ) _v2Put( s, 4, c );
+}
+function _v3In( a, b, c ) {
+    const s = _shimScratch();
+    _v3Put( s, 0, a );
+    if ( b !== undefined ) _v3Put( s, 3, b );
+    if ( c !== undefined ) _v3Put( s, 6, c );
+}
+function _v4In( a, b, c ) {
+    const s = _shimScratch();
+    _v4Put( s, 0, a );
+    if ( b !== undefined ) _v4Put( s, 4, b );
+    if ( c !== undefined ) _v4Put( s, 8, c );
+}
+const _VEC_KEYS = [ 'x', 'y', 'z', 'w' ];
+/// The field `setComponent` / `getComponent` index `index` names in a vector
+/// of `n` components; three.js's error for anything else.
+function _vecKey( index, n ) {
+    const key = typeof index === 'number' && index < n ? _VEC_KEYS[ index ] : undefined;
+    if ( key === undefined ) throw new Error( 'index is out of range: ' + index );
+    return key;
+}
+/// `Math.random()`: three.js draws from the JS stream, and `seedRandom`
+/// replaces it.
+function _jsRandom() {
+    return Math.random();
+}
+
 // Material.side (exported early — csg/mesh-bvh import these by name).
 export const FrontSide = 0;
 export const BackSide = 1;
@@ -217,120 +439,62 @@ function _color(input) {
     return new WebColor(1, 1, 1);
 }
 
-// ---- Color + ColorManagement: three.js r165, pure JavaScript ----
-const _CM_SRGB = 'srgb', _CM_LINEAR_SRGB = 'srgb-linear';
-const _CM_P3 = 'display-p3', _CM_LINEAR_P3 = 'display-p3-linear';
-/// three.js `SRGBToLinear` / `LinearToSRGB` (ColorManagement.js).
-function SRGBToLinear( c ) {
-    return ( c < 0.04045 ) ? c * 0.0773993808 : Math.pow( c * 0.9478672986 + 0.0521327014, 2.4 );
+// ---- Color + ColorManagement: three.js r165, computed in Rust ----
+// src/three_shim/color.rs holds the maths, the CSS parser and the named
+// colours; src/wasm/shim_color.rs binds it. Colours stay plain `r`/`g`/`b`
+// fields here, and results come back through the scratch buffer's slots 0..3.
+const _CM_SRGB = 'srgb';
+/// `target.r/g/b` from scratch slots 0..3.
+function _rgbFromScratch( target ) {
+    const s = _shimScratch();
+    target.r = s[ 0 ];
+    target.g = s[ 1 ];
+    target.b = s[ 2 ];
+    return target;
 }
-function LinearToSRGB( c ) {
-    return ( c < 0.0031308 ) ? c * 12.92 : 1.055 * ( Math.pow( c, 0.41666 ) ) - 0.055;
-}
-// P3 <-> Rec. 709 primaries, column-major as `Matrix3.set` stores them.
-// Applied inline so ColorManagement needs nothing defined later in the module.
-const _CM_LINEAR_SRGB_TO_LINEAR_P3 = [ 0.8224621, 0.0331941, 0.0170827, 0.177538, 0.9668058, 0.0723974, 0.0, 0.0, 0.9105199 ];
-const _CM_LINEAR_P3_TO_LINEAR_SRGB = [ 1.2249401, - 0.0420569, - 0.0196376, - 0.2249404, 1.0420571, - 0.0786361, 0.0, 0.0, 1.0982735 ];
-const _cmApply = ( color, elements ) => color.applyMatrix3( { elements } );
-const _CM_COLOR_SPACES = {
-    [ _CM_LINEAR_SRGB ]: {
-        transfer: 'linear', primaries: 'rec709',
-        toReference: ( color ) => color,
-        fromReference: ( color ) => color,
-    },
-    [ _CM_SRGB ]: {
-        transfer: 'srgb', primaries: 'rec709',
-        toReference: ( color ) => color.convertSRGBToLinear(),
-        fromReference: ( color ) => color.convertLinearToSRGB(),
-    },
-    [ _CM_LINEAR_P3 ]: {
-        transfer: 'linear', primaries: 'p3',
-        toReference: ( color ) => _cmApply( color, _CM_LINEAR_P3_TO_LINEAR_SRGB ),
-        fromReference: ( color ) => _cmApply( color, _CM_LINEAR_SRGB_TO_LINEAR_P3 ),
-    },
-    [ _CM_P3 ]: {
-        transfer: 'srgb', primaries: 'p3',
-        toReference: ( color ) => _cmApply( color.convertSRGBToLinear(), _CM_LINEAR_P3_TO_LINEAR_SRGB ),
-        fromReference: ( color ) => _cmApply( color, _CM_LINEAR_SRGB_TO_LINEAR_P3 ).convertLinearToSRGB(),
-    },
-};
-const _CM_SUPPORTED_WORKING_COLOR_SPACES = new Set( [ _CM_LINEAR_SRGB, _CM_LINEAR_P3 ] );
-/// three.js r165 `ColorManagement`.
+/// three.js r165 `ColorManagement`; its state lives in Rust too, where the
+/// colour kernels read it.
 export const ColorManagement = {
-    enabled: true,
-    _workingColorSpace: _CM_LINEAR_SRGB,
+    _enabled: true,
+    _workingColorSpace: 'srgb-linear',
+    get enabled() {
+        return this._enabled;
+    },
+    set enabled( value ) {
+        shimColorManagementSetEnabled( value !== false );
+        this._enabled = value;
+    },
     get workingColorSpace() {
         return this._workingColorSpace;
     },
     set workingColorSpace( colorSpace ) {
-        if ( ! _CM_SUPPORTED_WORKING_COLOR_SPACES.has( colorSpace ) ) {
-            throw new Error( `Unsupported working color space, "${ colorSpace }".` );
-        }
+        shimColorManagementSetWorking( colorSpace );
         this._workingColorSpace = colorSpace;
     },
     convert: function ( color, sourceColorSpace, targetColorSpace ) {
-        if ( this.enabled === false || sourceColorSpace === targetColorSpace || ! sourceColorSpace || ! targetColorSpace ) {
-            return color;
-        }
-        const sourceToReference = _CM_COLOR_SPACES[ sourceColorSpace ].toReference;
-        const targetFromReference = _CM_COLOR_SPACES[ targetColorSpace ].fromReference;
-        return targetFromReference( sourceToReference( color ) );
+        shimColorConvert( color.r, color.g, color.b, sourceColorSpace, targetColorSpace );
+        return _rgbFromScratch( color );
     },
     fromWorkingColorSpace: function ( color, targetColorSpace ) {
-        return this.convert( color, this._workingColorSpace, targetColorSpace );
+        shimColorWorking( color.r, color.g, color.b, targetColorSpace, false );
+        return _rgbFromScratch( color );
     },
     toWorkingColorSpace: function ( color, sourceColorSpace ) {
-        return this.convert( color, sourceColorSpace, this._workingColorSpace );
+        shimColorWorking( color.r, color.g, color.b, sourceColorSpace, true );
+        return _rgbFromScratch( color );
     },
     getPrimaries: function ( colorSpace ) {
-        return _CM_COLOR_SPACES[ colorSpace ].primaries;
+        return shimColorSpaceInfo( colorSpace, false );
     },
     getTransfer: function ( colorSpace ) {
-        if ( colorSpace === '' ) return 'linear';
-        return _CM_COLOR_SPACES[ colorSpace ].transfer;
+        return shimColorSpaceInfo( colorSpace, true );
     },
 };
 
-const _colorKeywords = { 'aliceblue': 0xF0F8FF, 'antiquewhite': 0xFAEBD7, 'aqua': 0x00FFFF, 'aquamarine': 0x7FFFD4, 'azure': 0xF0FFFF,
-    'beige': 0xF5F5DC, 'bisque': 0xFFE4C4, 'black': 0x000000, 'blanchedalmond': 0xFFEBCD, 'blue': 0x0000FF, 'blueviolet': 0x8A2BE2,
-    'brown': 0xA52A2A, 'burlywood': 0xDEB887, 'cadetblue': 0x5F9EA0, 'chartreuse': 0x7FFF00, 'chocolate': 0xD2691E, 'coral': 0xFF7F50,
-    'cornflowerblue': 0x6495ED, 'cornsilk': 0xFFF8DC, 'crimson': 0xDC143C, 'cyan': 0x00FFFF, 'darkblue': 0x00008B, 'darkcyan': 0x008B8B,
-    'darkgoldenrod': 0xB8860B, 'darkgray': 0xA9A9A9, 'darkgreen': 0x006400, 'darkgrey': 0xA9A9A9, 'darkkhaki': 0xBDB76B, 'darkmagenta': 0x8B008B,
-    'darkolivegreen': 0x556B2F, 'darkorange': 0xFF8C00, 'darkorchid': 0x9932CC, 'darkred': 0x8B0000, 'darksalmon': 0xE9967A, 'darkseagreen': 0x8FBC8F,
-    'darkslateblue': 0x483D8B, 'darkslategray': 0x2F4F4F, 'darkslategrey': 0x2F4F4F, 'darkturquoise': 0x00CED1, 'darkviolet': 0x9400D3,
-    'deeppink': 0xFF1493, 'deepskyblue': 0x00BFFF, 'dimgray': 0x696969, 'dimgrey': 0x696969, 'dodgerblue': 0x1E90FF, 'firebrick': 0xB22222,
-    'floralwhite': 0xFFFAF0, 'forestgreen': 0x228B22, 'fuchsia': 0xFF00FF, 'gainsboro': 0xDCDCDC, 'ghostwhite': 0xF8F8FF, 'gold': 0xFFD700,
-    'goldenrod': 0xDAA520, 'gray': 0x808080, 'green': 0x008000, 'greenyellow': 0xADFF2F, 'grey': 0x808080, 'honeydew': 0xF0FFF0, 'hotpink': 0xFF69B4,
-    'indianred': 0xCD5C5C, 'indigo': 0x4B0082, 'ivory': 0xFFFFF0, 'khaki': 0xF0E68C, 'lavender': 0xE6E6FA, 'lavenderblush': 0xFFF0F5, 'lawngreen': 0x7CFC00,
-    'lemonchiffon': 0xFFFACD, 'lightblue': 0xADD8E6, 'lightcoral': 0xF08080, 'lightcyan': 0xE0FFFF, 'lightgoldenrodyellow': 0xFAFAD2, 'lightgray': 0xD3D3D3,
-    'lightgreen': 0x90EE90, 'lightgrey': 0xD3D3D3, 'lightpink': 0xFFB6C1, 'lightsalmon': 0xFFA07A, 'lightseagreen': 0x20B2AA, 'lightskyblue': 0x87CEFA,
-    'lightslategray': 0x778899, 'lightslategrey': 0x778899, 'lightsteelblue': 0xB0C4DE, 'lightyellow': 0xFFFFE0, 'lime': 0x00FF00, 'limegreen': 0x32CD32,
-    'linen': 0xFAF0E6, 'magenta': 0xFF00FF, 'maroon': 0x800000, 'mediumaquamarine': 0x66CDAA, 'mediumblue': 0x0000CD, 'mediumorchid': 0xBA55D3,
-    'mediumpurple': 0x9370DB, 'mediumseagreen': 0x3CB371, 'mediumslateblue': 0x7B68EE, 'mediumspringgreen': 0x00FA9A, 'mediumturquoise': 0x48D1CC,
-    'mediumvioletred': 0xC71585, 'midnightblue': 0x191970, 'mintcream': 0xF5FFFA, 'mistyrose': 0xFFE4E1, 'moccasin': 0xFFE4B5, 'navajowhite': 0xFFDEAD,
-    'navy': 0x000080, 'oldlace': 0xFDF5E6, 'olive': 0x808000, 'olivedrab': 0x6B8E23, 'orange': 0xFFA500, 'orangered': 0xFF4500, 'orchid': 0xDA70D6,
-    'palegoldenrod': 0xEEE8AA, 'palegreen': 0x98FB98, 'paleturquoise': 0xAFEEEE, 'palevioletred': 0xDB7093, 'papayawhip': 0xFFEFD5, 'peachpuff': 0xFFDAB9,
-    'peru': 0xCD853F, 'pink': 0xFFC0CB, 'plum': 0xDDA0DD, 'powderblue': 0xB0E0E6, 'purple': 0x800080, 'rebeccapurple': 0x663399, 'red': 0xFF0000, 'rosybrown': 0xBC8F8F,
-    'royalblue': 0x4169E1, 'saddlebrown': 0x8B4513, 'salmon': 0xFA8072, 'sandybrown': 0xF4A460, 'seagreen': 0x2E8B57, 'seashell': 0xFFF5EE,
-    'sienna': 0xA0522D, 'silver': 0xC0C0C0, 'skyblue': 0x87CEEB, 'slateblue': 0x6A5ACD, 'slategray': 0x708090, 'slategrey': 0x708090, 'snow': 0xFFFAFA,
-    'springgreen': 0x00FF7F, 'steelblue': 0x4682B4, 'tan': 0xD2B48C, 'teal': 0x008080, 'thistle': 0xD8BFD8, 'tomato': 0xFF6347, 'turquoise': 0x40E0D0,
-    'violet': 0xEE82EE, 'wheat': 0xF5DEB3, 'white': 0xFFFFFF, 'whitesmoke': 0xF5F5F5, 'yellow': 0xFFFF00, 'yellowgreen': 0x9ACD32 };
-const _hslA = { h: 0, s: 0, l: 0 };
-const _hslB = { h: 0, s: 0, l: 0 };
-const _colorClamp = ( value, min, max ) => Math.max( min, Math.min( max, value ) );
-const _colorEuclideanModulo = ( n, m ) => ( ( n % m ) + m ) % m;
-const _colorLerp = ( x, y, t ) => ( 1 - t ) * x + t * y;
-function _hue2rgb( p, q, t ) {
-    if ( t < 0 ) t += 1;
-    if ( t > 1 ) t -= 1;
-    if ( t < 1 / 6 ) return p + ( q - p ) * 6 * t;
-    if ( t < 1 / 2 ) return q;
-    if ( t < 2 / 3 ) return p + ( q - p ) * 6 * ( 2 / 3 - t );
-    return p;
-}
+let _colorNames = null;
 /// three.js r165 `Color`: linear working-space floats in `r`/`g`/`b`; hex and
 /// CSS inputs are sRGB and decoded on the way in, `getHex`/`getStyle` encode.
-/// A plain value type — nothing here touches wasm. Materials, lights, fog and
+/// A plain value type — no wasm state. Materials, lights, fog and
 /// backgrounds read `r`/`g`/`b` when they consume it (see `_color`).
 export class Color {
     constructor( r, g, b ) {
@@ -340,20 +504,17 @@ export class Color {
         this.b = 1;
         return this.set( r, g, b );
     }
+    /// The named colours (name → hex), from Rust on first use.
+    static get NAMES() {
+        _colorNames ??= shimColorNames();
+        return _colorNames;
+    }
     set( r, g, b ) {
-        if ( g === undefined && b === undefined ) {
-            // r is THREE.Color, hex or string
-            const value = r;
-            if ( value && value.isColor ) {
-                this.copy( value );
-            } else if ( typeof value === 'number' ) {
-                this.setHex( value );
-            } else if ( typeof value === 'string' ) {
-                this.setStyle( value );
-            }
-        } else {
-            this.setRGB( r, g, b );
-        }
+        // Components, or r is THREE.Color, hex or string.
+        if ( g !== undefined || b !== undefined ) return this.setRGB( r, g, b );
+        if ( r?.isColor ) return this.copy( r );
+        if ( typeof r === 'number' ) return this.setHex( r );
+        if ( typeof r === 'string' ) return this.setStyle( r );
         return this;
     }
     setScalar( scalar ) {
@@ -363,138 +524,27 @@ export class Color {
         return this;
     }
     setHex( hex, colorSpace = _CM_SRGB ) {
-        hex = Math.floor( hex );
-        this.r = ( hex >> 16 & 255 ) / 255;
-        this.g = ( hex >> 8 & 255 ) / 255;
-        this.b = ( hex & 255 ) / 255;
-        ColorManagement.toWorkingColorSpace( this, colorSpace );
-        return this;
+        shimColorSetHex( hex, colorSpace );
+        return _rgbFromScratch( this );
     }
     setRGB( r, g, b, colorSpace = ColorManagement.workingColorSpace ) {
-        this.r = r;
-        this.g = g;
-        this.b = b;
-        ColorManagement.toWorkingColorSpace( this, colorSpace );
-        return this;
+        shimColorWorking( r, g, b, colorSpace, true );
+        return _rgbFromScratch( this );
     }
     setHSL( h, s, l, colorSpace = ColorManagement.workingColorSpace ) {
-        // h,s,l ranges are in 0.0 - 1.0
-        h = _colorEuclideanModulo( h, 1 );
-        s = _colorClamp( s, 0, 1 );
-        l = _colorClamp( l, 0, 1 );
-        if ( s === 0 ) {
-            this.r = this.g = this.b = l;
-        } else {
-            const p = l <= 0.5 ? l * ( 1 + s ) : l + s - ( l * s );
-            const q = ( 2 * l ) - p;
-            this.r = _hue2rgb( q, p, h + 1 / 3 );
-            this.g = _hue2rgb( q, p, h );
-            this.b = _hue2rgb( q, p, h - 1 / 3 );
-        }
-        ColorManagement.toWorkingColorSpace( this, colorSpace );
-        return this;
+        shimColorSetHSL( h, s, l, colorSpace );
+        return _rgbFromScratch( this );
     }
+    /// Also the rest of CSS Color 4 (`hwb`, `lab`, `oklch`, `color()`,
+    /// `#rgba`, …) where three.js's own parser gives up, as `WebColor.fromCss`
+    /// reads it (linear RGB).
     setStyle( style, colorSpace = _CM_SRGB ) {
-        function handleAlpha( string ) {
-            if ( string === undefined ) return;
-            if ( parseFloat( string ) < 1 ) {
-                console.warn( 'THREE.Color: Alpha component of ' + style + ' will be ignored.' );
-            }
-        }
-        let m;
-        if ( m = /^(\w+)\(([^\)]*)\)/.exec( style ) ) {
-            // rgb / hsl
-            let color;
-            const name = m[ 1 ];
-            const components = m[ 2 ];
-            switch ( name ) {
-                case 'rgb':
-                case 'rgba':
-                    if ( color = /^\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*(\d*\.?\d+)\s*)?$/.exec( components ) ) {
-                        // rgb(255,0,0) rgba(255,0,0,0.5)
-                        handleAlpha( color[ 4 ] );
-                        return this.setRGB(
-                            Math.min( 255, parseInt( color[ 1 ], 10 ) ) / 255,
-                            Math.min( 255, parseInt( color[ 2 ], 10 ) ) / 255,
-                            Math.min( 255, parseInt( color[ 3 ], 10 ) ) / 255,
-                            colorSpace
-                        );
-                    }
-                    if ( color = /^\s*(\d+)\%\s*,\s*(\d+)\%\s*,\s*(\d+)\%\s*(?:,\s*(\d*\.?\d+)\s*)?$/.exec( components ) ) {
-                        // rgb(100%,0%,0%) rgba(100%,0%,0%,0.5)
-                        handleAlpha( color[ 4 ] );
-                        return this.setRGB(
-                            Math.min( 100, parseInt( color[ 1 ], 10 ) ) / 100,
-                            Math.min( 100, parseInt( color[ 2 ], 10 ) ) / 100,
-                            Math.min( 100, parseInt( color[ 3 ], 10 ) ) / 100,
-                            colorSpace
-                        );
-                    }
-                    break;
-                case 'hsl':
-                case 'hsla':
-                    if ( color = /^\s*(\d*\.?\d+)\s*,\s*(\d*\.?\d+)\%\s*,\s*(\d*\.?\d+)\%\s*(?:,\s*(\d*\.?\d+)\s*)?$/.exec( components ) ) {
-                        // hsl(120,50%,50%) hsla(120,50%,50%,0.5)
-                        handleAlpha( color[ 4 ] );
-                        return this.setHSL(
-                            parseFloat( color[ 1 ] ) / 360,
-                            parseFloat( color[ 2 ] ) / 100,
-                            parseFloat( color[ 3 ] ) / 100,
-                            colorSpace
-                        );
-                    }
-                    break;
-                default:
-                    // threers: the rest of CSS Color 4 (`hwb`, `lab`, `lch`,
-                    // `oklab`, `oklch`, `color()`, space-separated syntax).
-                    // three.js's own models in capitals stay unknown, as there.
-                    if ( ! /^(rgba?|hsla?)$/i.test( name ) && this._setCss( style ) ) return this;
-                    console.warn( 'THREE.Color: Unknown color model ' + style );
-            }
-        } else if ( m = /^\#([A-Fa-f\d]+)$/.exec( style ) ) {
-            // hex color
-            const hex = m[ 1 ];
-            const size = hex.length;
-            if ( size === 3 ) {
-                // #ff0
-                return this.setRGB(
-                    parseInt( hex.charAt( 0 ), 16 ) / 15,
-                    parseInt( hex.charAt( 1 ), 16 ) / 15,
-                    parseInt( hex.charAt( 2 ), 16 ) / 15,
-                    colorSpace
-                );
-            } else if ( size === 6 ) {
-                // #ff0000
-                return this.setHex( parseInt( hex, 16 ), colorSpace );
-            } else if ( ! this._setCss( style ) ) {
-                // threers: `#rgba` and `#rrggbbaa` (CSS Color 4) parse too.
-                console.warn( 'THREE.Color: Invalid hex color ' + style );
-            }
-        } else if ( style && style.length > 0 ) {
-            return this.setColorName( style, colorSpace );
-        }
-        return this;
-    }
-    /// threers: any CSS Color 4 string three.js's own parser does not take,
-    /// through the renderer's (`WebColor.fromCss`, linear RGB). False if it
-    /// is not a colour either.
-    _setCss( style ) {
-        const c = WebColor.fromCss?.( style );
-        if ( ! c ) return false;
-        this.r = c.r(); this.g = c.g(); this.b = c.b();
-        return true;
+        shimColorSetStyle( style, this.r, this.g, this.b, colorSpace );
+        return _rgbFromScratch( this );
     }
     setColorName( style, colorSpace = _CM_SRGB ) {
-        // color keywords
-        const hex = _colorKeywords[ style.toLowerCase() ];
-        if ( hex !== undefined ) {
-            // red
-            this.setHex( hex, colorSpace );
-        } else {
-            // unknown color
-            console.warn( 'THREE.Color: Unknown color ' + style );
-        }
-        return this;
+        shimColorSetColorName( style, this.r, this.g, this.b, colorSpace );
+        return _rgbFromScratch( this );
     }
     clone() {
         return new this.constructor( this.r, this.g, this.b );
@@ -506,134 +556,79 @@ export class Color {
         return this;
     }
     copySRGBToLinear( color ) {
-        this.r = SRGBToLinear( color.r );
-        this.g = SRGBToLinear( color.g );
-        this.b = SRGBToLinear( color.b );
-        return this;
+        shimColorTransfer( color.r, color.g, color.b, true );
+        return _rgbFromScratch( this );
     }
     copyLinearToSRGB( color ) {
-        this.r = LinearToSRGB( color.r );
-        this.g = LinearToSRGB( color.g );
-        this.b = LinearToSRGB( color.b );
-        return this;
+        shimColorTransfer( color.r, color.g, color.b, false );
+        return _rgbFromScratch( this );
     }
     convertSRGBToLinear() {
-        this.copySRGBToLinear( this );
-        return this;
+        return this.copySRGBToLinear( this );
     }
     convertLinearToSRGB() {
-        this.copyLinearToSRGB( this );
-        return this;
+        return this.copyLinearToSRGB( this );
     }
     getHex( colorSpace = _CM_SRGB ) {
-        ColorManagement.fromWorkingColorSpace( _colorScratch.copy( this ), colorSpace );
-        return Math.round( _colorClamp( _colorScratch.r * 255, 0, 255 ) ) * 65536 + Math.round( _colorClamp( _colorScratch.g * 255, 0, 255 ) ) * 256 + Math.round( _colorClamp( _colorScratch.b * 255, 0, 255 ) );
+        return shimColorGetHex( this.r, this.g, this.b, colorSpace );
     }
     getHexString( colorSpace = _CM_SRGB ) {
-        return ( '000000' + this.getHex( colorSpace ).toString( 16 ) ).slice( - 6 );
+        return shimColorGetHexString( this.r, this.g, this.b, colorSpace );
     }
     getHSL( target, colorSpace = ColorManagement.workingColorSpace ) {
-        // h,s,l ranges are in 0.0 - 1.0
-        ColorManagement.fromWorkingColorSpace( _colorScratch.copy( this ), colorSpace );
-        const r = _colorScratch.r, g = _colorScratch.g, b = _colorScratch.b;
-        const max = Math.max( r, g, b );
-        const min = Math.min( r, g, b );
-        let hue, saturation;
-        const lightness = ( min + max ) / 2.0;
-        if ( min === max ) {
-            hue = 0;
-            saturation = 0;
-        } else {
-            const delta = max - min;
-            saturation = lightness <= 0.5 ? delta / ( max + min ) : delta / ( 2 - max - min );
-            switch ( max ) {
-                case r: hue = ( g - b ) / delta + ( g < b ? 6 : 0 ); break;
-                case g: hue = ( b - r ) / delta + 2; break;
-                case b: hue = ( r - g ) / delta + 4; break;
-            }
-            hue /= 6;
-        }
-        target.h = hue;
-        target.s = saturation;
-        target.l = lightness;
+        shimColorGetHSL( this.r, this.g, this.b, colorSpace );
+        const s = _shimScratch();
+        target.h = s[ 0 ];
+        target.s = s[ 1 ];
+        target.l = s[ 2 ];
         return target;
     }
     getRGB( target, colorSpace = ColorManagement.workingColorSpace ) {
-        ColorManagement.fromWorkingColorSpace( _colorScratch.copy( this ), colorSpace );
-        target.r = _colorScratch.r;
-        target.g = _colorScratch.g;
-        target.b = _colorScratch.b;
-        return target;
+        shimColorWorking( this.r, this.g, this.b, colorSpace, false );
+        return _rgbFromScratch( target );
     }
     getStyle( colorSpace = _CM_SRGB ) {
-        ColorManagement.fromWorkingColorSpace( _colorScratch.copy( this ), colorSpace );
-        const r = _colorScratch.r, g = _colorScratch.g, b = _colorScratch.b;
-        if ( colorSpace !== _CM_SRGB ) {
-            // Requires CSS Color Module Level 4 (https://www.w3.org/TR/css-color-4/).
-            return `color(${ colorSpace } ${ r.toFixed( 3 ) } ${ g.toFixed( 3 ) } ${ b.toFixed( 3 ) })`;
-        }
-        return `rgb(${ Math.round( r * 255 ) },${ Math.round( g * 255 ) },${ Math.round( b * 255 ) })`;
+        return shimColorGetStyle( this.r, this.g, this.b, colorSpace );
     }
     offsetHSL( h, s, l ) {
-        this.getHSL( _hslA );
-        return this.setHSL( _hslA.h + h, _hslA.s + s, _hslA.l + l );
+        shimColorOffsetHSL( this.r, this.g, this.b, h, s, l );
+        return _rgbFromScratch( this );
     }
     add( color ) {
-        this.r += color.r;
-        this.g += color.g;
-        this.b += color.b;
-        return this;
+        shimColorCombine( this.r, this.g, this.b, color.r, color.g, color.b, 0 );
+        return _rgbFromScratch( this );
     }
     addColors( color1, color2 ) {
-        this.r = color1.r + color2.r;
-        this.g = color1.g + color2.g;
-        this.b = color1.b + color2.b;
-        return this;
+        shimColorCombine( color1.r, color1.g, color1.b, color2.r, color2.g, color2.b, 0 );
+        return _rgbFromScratch( this );
     }
     addScalar( s ) {
-        this.r += s;
-        this.g += s;
-        this.b += s;
-        return this;
+        shimColorScalar( this.r, this.g, this.b, s, false );
+        return _rgbFromScratch( this );
     }
     sub( color ) {
-        this.r = Math.max( 0, this.r - color.r );
-        this.g = Math.max( 0, this.g - color.g );
-        this.b = Math.max( 0, this.b - color.b );
-        return this;
+        shimColorCombine( this.r, this.g, this.b, color.r, color.g, color.b, 1 );
+        return _rgbFromScratch( this );
     }
     multiply( color ) {
-        this.r *= color.r;
-        this.g *= color.g;
-        this.b *= color.b;
-        return this;
+        shimColorCombine( this.r, this.g, this.b, color.r, color.g, color.b, 2 );
+        return _rgbFromScratch( this );
     }
     multiplyScalar( s ) {
-        this.r *= s;
-        this.g *= s;
-        this.b *= s;
-        return this;
+        shimColorScalar( this.r, this.g, this.b, s, true );
+        return _rgbFromScratch( this );
     }
     lerp( color, alpha ) {
-        this.r += ( color.r - this.r ) * alpha;
-        this.g += ( color.g - this.g ) * alpha;
-        this.b += ( color.b - this.b ) * alpha;
-        return this;
+        shimColorLerp( this.r, this.g, this.b, color.r, color.g, color.b, alpha );
+        return _rgbFromScratch( this );
     }
     lerpColors( color1, color2, alpha ) {
-        this.r = color1.r + ( color2.r - color1.r ) * alpha;
-        this.g = color1.g + ( color2.g - color1.g ) * alpha;
-        this.b = color1.b + ( color2.b - color1.b ) * alpha;
-        return this;
+        shimColorLerp( color1.r, color1.g, color1.b, color2.r, color2.g, color2.b, alpha );
+        return _rgbFromScratch( this );
     }
     lerpHSL( color, alpha ) {
-        this.getHSL( _hslA );
-        color.getHSL( _hslB );
-        const h = _colorLerp( _hslA.h, _hslB.h, alpha );
-        const s = _colorLerp( _hslA.s, _hslB.s, alpha );
-        const l = _colorLerp( _hslA.l, _hslB.l, alpha );
-        this.setHSL( h, s, l );
-        return this;
+        shimColorLerpHSL( this.r, this.g, this.b, color.r, color.g, color.b, alpha );
+        return _rgbFromScratch( this );
     }
     setFromVector3( v ) {
         this.r = v.x;
@@ -642,12 +637,12 @@ export class Color {
         return this;
     }
     applyMatrix3( m ) {
-        const r = this.r, g = this.g, b = this.b;
-        const e = m.elements;
-        this.r = e[ 0 ] * r + e[ 3 ] * g + e[ 6 ] * b;
-        this.g = e[ 1 ] * r + e[ 4 ] * g + e[ 7 ] * b;
-        this.b = e[ 2 ] * r + e[ 5 ] * g + e[ 8 ] * b;
-        return this;
+        const e = m.elements, s = _shimScratch();
+        s[ 0 ] = e[ 0 ]; s[ 1 ] = e[ 1 ]; s[ 2 ] = e[ 2 ];
+        s[ 3 ] = e[ 3 ]; s[ 4 ] = e[ 4 ]; s[ 5 ] = e[ 5 ];
+        s[ 6 ] = e[ 6 ]; s[ 7 ] = e[ 7 ]; s[ 8 ] = e[ 8 ];
+        shimColorApplyMatrix3( this.r, this.g, this.b );
+        return _rgbFromScratch( this );
     }
     equals( c ) {
         return ( c.r === this.r ) && ( c.g === this.g ) && ( c.b === this.b );
@@ -680,7 +675,6 @@ export class Color {
     }
 }
 const _colorScratch = /*@__PURE__*/ new Color();
-Color.NAMES = _colorKeywords;
 
 // ---- Math value types: three.js r165, pure JavaScript ----
 // Vector2/3/4, Matrix3, Box2/3, Sphere, Ray, Plane, Triangle, Frustum,
@@ -725,19 +719,11 @@ export class Vector2 {
         return this;
     }
     setComponent( index, value ) {
-        switch ( index ) {
-            case 0: this.x = value; break;
-            case 1: this.y = value; break;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        this[ _vecKey( index, 2 ) ] = value;
         return this;
     }
     getComponent( index ) {
-        switch ( index ) {
-            case 0: return this.x;
-            case 1: return this.y;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        return this[ _vecKey( index, 2 ) ];
     }
     clone() {
         return new this.constructor( this.x, this.y );
@@ -748,167 +734,177 @@ export class Vector2 {
         return this;
     }
     add( v ) {
-        this.x += v.x;
-        this.y += v.y;
-        return this;
+        _v2In( this, v );
+        v2Add();
+        return this._fromScratch();
     }
     addScalar( s ) {
-        this.x += s;
-        this.y += s;
-        return this;
+        _v2In( this );
+        v2AddScalar( s );
+        return this._fromScratch();
     }
     addVectors( a, b ) {
-        this.x = a.x + b.x;
-        this.y = a.y + b.y;
-        return this;
+        _v2In( a, b );
+        v2Add();
+        return this._fromScratch();
     }
     addScaledVector( v, s ) {
-        this.x += v.x * s;
-        this.y += v.y * s;
-        return this;
+        _v2In( this, v );
+        v2AddScaledVector( s );
+        return this._fromScratch();
     }
     sub( v ) {
-        this.x -= v.x;
-        this.y -= v.y;
-        return this;
+        _v2In( this, v );
+        v2Sub();
+        return this._fromScratch();
     }
     subScalar( s ) {
-        this.x -= s;
-        this.y -= s;
-        return this;
+        _v2In( this );
+        v2SubScalar( s );
+        return this._fromScratch();
     }
     subVectors( a, b ) {
-        this.x = a.x - b.x;
-        this.y = a.y - b.y;
-        return this;
+        _v2In( a, b );
+        v2Sub();
+        return this._fromScratch();
     }
     multiply( v ) {
-        this.x *= v.x;
-        this.y *= v.y;
-        return this;
+        _v2In( this, v );
+        v2Multiply();
+        return this._fromScratch();
     }
     multiplyScalar( scalar ) {
-        this.x *= scalar;
-        this.y *= scalar;
-        return this;
+        _v2In( this );
+        v2MultiplyScalar( scalar );
+        return this._fromScratch();
     }
     divide( v ) {
-        this.x /= v.x;
-        this.y /= v.y;
-        return this;
+        _v2In( this, v );
+        v2Divide();
+        return this._fromScratch();
     }
     divideScalar( scalar ) {
-        return this.multiplyScalar( 1 / scalar );
+        _v2In( this );
+        v2DivideScalar( scalar );
+        return this._fromScratch();
     }
     applyMatrix3( m ) {
-        const x = this.x, y = this.y;
-        const e = m.elements;
-        this.x = e[ 0 ] * x + e[ 3 ] * y + e[ 6 ];
-        this.y = e[ 1 ] * x + e[ 4 ] * y + e[ 7 ];
-        return this;
+        _v2In( this );
+        _elementsPut( _shimScratch(), 2, m.elements, 9 );
+        v2ApplyMatrix3();
+        return this._fromScratch();
     }
     min( v ) {
-        this.x = Math.min( this.x, v.x );
-        this.y = Math.min( this.y, v.y );
-        return this;
+        _v2In( this, v );
+        v2Min();
+        return this._fromScratch();
     }
     max( v ) {
-        this.x = Math.max( this.x, v.x );
-        this.y = Math.max( this.y, v.y );
-        return this;
+        _v2In( this, v );
+        v2Max();
+        return this._fromScratch();
     }
     clamp( min, max ) {
         // assumes min < max, componentwise
-        this.x = Math.max( min.x, Math.min( max.x, this.x ) );
-        this.y = Math.max( min.y, Math.min( max.y, this.y ) );
-        return this;
+        _v2In( this, min, max );
+        v2Clamp();
+        return this._fromScratch();
     }
     clampScalar( minVal, maxVal ) {
-        this.x = Math.max( minVal, Math.min( maxVal, this.x ) );
-        this.y = Math.max( minVal, Math.min( maxVal, this.y ) );
-        return this;
+        _v2In( this );
+        v2ClampScalar( minVal, maxVal );
+        return this._fromScratch();
     }
     clampLength( min, max ) {
-        const length = this.length();
-        return this.divideScalar( length || 1 ).multiplyScalar( Math.max( min, Math.min( max, length ) ) );
+        _v2In( this );
+        v2ClampLength( min, max );
+        return this._fromScratch();
     }
     floor() {
-        this.x = Math.floor( this.x );
-        this.y = Math.floor( this.y );
-        return this;
+        _v2In( this );
+        v2Floor();
+        return this._fromScratch();
     }
     ceil() {
-        this.x = Math.ceil( this.x );
-        this.y = Math.ceil( this.y );
-        return this;
+        _v2In( this );
+        v2Ceil();
+        return this._fromScratch();
     }
     round() {
-        this.x = Math.round( this.x );
-        this.y = Math.round( this.y );
-        return this;
+        _v2In( this );
+        v2Round();
+        return this._fromScratch();
     }
     roundToZero() {
-        this.x = Math.trunc( this.x );
-        this.y = Math.trunc( this.y );
-        return this;
+        _v2In( this );
+        v2RoundToZero();
+        return this._fromScratch();
     }
     negate() {
-        this.x = - this.x;
-        this.y = - this.y;
-        return this;
+        _v2In( this );
+        v2Negate();
+        return this._fromScratch();
     }
     dot( v ) {
-        return this.x * v.x + this.y * v.y;
+        _v2In( this, v );
+        return v2Dot();
     }
     cross( v ) {
-        return this.x * v.y - this.y * v.x;
+        _v2In( this, v );
+        return v2Cross();
     }
     lengthSq() {
-        return this.x * this.x + this.y * this.y;
+        _v2In( this );
+        return v2LengthSq();
     }
     length() {
-        return Math.sqrt( this.x * this.x + this.y * this.y );
+        _v2In( this );
+        return v2Length();
     }
     manhattanLength() {
-        return Math.abs( this.x ) + Math.abs( this.y );
+        _v2In( this );
+        return v2ManhattanLength();
     }
     normalize() {
-        return this.divideScalar( this.length() || 1 );
+        _v2In( this );
+        v2Normalize();
+        return this._fromScratch();
     }
     angle() {
         // computes the angle in radians with respect to the positive x-axis
-        const angle = Math.atan2( - this.y, - this.x ) + Math.PI;
-        return angle;
+        _v2In( this );
+        return v2Angle();
     }
     angleTo( v ) {
-        const denominator = Math.sqrt( this.lengthSq() * v.lengthSq() );
-        if ( denominator === 0 ) return Math.PI / 2;
-        const theta = this.dot( v ) / denominator;
-        // clamp, to handle numerical problems
-        return Math.acos( MathUtils.clamp( theta, - 1, 1 ) );
+        _v2In( this, v );
+        return v2AngleTo();
     }
     distanceTo( v ) {
-        return Math.sqrt( this.distanceToSquared( v ) );
+        _v2In( this, v );
+        return v2DistanceTo();
     }
     distanceToSquared( v ) {
-        const dx = this.x - v.x, dy = this.y - v.y;
-        return dx * dx + dy * dy;
+        _v2In( this, v );
+        return v2DistanceToSquared();
     }
     manhattanDistanceTo( v ) {
-        return Math.abs( this.x - v.x ) + Math.abs( this.y - v.y );
+        _v2In( this, v );
+        return v2ManhattanDistanceTo();
     }
     setLength( length ) {
-        return this.normalize().multiplyScalar( length );
+        _v2In( this );
+        v2SetLength( length );
+        return this._fromScratch();
     }
     lerp( v, alpha ) {
-        this.x += ( v.x - this.x ) * alpha;
-        this.y += ( v.y - this.y ) * alpha;
-        return this;
+        _v2In( this, v );
+        v2Lerp( alpha );
+        return this._fromScratch();
     }
     lerpVectors( v1, v2, alpha ) {
-        this.x = v1.x + ( v2.x - v1.x ) * alpha;
-        this.y = v1.y + ( v2.y - v1.y ) * alpha;
-        return this;
+        _v2In( v1, v2 );
+        v2Lerp( alpha );
+        return this._fromScratch();
     }
     equals( v ) {
         return ( ( v.x === this.x ) && ( v.y === this.y ) );
@@ -929,21 +925,25 @@ export class Vector2 {
         return this;
     }
     rotateAround( center, angle ) {
-        const c = Math.cos( angle ), s = Math.sin( angle );
-        const x = this.x - center.x;
-        const y = this.y - center.y;
-        this.x = x * c - y * s + center.x;
-        this.y = x * s + y * c + center.y;
-        return this;
+        _v2In( this, center );
+        v2RotateAround( angle );
+        return this._fromScratch();
     }
     random() {
-        this.x = Math.random();
-        this.y = Math.random();
+        this.x = _jsRandom();
+        this.y = _jsRandom();
         return this;
     }
     *[ Symbol.iterator ]() {
         yield this.x;
         yield this.y;
+    }
+    /// x and y from scratch slots 0..2, where the kernels leave their result.
+    _fromScratch() {
+        const s = _shimScratch();
+        this.x = s[ 0 ];
+        this.y = s[ 1 ];
+        return this;
     }
     /// The wasm `WebVector2` — for the bindings that take one.
     _w() { return new WebVector2(this.x, this.y); }
@@ -981,21 +981,11 @@ export class Vector3 {
         return this;
     }
     setComponent( index, value ) {
-        switch ( index ) {
-            case 0: this.x = value; break;
-            case 1: this.y = value; break;
-            case 2: this.z = value; break;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        this[ _vecKey( index, 3 ) ] = value;
         return this;
     }
     getComponent( index ) {
-        switch ( index ) {
-            case 0: return this.x;
-            case 1: return this.y;
-            case 2: return this.z;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        return this[ _vecKey( index, 3 ) ];
     }
     clone() {
         return new this.constructor( this.x, this.y, this.z );
@@ -1007,64 +997,54 @@ export class Vector3 {
         return this;
     }
     add( v ) {
-        this.x += v.x;
-        this.y += v.y;
-        this.z += v.z;
-        return this;
+        _v3In( this, v );
+        v3Add();
+        return this._fromScratch();
     }
     addScalar( s ) {
-        this.x += s;
-        this.y += s;
-        this.z += s;
-        return this;
+        _v3In( this );
+        v3AddScalar( s );
+        return this._fromScratch();
     }
     addVectors( a, b ) {
-        this.x = a.x + b.x;
-        this.y = a.y + b.y;
-        this.z = a.z + b.z;
-        return this;
+        _v3In( a, b );
+        v3Add();
+        return this._fromScratch();
     }
     addScaledVector( v, s ) {
-        this.x += v.x * s;
-        this.y += v.y * s;
-        this.z += v.z * s;
-        return this;
+        _v3In( this, v );
+        v3AddScaledVector( s );
+        return this._fromScratch();
     }
     sub( v ) {
-        this.x -= v.x;
-        this.y -= v.y;
-        this.z -= v.z;
-        return this;
+        _v3In( this, v );
+        v3Sub();
+        return this._fromScratch();
     }
     subScalar( s ) {
-        this.x -= s;
-        this.y -= s;
-        this.z -= s;
-        return this;
+        _v3In( this );
+        v3SubScalar( s );
+        return this._fromScratch();
     }
     subVectors( a, b ) {
-        this.x = a.x - b.x;
-        this.y = a.y - b.y;
-        this.z = a.z - b.z;
-        return this;
+        _v3In( a, b );
+        v3Sub();
+        return this._fromScratch();
     }
     multiply( v ) {
-        this.x *= v.x;
-        this.y *= v.y;
-        this.z *= v.z;
-        return this;
+        _v3In( this, v );
+        v3Multiply();
+        return this._fromScratch();
     }
     multiplyScalar( scalar ) {
-        this.x *= scalar;
-        this.y *= scalar;
-        this.z *= scalar;
-        return this;
+        _v3In( this );
+        v3MultiplyScalar( scalar );
+        return this._fromScratch();
     }
     multiplyVectors( a, b ) {
-        this.x = a.x * b.x;
-        this.y = a.y * b.y;
-        this.z = a.z * b.z;
-        return this;
+        _v3In( a, b );
+        v3Multiply();
+        return this._fromScratch();
     }
     applyEuler( euler ) {
         return this.applyQuaternion( _v3_quaternion.setFromEuler( euler ) );
@@ -1073,38 +1053,29 @@ export class Vector3 {
         return this.applyQuaternion( _v3_quaternion.setFromAxisAngle( axis, angle ) );
     }
     applyMatrix3( m ) {
-        const x = this.x, y = this.y, z = this.z;
-        const e = m.elements;
-        this.x = e[ 0 ] * x + e[ 3 ] * y + e[ 6 ] * z;
-        this.y = e[ 1 ] * x + e[ 4 ] * y + e[ 7 ] * z;
-        this.z = e[ 2 ] * x + e[ 5 ] * y + e[ 8 ] * z;
-        return this;
+        _v3In( this );
+        _elementsPut( _shimScratch(), 3, m.elements, 9 );
+        v3ApplyMatrix3();
+        return this._fromScratch();
     }
     applyNormalMatrix( m ) {
-        return this.applyMatrix3( m ).normalize();
+        _v3In( this );
+        _elementsPut( _shimScratch(), 3, m.elements, 9 );
+        v3ApplyNormalMatrix();
+        return this._fromScratch();
     }
     applyMatrix4( m ) {
-        const x = this.x, y = this.y, z = this.z;
-        const e = m.elements;
-        const w = 1 / ( e[ 3 ] * x + e[ 7 ] * y + e[ 11 ] * z + e[ 15 ] );
-        this.x = ( e[ 0 ] * x + e[ 4 ] * y + e[ 8 ] * z + e[ 12 ] ) * w;
-        this.y = ( e[ 1 ] * x + e[ 5 ] * y + e[ 9 ] * z + e[ 13 ] ) * w;
-        this.z = ( e[ 2 ] * x + e[ 6 ] * y + e[ 10 ] * z + e[ 14 ] ) * w;
-        return this;
+        _v3In( this );
+        _elementsPut( _shimScratch(), 3, m.elements, 16 );
+        v3ApplyMatrix4();
+        return this._fromScratch();
     }
     applyQuaternion( q ) {
         // quaternion q is assumed to have unit length
-        const vx = this.x, vy = this.y, vz = this.z;
-        const qx = q.x, qy = q.y, qz = q.z, qw = q.w;
-        // t = 2 * cross( q.xyz, v );
-        const tx = 2 * ( qy * vz - qz * vy );
-        const ty = 2 * ( qz * vx - qx * vz );
-        const tz = 2 * ( qx * vy - qy * vx );
-        // v + q.w * t + cross( q.xyz, t );
-        this.x = vx + qw * tx + qy * tz - qz * ty;
-        this.y = vy + qw * ty + qz * tx - qx * tz;
-        this.z = vz + qw * tz + qx * ty - qy * tx;
-        return this;
+        _v3In( this );
+        _v4Put( _shimScratch(), 3, q );
+        v3ApplyQuaternion();
+        return this._fromScratch();
     }
     project( camera ) {
         return this.applyMatrix4( camera.matrixWorldInverse ).applyMatrix4( camera.projectionMatrix );
@@ -1115,173 +1086,163 @@ export class Vector3 {
     transformDirection( m ) {
         // input: THREE.Matrix4 affine matrix
         // vector interpreted as a direction
-        const x = this.x, y = this.y, z = this.z;
-        const e = m.elements;
-        this.x = e[ 0 ] * x + e[ 4 ] * y + e[ 8 ] * z;
-        this.y = e[ 1 ] * x + e[ 5 ] * y + e[ 9 ] * z;
-        this.z = e[ 2 ] * x + e[ 6 ] * y + e[ 10 ] * z;
-        return this.normalize();
+        _v3In( this );
+        _elementsPut( _shimScratch(), 3, m.elements, 16 );
+        v3TransformDirection();
+        return this._fromScratch();
     }
     divide( v ) {
-        this.x /= v.x;
-        this.y /= v.y;
-        this.z /= v.z;
-        return this;
+        _v3In( this, v );
+        v3Divide();
+        return this._fromScratch();
     }
     divideScalar( scalar ) {
-        return this.multiplyScalar( 1 / scalar );
+        _v3In( this );
+        v3DivideScalar( scalar );
+        return this._fromScratch();
     }
     min( v ) {
-        this.x = Math.min( this.x, v.x );
-        this.y = Math.min( this.y, v.y );
-        this.z = Math.min( this.z, v.z );
-        return this;
+        _v3In( this, v );
+        v3Min();
+        return this._fromScratch();
     }
     max( v ) {
-        this.x = Math.max( this.x, v.x );
-        this.y = Math.max( this.y, v.y );
-        this.z = Math.max( this.z, v.z );
-        return this;
+        _v3In( this, v );
+        v3Max();
+        return this._fromScratch();
     }
     clamp( min, max ) {
         // assumes min < max, componentwise
-        this.x = Math.max( min.x, Math.min( max.x, this.x ) );
-        this.y = Math.max( min.y, Math.min( max.y, this.y ) );
-        this.z = Math.max( min.z, Math.min( max.z, this.z ) );
-        return this;
+        _v3In( this, min, max );
+        v3Clamp();
+        return this._fromScratch();
     }
     clampScalar( minVal, maxVal ) {
-        this.x = Math.max( minVal, Math.min( maxVal, this.x ) );
-        this.y = Math.max( minVal, Math.min( maxVal, this.y ) );
-        this.z = Math.max( minVal, Math.min( maxVal, this.z ) );
-        return this;
+        _v3In( this );
+        v3ClampScalar( minVal, maxVal );
+        return this._fromScratch();
     }
     clampLength( min, max ) {
-        const length = this.length();
-        return this.divideScalar( length || 1 ).multiplyScalar( Math.max( min, Math.min( max, length ) ) );
+        _v3In( this );
+        v3ClampLength( min, max );
+        return this._fromScratch();
     }
     floor() {
-        this.x = Math.floor( this.x );
-        this.y = Math.floor( this.y );
-        this.z = Math.floor( this.z );
-        return this;
+        _v3In( this );
+        v3Floor();
+        return this._fromScratch();
     }
     ceil() {
-        this.x = Math.ceil( this.x );
-        this.y = Math.ceil( this.y );
-        this.z = Math.ceil( this.z );
-        return this;
+        _v3In( this );
+        v3Ceil();
+        return this._fromScratch();
     }
     round() {
-        this.x = Math.round( this.x );
-        this.y = Math.round( this.y );
-        this.z = Math.round( this.z );
-        return this;
+        _v3In( this );
+        v3Round();
+        return this._fromScratch();
     }
     roundToZero() {
-        this.x = Math.trunc( this.x );
-        this.y = Math.trunc( this.y );
-        this.z = Math.trunc( this.z );
-        return this;
+        _v3In( this );
+        v3RoundToZero();
+        return this._fromScratch();
     }
     negate() {
-        this.x = - this.x;
-        this.y = - this.y;
-        this.z = - this.z;
-        return this;
+        _v3In( this );
+        v3Negate();
+        return this._fromScratch();
     }
     dot( v ) {
-        return this.x * v.x + this.y * v.y + this.z * v.z;
+        _v3In( this, v );
+        return v3Dot();
     }
     // TODO lengthSquared?
     lengthSq() {
-        return this.x * this.x + this.y * this.y + this.z * this.z;
+        _v3In( this );
+        return v3LengthSq();
     }
     length() {
-        return Math.sqrt( this.x * this.x + this.y * this.y + this.z * this.z );
+        _v3In( this );
+        return v3Length();
     }
     manhattanLength() {
-        return Math.abs( this.x ) + Math.abs( this.y ) + Math.abs( this.z );
+        _v3In( this );
+        return v3ManhattanLength();
     }
     normalize() {
-        return this.divideScalar( this.length() || 1 );
+        _v3In( this );
+        v3Normalize();
+        return this._fromScratch();
     }
     setLength( length ) {
-        return this.normalize().multiplyScalar( length );
+        _v3In( this );
+        v3SetLength( length );
+        return this._fromScratch();
     }
     lerp( v, alpha ) {
-        this.x += ( v.x - this.x ) * alpha;
-        this.y += ( v.y - this.y ) * alpha;
-        this.z += ( v.z - this.z ) * alpha;
-        return this;
+        _v3In( this, v );
+        v3Lerp( alpha );
+        return this._fromScratch();
     }
     lerpVectors( v1, v2, alpha ) {
-        this.x = v1.x + ( v2.x - v1.x ) * alpha;
-        this.y = v1.y + ( v2.y - v1.y ) * alpha;
-        this.z = v1.z + ( v2.z - v1.z ) * alpha;
-        return this;
+        _v3In( v1, v2 );
+        v3Lerp( alpha );
+        return this._fromScratch();
     }
     cross( v ) {
         return this.crossVectors( this, v );
     }
     crossVectors( a, b ) {
-        const ax = a.x, ay = a.y, az = a.z;
-        const bx = b.x, by = b.y, bz = b.z;
-        this.x = ay * bz - az * by;
-        this.y = az * bx - ax * bz;
-        this.z = ax * by - ay * bx;
-        return this;
+        _v3In( a, b );
+        v3Cross();
+        return this._fromScratch();
     }
     projectOnVector( v ) {
-        const denominator = v.lengthSq();
-        if ( denominator === 0 ) return this.set( 0, 0, 0 );
-        const scalar = v.dot( this ) / denominator;
-        return this.copy( v ).multiplyScalar( scalar );
+        _v3In( this, v );
+        v3ProjectOnVector();
+        return this._fromScratch();
     }
     projectOnPlane( planeNormal ) {
-        _v3_vector.copy( this ).projectOnVector( planeNormal );
-        return this.sub( _v3_vector );
+        _v3In( this, planeNormal );
+        v3ProjectOnPlane();
+        return this._fromScratch();
     }
     reflect( normal ) {
         // reflect incident vector off plane orthogonal to normal
         // normal is assumed to have unit length
-        return this.sub( _v3_vector.copy( normal ).multiplyScalar( 2 * this.dot( normal ) ) );
+        _v3In( this, normal );
+        v3Reflect();
+        return this._fromScratch();
     }
     angleTo( v ) {
-        const denominator = Math.sqrt( this.lengthSq() * v.lengthSq() );
-        if ( denominator === 0 ) return Math.PI / 2;
-        const theta = this.dot( v ) / denominator;
-        // clamp, to handle numerical problems
-        return Math.acos( MathUtils.clamp( theta, - 1, 1 ) );
+        _v3In( this, v );
+        return v3AngleTo();
     }
     distanceTo( v ) {
-        return Math.sqrt( this.distanceToSquared( v ) );
+        _v3In( this, v );
+        return v3DistanceTo();
     }
     distanceToSquared( v ) {
-        const dx = this.x - v.x, dy = this.y - v.y, dz = this.z - v.z;
-        return dx * dx + dy * dy + dz * dz;
+        _v3In( this, v );
+        return v3DistanceToSquared();
     }
     manhattanDistanceTo( v ) {
-        return Math.abs( this.x - v.x ) + Math.abs( this.y - v.y ) + Math.abs( this.z - v.z );
+        _v3In( this, v );
+        return v3ManhattanDistanceTo();
     }
     setFromSpherical( s ) {
         return this.setFromSphericalCoords( s.radius, s.phi, s.theta );
     }
     setFromSphericalCoords( radius, phi, theta ) {
-        const sinPhiRadius = Math.sin( phi ) * radius;
-        this.x = sinPhiRadius * Math.sin( theta );
-        this.y = Math.cos( phi ) * radius;
-        this.z = sinPhiRadius * Math.cos( theta );
-        return this;
+        v3SetFromSphericalCoords( radius, phi, theta );
+        return this._fromScratch();
     }
     setFromCylindrical( c ) {
         return this.setFromCylindricalCoords( c.radius, c.theta, c.y );
     }
     setFromCylindricalCoords( radius, theta, y ) {
-        this.x = radius * Math.sin( theta );
-        this.y = y;
-        this.z = radius * Math.cos( theta );
-        return this;
+        v3SetFromCylindricalCoords( radius, theta, y );
+        return this._fromScratch();
     }
     setFromMatrixPosition( m ) {
         const e = m.elements;
@@ -1291,13 +1252,9 @@ export class Vector3 {
         return this;
     }
     setFromMatrixScale( m ) {
-        const sx = this.setFromMatrixColumn( m, 0 ).length();
-        const sy = this.setFromMatrixColumn( m, 1 ).length();
-        const sz = this.setFromMatrixColumn( m, 2 ).length();
-        this.x = sx;
-        this.y = sy;
-        this.z = sz;
-        return this;
+        _elementsPut( _shimScratch(), 0, m.elements, 16 );
+        v3SetFromMatrixScale();
+        return this._fromScratch();
     }
     setFromMatrixColumn( m, index ) {
         return this.fromArray( m.elements, index * 4 );
@@ -1339,25 +1296,30 @@ export class Vector3 {
         return this;
     }
     random() {
-        this.x = Math.random();
-        this.y = Math.random();
-        this.z = Math.random();
+        this.x = _jsRandom();
+        this.y = _jsRandom();
+        this.z = _jsRandom();
         return this;
     }
     randomDirection() {
         // https://mathworld.wolfram.com/SpherePointPicking.html
-        const theta = Math.random() * Math.PI * 2;
-        const u = Math.random() * 2 - 1;
-        const c = Math.sqrt( 1 - u * u );
-        this.x = c * Math.cos( theta );
-        this.y = u;
-        this.z = c * Math.sin( theta );
-        return this;
+        const u1 = _jsRandom();
+        const u2 = _jsRandom();
+        v3RandomDirection( u1, u2 );
+        return this._fromScratch();
     }
     *[ Symbol.iterator ]() {
         yield this.x;
         yield this.y;
         yield this.z;
+    }
+    /// x, y and z from scratch slots 0..3, where the kernels leave their result.
+    _fromScratch() {
+        const s = _shimScratch();
+        this.x = s[ 0 ];
+        this.y = s[ 1 ];
+        this.z = s[ 2 ];
+        return this;
     }
     /// The wasm `WebVector3` — for the bindings that take one.
     _w() { return new WebVector3(this.x, this.y, this.z); }
@@ -1413,23 +1375,11 @@ export class Vector4 {
         return this;
     }
     setComponent( index, value ) {
-        switch ( index ) {
-            case 0: this.x = value; break;
-            case 1: this.y = value; break;
-            case 2: this.z = value; break;
-            case 3: this.w = value; break;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        this[ _vecKey( index, 4 ) ] = value;
         return this;
     }
     getComponent( index ) {
-        switch ( index ) {
-            case 0: return this.x;
-            case 1: return this.y;
-            case 2: return this.z;
-            case 3: return this.w;
-            default: throw new Error( 'index is out of range: ' + index );
-        }
+        return this[ _vecKey( index, 4 ) ];
     }
     clone() {
         return new this.constructor( this.x, this.y, this.z, this.w );
@@ -1442,277 +1392,159 @@ export class Vector4 {
         return this;
     }
     add( v ) {
-        this.x += v.x;
-        this.y += v.y;
-        this.z += v.z;
-        this.w += v.w;
-        return this;
+        _v4In( this, v );
+        v4Add();
+        return this._fromScratch();
     }
     addScalar( s ) {
-        this.x += s;
-        this.y += s;
-        this.z += s;
-        this.w += s;
-        return this;
+        _v4In( this );
+        v4AddScalar( s );
+        return this._fromScratch();
     }
     addVectors( a, b ) {
-        this.x = a.x + b.x;
-        this.y = a.y + b.y;
-        this.z = a.z + b.z;
-        this.w = a.w + b.w;
-        return this;
+        _v4In( a, b );
+        v4Add();
+        return this._fromScratch();
     }
     addScaledVector( v, s ) {
-        this.x += v.x * s;
-        this.y += v.y * s;
-        this.z += v.z * s;
-        this.w += v.w * s;
-        return this;
+        _v4In( this, v );
+        v4AddScaledVector( s );
+        return this._fromScratch();
     }
     sub( v ) {
-        this.x -= v.x;
-        this.y -= v.y;
-        this.z -= v.z;
-        this.w -= v.w;
-        return this;
+        _v4In( this, v );
+        v4Sub();
+        return this._fromScratch();
     }
     subScalar( s ) {
-        this.x -= s;
-        this.y -= s;
-        this.z -= s;
-        this.w -= s;
-        return this;
+        _v4In( this );
+        v4SubScalar( s );
+        return this._fromScratch();
     }
     subVectors( a, b ) {
-        this.x = a.x - b.x;
-        this.y = a.y - b.y;
-        this.z = a.z - b.z;
-        this.w = a.w - b.w;
-        return this;
+        _v4In( a, b );
+        v4Sub();
+        return this._fromScratch();
     }
     multiply( v ) {
-        this.x *= v.x;
-        this.y *= v.y;
-        this.z *= v.z;
-        this.w *= v.w;
-        return this;
+        _v4In( this, v );
+        v4Multiply();
+        return this._fromScratch();
     }
     multiplyScalar( scalar ) {
-        this.x *= scalar;
-        this.y *= scalar;
-        this.z *= scalar;
-        this.w *= scalar;
-        return this;
+        _v4In( this );
+        v4MultiplyScalar( scalar );
+        return this._fromScratch();
     }
     applyMatrix4( m ) {
-        const x = this.x, y = this.y, z = this.z, w = this.w;
-        const e = m.elements;
-        this.x = e[ 0 ] * x + e[ 4 ] * y + e[ 8 ] * z + e[ 12 ] * w;
-        this.y = e[ 1 ] * x + e[ 5 ] * y + e[ 9 ] * z + e[ 13 ] * w;
-        this.z = e[ 2 ] * x + e[ 6 ] * y + e[ 10 ] * z + e[ 14 ] * w;
-        this.w = e[ 3 ] * x + e[ 7 ] * y + e[ 11 ] * z + e[ 15 ] * w;
-        return this;
+        _v4In( this );
+        _elementsPut( _shimScratch(), 4, m.elements, 16 );
+        v4ApplyMatrix4();
+        return this._fromScratch();
     }
     divideScalar( scalar ) {
-        return this.multiplyScalar( 1 / scalar );
+        _v4In( this );
+        v4DivideScalar( scalar );
+        return this._fromScratch();
     }
     setAxisAngleFromQuaternion( q ) {
-        // http://www.euclideanspace.com/maths/geometry/rotations/conversions/quaternionToAngle/index.htm
         // q is assumed to be normalized
-        this.w = 2 * Math.acos( q.w );
-        const s = Math.sqrt( 1 - q.w * q.w );
-        if ( s < 0.0001 ) {
-            this.x = 1;
-            this.y = 0;
-            this.z = 0;
-        } else {
-            this.x = q.x / s;
-            this.y = q.y / s;
-            this.z = q.z / s;
-        }
-        return this;
+        _v4In( q );
+        v4SetAxisAngleFromQuaternion();
+        return this._fromScratch();
     }
     setAxisAngleFromRotationMatrix( m ) {
-        // http://www.euclideanspace.com/maths/geometry/rotations/conversions/matrixToAngle/index.htm
         // assumes the upper 3x3 of m is a pure rotation matrix (i.e, unscaled)
-        let angle, x, y, z; // variables for result
-        const epsilon = 0.01,		// margin to allow for rounding errors
-            epsilon2 = 0.1,		// margin to distinguish between 0 and 180 degrees
-            te = m.elements,
-            m11 = te[ 0 ], m12 = te[ 4 ], m13 = te[ 8 ],
-            m21 = te[ 1 ], m22 = te[ 5 ], m23 = te[ 9 ],
-            m31 = te[ 2 ], m32 = te[ 6 ], m33 = te[ 10 ];
-        if ( ( Math.abs( m12 - m21 ) < epsilon ) &&
-             ( Math.abs( m13 - m31 ) < epsilon ) &&
-             ( Math.abs( m23 - m32 ) < epsilon ) ) {
-            // singularity found
-            // first check for identity matrix which must have +1 for all terms
-            // in leading diagonal and zero in other terms
-            if ( ( Math.abs( m12 + m21 ) < epsilon2 ) &&
-                 ( Math.abs( m13 + m31 ) < epsilon2 ) &&
-                 ( Math.abs( m23 + m32 ) < epsilon2 ) &&
-                 ( Math.abs( m11 + m22 + m33 - 3 ) < epsilon2 ) ) {
-                // this singularity is identity matrix so angle = 0
-                this.set( 1, 0, 0, 0 );
-                return this; // zero angle, arbitrary axis
-            }
-            // otherwise this singularity is angle = 180
-            angle = Math.PI;
-            const xx = ( m11 + 1 ) / 2;
-            const yy = ( m22 + 1 ) / 2;
-            const zz = ( m33 + 1 ) / 2;
-            const xy = ( m12 + m21 ) / 4;
-            const xz = ( m13 + m31 ) / 4;
-            const yz = ( m23 + m32 ) / 4;
-            if ( ( xx > yy ) && ( xx > zz ) ) {
-                // m11 is the largest diagonal term
-                if ( xx < epsilon ) {
-                    x = 0;
-                    y = 0.707106781;
-                    z = 0.707106781;
-                } else {
-                    x = Math.sqrt( xx );
-                    y = xy / x;
-                    z = xz / x;
-                }
-            } else if ( yy > zz ) {
-                // m22 is the largest diagonal term
-                if ( yy < epsilon ) {
-                    x = 0.707106781;
-                    y = 0;
-                    z = 0.707106781;
-                } else {
-                    y = Math.sqrt( yy );
-                    x = xy / y;
-                    z = yz / y;
-                }
-            } else {
-                // m33 is the largest diagonal term so base result on this
-                if ( zz < epsilon ) {
-                    x = 0.707106781;
-                    y = 0.707106781;
-                    z = 0;
-                } else {
-                    z = Math.sqrt( zz );
-                    x = xz / z;
-                    y = yz / z;
-                }
-            }
-            this.set( x, y, z, angle );
-            return this; // return 180 deg rotation
-        }
-        // as we have reached here there are no singularities so we can handle normally
-        let s = Math.sqrt( ( m32 - m23 ) * ( m32 - m23 ) +
-            ( m13 - m31 ) * ( m13 - m31 ) +
-            ( m21 - m12 ) * ( m21 - m12 ) ); // used to normalize
-        if ( Math.abs( s ) < 0.001 ) s = 1;
-        // prevent divide by zero, should not happen if matrix is orthogonal and should be
-        // caught by singularity test above, but I've left it in just in case
-        this.x = ( m32 - m23 ) / s;
-        this.y = ( m13 - m31 ) / s;
-        this.z = ( m21 - m12 ) / s;
-        this.w = Math.acos( ( m11 + m22 + m33 - 1 ) / 2 );
-        return this;
+        _elementsPut( _shimScratch(), 0, m.elements, 16 );
+        v4SetAxisAngleFromRotationMatrix();
+        return this._fromScratch();
     }
     min( v ) {
-        this.x = Math.min( this.x, v.x );
-        this.y = Math.min( this.y, v.y );
-        this.z = Math.min( this.z, v.z );
-        this.w = Math.min( this.w, v.w );
-        return this;
+        _v4In( this, v );
+        v4Min();
+        return this._fromScratch();
     }
     max( v ) {
-        this.x = Math.max( this.x, v.x );
-        this.y = Math.max( this.y, v.y );
-        this.z = Math.max( this.z, v.z );
-        this.w = Math.max( this.w, v.w );
-        return this;
+        _v4In( this, v );
+        v4Max();
+        return this._fromScratch();
     }
     clamp( min, max ) {
         // assumes min < max, componentwise
-        this.x = Math.max( min.x, Math.min( max.x, this.x ) );
-        this.y = Math.max( min.y, Math.min( max.y, this.y ) );
-        this.z = Math.max( min.z, Math.min( max.z, this.z ) );
-        this.w = Math.max( min.w, Math.min( max.w, this.w ) );
-        return this;
+        _v4In( this, min, max );
+        v4Clamp();
+        return this._fromScratch();
     }
     clampScalar( minVal, maxVal ) {
-        this.x = Math.max( minVal, Math.min( maxVal, this.x ) );
-        this.y = Math.max( minVal, Math.min( maxVal, this.y ) );
-        this.z = Math.max( minVal, Math.min( maxVal, this.z ) );
-        this.w = Math.max( minVal, Math.min( maxVal, this.w ) );
-        return this;
+        _v4In( this );
+        v4ClampScalar( minVal, maxVal );
+        return this._fromScratch();
     }
     clampLength( min, max ) {
-        const length = this.length();
-        return this.divideScalar( length || 1 ).multiplyScalar( Math.max( min, Math.min( max, length ) ) );
+        _v4In( this );
+        v4ClampLength( min, max );
+        return this._fromScratch();
     }
     floor() {
-        this.x = Math.floor( this.x );
-        this.y = Math.floor( this.y );
-        this.z = Math.floor( this.z );
-        this.w = Math.floor( this.w );
-        return this;
+        _v4In( this );
+        v4Floor();
+        return this._fromScratch();
     }
     ceil() {
-        this.x = Math.ceil( this.x );
-        this.y = Math.ceil( this.y );
-        this.z = Math.ceil( this.z );
-        this.w = Math.ceil( this.w );
-        return this;
+        _v4In( this );
+        v4Ceil();
+        return this._fromScratch();
     }
     round() {
-        this.x = Math.round( this.x );
-        this.y = Math.round( this.y );
-        this.z = Math.round( this.z );
-        this.w = Math.round( this.w );
-        return this;
+        _v4In( this );
+        v4Round();
+        return this._fromScratch();
     }
     roundToZero() {
-        this.x = Math.trunc( this.x );
-        this.y = Math.trunc( this.y );
-        this.z = Math.trunc( this.z );
-        this.w = Math.trunc( this.w );
-        return this;
+        _v4In( this );
+        v4RoundToZero();
+        return this._fromScratch();
     }
     negate() {
-        this.x = - this.x;
-        this.y = - this.y;
-        this.z = - this.z;
-        this.w = - this.w;
-        return this;
+        _v4In( this );
+        v4Negate();
+        return this._fromScratch();
     }
     dot( v ) {
-        return this.x * v.x + this.y * v.y + this.z * v.z + this.w * v.w;
+        _v4In( this, v );
+        return v4Dot();
     }
     lengthSq() {
-        return this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
+        _v4In( this );
+        return v4LengthSq();
     }
     length() {
-        return Math.sqrt( this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w );
+        _v4In( this );
+        return v4Length();
     }
     manhattanLength() {
-        return Math.abs( this.x ) + Math.abs( this.y ) + Math.abs( this.z ) + Math.abs( this.w );
+        _v4In( this );
+        return v4ManhattanLength();
     }
     normalize() {
-        return this.divideScalar( this.length() || 1 );
+        _v4In( this );
+        v4Normalize();
+        return this._fromScratch();
     }
     setLength( length ) {
-        return this.normalize().multiplyScalar( length );
+        _v4In( this );
+        v4SetLength( length );
+        return this._fromScratch();
     }
     lerp( v, alpha ) {
-        this.x += ( v.x - this.x ) * alpha;
-        this.y += ( v.y - this.y ) * alpha;
-        this.z += ( v.z - this.z ) * alpha;
-        this.w += ( v.w - this.w ) * alpha;
-        return this;
+        _v4In( this, v );
+        v4Lerp( alpha );
+        return this._fromScratch();
     }
     lerpVectors( v1, v2, alpha ) {
-        this.x = v1.x + ( v2.x - v1.x ) * alpha;
-        this.y = v1.y + ( v2.y - v1.y ) * alpha;
-        this.z = v1.z + ( v2.z - v1.z ) * alpha;
-        this.w = v1.w + ( v2.w - v1.w ) * alpha;
-        return this;
+        _v4In( v1, v2 );
+        v4Lerp( alpha );
+        return this._fromScratch();
     }
     equals( v ) {
         return ( ( v.x === this.x ) && ( v.y === this.y ) && ( v.z === this.z ) && ( v.w === this.w ) );
@@ -1739,10 +1571,10 @@ export class Vector4 {
         return this;
     }
     random() {
-        this.x = Math.random();
-        this.y = Math.random();
-        this.z = Math.random();
-        this.w = Math.random();
+        this.x = _jsRandom();
+        this.y = _jsRandom();
+        this.z = _jsRandom();
+        this.w = _jsRandom();
         return this;
     }
     *[ Symbol.iterator ]() {
@@ -1751,8 +1583,42 @@ export class Vector4 {
         yield this.z;
         yield this.w;
     }
+    /// x, y, z and w from scratch slots 0..4, where the kernels leave their result.
+    _fromScratch() {
+        const s = _shimScratch();
+        this.x = s[ 0 ];
+        this.y = s[ 1 ];
+        this.z = s[ 2 ];
+        this.w = s[ 3 ];
+        return this;
+    }
     /// The wasm `WebVector4` — for the bindings that take one.
     _w() { return new WebVector4(this.x, this.y, this.z, this.w); }
+}
+
+// ---- Euler, Quaternion, Matrix3, Matrix4: three.js r165, computed in Rust ----
+// src/three_shim/math holds the maths and src/wasm/shim_math.rs binds it;
+// fields stay plain JS, copied through the scratch buffer.
+/// Euler orders, numbered as `EulerOrder::from_index` takes them.
+const _EULER_ORDERS = [ 'XYZ', 'YXZ', 'ZXY', 'ZYX', 'YZX', 'XZY' ];
+const _M3_IDENTITY = [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ];
+const _M4_IDENTITY = [ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 ];
+/// The upper 3×3 of a Matrix4's elements.
+const _M4_ROTATION = [ 0, 1, 2, 4, 5, 6, 8, 9, 10 ];
+/// Scratch slots 0..n into `e`, a matrix's elements.
+function _elementsTake( s, e, n ) {
+    for ( let i = 0; i < n; i ++ ) e[ i ] = s[ i ];
+}
+/// Flat quaternions `src0[off0..]` and `src1[off1..]` into slots 0..3 and 4..7.
+function _flatPut( s, src0, off0, src1, off1 ) {
+    for ( let i = 0; i < 4; i ++ ) {
+        s[ i ] = src0[ off0 + i ];
+        s[ 4 + i ] = src1[ off1 + i ];
+    }
+}
+/// Slots 0..3 into `dst[off..]`.
+function _flatTake( s, dst, off ) {
+    for ( let i = 0; i < 4; i ++ ) dst[ off + i ] = s[ i ];
 }
 
 /// three.js r165 `Euler`: angles in `order`, kept in step with the owning
@@ -1815,81 +1681,33 @@ export class Euler {
     }
     setFromRotationMatrix( m, order = this._order, update = true ) {
         // assumes the upper 3x3 of m is a pure rotation matrix (i.e, unscaled)
-        const te = m.elements;
-        const m11 = te[ 0 ], m12 = te[ 4 ], m13 = te[ 8 ];
-        const m21 = te[ 1 ], m22 = te[ 5 ], m23 = te[ 9 ];
-        const m31 = te[ 2 ], m32 = te[ 6 ], m33 = te[ 10 ];
-        switch ( order ) {
-            case 'XYZ':
-                this._y = Math.asin( _clamp( m13, - 1, 1 ) );
-                if ( Math.abs( m13 ) < 0.9999999 ) {
-                    this._x = Math.atan2( - m23, m33 );
-                    this._z = Math.atan2( - m12, m11 );
-                } else {
-                    this._x = Math.atan2( m32, m22 );
-                    this._z = 0;
-                }
-                break;
-            case 'YXZ':
-                this._x = Math.asin( - _clamp( m23, - 1, 1 ) );
-                if ( Math.abs( m23 ) < 0.9999999 ) {
-                    this._y = Math.atan2( m13, m33 );
-                    this._z = Math.atan2( m21, m22 );
-                } else {
-                    this._y = Math.atan2( - m31, m11 );
-                    this._z = 0;
-                }
-                break;
-            case 'ZXY':
-                this._x = Math.asin( _clamp( m32, - 1, 1 ) );
-                if ( Math.abs( m32 ) < 0.9999999 ) {
-                    this._y = Math.atan2( - m31, m33 );
-                    this._z = Math.atan2( - m12, m22 );
-                } else {
-                    this._y = 0;
-                    this._z = Math.atan2( m21, m11 );
-                }
-                break;
-            case 'ZYX':
-                this._y = Math.asin( - _clamp( m31, - 1, 1 ) );
-                if ( Math.abs( m31 ) < 0.9999999 ) {
-                    this._x = Math.atan2( m32, m33 );
-                    this._z = Math.atan2( m21, m11 );
-                } else {
-                    this._x = 0;
-                    this._z = Math.atan2( - m12, m22 );
-                }
-                break;
-            case 'YZX':
-                this._z = Math.asin( _clamp( m21, - 1, 1 ) );
-                if ( Math.abs( m21 ) < 0.9999999 ) {
-                    this._x = Math.atan2( - m23, m22 );
-                    this._y = Math.atan2( - m31, m11 );
-                } else {
-                    this._x = 0;
-                    this._y = Math.atan2( m13, m33 );
-                }
-                break;
-            case 'XZY':
-                this._z = Math.asin( - _clamp( m12, - 1, 1 ) );
-                if ( Math.abs( m12 ) < 0.9999999 ) {
-                    this._x = Math.atan2( m32, m22 );
-                    this._y = Math.atan2( m13, m11 );
-                } else {
-                    this._x = Math.atan2( - m23, m33 );
-                    this._y = 0;
-                }
-                break;
-            default:
-                console.warn( 'THREE.Euler: .setFromRotationMatrix() encountered an unknown order: ' + order );
+        const o = _EULER_ORDERS.indexOf( order );
+        if ( o < 0 ) {
+            console.warn( 'THREE.Euler: .setFromRotationMatrix() encountered an unknown order: ' + order );
+        } else {
+            const s = _shimScratch();
+            _elementsPut( s, 0, m.elements, 16 );
+            eulerSetFromRotationMatrix( o );
+            this._x = s[ 0 ];
+            this._y = s[ 1 ];
+            this._z = s[ 2 ];
         }
         this._order = order;
         if ( update === true ) this._onChangeCallback();
         return this;
     }
-    setFromQuaternion( q, order, update ) {
-        _eulerMatrix.makeRotationFromQuaternion( q );
-        return this.setFromRotationMatrix( _eulerMatrix, order, update );
+    setFromQuaternion( q, order = this._order, update = true ) {
+        const o = _EULER_ORDERS.indexOf( order );
+        if ( o < 0 ) return this.setFromRotationMatrix( _eulerMatrix.makeRotationFromQuaternion( q ), order, update );
+        const s = _shimScratch();
+        _v4Put( s, 0, q );
+        eulerSetFromQuaternion( o );
+        this._x = s[ 0 ];
+        this._y = s[ 1 ];
+        this._z = s[ 2 ];
+        this._order = order;
+        if ( update === true ) this._onChangeCallback();
+        return this;
     }
     setFromVector3( v, order = this._order ) {
         return this.set( v.x, v.y, v.z, order );
@@ -1942,72 +1760,16 @@ export class Quaternion {
     }
     static slerpFlat( dst, dstOffset, src0, srcOffset0, src1, srcOffset1, t ) {
         // fuzz-free, array-based Quaternion SLERP operation
-        let x0 = src0[ srcOffset0 + 0 ],
-            y0 = src0[ srcOffset0 + 1 ],
-            z0 = src0[ srcOffset0 + 2 ],
-            w0 = src0[ srcOffset0 + 3 ];
-        const x1 = src1[ srcOffset1 + 0 ],
-            y1 = src1[ srcOffset1 + 1 ],
-            z1 = src1[ srcOffset1 + 2 ],
-            w1 = src1[ srcOffset1 + 3 ];
-        if ( t === 0 ) {
-            dst[ dstOffset + 0 ] = x0;
-            dst[ dstOffset + 1 ] = y0;
-            dst[ dstOffset + 2 ] = z0;
-            dst[ dstOffset + 3 ] = w0;
-            return;
-        }
-        if ( t === 1 ) {
-            dst[ dstOffset + 0 ] = x1;
-            dst[ dstOffset + 1 ] = y1;
-            dst[ dstOffset + 2 ] = z1;
-            dst[ dstOffset + 3 ] = w1;
-            return;
-        }
-        if ( w0 !== w1 || x0 !== x1 || y0 !== y1 || z0 !== z1 ) {
-            let s = 1 - t;
-            const cos = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1,
-                dir = ( cos >= 0 ? 1 : - 1 ),
-                sqrSin = 1 - cos * cos;
-            // Skip the Slerp for tiny steps to avoid numeric problems:
-            if ( sqrSin > Number.EPSILON ) {
-                const sin = Math.sqrt( sqrSin ),
-                    len = Math.atan2( sin, cos * dir );
-                s = Math.sin( s * len ) / sin;
-                t = Math.sin( t * len ) / sin;
-            }
-            const tDir = t * dir;
-            x0 = x0 * s + x1 * tDir;
-            y0 = y0 * s + y1 * tDir;
-            z0 = z0 * s + z1 * tDir;
-            w0 = w0 * s + w1 * tDir;
-            // Normalize in case we just did a lerp:
-            if ( s === 1 - t ) {
-                const f = 1 / Math.sqrt( x0 * x0 + y0 * y0 + z0 * z0 + w0 * w0 );
-                x0 *= f;
-                y0 *= f;
-                z0 *= f;
-                w0 *= f;
-            }
-        }
-        dst[ dstOffset ] = x0;
-        dst[ dstOffset + 1 ] = y0;
-        dst[ dstOffset + 2 ] = z0;
-        dst[ dstOffset + 3 ] = w0;
+        const s = _shimScratch();
+        _flatPut( s, src0, srcOffset0, src1, srcOffset1 );
+        quatSlerpFlat( t );
+        _flatTake( s, dst, dstOffset );
     }
     static multiplyQuaternionsFlat( dst, dstOffset, src0, srcOffset0, src1, srcOffset1 ) {
-        const x0 = src0[ srcOffset0 ];
-        const y0 = src0[ srcOffset0 + 1 ];
-        const z0 = src0[ srcOffset0 + 2 ];
-        const w0 = src0[ srcOffset0 + 3 ];
-        const x1 = src1[ srcOffset1 ];
-        const y1 = src1[ srcOffset1 + 1 ];
-        const z1 = src1[ srcOffset1 + 2 ];
-        const w1 = src1[ srcOffset1 + 3 ];
-        dst[ dstOffset ] = x0 * w1 + w0 * x1 + y0 * z1 - z0 * y1;
-        dst[ dstOffset + 1 ] = y0 * w1 + w0 * y1 + z0 * x1 - x0 * z1;
-        dst[ dstOffset + 2 ] = z0 * w1 + w0 * z1 + x0 * y1 - y0 * x1;
-        dst[ dstOffset + 3 ] = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
+        const s = _shimScratch();
+        _flatPut( s, src0, srcOffset0, src1, srcOffset1 );
+        quatMultiply();
+        _flatTake( s, dst, dstOffset );
         return dst;
     }
     get x() {
@@ -2059,143 +1821,47 @@ export class Quaternion {
     }
     setFromEuler( euler, update = true ) {
         // A plain {x, y, z} reads as an XYZ Euler.
-        const x = euler._x ?? euler.x, y = euler._y ?? euler.y, z = euler._z ?? euler.z, order = euler._order ?? euler.order ?? 'XYZ';
-        // http://www.mathworks.com/matlabcentral/fileexchange/
-        // 	20696-function-to-convert-between-dcm-euler-angles-quaternions-and-euler-vectors/
-        //	content/SpinCalc.m
-        const cos = Math.cos;
-        const sin = Math.sin;
-        const c1 = cos( x / 2 );
-        const c2 = cos( y / 2 );
-        const c3 = cos( z / 2 );
-        const s1 = sin( x / 2 );
-        const s2 = sin( y / 2 );
-        const s3 = sin( z / 2 );
-        switch ( order ) {
-            case 'XYZ':
-                this._x = s1 * c2 * c3 + c1 * s2 * s3;
-                this._y = c1 * s2 * c3 - s1 * c2 * s3;
-                this._z = c1 * c2 * s3 + s1 * s2 * c3;
-                this._w = c1 * c2 * c3 - s1 * s2 * s3;
-                break;
-            case 'YXZ':
-                this._x = s1 * c2 * c3 + c1 * s2 * s3;
-                this._y = c1 * s2 * c3 - s1 * c2 * s3;
-                this._z = c1 * c2 * s3 - s1 * s2 * c3;
-                this._w = c1 * c2 * c3 + s1 * s2 * s3;
-                break;
-            case 'ZXY':
-                this._x = s1 * c2 * c3 - c1 * s2 * s3;
-                this._y = c1 * s2 * c3 + s1 * c2 * s3;
-                this._z = c1 * c2 * s3 + s1 * s2 * c3;
-                this._w = c1 * c2 * c3 - s1 * s2 * s3;
-                break;
-            case 'ZYX':
-                this._x = s1 * c2 * c3 - c1 * s2 * s3;
-                this._y = c1 * s2 * c3 + s1 * c2 * s3;
-                this._z = c1 * c2 * s3 - s1 * s2 * c3;
-                this._w = c1 * c2 * c3 + s1 * s2 * s3;
-                break;
-            case 'YZX':
-                this._x = s1 * c2 * c3 + c1 * s2 * s3;
-                this._y = c1 * s2 * c3 + s1 * c2 * s3;
-                this._z = c1 * c2 * s3 - s1 * s2 * c3;
-                this._w = c1 * c2 * c3 - s1 * s2 * s3;
-                break;
-            case 'XZY':
-                this._x = s1 * c2 * c3 - c1 * s2 * s3;
-                this._y = c1 * s2 * c3 - s1 * c2 * s3;
-                this._z = c1 * c2 * s3 + s1 * s2 * c3;
-                this._w = c1 * c2 * c3 + s1 * s2 * s3;
-                break;
-            default:
-                console.warn( 'THREE.Quaternion: .setFromEuler() encountered an unknown order: ' + order );
+        const order = euler._order ?? euler.order ?? 'XYZ';
+        const o = _EULER_ORDERS.indexOf( order );
+        if ( o < 0 ) {
+            console.warn( 'THREE.Quaternion: .setFromEuler() encountered an unknown order: ' + order );
+        } else {
+            const s = _shimScratch();
+            _v3Put( s, 0, euler );
+            quatSetFromEuler( o );
+            this._take( s );
         }
         if ( update === true ) this._onChangeCallback();
         return this;
     }
     setFromAxisAngle( axis, angle ) {
-        // http://www.euclideanspace.com/maths/geometry/rotations/conversions/angleToQuaternion/index.htm
         // assumes axis is normalized
-        const halfAngle = angle / 2, s = Math.sin( halfAngle );
-        this._x = axis.x * s;
-        this._y = axis.y * s;
-        this._z = axis.z * s;
-        this._w = Math.cos( halfAngle );
-        this._onChangeCallback();
-        return this;
+        _v3Put( _shimScratch(), 0, axis );
+        quatSetFromAxisAngle( angle );
+        return this._fromScratch();
     }
     setFromRotationMatrix( m ) {
-        // http://www.euclideanspace.com/maths/geometry/rotations/conversions/matrixToQuaternion/index.htm
         // assumes the upper 3x3 of m is a pure rotation matrix (i.e, unscaled)
-        const te = m.elements,
-            m11 = te[ 0 ], m12 = te[ 4 ], m13 = te[ 8 ],
-            m21 = te[ 1 ], m22 = te[ 5 ], m23 = te[ 9 ],
-            m31 = te[ 2 ], m32 = te[ 6 ], m33 = te[ 10 ],
-            trace = m11 + m22 + m33;
-        if ( trace > 0 ) {
-            const s = 0.5 / Math.sqrt( trace + 1.0 );
-            this._w = 0.25 / s;
-            this._x = ( m32 - m23 ) * s;
-            this._y = ( m13 - m31 ) * s;
-            this._z = ( m21 - m12 ) * s;
-        } else if ( m11 > m22 && m11 > m33 ) {
-            const s = 2.0 * Math.sqrt( 1.0 + m11 - m22 - m33 );
-            this._w = ( m32 - m23 ) / s;
-            this._x = 0.25 * s;
-            this._y = ( m12 + m21 ) / s;
-            this._z = ( m13 + m31 ) / s;
-        } else if ( m22 > m33 ) {
-            const s = 2.0 * Math.sqrt( 1.0 + m22 - m11 - m33 );
-            this._w = ( m13 - m31 ) / s;
-            this._x = ( m12 + m21 ) / s;
-            this._y = 0.25 * s;
-            this._z = ( m23 + m32 ) / s;
-        } else {
-            const s = 2.0 * Math.sqrt( 1.0 + m33 - m11 - m22 );
-            this._w = ( m21 - m12 ) / s;
-            this._x = ( m13 + m31 ) / s;
-            this._y = ( m23 + m32 ) / s;
-            this._z = 0.25 * s;
-        }
-        this._onChangeCallback();
-        return this;
+        _elementsPut( _shimScratch(), 0, m.elements, 16 );
+        quatSetFromRotationMatrix();
+        return this._fromScratch();
     }
     setFromUnitVectors( vFrom, vTo ) {
         // assumes direction vectors vFrom and vTo are normalized
-        let r = vFrom.dot( vTo ) + 1;
-        if ( r < Number.EPSILON ) {
-            // vFrom and vTo point in opposite directions
-            r = 0;
-            if ( Math.abs( vFrom.x ) > Math.abs( vFrom.z ) ) {
-                this._x = - vFrom.y;
-                this._y = vFrom.x;
-                this._z = 0;
-                this._w = r;
-            } else {
-                this._x = 0;
-                this._y = - vFrom.z;
-                this._z = vFrom.y;
-                this._w = r;
-            }
-        } else {
-            // crossVectors( vFrom, vTo ); // inlined to avoid cyclic dependency on Vector3
-            this._x = vFrom.y * vTo.z - vFrom.z * vTo.y;
-            this._y = vFrom.z * vTo.x - vFrom.x * vTo.z;
-            this._z = vFrom.x * vTo.y - vFrom.y * vTo.x;
-            this._w = r;
-        }
-        return this.normalize();
+        const s = _shimScratch();
+        _v3Put( s, 0, vFrom );
+        _v3Put( s, 3, vTo );
+        quatSetFromUnitVectors();
+        return this._fromScratch();
     }
     angleTo( q ) {
-        return 2 * Math.acos( Math.abs( _clamp( this.dot( q ), - 1, 1 ) ) );
+        this._put( q );
+        return quatAngleTo();
     }
     rotateTowards( q, step ) {
-        const angle = this.angleTo( q );
-        if ( angle === 0 ) return this;
-        const t = Math.min( 1, step / angle );
-        this.slerp( q, t );
-        return this;
+        this._put( q );
+        quatRotateTowards( step );
+        return this._fromScratch();
     }
     identity() {
         return this.set( 0, 0, 0, 1 );
@@ -2205,37 +1871,27 @@ export class Quaternion {
         return this.conjugate();
     }
     conjugate() {
-        this._x *= - 1;
-        this._y *= - 1;
-        this._z *= - 1;
-        this._onChangeCallback();
-        return this;
+        this._put();
+        quatConjugate();
+        return this._fromScratch();
     }
+    // The Vector4 kernels: a quaternion is laid out as one.
     dot( v ) {
-        return this._x * v._x + this._y * v._y + this._z * v._z + this._w * v._w;
+        this._put( v );
+        return _qDot();
     }
     lengthSq() {
-        return this._x * this._x + this._y * this._y + this._z * this._z + this._w * this._w;
+        this._put();
+        return _qLengthSq();
     }
     length() {
-        return Math.sqrt( this._x * this._x + this._y * this._y + this._z * this._z + this._w * this._w );
+        this._put();
+        return _qLength();
     }
     normalize() {
-        let l = this.length();
-        if ( l === 0 ) {
-            this._x = 0;
-            this._y = 0;
-            this._z = 0;
-            this._w = 1;
-        } else {
-            l = 1 / l;
-            this._x = this._x * l;
-            this._y = this._y * l;
-            this._z = this._z * l;
-            this._w = this._w * l;
-        }
-        this._onChangeCallback();
-        return this;
+        this._put();
+        quatNormalize();
+        return this._fromScratch();
     }
     multiply( q ) {
         return this.multiplyQuaternions( this, q );
@@ -2244,78 +1900,25 @@ export class Quaternion {
         return this.multiplyQuaternions( q, this );
     }
     multiplyQuaternions( a, b ) {
-        // from http://www.euclideanspace.com/maths/algebra/realNormedAlgebra/quaternions/code/index.htm
-        const qax = a._x, qay = a._y, qaz = a._z, qaw = a._w;
-        const qbx = b._x, qby = b._y, qbz = b._z, qbw = b._w;
-        this._x = qax * qbw + qaw * qbx + qay * qbz - qaz * qby;
-        this._y = qay * qbw + qaw * qby + qaz * qbx - qax * qbz;
-        this._z = qaz * qbw + qaw * qbz + qax * qby - qay * qbx;
-        this._w = qaw * qbw - qax * qbx - qay * qby - qaz * qbz;
-        this._onChangeCallback();
-        return this;
+        const s = _shimScratch();
+        _v4Put( s, 0, a );
+        _v4Put( s, 4, b );
+        quatMultiply();
+        return this._fromScratch();
     }
     slerp( qb, t ) {
         if ( t === 0 ) return this;
-        if ( t === 1 ) return this.copy( qb );
-        const x = this._x, y = this._y, z = this._z, w = this._w;
-        // http://www.euclideanspace.com/maths/algebra/realNormedAlgebra/quaternions/slerp/
-        let cosHalfTheta = w * qb._w + x * qb._x + y * qb._y + z * qb._z;
-        if ( cosHalfTheta < 0 ) {
-            this._w = - qb._w;
-            this._x = - qb._x;
-            this._y = - qb._y;
-            this._z = - qb._z;
-            cosHalfTheta = - cosHalfTheta;
-        } else {
-            this.copy( qb );
-        }
-        if ( cosHalfTheta >= 1.0 ) {
-            this._w = w;
-            this._x = x;
-            this._y = y;
-            this._z = z;
-            return this;
-        }
-        const sqrSinHalfTheta = 1.0 - cosHalfTheta * cosHalfTheta;
-        if ( sqrSinHalfTheta <= Number.EPSILON ) {
-            const s = 1 - t;
-            this._w = s * w + t * this._w;
-            this._x = s * x + t * this._x;
-            this._y = s * y + t * this._y;
-            this._z = s * z + t * this._z;
-            this.normalize(); // normalize calls _onChangeCallback()
-            return this;
-        }
-        const sinHalfTheta = Math.sqrt( sqrSinHalfTheta );
-        const halfTheta = Math.atan2( sinHalfTheta, cosHalfTheta );
-        const ratioA = Math.sin( ( 1 - t ) * halfTheta ) / sinHalfTheta,
-            ratioB = Math.sin( t * halfTheta ) / sinHalfTheta;
-        this._w = ( w * ratioA + this._w * ratioB );
-        this._x = ( x * ratioA + this._x * ratioB );
-        this._y = ( y * ratioA + this._y * ratioB );
-        this._z = ( z * ratioA + this._z * ratioB );
-        this._onChangeCallback();
-        return this;
+        this._put( qb );
+        quatSlerp( t );
+        return this._fromScratch();
     }
     slerpQuaternions( qa, qb, t ) {
         return this.copy( qa ).slerp( qb, t );
     }
     random() {
         // sets this quaternion to a uniform random unit quaternnion
-        // Ken Shoemake
-        // Uniform random rotations
-        // D. Kirk, editor, Graphics Gems III, pages 124-132. Academic Press, New York, 1992.
-        const theta1 = 2 * Math.PI * Math.random();
-        const theta2 = 2 * Math.PI * Math.random();
-        const x0 = Math.random();
-        const r1 = Math.sqrt( 1 - x0 );
-        const r2 = Math.sqrt( x0 );
-        return this.set(
-            r1 * Math.sin( theta1 ),
-            r1 * Math.cos( theta1 ),
-            r2 * Math.sin( theta2 ),
-            r2 * Math.cos( theta2 ),
-        );
+        quatRandom( _jsRandom(), _jsRandom(), _jsRandom() );
+        return this._fromScratch();
     }
     equals( quaternion ) {
         return ( quaternion._x === this._x ) && ( quaternion._y === this._y ) && ( quaternion._z === this._z ) && ( quaternion._w === this._w );
@@ -2346,6 +1949,26 @@ export class Quaternion {
     toJSON() {
         return this.toArray();
     }
+    /// This quaternion into scratch slots 0..3, and `q` (if given) into 4..7.
+    _put( q ) {
+        const s = _shimScratch();
+        _v4Put( s, 0, this );
+        if ( q !== undefined ) _v4Put( s, 4, q );
+    }
+    /// Slots 0..3 into the fields, without notifying.
+    _take( s ) {
+        this._x = s[ 0 ];
+        this._y = s[ 1 ];
+        this._z = s[ 2 ];
+        this._w = s[ 3 ];
+    }
+    /// A kernel's result in slots 0..3 into the fields, then `_onChange`: the
+    /// owner's callback runs kernels too, so it must come after every read.
+    _fromScratch() {
+        this._take( _shimScratch() );
+        this._onChangeCallback();
+        return this;
+    }
     _onChange( callback ) {
         this._onChangeCallback = callback;
         return this;
@@ -2362,11 +1985,7 @@ export class Quaternion {
 export class Matrix3 {
     constructor( n11, n12, n13, n21, n22, n23, n31, n32, n33 ) {
         Matrix3.prototype.isMatrix3 = true;
-        this.elements = [
-            1, 0, 0,
-            0, 1, 0,
-            0, 0, 1
-        ];
+        this.elements = _M3_IDENTITY.slice();
         if ( n11 !== undefined ) {
             this.set( n11, n12, n13, n21, n22, n23, n31, n32, n33 );
         }
@@ -2416,61 +2035,25 @@ export class Matrix3 {
         return this.multiplyMatrices( m, this );
     }
     multiplyMatrices( a, b ) {
-        const ae = a.elements;
-        const be = b.elements;
-        const te = this.elements;
-        const a11 = ae[ 0 ], a12 = ae[ 3 ], a13 = ae[ 6 ];
-        const a21 = ae[ 1 ], a22 = ae[ 4 ], a23 = ae[ 7 ];
-        const a31 = ae[ 2 ], a32 = ae[ 5 ], a33 = ae[ 8 ];
-        const b11 = be[ 0 ], b12 = be[ 3 ], b13 = be[ 6 ];
-        const b21 = be[ 1 ], b22 = be[ 4 ], b23 = be[ 7 ];
-        const b31 = be[ 2 ], b32 = be[ 5 ], b33 = be[ 8 ];
-        te[ 0 ] = a11 * b11 + a12 * b21 + a13 * b31;
-        te[ 3 ] = a11 * b12 + a12 * b22 + a13 * b32;
-        te[ 6 ] = a11 * b13 + a12 * b23 + a13 * b33;
-        te[ 1 ] = a21 * b11 + a22 * b21 + a23 * b31;
-        te[ 4 ] = a21 * b12 + a22 * b22 + a23 * b32;
-        te[ 7 ] = a21 * b13 + a22 * b23 + a23 * b33;
-        te[ 2 ] = a31 * b11 + a32 * b21 + a33 * b31;
-        te[ 5 ] = a31 * b12 + a32 * b22 + a33 * b32;
-        te[ 8 ] = a31 * b13 + a32 * b23 + a33 * b33;
-        return this;
+        const s = _shimScratch();
+        _elementsPut( s, 0, a.elements, 9 );
+        _elementsPut( s, 9, b.elements, 9 );
+        m3Multiply();
+        return this._fromScratch();
     }
     multiplyScalar( s ) {
-        const te = this.elements;
-        te[ 0 ] *= s; te[ 3 ] *= s; te[ 6 ] *= s;
-        te[ 1 ] *= s; te[ 4 ] *= s; te[ 7 ] *= s;
-        te[ 2 ] *= s; te[ 5 ] *= s; te[ 8 ] *= s;
-        return this;
+        this._put();
+        m3MultiplyScalar( s );
+        return this._fromScratch();
     }
     determinant() {
-        const te = this.elements;
-        const a = te[ 0 ], b = te[ 1 ], c = te[ 2 ],
-            d = te[ 3 ], e = te[ 4 ], f = te[ 5 ],
-            g = te[ 6 ], h = te[ 7 ], i = te[ 8 ];
-        return a * e * i - a * f * h - b * d * i + b * f * g + c * d * h - c * e * g;
+        this._put();
+        return m3Determinant();
     }
     invert() {
-        const te = this.elements,
-            n11 = te[ 0 ], n21 = te[ 1 ], n31 = te[ 2 ],
-            n12 = te[ 3 ], n22 = te[ 4 ], n32 = te[ 5 ],
-            n13 = te[ 6 ], n23 = te[ 7 ], n33 = te[ 8 ],
-            t11 = n33 * n22 - n32 * n23,
-            t12 = n32 * n13 - n33 * n12,
-            t13 = n23 * n12 - n22 * n13,
-            det = n11 * t11 + n21 * t12 + n31 * t13;
-        if ( det === 0 ) return this.set( 0, 0, 0, 0, 0, 0, 0, 0, 0 );
-        const detInv = 1 / det;
-        te[ 0 ] = t11 * detInv;
-        te[ 1 ] = ( n31 * n23 - n33 * n21 ) * detInv;
-        te[ 2 ] = ( n32 * n21 - n31 * n22 ) * detInv;
-        te[ 3 ] = t12 * detInv;
-        te[ 4 ] = ( n33 * n11 - n31 * n13 ) * detInv;
-        te[ 5 ] = ( n31 * n12 - n32 * n11 ) * detInv;
-        te[ 6 ] = t13 * detInv;
-        te[ 7 ] = ( n21 * n13 - n23 * n11 ) * detInv;
-        te[ 8 ] = ( n22 * n11 - n21 * n12 ) * detInv;
-        return this;
+        this._put();
+        m3Invert();
+        return this._fromScratch();
     }
     transpose() {
         let tmp;
@@ -2481,7 +2064,9 @@ export class Matrix3 {
         return this;
     }
     getNormalMatrix( matrix4 ) {
-        return this.setFromMatrix4( matrix4 ).invert().transpose();
+        _elementsPut( _shimScratch(), 0, matrix4.elements, 16 );
+        m3GetNormalMatrix();
+        return this._fromScratch();
     }
     transposeIntoArray( r ) {
         const m = this.elements;
@@ -2497,27 +2082,24 @@ export class Matrix3 {
         return this;
     }
     setUvTransform( tx, ty, sx, sy, rotation, cx, cy ) {
-        const c = Math.cos( rotation );
-        const s = Math.sin( rotation );
-        this.set(
-            sx * c, sx * s, - sx * ( c * cx + s * cy ) + cx + tx,
-            - sy * s, sy * c, - sy * ( - s * cx + c * cy ) + cy + ty,
-            0, 0, 1
-        );
-        return this;
+        m3SetUvTransform( tx, ty, sx, sy, rotation, cx, cy );
+        return this._fromScratch();
     }
     //
     scale( sx, sy ) {
-        this.premultiply( _m3_m3.makeScale( sx, sy ) );
-        return this;
+        this._put();
+        m3Scale( sx, sy );
+        return this._fromScratch();
     }
     rotate( theta ) {
-        this.premultiply( _m3_m3.makeRotation( - theta ) );
-        return this;
+        this._put();
+        m3Rotate( theta );
+        return this._fromScratch();
     }
     translate( tx, ty ) {
-        this.premultiply( _m3_m3.makeTranslation( tx, ty ) );
-        return this;
+        this._put();
+        m3Translate( tx, ty );
+        return this._fromScratch();
     }
     // for 2D Transforms
     makeTranslation( x, y ) {
@@ -2538,14 +2120,8 @@ export class Matrix3 {
     }
     makeRotation( theta ) {
         // counterclockwise
-        const c = Math.cos( theta );
-        const s = Math.sin( theta );
-        this.set(
-            c, - s, 0,
-            s, c, 0,
-            0, 0, 1
-        );
-        return this;
+        m3MakeRotation( theta );
+        return this._fromScratch();
     }
     makeScale( x, y ) {
         this.set(
@@ -2557,12 +2133,10 @@ export class Matrix3 {
     }
     //
     equals( matrix ) {
-        const te = this.elements;
-        const me = matrix.elements;
-        for ( let i = 0; i < 9; i ++ ) {
-            if ( te[ i ] !== me[ i ] ) return false;
-        }
-        return true;
+        const s = _shimScratch();
+        _elementsPut( s, 0, this.elements, 9 );
+        _elementsPut( s, 9, matrix.elements, 9 );
+        return m3Equals();
     }
     fromArray( array, offset = 0 ) {
         for ( let i = 0; i < 9; i ++ ) {
@@ -2586,11 +2160,20 @@ export class Matrix3 {
     clone() {
         return new this.constructor().fromArray( this.elements );
     }
+    /// The elements into scratch slots 0..8.
+    _put() {
+        _elementsPut( _shimScratch(), 0, this.elements, 9 );
+    }
+    /// A kernel's result in slots 0..8 into the elements.
+    _fromScratch() {
+        _elementsTake( _shimScratch(), this.elements, 9 );
+        return this;
+    }
 }
 
 export class Matrix4 {
     constructor() {
-        this.elements = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+        this.elements = _M4_IDENTITY.slice();
     }
     set(n11, n12, n13, n14, n21, n22, n23, n24, n31, n32, n33, n34, n41, n42, n43, n44) {
         const e = this.elements;
@@ -2615,90 +2198,38 @@ export class Matrix4 {
         return this.set(1,0,0,x, 0,1,0,y, 0,0,1,z, 0,0,0,1);
     }
     makeScale(x, y, z) { return this.set(x,0,0,0, 0,y,0,0, 0,0,z,0, 0,0,0,1); }
-    makeRotationX(t) { const c = Math.cos(t), s = Math.sin(t); return this.set(1,0,0,0, 0,c,-s,0, 0,s,c,0, 0,0,0,1); }
-    makeRotationY(t) { const c = Math.cos(t), s = Math.sin(t); return this.set(c,0,s,0, 0,1,0,0, -s,0,c,0, 0,0,0,1); }
-    makeRotationZ(t) { const c = Math.cos(t), s = Math.sin(t); return this.set(c,-s,0,0, s,c,0,0, 0,0,1,0, 0,0,0,1); }
+    makeRotationX(t) { m4MakeRotationX(t); return this._fromScratch(); }
+    makeRotationY(t) { m4MakeRotationY(t); return this._fromScratch(); }
+    makeRotationZ(t) { m4MakeRotationZ(t); return this._fromScratch(); }
     makeRotationAxis(axis, angle) {
-        const c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
-        const x = axis.x, y = axis.y, z = axis.z;
-        return this.set(
-            t*x*x + c,    t*x*y - s*z,  t*x*z + s*y,  0,
-            t*x*y + s*z,  t*y*y + c,    t*y*z - s*x,  0,
-            t*x*z - s*y,  t*y*z + s*x,  t*z*z + c,    0,
-            0,            0,            0,            1,
-        );
+        // Based on http://www.gamedev.net/reference/articles/article1199.asp
+        _v3Put(_shimScratch(), 0, axis);
+        m4MakeRotationAxis(angle);
+        return this._fromScratch();
     }
     makeRotationFromQuaternion(q) {
-        const x = q.x, y = q.y, z = q.z, w = q.w;
-        const x2 = x + x, y2 = y + y, z2 = z + z;
-        const xx = x * x2, xy = x * y2, xz = x * z2;
-        const yy = y * y2, yz = y * z2, zz = z * z2;
-        const wx = w * x2, wy = w * y2, wz = w * z2;
-        return this.set(
-            1 - (yy + zz), xy - wz,       xz + wy,       0,
-            xy + wz,       1 - (xx + zz), yz - wx,       0,
-            xz - wy,       yz + wx,       1 - (xx + yy), 0,
-            0,             0,             0,             1
-        );
+        _v4Put(_shimScratch(), 0, q);
+        m4MakeRotationFromQuaternion();
+        return this._fromScratch();
     }
     makePerspective(fovDeg_or_left, aspect_or_right, near_or_top, far_or_bottom, near_, far_) {
         // Support both signatures: (fov, aspect, near, far) and (left, right, top, bottom, near, far).
-        if (arguments.length === 4) {
-            const fov = fovDeg_or_left, aspect = aspect_or_right, near = near_or_top, far = far_or_bottom;
-            const f = 1 / Math.tan(fov * 0.5 * Math.PI / 180);
-            return this.set(
-                f/aspect, 0, 0, 0,
-                0,        f, 0, 0,
-                0,        0, (far+near)/(near-far), (2*far*near)/(near-far),
-                0,        0, -1, 0,
-            );
-        }
-        // 6-arg form
-        const l = fovDeg_or_left, r = aspect_or_right, t = near_or_top, b = far_or_bottom, n = near_, fa = far_;
-        return this.set(
-            2*n/(r-l), 0, (r+l)/(r-l), 0,
-            0, 2*n/(t-b), (t+b)/(t-b), 0,
-            0, 0, -(fa+n)/(fa-n), -2*fa*n/(fa-n),
-            0, 0, -1, 0,
-        );
+        if (arguments.length === 4) m4MakePerspectiveFov(fovDeg_or_left, aspect_or_right, near_or_top, far_or_bottom);
+        else m4MakePerspective(fovDeg_or_left, aspect_or_right, near_or_top, far_or_bottom, near_, far_);
+        return this._fromScratch();
     }
     makeOrthographic(l, r, t, b, n, f) {
-        return this.set(
-            2/(r-l), 0, 0, -(r+l)/(r-l),
-            0, 2/(t-b), 0, -(t+b)/(t-b),
-            0, 0, -2/(f-n), -(f+n)/(f-n),
-            0, 0, 0, 1,
-        );
+        m4MakeOrthographic(l, r, t, b, n, f);
+        return this._fromScratch();
     }
     multiply(m) { return this.multiplyMatrices(this, m); }
     premultiply(m) { return this.multiplyMatrices(m, this); }
     multiplyMatrices(a, b) {
-        const ae = a.elements, be = b.elements, te = this.elements;
-        const a11=ae[0], a12=ae[4], a13=ae[8], a14=ae[12];
-        const a21=ae[1], a22=ae[5], a23=ae[9], a24=ae[13];
-        const a31=ae[2], a32=ae[6], a33=ae[10],a34=ae[14];
-        const a41=ae[3], a42=ae[7], a43=ae[11],a44=ae[15];
-        const b11=be[0], b12=be[4], b13=be[8], b14=be[12];
-        const b21=be[1], b22=be[5], b23=be[9], b24=be[13];
-        const b31=be[2], b32=be[6], b33=be[10],b34=be[14];
-        const b41=be[3], b42=be[7], b43=be[11],b44=be[15];
-        te[0]  = a11*b11 + a12*b21 + a13*b31 + a14*b41;
-        te[4]  = a11*b12 + a12*b22 + a13*b32 + a14*b42;
-        te[8]  = a11*b13 + a12*b23 + a13*b33 + a14*b43;
-        te[12] = a11*b14 + a12*b24 + a13*b34 + a14*b44;
-        te[1]  = a21*b11 + a22*b21 + a23*b31 + a24*b41;
-        te[5]  = a21*b12 + a22*b22 + a23*b32 + a24*b42;
-        te[9]  = a21*b13 + a22*b23 + a23*b33 + a24*b43;
-        te[13] = a21*b14 + a22*b24 + a23*b34 + a24*b44;
-        te[2]  = a31*b11 + a32*b21 + a33*b31 + a34*b41;
-        te[6]  = a31*b12 + a32*b22 + a33*b32 + a34*b42;
-        te[10] = a31*b13 + a32*b23 + a33*b33 + a34*b43;
-        te[14] = a31*b14 + a32*b24 + a33*b34 + a34*b44;
-        te[3]  = a41*b11 + a42*b21 + a43*b31 + a44*b41;
-        te[7]  = a41*b12 + a42*b22 + a43*b32 + a44*b42;
-        te[11] = a41*b13 + a42*b23 + a43*b33 + a44*b43;
-        te[15] = a41*b14 + a42*b24 + a43*b34 + a44*b44;
-        return this;
+        const s = _shimScratch();
+        _elementsPut(s, 0, a.elements, 16);
+        _elementsPut(s, 16, b.elements, 16);
+        m4Multiply();
+        return this._fromScratch();
     }
     transpose() {
         const e = this.elements; let t;
@@ -2711,69 +2242,28 @@ export class Matrix4 {
         return this;
     }
     invert() {
-        // From three.js (Mesa GLU). Returns identity if non-invertible.
-        const e = this.elements;
-        const n11=e[0], n21=e[1], n31=e[2], n41=e[3];
-        const n12=e[4], n22=e[5], n32=e[6], n42=e[7];
-        const n13=e[8], n23=e[9], n33=e[10],n43=e[11];
-        const n14=e[12],n24=e[13],n34=e[14],n44=e[15];
-        const t11 = n23*n34*n42 - n24*n33*n42 + n24*n32*n43 - n22*n34*n43 - n23*n32*n44 + n22*n33*n44;
-        const t12 = n14*n33*n42 - n13*n34*n42 - n14*n32*n43 + n12*n34*n43 + n13*n32*n44 - n12*n33*n44;
-        const t13 = n13*n24*n42 - n14*n23*n42 + n14*n22*n43 - n12*n24*n43 - n13*n22*n44 + n12*n23*n44;
-        const t14 = n14*n23*n32 - n13*n24*n32 - n14*n22*n33 + n12*n24*n33 + n13*n22*n34 - n12*n23*n34;
-        const det = n11*t11 + n21*t12 + n31*t13 + n41*t14;
-        if (det === 0) return this.identity();
-        const di = 1 / det;
-        e[0] = t11 * di; e[4] = t12 * di; e[8] = t13 * di; e[12] = t14 * di;
-        e[1] = (n24*n33*n41 - n23*n34*n41 - n24*n31*n43 + n21*n34*n43 + n23*n31*n44 - n21*n33*n44) * di;
-        e[5] = (n13*n34*n41 - n14*n33*n41 + n14*n31*n43 - n11*n34*n43 - n13*n31*n44 + n11*n33*n44) * di;
-        e[9] = (n14*n23*n41 - n13*n24*n41 - n14*n21*n43 + n11*n24*n43 + n13*n21*n44 - n11*n23*n44) * di;
-        e[13] = (n13*n24*n31 - n14*n23*n31 + n14*n21*n33 - n11*n24*n33 - n13*n21*n34 + n11*n23*n34) * di;
-        e[2] = (n22*n34*n41 - n24*n32*n41 + n24*n31*n42 - n21*n34*n42 - n22*n31*n44 + n21*n32*n44) * di;
-        e[6] = (n14*n32*n41 - n12*n34*n41 - n14*n31*n42 + n11*n34*n42 + n12*n31*n44 - n11*n32*n44) * di;
-        e[10] = (n12*n24*n41 - n14*n22*n41 + n14*n21*n42 - n11*n24*n42 - n12*n21*n44 + n11*n22*n44) * di;
-        e[14] = (n14*n22*n31 - n12*n24*n31 - n14*n21*n32 + n11*n24*n32 + n12*n21*n34 - n11*n22*n34) * di;
-        e[3] = (n23*n32*n41 - n22*n33*n41 - n23*n31*n42 + n21*n33*n42 + n22*n31*n43 - n21*n32*n43) * di;
-        e[7] = (n12*n33*n41 - n13*n32*n41 + n13*n31*n42 - n11*n33*n42 - n12*n31*n43 + n11*n32*n43) * di;
-        e[11] = (n13*n22*n41 - n12*n23*n41 - n13*n21*n42 + n11*n23*n42 + n12*n21*n43 - n11*n22*n43) * di;
-        e[15] = (n12*n23*n31 - n13*n22*n31 + n13*n21*n32 - n11*n23*n32 - n12*n21*n33 + n11*n22*n33) * di;
-        return this;
+        // based on http://www.euclideanspace.com/maths/algebra/matrix/functions/inverse/fourD/index.htm
+        // The zero matrix when singular, as three.js.
+        this._put();
+        m4Invert();
+        return this._fromScratch();
     }
     compose(pos, quat, scl) {
-        const e = this.elements;
-        const x = quat.x, y = quat.y, z = quat.z, w = quat.w;
-        const x2 = x+x, y2 = y+y, z2 = z+z;
-        const xx = x*x2, xy = x*y2, xz = x*z2;
-        const yy = y*y2, yz = y*z2, zz = z*z2;
-        const wx = w*x2, wy = w*y2, wz = w*z2;
-        const sx = scl.x, sy = scl.y, sz = scl.z;
-        e[0] = (1-(yy+zz))*sx; e[1] = (xy+wz)*sx;    e[2] = (xz-wy)*sx;    e[3] = 0;
-        e[4] = (xy-wz)*sy;     e[5] = (1-(xx+zz))*sy; e[6] = (yz+wx)*sy;   e[7] = 0;
-        e[8] = (xz+wy)*sz;     e[9] = (yz-wx)*sz;    e[10] = (1-(xx+yy))*sz; e[11] = 0;
-        e[12] = pos.x; e[13] = pos.y; e[14] = pos.z; e[15] = 1;
-        return this;
+        const s = _shimScratch();
+        _v3Put(s, 0, pos);
+        _v4Put(s, 3, quat);
+        _v3Put(s, 7, scl);
+        m4Compose();
+        return this._fromScratch();
     }
-    _determinant() {
-        const e = this.elements;
-        const n11 = e[0], n21 = e[1], n31 = e[2], n41 = e[3];
-        const n12 = e[4], n22 = e[5], n32 = e[6], n42 = e[7];
-        const n13 = e[8], n23 = e[9], n33 = e[10], n43 = e[11];
-        const n14 = e[12], n24 = e[13], n34 = e[14], n44 = e[15];
-        return (
-            n41 * (+n14*n23*n32 - n13*n24*n32 - n14*n22*n33 + n12*n24*n33 + n13*n22*n34 - n12*n23*n34) +
-            n42 * (+n11*n23*n34 - n11*n24*n33 + n14*n21*n33 - n13*n21*n34 + n13*n24*n31 - n14*n23*n31) +
-            n43 * (+n11*n24*n32 - n11*n22*n34 - n14*n21*n32 + n12*n21*n34 + n14*n22*n31 - n12*n24*n31) +
-            n44 * (-n13*n22*n31 - n11*n23*n32 + n11*n22*n33 + n13*n21*n32 - n12*n21*n33 + n12*n23*n31)
-        );
+    determinant() {
+        this._put();
+        return m4Determinant();
     }
-    determinant() { return this._determinant(); }
     multiplyScalar( s ) {
-        const te = this.elements;
-        te[ 0 ] *= s; te[ 4 ] *= s; te[ 8 ] *= s; te[ 12 ] *= s;
-        te[ 1 ] *= s; te[ 5 ] *= s; te[ 9 ] *= s; te[ 13 ] *= s;
-        te[ 2 ] *= s; te[ 6 ] *= s; te[ 10 ] *= s; te[ 14 ] *= s;
-        te[ 3 ] *= s; te[ 7 ] *= s; te[ 11 ] *= s; te[ 15 ] *= s;
-        return this;
+        this._put();
+        m4MultiplyScalar( s );
+        return this._fromScratch();
     }
     // ---- three.js r165 ----
     extractBasis( xAxis, yAxis, zAxis ) {
@@ -2793,154 +2283,36 @@ export class Matrix4 {
     }
     extractRotation( m ) {
         // this method does not support reflection matrices
-        const te = this.elements;
-        const me = m.elements;
-        const scaleX = 1 / _m4V1.setFromMatrixColumn( m, 0 ).length();
-        const scaleY = 1 / _m4V1.setFromMatrixColumn( m, 1 ).length();
-        const scaleZ = 1 / _m4V1.setFromMatrixColumn( m, 2 ).length();
-        te[ 0 ] = me[ 0 ] * scaleX;
-        te[ 1 ] = me[ 1 ] * scaleX;
-        te[ 2 ] = me[ 2 ] * scaleX;
-        te[ 3 ] = 0;
-        te[ 4 ] = me[ 4 ] * scaleY;
-        te[ 5 ] = me[ 5 ] * scaleY;
-        te[ 6 ] = me[ 6 ] * scaleY;
-        te[ 7 ] = 0;
-        te[ 8 ] = me[ 8 ] * scaleZ;
-        te[ 9 ] = me[ 9 ] * scaleZ;
-        te[ 10 ] = me[ 10 ] * scaleZ;
-        te[ 11 ] = 0;
-        te[ 12 ] = 0;
-        te[ 13 ] = 0;
-        te[ 14 ] = 0;
-        te[ 15 ] = 1;
-        return this;
+        _elementsPut( _shimScratch(), 0, m.elements, 16 );
+        m4ExtractRotation();
+        return this._fromScratch();
     }
     makeRotationFromEuler( euler ) {
-        const te = this.elements;
-        const x = euler.x, y = euler.y, z = euler.z;
-        const a = Math.cos( x ), b = Math.sin( x );
-        const c = Math.cos( y ), d = Math.sin( y );
-        const e = Math.cos( z ), f = Math.sin( z );
-        if ( euler.order === 'XYZ' ) {
-            const ae = a * e, af = a * f, be = b * e, bf = b * f;
-            te[ 0 ] = c * e;
-            te[ 4 ] = - c * f;
-            te[ 8 ] = d;
-            te[ 1 ] = af + be * d;
-            te[ 5 ] = ae - bf * d;
-            te[ 9 ] = - b * c;
-            te[ 2 ] = bf - ae * d;
-            te[ 6 ] = be + af * d;
-            te[ 10 ] = a * c;
-        } else if ( euler.order === 'YXZ' ) {
-            const ce = c * e, cf = c * f, de = d * e, df = d * f;
-            te[ 0 ] = ce + df * b;
-            te[ 4 ] = de * b - cf;
-            te[ 8 ] = a * d;
-            te[ 1 ] = a * f;
-            te[ 5 ] = a * e;
-            te[ 9 ] = - b;
-            te[ 2 ] = cf * b - de;
-            te[ 6 ] = df + ce * b;
-            te[ 10 ] = a * c;
-        } else if ( euler.order === 'ZXY' ) {
-            const ce = c * e, cf = c * f, de = d * e, df = d * f;
-            te[ 0 ] = ce - df * b;
-            te[ 4 ] = - a * f;
-            te[ 8 ] = de + cf * b;
-            te[ 1 ] = cf + de * b;
-            te[ 5 ] = a * e;
-            te[ 9 ] = df - ce * b;
-            te[ 2 ] = - a * d;
-            te[ 6 ] = b;
-            te[ 10 ] = a * c;
-        } else if ( euler.order === 'ZYX' ) {
-            const ae = a * e, af = a * f, be = b * e, bf = b * f;
-            te[ 0 ] = c * e;
-            te[ 4 ] = be * d - af;
-            te[ 8 ] = ae * d + bf;
-            te[ 1 ] = c * f;
-            te[ 5 ] = bf * d + ae;
-            te[ 9 ] = af * d - be;
-            te[ 2 ] = - d;
-            te[ 6 ] = b * c;
-            te[ 10 ] = a * c;
-        } else if ( euler.order === 'YZX' ) {
-            const ac = a * c, ad = a * d, bc = b * c, bd = b * d;
-            te[ 0 ] = c * e;
-            te[ 4 ] = bd - ac * f;
-            te[ 8 ] = bc * f + ad;
-            te[ 1 ] = f;
-            te[ 5 ] = a * e;
-            te[ 9 ] = - b * e;
-            te[ 2 ] = - d * e;
-            te[ 6 ] = ad * f + bc;
-            te[ 10 ] = ac - bd * f;
-        } else if ( euler.order === 'XZY' ) {
-            const ac = a * c, ad = a * d, bc = b * c, bd = b * d;
-            te[ 0 ] = c * e;
-            te[ 4 ] = - f;
-            te[ 8 ] = d * e;
-            te[ 1 ] = ac * f + bd;
-            te[ 5 ] = a * e;
-            te[ 9 ] = ad * f - bc;
-            te[ 2 ] = bc * f - ad;
-            te[ 6 ] = b * e;
-            te[ 10 ] = bd * f + ac;
-        }
-        // bottom row
-        te[ 3 ] = 0;
-        te[ 7 ] = 0;
-        te[ 11 ] = 0;
-        // last column
-        te[ 12 ] = 0;
-        te[ 13 ] = 0;
-        te[ 14 ] = 0;
-        te[ 15 ] = 1;
-        return this;
+        // An unknown order reads as XYZ.
+        _v3Put( _shimScratch(), 0, euler );
+        m4MakeRotationFromEuler( _EULER_ORDERS.indexOf( euler.order ) );
+        return this._fromScratch();
     }
     lookAt( eye, target, up ) {
-        const te = this.elements;
-        _m4Z.subVectors( eye, target );
-        if ( _m4Z.lengthSq() === 0 ) {
-            // eye and target are in the same position
-            _m4Z.z = 1;
-        }
-        _m4Z.normalize();
-        _m4X.crossVectors( up, _m4Z );
-        if ( _m4X.lengthSq() === 0 ) {
-            // up and z are parallel
-            if ( Math.abs( up.z ) === 1 ) {
-                _m4Z.x += 0.0001;
-            } else {
-                _m4Z.z += 0.0001;
-            }
-            _m4Z.normalize();
-            _m4X.crossVectors( up, _m4Z );
-        }
-        _m4X.normalize();
-        _m4Y.crossVectors( _m4Z, _m4X );
-        te[ 0 ] = _m4X.x; te[ 4 ] = _m4Y.x; te[ 8 ] = _m4Z.x;
-        te[ 1 ] = _m4X.y; te[ 5 ] = _m4Y.y; te[ 9 ] = _m4Z.y;
-        te[ 2 ] = _m4X.z; te[ 6 ] = _m4Y.z; te[ 10 ] = _m4Z.z;
+        const s = _shimScratch(), te = this.elements;
+        _v3Put( s, 0, eye );
+        _v3Put( s, 3, target );
+        _v3Put( s, 6, up );
+        m4LookAt();
+        // the rotation part only, as three.js
+        for ( const i of _M4_ROTATION ) te[ i ] = s[ i ];
         return this;
     }
     scale( v ) {
-        const te = this.elements;
-        const x = v.x, y = v.y, z = v.z;
-        te[ 0 ] *= x; te[ 4 ] *= y; te[ 8 ] *= z;
-        te[ 1 ] *= x; te[ 5 ] *= y; te[ 9 ] *= z;
-        te[ 2 ] *= x; te[ 6 ] *= y; te[ 10 ] *= z;
-        te[ 3 ] *= x; te[ 7 ] *= y; te[ 11 ] *= z;
-        return this;
+        const s = _shimScratch();
+        _elementsPut( s, 0, this.elements, 16 );
+        _v3Put( s, 16, v );
+        m4Scale();
+        return this._fromScratch();
     }
     getMaxScaleOnAxis() {
-        const te = this.elements;
-        const scaleXSq = te[ 0 ] * te[ 0 ] + te[ 1 ] * te[ 1 ] + te[ 2 ] * te[ 2 ];
-        const scaleYSq = te[ 4 ] * te[ 4 ] + te[ 5 ] * te[ 5 ] + te[ 6 ] * te[ 6 ];
-        const scaleZSq = te[ 8 ] * te[ 8 ] + te[ 9 ] * te[ 9 ] + te[ 10 ] * te[ 10 ];
-        return Math.sqrt( Math.max( scaleXSq, scaleYSq, scaleZSq ) );
+        this._put();
+        return m4GetMaxScaleOnAxis();
     }
     makeShear( xy, xz, yx, yz, zx, zy ) {
         this.set(
@@ -2952,43 +2324,28 @@ export class Matrix4 {
         return this;
     }
     decompose( position, quaternion, scale ) {
-        const te = this.elements;
-        let sx = _m4V1.set( te[ 0 ], te[ 1 ], te[ 2 ] ).length();
-        const sy = _m4V1.set( te[ 4 ], te[ 5 ], te[ 6 ] ).length();
-        const sz = _m4V1.set( te[ 8 ], te[ 9 ], te[ 10 ] ).length();
-        // if determine is negative, we need to invert one scale
-        const det = this.determinant();
-        if ( det < 0 ) sx = - sx;
-        position.x = te[ 12 ];
-        position.y = te[ 13 ];
-        position.z = te[ 14 ];
-        // scale the rotation part
-        _m4M1.copy( this );
-        const invSX = 1 / sx;
-        const invSY = 1 / sy;
-        const invSZ = 1 / sz;
-        _m4M1.elements[ 0 ] *= invSX;
-        _m4M1.elements[ 1 ] *= invSX;
-        _m4M1.elements[ 2 ] *= invSX;
-        _m4M1.elements[ 4 ] *= invSY;
-        _m4M1.elements[ 5 ] *= invSY;
-        _m4M1.elements[ 6 ] *= invSY;
-        _m4M1.elements[ 8 ] *= invSZ;
-        _m4M1.elements[ 9 ] *= invSZ;
-        _m4M1.elements[ 10 ] *= invSZ;
-        quaternion.setFromRotationMatrix( _m4M1 );
+        const s = _shimScratch();
+        this._put();
+        m4Decompose();
+        // Read every slot before writing any: `position` and `quaternion` are
+        // an object's, and their change callbacks run kernels of their own.
+        const px = s[ 0 ], py = s[ 1 ], pz = s[ 2 ];
+        const qx = s[ 3 ], qy = s[ 4 ], qz = s[ 5 ], qw = s[ 6 ];
+        const sx = s[ 7 ], sy = s[ 8 ], sz = s[ 9 ];
+        position.x = px;
+        position.y = py;
+        position.z = pz;
+        quaternion.set( qx, qy, qz, qw );
         scale.x = sx;
         scale.y = sy;
         scale.z = sz;
         return this;
     }
     equals( matrix ) {
-        const te = this.elements;
-        const me = matrix.elements;
-        for ( let i = 0; i < 16; i ++ ) {
-            if ( te[ i ] !== me[ i ] ) return false;
-        }
-        return true;
+        const s = _shimScratch();
+        _elementsPut( s, 0, this.elements, 16 );
+        _elementsPut( s, 16, matrix.elements, 16 );
+        return m4Equals();
     }
     copyPosition( m ) {
         const te = this.elements, me = m.elements;
@@ -3007,13 +2364,19 @@ export class Matrix4 {
         );
         return this;
     }
+    /// The elements into scratch slots 0..15.
+    _put() {
+        _elementsPut( _shimScratch(), 0, this.elements, 16 );
+    }
+    /// A kernel's result in slots 0..15 into the elements.
+    _fromScratch() {
+        _elementsTake( _shimScratch(), this.elements, 16 );
+        return this;
+    }
 }
-// Scratch values for Matrix4 / Euler (three.js keeps the same module-level ones).
-const _m4V1 = new Vector3(), _m4X = new Vector3(), _m4Y = new Vector3(), _m4Z = new Vector3();
-const _m4M1 = new Matrix4();
+// Scratch values for Euler (three.js keeps the same module-level ones).
 const _eulerMatrix = new Matrix4();
 const _eulerQuaternion = new Quaternion();
-function _clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 // three.js's type flags, which three.js code (and addons) test.
 Vector2.prototype.isVector2 = true;
 Vector3.prototype.isVector3 = true;
@@ -3021,6 +2384,156 @@ Vector4.prototype.isVector4 = true;
 Matrix3.prototype.isMatrix3 = true;
 Matrix4.prototype.isMatrix4 = true;
 Color.prototype.isColor = true;
+
+// ---- Box2 … Line3, OBB: three.js r165, computed in Rust ----
+// src/three_shim/bounds.rs holds the maths; src/wasm/shim_bounds.rs binds it.
+// The values stay plain fields here. A kernel reads its receiver from scratch
+// slot 0 and its arguments packed after it, each at its natural width; a
+// changed receiver comes back at slot 0 and any other result at `_B_OUT`.
+const _B_OUT = 128;
+function _bV2( s, i, v ) {
+    s[ i ] = v.x;
+    s[ i + 1 ] = v.y;
+}
+function _bV3( s, i, v ) {
+    s[ i ] = v.x;
+    s[ i + 1 ] = v.y;
+    s[ i + 2 ] = v.z;
+}
+/// A Vector2/3/4 at four slots, zero-padded.
+function _bV4( s, i, v ) {
+    s[ i ] = v.x;
+    s[ i + 1 ] = v.y;
+    s[ i + 2 ] = v.z ?? 0;
+    s[ i + 3 ] = v.w ?? 0;
+}
+function _bBox2( s, i, b ) {
+    s[ i ] = b.min.x;
+    s[ i + 1 ] = b.min.y;
+    s[ i + 2 ] = b.max.x;
+    s[ i + 3 ] = b.max.y;
+}
+function _bBox3( s, i, b ) {
+    s[ i ] = b.min.x;
+    s[ i + 1 ] = b.min.y;
+    s[ i + 2 ] = b.min.z;
+    s[ i + 3 ] = b.max.x;
+    s[ i + 4 ] = b.max.y;
+    s[ i + 5 ] = b.max.z;
+}
+/// A Sphere's or Plane's vector and number.
+function _bV3N( s, i, v, n ) {
+    s[ i ] = v.x;
+    s[ i + 1 ] = v.y;
+    s[ i + 2 ] = v.z;
+    s[ i + 3 ] = n;
+}
+/// A Ray's or Line3's two vectors.
+function _bV3V3( s, i, a, b ) {
+    s[ i ] = a.x;
+    s[ i + 1 ] = a.y;
+    s[ i + 2 ] = a.z;
+    s[ i + 3 ] = b.x;
+    s[ i + 4 ] = b.y;
+    s[ i + 5 ] = b.z;
+}
+function _bTri( s, i, a, b, c ) {
+    s[ i ] = a.x;
+    s[ i + 1 ] = a.y;
+    s[ i + 2 ] = a.z;
+    s[ i + 3 ] = b.x;
+    s[ i + 4 ] = b.y;
+    s[ i + 5 ] = b.z;
+    s[ i + 6 ] = c.x;
+    s[ i + 7 ] = c.y;
+    s[ i + 8 ] = c.z;
+}
+/// A Matrix3's or Matrix4's `elements`.
+function _bMat( s, i, m ) {
+    const e = m.elements;
+    for ( let k = 0; k < e.length; k ++ ) s[ i + k ] = e[ k ];
+}
+function _bObb( s, i, o ) {
+    s[ i ] = o.center.x;
+    s[ i + 1 ] = o.center.y;
+    s[ i + 2 ] = o.center.z;
+    s[ i + 3 ] = o.halfSize.x;
+    s[ i + 4 ] = o.halfSize.y;
+    s[ i + 5 ] = o.halfSize.z;
+    const e = o.rotation.elements;
+    for ( let k = 0; k < 9; k ++ ) s[ i + 6 + k ] = e[ k ];
+}
+function _bFrustum( s, i, f ) {
+    for ( let k = 0; k < 6; k ++ ) {
+        const p = f.planes[ k ];
+        s[ i + 4 * k ] = p.normal.x;
+        s[ i + 4 * k + 1 ] = p.normal.y;
+        s[ i + 4 * k + 2 ] = p.normal.z;
+        s[ i + 4 * k + 3 ] = p.constant;
+    }
+}
+/// `[x0, y0, x1, …]` of Vector2s.
+function _bPoints2( points ) {
+    const a = new Float64Array( points.length * 2 );
+    for ( let k = 0; k < points.length; k ++ ) {
+        a[ k * 2 ] = points[ k ].x;
+        a[ k * 2 + 1 ] = points[ k ].y;
+    }
+    return a;
+}
+/// `[x0, y0, z0, x1, …]` of Vector3s.
+function _bPoints3( points ) {
+    const a = new Float64Array( points.length * 3 );
+    for ( let k = 0; k < points.length; k ++ ) {
+        a[ k * 3 ] = points[ k ].x;
+        a[ k * 3 + 1 ] = points[ k ].y;
+        a[ k * 3 + 2 ] = points[ k ].z;
+    }
+    return a;
+}
+function _bGetV2( s, i, t ) {
+    return t.set( s[ i ], s[ i + 1 ] );
+}
+function _bGetV3( s, i, t ) {
+    return t.set( s[ i ], s[ i + 1 ], s[ i + 2 ] );
+}
+function _bGetBox2( s, i, b ) {
+    b.min.set( s[ i ], s[ i + 1 ] );
+    b.max.set( s[ i + 2 ], s[ i + 3 ] );
+    return b;
+}
+function _bGetBox3( s, i, b ) {
+    b.min.set( s[ i ], s[ i + 1 ], s[ i + 2 ] );
+    b.max.set( s[ i + 3 ], s[ i + 4 ], s[ i + 5 ] );
+    return b;
+}
+function _bGetSphere( s, i, sphere ) {
+    sphere.center.set( s[ i ], s[ i + 1 ], s[ i + 2 ] );
+    sphere.radius = s[ i + 3 ];
+    return sphere;
+}
+function _bGetPlane( s, i, plane ) {
+    plane.normal.set( s[ i ], s[ i + 1 ], s[ i + 2 ] );
+    plane.constant = s[ i + 3 ];
+    return plane;
+}
+function _bGetObb( s, i, o ) {
+    o.center.set( s[ i ], s[ i + 1 ], s[ i + 2 ] );
+    o.halfSize.set( s[ i + 3 ], s[ i + 4 ], s[ i + 5 ] );
+    const e = o.rotation.elements;
+    for ( let k = 0; k < 9; k ++ ) e[ k ] = s[ i + 6 + k ];
+    return o;
+}
+function _bGetFrustum( s, i, f ) {
+    for ( let k = 0; k < 6; k ++ ) {
+        const p = f.planes[ k ];
+        p.normal.x = s[ i + 4 * k ];
+        p.normal.y = s[ i + 4 * k + 1 ];
+        p.normal.z = s[ i + 4 * k + 2 ];
+        p.constant = s[ i + 4 * k + 3 ];
+    }
+    return f;
+}
 
 export class Box2 {
     constructor( min = new Vector2( + Infinity, + Infinity ), max = new Vector2( - Infinity, - Infinity ) ) {
@@ -3034,17 +2547,15 @@ export class Box2 {
         return this;
     }
     setFromPoints( points ) {
-        this.makeEmpty();
-        for ( let i = 0, il = points.length; i < il; i ++ ) {
-            this.expandByPoint( points[ i ] );
-        }
-        return this;
+        shimBox2SetFromPoints( _bPoints2( points ) );
+        return _bGetBox2( _shimScratch(), 0, this );
     }
     setFromCenterAndSize( center, size ) {
-        const halfSize = _box2_vector.copy( size ).multiplyScalar( 0.5 );
-        this.min.copy( center ).sub( halfSize );
-        this.max.copy( center ).add( halfSize );
-        return this;
+        const s = _shimScratch();
+        _bV2( s, 0, center );
+        _bV2( s, 2, size );
+        shimBox2SetFromCenterAndSize();
+        return _bGetBox2( s, 0, this );
     }
     clone() {
         return new this.constructor().copy( this );
@@ -3060,72 +2571,100 @@ export class Box2 {
         return this;
     }
     isEmpty() {
-        // this is a more robust check for empty than ( volume <= 0 ) because volume can get positive with two negative axes
-        return ( this.max.x < this.min.x ) || ( this.max.y < this.min.y );
+        _bBox2( _shimScratch(), 0, this );
+        return shimBox2IsEmpty();
     }
     getCenter( target ) {
-        return this.isEmpty() ? target.set( 0, 0 ) : target.addVectors( this.min, this.max ).multiplyScalar( 0.5 );
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        shimBox2GetCenter();
+        return _bGetV2( s, _B_OUT, target );
     }
     getSize( target ) {
-        return this.isEmpty() ? target.set( 0, 0 ) : target.subVectors( this.max, this.min );
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        shimBox2GetSize();
+        return _bGetV2( s, _B_OUT, target );
     }
     expandByPoint( point ) {
-        this.min.min( point );
-        this.max.max( point );
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, point );
+        shimBox2ExpandByPoint();
+        return _bGetBox2( s, 0, this );
     }
     expandByVector( vector ) {
-        this.min.sub( vector );
-        this.max.add( vector );
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, vector );
+        shimBox2ExpandByVector();
+        return _bGetBox2( s, 0, this );
     }
     expandByScalar( scalar ) {
-        this.min.addScalar( - scalar );
-        this.max.addScalar( scalar );
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        s[ 4 ] = scalar;
+        shimBox2ExpandByScalar();
+        return _bGetBox2( s, 0, this );
     }
     containsPoint( point ) {
-        return point.x < this.min.x || point.x > this.max.x ||
-            point.y < this.min.y || point.y > this.max.y ? false : true;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, point );
+        return shimBox2ContainsPoint();
     }
     containsBox( box ) {
-        return this.min.x <= box.min.x && box.max.x <= this.max.x &&
-            this.min.y <= box.min.y && box.max.y <= this.max.y;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bBox2( s, 4, box );
+        return shimBox2ContainsBox();
     }
     getParameter( point, target ) {
-        // This can potentially have a divide by zero if the box
-        // has a size dimension of 0.
-        return target.set(
-            ( point.x - this.min.x ) / ( this.max.x - this.min.x ),
-            ( point.y - this.min.y ) / ( this.max.y - this.min.y )
-        );
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, point );
+        shimBox2GetParameter();
+        return _bGetV2( s, _B_OUT, target );
     }
     intersectsBox( box ) {
-        // using 4 splitting planes to rule out intersections
-        return box.max.x < this.min.x || box.min.x > this.max.x ||
-            box.max.y < this.min.y || box.min.y > this.max.y ? false : true;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bBox2( s, 4, box );
+        return shimBox2IntersectsBox();
     }
     clampPoint( point, target ) {
-        return target.copy( point ).clamp( this.min, this.max );
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, point );
+        shimBox2ClampPoint();
+        return _bGetV2( s, _B_OUT, target );
     }
     distanceToPoint( point ) {
-        return this.clampPoint( point, _box2_vector ).distanceTo( point );
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, point );
+        return shimBox2DistanceToPoint();
     }
     intersect( box ) {
-        this.min.max( box.min );
-        this.max.min( box.max );
-        if ( this.isEmpty() ) this.makeEmpty();
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bBox2( s, 4, box );
+        shimBox2Intersect();
+        return _bGetBox2( s, 0, this );
     }
     union( box ) {
-        this.min.min( box.min );
-        this.max.max( box.max );
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bBox2( s, 4, box );
+        shimBox2Union();
+        return _bGetBox2( s, 0, this );
     }
     translate( offset ) {
-        this.min.add( offset );
-        this.max.add( offset );
-        return this;
+        const s = _shimScratch();
+        _bBox2( s, 0, this );
+        _bV2( s, 4, offset );
+        shimBox2Translate();
+        return _bGetBox2( s, 0, this );
     }
     equals( box ) {
         return box.min.equals( this.min ) && box.max.equals( this.max );
@@ -3143,31 +2682,27 @@ export class Box3 {
         return this;
     }
     setFromArray( array ) {
-        this.makeEmpty();
-        for ( let i = 0, il = array.length; i < il; i += 3 ) {
-            this.expandByPoint( _box3_vector.fromArray( array, i ) );
-        }
-        return this;
+        shimBox3SetFromArray( array );
+        return _bGetBox3( _shimScratch(), 0, this );
     }
     setFromBufferAttribute( attribute ) {
-        this.makeEmpty();
+        const xyz = new Float64Array( attribute.count * 3 );
         for ( let i = 0, il = attribute.count; i < il; i ++ ) {
-            this.expandByPoint( _box3_vector.fromBufferAttribute( attribute, i ) );
+            xyz[ i * 3 ] = attribute.getX( i );
+            xyz[ i * 3 + 1 ] = attribute.getY( i );
+            xyz[ i * 3 + 2 ] = attribute.getZ( i );
         }
-        return this;
+        return this.setFromArray( xyz );
     }
     setFromPoints( points ) {
-        this.makeEmpty();
-        for ( let i = 0, il = points.length; i < il; i ++ ) {
-            this.expandByPoint( points[ i ] );
-        }
-        return this;
+        return this.setFromArray( _bPoints3( points ) );
     }
     setFromCenterAndSize( center, size ) {
-        const halfSize = _box3_vector.copy( size ).multiplyScalar( 0.5 );
-        this.min.copy( center ).sub( halfSize );
-        this.max.copy( center ).add( halfSize );
-        return this;
+        const s = _shimScratch();
+        _bV3( s, 0, center );
+        _bV3( s, 3, size );
+        shimBox3SetFromCenterAndSize();
+        return _bGetBox3( s, 0, this );
     }
     setFromObject( object, precise = false ) {
         this.makeEmpty();
@@ -3187,41 +2722,65 @@ export class Box3 {
         return this;
     }
     isEmpty() {
-        // this is a more robust check for empty than ( volume <= 0 ) because volume can get positive with two negative axes
-        return ( this.max.x < this.min.x ) || ( this.max.y < this.min.y ) || ( this.max.z < this.min.z );
+        _bBox3( _shimScratch(), 0, this );
+        return shimBox3IsEmpty();
     }
     getCenter( target ) {
-        return this.isEmpty() ? target.set( 0, 0, 0 ) : target.addVectors( this.min, this.max ).multiplyScalar( 0.5 );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        shimBox3GetCenter();
+        return _bGetV3( s, _B_OUT, target );
     }
     getSize( target ) {
-        return this.isEmpty() ? target.set( 0, 0, 0 ) : target.subVectors( this.max, this.min );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        shimBox3GetSize();
+        return _bGetV3( s, _B_OUT, target );
     }
     expandByPoint( point ) {
-        this.min.min( point );
-        this.max.max( point );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, point );
+        shimBox3ExpandByPoint();
+        return _bGetBox3( s, 0, this );
     }
     expandByVector( vector ) {
-        this.min.sub( vector );
-        this.max.add( vector );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, vector );
+        shimBox3ExpandByVector();
+        return _bGetBox3( s, 0, this );
     }
     expandByScalar( scalar ) {
-        this.min.addScalar( - scalar );
-        this.max.addScalar( scalar );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        s[ 6 ] = scalar;
+        shimBox3ExpandByScalar();
+        return _bGetBox3( s, 0, this );
     }
     expandByObject( object, precise = false ) {
-        // three.js r165's walk over the object and its children. The bounds
-        // themselves are Rust's: the geometry's box (`_geometryBoundingBox`),
-        // or each vertex of the mirrored node — morphed and skinned as
-        // `getVertexPosition` poses it — placed by this `matrixWorld`.
+        // three.js r165's walk over the object and its children, in the
+        // order `traverse` visits them.
+        const nodes = [];
+        object.traverse( ( o ) => nodes.push( o ) );
+        for ( const o of nodes ) this._expandByNode( o, precise ); // glue: marshal
+        return this;
+    }
+    // One node of `expandByObject`. The bounds themselves are Rust's: the
+    // geometry's box (`_geometryBoundingBox`), or each vertex of the mirrored
+    // node — morphed and skinned as `getVertexPosition` poses it — placed by
+    // this `matrixWorld`.
+    _expandByNode( object, precise ) {
         object.updateWorldMatrix( false, false );
         const geometry = _boundsGeometryOf( object );
         if ( geometry !== undefined ) {
             if ( precise === true && object.isInstancedMesh !== true && _boundsHavePositions( geometry ) ) {
                 const b = _objectVertexBounds( object, 0, object.matrixWorld );
-                if ( b ) this.union( _box3_box.set( _box3_vector.set( b[ 0 ], b[ 1 ], b[ 2 ] ), _box3_v0.set( b[ 3 ], b[ 4 ], b[ 5 ] ) ) );
+                if ( b ) {
+                    _box3_box.min.set( b[ 0 ], b[ 1 ], b[ 2 ] );
+                    _box3_box.max.set( b[ 3 ], b[ 4 ], b[ 5 ] );
+                    this.union( _box3_box );
+                }
             } else {
                 if ( object.boundingBox !== undefined ) {
                     // object-level bounding box
@@ -3233,157 +2792,105 @@ export class Box3 {
                     // geometry-level bounding box
                     _box3_box.copy( _geometryBoundingBox( geometry ) );
                 }
-                _box3_box.applyMatrix4( object.matrixWorld );
-                this.union( _box3_box );
+                // `_box3_box.applyMatrix4( matrixWorld )`, then `union` it.
+                const s = _shimScratch();
+                _bBox3( s, 0, this );
+                _bBox3( s, 6, _box3_box );
+                _bMat( s, 12, object.matrixWorld );
+                shimBox3UnionTransformed();
+                _bGetBox3( s, 0, this );
             }
         }
-        const children = object.children;
-        for ( let i = 0, l = children.length; i < l; i ++ ) {
-            this.expandByObject( children[ i ], precise );
-        }
-        return this;
     }
     containsPoint( point ) {
-        return point.x < this.min.x || point.x > this.max.x ||
-            point.y < this.min.y || point.y > this.max.y ||
-            point.z < this.min.z || point.z > this.max.z ? false : true;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, point );
+        return shimBox3ContainsPoint();
     }
     containsBox( box ) {
-        return this.min.x <= box.min.x && box.max.x <= this.max.x &&
-            this.min.y <= box.min.y && box.max.y <= this.max.y &&
-            this.min.z <= box.min.z && box.max.z <= this.max.z;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bBox3( s, 6, box );
+        return shimBox3ContainsBox();
     }
     getParameter( point, target ) {
-        // This can potentially have a divide by zero if the box
-        // has a size dimension of 0.
-        return target.set(
-            ( point.x - this.min.x ) / ( this.max.x - this.min.x ),
-            ( point.y - this.min.y ) / ( this.max.y - this.min.y ),
-            ( point.z - this.min.z ) / ( this.max.z - this.min.z )
-        );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, point );
+        shimBox3GetParameter();
+        return _bGetV3( s, _B_OUT, target );
     }
     intersectsBox( box ) {
-        // using 6 splitting planes to rule out intersections.
-        return box.max.x < this.min.x || box.min.x > this.max.x ||
-            box.max.y < this.min.y || box.min.y > this.max.y ||
-            box.max.z < this.min.z || box.min.z > this.max.z ? false : true;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bBox3( s, 6, box );
+        return shimBox3IntersectsBox();
     }
     intersectsSphere( sphere ) {
-        // Find the point on the AABB closest to the sphere center.
-        this.clampPoint( sphere.center, _box3_vector );
-        // If that point is inside the sphere, the AABB and sphere intersect.
-        return _box3_vector.distanceToSquared( sphere.center ) <= ( sphere.radius * sphere.radius );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3N( s, 6, sphere.center, sphere.radius );
+        return shimBox3IntersectsSphere();
     }
     intersectsPlane( plane ) {
-        // We compute the minimum and maximum dot product values. If those values
-        // are on the same side (back or front) of the plane, then there is no intersection.
-        let min, max;
-        if ( plane.normal.x > 0 ) {
-            min = plane.normal.x * this.min.x;
-            max = plane.normal.x * this.max.x;
-        } else {
-            min = plane.normal.x * this.max.x;
-            max = plane.normal.x * this.min.x;
-        }
-        if ( plane.normal.y > 0 ) {
-            min += plane.normal.y * this.min.y;
-            max += plane.normal.y * this.max.y;
-        } else {
-            min += plane.normal.y * this.max.y;
-            max += plane.normal.y * this.min.y;
-        }
-        if ( plane.normal.z > 0 ) {
-            min += plane.normal.z * this.min.z;
-            max += plane.normal.z * this.max.z;
-        } else {
-            min += plane.normal.z * this.max.z;
-            max += plane.normal.z * this.min.z;
-        }
-        return ( min <= - plane.constant && max >= - plane.constant );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3N( s, 6, plane.normal, plane.constant );
+        return shimBox3IntersectsPlane();
     }
     intersectsTriangle( triangle ) {
-        if ( this.isEmpty() ) {
-            return false;
-        }
-        // compute box center and extents
-        this.getCenter( _box3_center );
-        _box3_extents.subVectors( this.max, _box3_center );
-        // translate triangle to aabb origin
-        _box3_v0.subVectors( triangle.a, _box3_center );
-        _box3_v1.subVectors( triangle.b, _box3_center );
-        _box3_v2.subVectors( triangle.c, _box3_center );
-        // compute edge vectors for triangle
-        _box3_f0.subVectors( _box3_v1, _box3_v0 );
-        _box3_f1.subVectors( _box3_v2, _box3_v1 );
-        _box3_f2.subVectors( _box3_v0, _box3_v2 );
-        // test against axes that are given by cross product combinations of the edges of the triangle and the edges of the aabb
-        // make an axis testing of each of the 3 sides of the aabb against each of the 3 sides of the triangle = 9 axis of separation
-        // axis_ij = u_i x f_j (u0, u1, u2 = face normals of aabb = x,y,z axes vectors since aabb is axis aligned)
-        let axes = [
-            0, - _box3_f0.z, _box3_f0.y, 0, - _box3_f1.z, _box3_f1.y, 0, - _box3_f2.z, _box3_f2.y,
-            _box3_f0.z, 0, - _box3_f0.x, _box3_f1.z, 0, - _box3_f1.x, _box3_f2.z, 0, - _box3_f2.x,
-            - _box3_f0.y, _box3_f0.x, 0, - _box3_f1.y, _box3_f1.x, 0, - _box3_f2.y, _box3_f2.x, 0
-        ];
-        if ( ! _box3_satForAxes( axes, _box3_v0, _box3_v1, _box3_v2, _box3_extents ) ) {
-            return false;
-        }
-        // test 3 face normals from the aabb
-        axes = [ 1, 0, 0, 0, 1, 0, 0, 0, 1 ];
-        if ( ! _box3_satForAxes( axes, _box3_v0, _box3_v1, _box3_v2, _box3_extents ) ) {
-            return false;
-        }
-        // finally testing the face normal of the triangle
-        // use already existing triangle edge vectors here
-        _box3_triangleNormal.crossVectors( _box3_f0, _box3_f1 );
-        axes = [ _box3_triangleNormal.x, _box3_triangleNormal.y, _box3_triangleNormal.z ];
-        return _box3_satForAxes( axes, _box3_v0, _box3_v1, _box3_v2, _box3_extents );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bTri( s, 6, triangle.a, triangle.b, triangle.c );
+        return shimBox3IntersectsTriangle();
     }
     clampPoint( point, target ) {
-        return target.copy( point ).clamp( this.min, this.max );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, point );
+        shimBox3ClampPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     distanceToPoint( point ) {
-        return this.clampPoint( point, _box3_vector ).distanceTo( point );
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, point );
+        return shimBox3DistanceToPoint();
     }
     getBoundingSphere( target ) {
-        if ( this.isEmpty() ) {
-            target.makeEmpty();
-        } else {
-            this.getCenter( target.center );
-            target.radius = this.getSize( _box3_vector ).length() * 0.5;
-        }
-        return target;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        shimBox3GetBoundingSphere();
+        return _bGetSphere( s, _B_OUT, target );
     }
     intersect( box ) {
-        this.min.max( box.min );
-        this.max.min( box.max );
-        // ensure that if there is no overlap, the result is fully empty, not slightly empty with non-inf/+inf values that will cause subsequence intersects to erroneously return valid values.
-        if ( this.isEmpty() ) this.makeEmpty();
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bBox3( s, 6, box );
+        shimBox3Intersect();
+        return _bGetBox3( s, 0, this );
     }
     union( box ) {
-        this.min.min( box.min );
-        this.max.max( box.max );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bBox3( s, 6, box );
+        shimBox3Union();
+        return _bGetBox3( s, 0, this );
     }
     applyMatrix4( matrix ) {
-        // transform of empty box is an empty box.
-        if ( this.isEmpty() ) return this;
-        // NOTE: I am using a binary pattern to specify all 2^3 combinations below
-        _box3_points[ 0 ].set( this.min.x, this.min.y, this.min.z ).applyMatrix4( matrix ); // 000
-        _box3_points[ 1 ].set( this.min.x, this.min.y, this.max.z ).applyMatrix4( matrix ); // 001
-        _box3_points[ 2 ].set( this.min.x, this.max.y, this.min.z ).applyMatrix4( matrix ); // 010
-        _box3_points[ 3 ].set( this.min.x, this.max.y, this.max.z ).applyMatrix4( matrix ); // 011
-        _box3_points[ 4 ].set( this.max.x, this.min.y, this.min.z ).applyMatrix4( matrix ); // 100
-        _box3_points[ 5 ].set( this.max.x, this.min.y, this.max.z ).applyMatrix4( matrix ); // 101
-        _box3_points[ 6 ].set( this.max.x, this.max.y, this.min.z ).applyMatrix4( matrix ); // 110
-        _box3_points[ 7 ].set( this.max.x, this.max.y, this.max.z ).applyMatrix4( matrix ); // 111
-        this.setFromPoints( _box3_points );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bMat( s, 6, matrix );
+        shimBox3ApplyMatrix4();
+        return _bGetBox3( s, 0, this );
     }
     translate( offset ) {
-        this.min.add( offset );
-        this.max.add( offset );
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, this );
+        _bV3( s, 6, offset );
+        shimBox3Translate();
+        return _bGetBox3( s, 0, this );
     }
     equals( box ) {
         return box.min.equals( this.min ) && box.max.equals( this.max );
@@ -3401,18 +2908,10 @@ export class Sphere {
         return this;
     }
     setFromPoints( points, optionalCenter ) {
-        const center = this.center;
-        if ( optionalCenter !== undefined ) {
-            center.copy( optionalCenter );
-        } else {
-            _sphere_box.setFromPoints( points ).getCenter( center );
-        }
-        let maxRadiusSq = 0;
-        for ( let i = 0, il = points.length; i < il; i ++ ) {
-            maxRadiusSq = Math.max( maxRadiusSq, center.distanceToSquared( points[ i ] ) );
-        }
-        this.radius = Math.sqrt( maxRadiusSq );
-        return this;
+        const xyz = _bPoints3( points );
+        if ( optionalCenter !== undefined ) _bV3( _shimScratch(), 0, optionalCenter );
+        shimSphereSetFromPoints( xyz, optionalCenter !== undefined );
+        return _bGetSphere( _shimScratch(), 0, this );
     }
     copy( sphere ) {
         this.center.copy( sphere.center );
@@ -3420,7 +2919,8 @@ export class Sphere {
         return this;
     }
     isEmpty() {
-        return ( this.radius < 0 );
+        _bV3N( _shimScratch(), 0, this.center, this.radius );
+        return shimSphereIsEmpty();
     }
     makeEmpty() {
         this.center.set( 0, 0, 0 );
@@ -3428,82 +2928,72 @@ export class Sphere {
         return this;
     }
     containsPoint( point ) {
-        return ( point.distanceToSquared( this.center ) <= ( this.radius * this.radius ) );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3( s, 4, point );
+        return shimSphereContainsPoint();
     }
     distanceToPoint( point ) {
-        return ( point.distanceTo( this.center ) - this.radius );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3( s, 4, point );
+        return shimSphereDistanceToPoint();
     }
     intersectsSphere( sphere ) {
-        const radiusSum = this.radius + sphere.radius;
-        return sphere.center.distanceToSquared( this.center ) <= ( radiusSum * radiusSum );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3N( s, 4, sphere.center, sphere.radius );
+        return shimSphereIntersectsSphere();
     }
     intersectsBox( box ) {
         return box.intersectsSphere( this );
     }
     intersectsPlane( plane ) {
-        return Math.abs( plane.distanceToPoint( this.center ) ) <= this.radius;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3N( s, 4, plane.normal, plane.constant );
+        return shimSphereIntersectsPlane();
     }
     clampPoint( point, target ) {
-        const deltaLengthSq = this.center.distanceToSquared( point );
-        target.copy( point );
-        if ( deltaLengthSq > ( this.radius * this.radius ) ) {
-            target.sub( this.center ).normalize();
-            target.multiplyScalar( this.radius ).add( this.center );
-        }
-        return target;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3( s, 4, point );
+        shimSphereClampPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     getBoundingBox( target ) {
-        if ( this.isEmpty() ) {
-            // Empty sphere produces empty bounding box
-            target.makeEmpty();
-            return target;
-        }
-        target.set( this.center, this.center );
-        target.expandByScalar( this.radius );
-        return target;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        shimSphereGetBoundingBox();
+        return _bGetBox3( s, _B_OUT, target );
     }
     applyMatrix4( matrix ) {
-        this.center.applyMatrix4( matrix );
-        this.radius = this.radius * matrix.getMaxScaleOnAxis();
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bMat( s, 4, matrix );
+        shimSphereApplyMatrix4();
+        return _bGetSphere( s, 0, this );
     }
     translate( offset ) {
-        this.center.add( offset );
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3( s, 4, offset );
+        shimSphereTranslate();
+        return _bGetSphere( s, 0, this );
     }
     expandByPoint( point ) {
-        if ( this.isEmpty() ) {
-            this.center.copy( point );
-            this.radius = 0;
-            return this;
-        }
-        _sphere_v1.subVectors( point, this.center );
-        const lengthSq = _sphere_v1.lengthSq();
-        if ( lengthSq > ( this.radius * this.radius ) ) {
-            // calculate the minimal sphere
-            const length = Math.sqrt( lengthSq );
-            const delta = ( length - this.radius ) * 0.5;
-            this.center.addScaledVector( _sphere_v1, delta / length );
-            this.radius += delta;
-        }
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3( s, 4, point );
+        shimSphereExpandByPoint();
+        return _bGetSphere( s, 0, this );
     }
     union( sphere ) {
-        if ( sphere.isEmpty() ) {
-            return this;
-        }
-        if ( this.isEmpty() ) {
-            this.copy( sphere );
-            return this;
-        }
-        if ( this.center.equals( sphere.center ) === true ) {
-             this.radius = Math.max( this.radius, sphere.radius );
-        } else {
-            _sphere_v2.subVectors( sphere.center, this.center ).setLength( sphere.radius );
-            this.expandByPoint( _sphere_v1.copy( sphere.center ).add( _sphere_v2 ) );
-            this.expandByPoint( _sphere_v1.copy( sphere.center ).sub( _sphere_v2 ) );
-        }
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.center, this.radius );
+        _bV3N( s, 4, sphere.center, sphere.radius );
+        shimSphereUnion();
+        return _bGetSphere( s, 0, this );
     }
     equals( sphere ) {
         return sphere.center.equals( this.center ) && ( sphere.radius === this.radius );
@@ -3528,257 +3018,112 @@ export class Ray {
         return this;
     }
     at( t, target ) {
-        return target.copy( this.origin ).addScaledVector( this.direction, t );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        s[ 6 ] = t;
+        shimRayAt();
+        return _bGetV3( s, _B_OUT, target );
     }
     lookAt( v ) {
-        this.direction.copy( v ).sub( this.origin ).normalize();
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3( s, 6, v );
+        shimRayLookAt();
+        _bGetV3( s, 3, this.direction );
         return this;
     }
     recast( t ) {
-        this.origin.copy( this.at( t, _ray_vector ) );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        s[ 6 ] = t;
+        shimRayRecast();
+        _bGetV3( s, 0, this.origin );
         return this;
     }
     closestPointToPoint( point, target ) {
-        target.subVectors( point, this.origin );
-        const directionDistance = target.dot( this.direction );
-        if ( directionDistance < 0 ) {
-            return target.copy( this.origin );
-        }
-        return target.copy( this.origin ).addScaledVector( this.direction, directionDistance );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3( s, 6, point );
+        shimRayClosestPointToPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     distanceToPoint( point ) {
-        return Math.sqrt( this.distanceSqToPoint( point ) );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3( s, 6, point );
+        return shimRayDistanceToPoint();
     }
     distanceSqToPoint( point ) {
-        const directionDistance = _ray_vector.subVectors( point, this.origin ).dot( this.direction );
-        // point behind the ray
-        if ( directionDistance < 0 ) {
-            return this.origin.distanceToSquared( point );
-        }
-        _ray_vector.copy( this.origin ).addScaledVector( this.direction, directionDistance );
-        return _ray_vector.distanceToSquared( point );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3( s, 6, point );
+        return shimRayDistanceSqToPoint();
     }
     distanceSqToSegment( v0, v1, optionalPointOnRay, optionalPointOnSegment ) {
-        // from https://github.com/pmjoniak/GeometricTools/blob/master/GTEngine/Include/Mathematics/GteDistRaySegment.h
-        // It returns the min distance between the ray and the segment
-        // defined by v0 and v1
-        // It can also set two optional targets :
-        // - The closest point on the ray
-        // - The closest point on the segment
-        _ray_segCenter.copy( v0 ).add( v1 ).multiplyScalar( 0.5 );
-        _ray_segDir.copy( v1 ).sub( v0 ).normalize();
-        _ray_diff.copy( this.origin ).sub( _ray_segCenter );
-        const segExtent = v0.distanceTo( v1 ) * 0.5;
-        const a01 = - this.direction.dot( _ray_segDir );
-        const b0 = _ray_diff.dot( this.direction );
-        const b1 = - _ray_diff.dot( _ray_segDir );
-        const c = _ray_diff.lengthSq();
-        const det = Math.abs( 1 - a01 * a01 );
-        let s0, s1, sqrDist, extDet;
-        if ( det > 0 ) {
-            // The ray and segment are not parallel.
-            s0 = a01 * b1 - b0;
-            s1 = a01 * b0 - b1;
-            extDet = segExtent * det;
-            if ( s0 >= 0 ) {
-                if ( s1 >= - extDet ) {
-                    if ( s1 <= extDet ) {
-                        // region 0
-                        // Minimum at interior points of ray and segment.
-                        const invDet = 1 / det;
-                        s0 *= invDet;
-                        s1 *= invDet;
-                        sqrDist = s0 * ( s0 + a01 * s1 + 2 * b0 ) + s1 * ( a01 * s0 + s1 + 2 * b1 ) + c;
-                    } else {
-                        // region 1
-                        s1 = segExtent;
-                        s0 = Math.max( 0, - ( a01 * s1 + b0 ) );
-                        sqrDist = - s0 * s0 + s1 * ( s1 + 2 * b1 ) + c;
-                    }
-                } else {
-                    // region 5
-                    s1 = - segExtent;
-                    s0 = Math.max( 0, - ( a01 * s1 + b0 ) );
-                    sqrDist = - s0 * s0 + s1 * ( s1 + 2 * b1 ) + c;
-                }
-            } else {
-                if ( s1 <= - extDet ) {
-                    // region 4
-                    s0 = Math.max( 0, - ( - a01 * segExtent + b0 ) );
-                    s1 = ( s0 > 0 ) ? - segExtent : Math.min( Math.max( - segExtent, - b1 ), segExtent );
-                    sqrDist = - s0 * s0 + s1 * ( s1 + 2 * b1 ) + c;
-                } else if ( s1 <= extDet ) {
-                    // region 3
-                    s0 = 0;
-                    s1 = Math.min( Math.max( - segExtent, - b1 ), segExtent );
-                    sqrDist = s1 * ( s1 + 2 * b1 ) + c;
-                } else {
-                    // region 2
-                    s0 = Math.max( 0, - ( a01 * segExtent + b0 ) );
-                    s1 = ( s0 > 0 ) ? segExtent : Math.min( Math.max( - segExtent, - b1 ), segExtent );
-                    sqrDist = - s0 * s0 + s1 * ( s1 + 2 * b1 ) + c;
-                }
-            }
-        } else {
-            // Ray and segment are parallel.
-            s1 = ( a01 > 0 ) ? - segExtent : segExtent;
-            s0 = Math.max( 0, - ( a01 * s1 + b0 ) );
-            sqrDist = - s0 * s0 + s1 * ( s1 + 2 * b1 ) + c;
-        }
-        if ( optionalPointOnRay ) {
-            optionalPointOnRay.copy( this.origin ).addScaledVector( this.direction, s0 );
-        }
-        if ( optionalPointOnSegment ) {
-            optionalPointOnSegment.copy( _ray_segCenter ).addScaledVector( _ray_segDir, s1 );
-        }
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3V3( s, 6, v0, v1 );
+        const sqrDist = shimRayDistanceSqToSegment();
+        if ( optionalPointOnRay ) _bGetV3( s, _B_OUT, optionalPointOnRay );
+        if ( optionalPointOnSegment ) optionalPointOnSegment.set( s[ _B_OUT + 3 ], s[ _B_OUT + 4 ], s[ _B_OUT + 5 ] );
         return sqrDist;
     }
     intersectSphere( sphere, target ) {
-        _ray_vector.subVectors( sphere.center, this.origin );
-        const tca = _ray_vector.dot( this.direction );
-        const d2 = _ray_vector.dot( _ray_vector ) - tca * tca;
-        const radius2 = sphere.radius * sphere.radius;
-        if ( d2 > radius2 ) return null;
-        const thc = Math.sqrt( radius2 - d2 );
-        // t0 = first intersect point - entrance on front of sphere
-        const t0 = tca - thc;
-        // t1 = second intersect point - exit point on back of sphere
-        const t1 = tca + thc;
-        // test to see if t1 is behind the ray - if so, return null
-        if ( t1 < 0 ) return null;
-        // test to see if t0 is behind the ray:
-        // if it is, the ray is inside the sphere, so return the second exit point scaled by t1,
-        // in order to always return an intersect point that is in front of the ray.
-        if ( t0 < 0 ) return this.at( t1, target );
-        // else t0 is in front of the ray, so return the first collision point scaled by t0
-        return this.at( t0, target );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3N( s, 6, sphere.center, sphere.radius );
+        return shimRayIntersectSphere() ? _bGetV3( s, _B_OUT, target ) : null;
     }
     intersectsSphere( sphere ) {
-        return this.distanceSqToPoint( sphere.center ) <= ( sphere.radius * sphere.radius );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3N( s, 6, sphere.center, sphere.radius );
+        return shimRayIntersectsSphere();
     }
     distanceToPlane( plane ) {
-        const denominator = plane.normal.dot( this.direction );
-        if ( denominator === 0 ) {
-            // line is coplanar, return origin
-            if ( plane.distanceToPoint( this.origin ) === 0 ) {
-                return 0;
-            }
-            // Null is preferable to undefined since undefined means.... it is undefined
-            return null;
-        }
-        const t = - ( this.origin.dot( plane.normal ) + plane.constant ) / denominator;
-        // Return if the ray never intersects the plane
-        return t >= 0 ? t : null;
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3N( s, 6, plane.normal, plane.constant );
+        return shimRayDistanceToPlane() ?? null;
     }
     intersectPlane( plane, target ) {
-        const t = this.distanceToPlane( plane );
-        if ( t === null ) {
-            return null;
-        }
-        return this.at( t, target );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3N( s, 6, plane.normal, plane.constant );
+        return shimRayIntersectPlane() ? _bGetV3( s, _B_OUT, target ) : null;
     }
     intersectsPlane( plane ) {
-        // check if the ray lies on the plane first
-        const distToPoint = plane.distanceToPoint( this.origin );
-        if ( distToPoint === 0 ) {
-            return true;
-        }
-        const denominator = plane.normal.dot( this.direction );
-        if ( denominator * distToPoint < 0 ) {
-            return true;
-        }
-        // ray origin is behind the plane (and is pointing behind it)
-        return false;
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bV3N( s, 6, plane.normal, plane.constant );
+        return shimRayIntersectsPlane();
     }
     intersectBox( box, target ) {
-        let tmin, tmax, tymin, tymax, tzmin, tzmax;
-        const invdirx = 1 / this.direction.x,
-            invdiry = 1 / this.direction.y,
-            invdirz = 1 / this.direction.z;
-        const origin = this.origin;
-        if ( invdirx >= 0 ) {
-            tmin = ( box.min.x - origin.x ) * invdirx;
-            tmax = ( box.max.x - origin.x ) * invdirx;
-        } else {
-            tmin = ( box.max.x - origin.x ) * invdirx;
-            tmax = ( box.min.x - origin.x ) * invdirx;
-        }
-        if ( invdiry >= 0 ) {
-            tymin = ( box.min.y - origin.y ) * invdiry;
-            tymax = ( box.max.y - origin.y ) * invdiry;
-        } else {
-            tymin = ( box.max.y - origin.y ) * invdiry;
-            tymax = ( box.min.y - origin.y ) * invdiry;
-        }
-        if ( ( tmin > tymax ) || ( tymin > tmax ) ) return null;
-        if ( tymin > tmin || isNaN( tmin ) ) tmin = tymin;
-        if ( tymax < tmax || isNaN( tmax ) ) tmax = tymax;
-        if ( invdirz >= 0 ) {
-            tzmin = ( box.min.z - origin.z ) * invdirz;
-            tzmax = ( box.max.z - origin.z ) * invdirz;
-        } else {
-            tzmin = ( box.max.z - origin.z ) * invdirz;
-            tzmax = ( box.min.z - origin.z ) * invdirz;
-        }
-        if ( ( tmin > tzmax ) || ( tzmin > tmax ) ) return null;
-        if ( tzmin > tmin || tmin !== tmin ) tmin = tzmin;
-        if ( tzmax < tmax || tmax !== tmax ) tmax = tzmax;
-        //return point closest to the ray (positive side)
-        if ( tmax < 0 ) return null;
-        return this.at( tmin >= 0 ? tmin : tmax, target );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bBox3( s, 6, box );
+        return shimRayIntersectBox() ? _bGetV3( s, _B_OUT, target ) : null;
     }
     intersectsBox( box ) {
-        return this.intersectBox( box, _ray_vector ) !== null;
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bBox3( s, 6, box );
+        return shimRayIntersectsBox();
     }
     intersectTriangle( a, b, c, backfaceCulling, target ) {
-        // Compute the offset origin, edges, and normal.
-        // from https://github.com/pmjoniak/GeometricTools/blob/master/GTEngine/Include/Mathematics/GteIntrRay3Triangle3.h
-        _ray_edge1.subVectors( b, a );
-        _ray_edge2.subVectors( c, a );
-        _ray_normal.crossVectors( _ray_edge1, _ray_edge2 );
-        // Solve Q + t*D = b1*E1 + b2*E2 (Q = kDiff, D = ray direction,
-        // E1 = kEdge1, E2 = kEdge2, N = Cross(E1,E2)) by
-        //   |Dot(D,N)|*b1 = sign(Dot(D,N))*Dot(D,Cross(Q,E2))
-        //   |Dot(D,N)|*b2 = sign(Dot(D,N))*Dot(D,Cross(E1,Q))
-        //   |Dot(D,N)|*t = -sign(Dot(D,N))*Dot(Q,N)
-        let DdN = this.direction.dot( _ray_normal );
-        let sign;
-        if ( DdN > 0 ) {
-            if ( backfaceCulling ) return null;
-            sign = 1;
-        } else if ( DdN < 0 ) {
-            sign = - 1;
-            DdN = - DdN;
-        } else {
-            return null;
-        }
-        _ray_diff.subVectors( this.origin, a );
-        const DdQxE2 = sign * this.direction.dot( _ray_edge2.crossVectors( _ray_diff, _ray_edge2 ) );
-        // b1 < 0, no intersection
-        if ( DdQxE2 < 0 ) {
-            return null;
-        }
-        const DdE1xQ = sign * this.direction.dot( _ray_edge1.cross( _ray_diff ) );
-        // b2 < 0, no intersection
-        if ( DdE1xQ < 0 ) {
-            return null;
-        }
-        // b1+b2 > 1, no intersection
-        if ( DdQxE2 + DdE1xQ > DdN ) {
-            return null;
-        }
-        // Line intersects triangle, check if ray does.
-        const QdN = - sign * _ray_diff.dot( _ray_normal );
-        // t < 0, no intersection
-        if ( QdN < 0 ) {
-            return null;
-        }
-        // Ray intersects triangle.
-        return this.at( QdN / DdN, target );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bTri( s, 6, a, b, c );
+        s[ 15 ] = backfaceCulling ? 1 : 0;
+        return shimRayIntersectTriangle() ? _bGetV3( s, _B_OUT, target ) : null;
     }
     applyMatrix4( matrix4 ) {
-        this.origin.applyMatrix4( matrix4 );
-        this.direction.transformDirection( matrix4 );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.origin, this.direction );
+        _bMat( s, 6, matrix4 );
+        shimRayApplyMatrix4();
+        _bGetV3( s, 0, this.origin );
+        _bGetV3( s, 3, this.direction );
         return this;
     }
     equals( ray ) {
@@ -3806,15 +3151,16 @@ export class Plane {
         return this;
     }
     setFromNormalAndCoplanarPoint( normal, point ) {
-        this.normal.copy( normal );
-        this.constant = - point.dot( this.normal );
-        return this;
+        const s = _shimScratch();
+        _bV3V3( s, 0, normal, point );
+        shimPlaneSetFromNormalAndCoplanarPoint();
+        return _bGetPlane( s, 0, this );
     }
     setFromCoplanarPoints( a, b, c ) {
-        const normal = _plane_vector1.subVectors( c, b ).cross( _plane_vector2.subVectors( a, b ) ).normalize();
-        // Q: should an error be thrown if normal is zero (e.g. degenerate plane)?
-        this.setFromNormalAndCoplanarPoint( normal, a );
-        return this;
+        const s = _shimScratch();
+        _bTri( s, 0, a, b, c );
+        shimPlaneSetFromCoplanarPoints();
+        return _bGetPlane( s, 0, this );
     }
     copy( plane ) {
         this.normal.copy( plane.normal );
@@ -3822,48 +3168,47 @@ export class Plane {
         return this;
     }
     normalize() {
-        // Note: will lead to a divide by zero if the plane is invalid.
-        const inverseNormalLength = 1.0 / this.normal.length();
-        this.normal.multiplyScalar( inverseNormalLength );
-        this.constant *= inverseNormalLength;
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        shimPlaneNormalize();
+        return _bGetPlane( s, 0, this );
     }
     negate() {
-        this.constant *= - 1;
-        this.normal.negate();
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        shimPlaneNegate();
+        return _bGetPlane( s, 0, this );
     }
     distanceToPoint( point ) {
-        return this.normal.dot( point ) + this.constant;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3( s, 4, point );
+        return shimPlaneDistanceToPoint();
     }
     distanceToSphere( sphere ) {
-        return this.distanceToPoint( sphere.center ) - sphere.radius;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3N( s, 4, sphere.center, sphere.radius );
+        return shimPlaneDistanceToSphere();
     }
     projectPoint( point, target ) {
-        return target.copy( point ).addScaledVector( this.normal, - this.distanceToPoint( point ) );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3( s, 4, point );
+        shimPlaneProjectPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     intersectLine( line, target ) {
-        const direction = line.delta( _plane_vector1 );
-        const denominator = this.normal.dot( direction );
-        if ( denominator === 0 ) {
-            // line is coplanar, return origin
-            if ( this.distanceToPoint( line.start ) === 0 ) {
-                return target.copy( line.start );
-            }
-            // Unsure if this is the correct method to handle this case.
-            return null;
-        }
-        const t = - ( line.start.dot( this.normal ) + this.constant ) / denominator;
-        if ( t < 0 || t > 1 ) {
-            return null;
-        }
-        return target.copy( line.start ).addScaledVector( direction, t );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3V3( s, 4, line.start, line.end );
+        return shimPlaneIntersectLine() ? _bGetV3( s, _B_OUT, target ) : null;
     }
     intersectsLine( line ) {
-        // Note: this tests if a line intersects the plane, not whether it (or its end-points) are coplanar with it.
-        const startSign = this.distanceToPoint( line.start );
-        const endSign = this.distanceToPoint( line.end );
-        return ( startSign < 0 && endSign > 0 ) || ( endSign < 0 && startSign > 0 );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3V3( s, 4, line.start, line.end );
+        return shimPlaneIntersectsLine();
     }
     intersectsBox( box ) {
         return box.intersectsPlane( this );
@@ -3872,18 +3217,26 @@ export class Plane {
         return sphere.intersectsPlane( this );
     }
     coplanarPoint( target ) {
-        return target.copy( this.normal ).multiplyScalar( - this.constant );
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        shimPlaneCoplanarPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     applyMatrix4( matrix, optionalNormalMatrix ) {
-        const normalMatrix = optionalNormalMatrix || _plane_normalMatrix.getNormalMatrix( matrix );
-        const referencePoint = this.coplanarPoint( _plane_vector1 ).applyMatrix4( matrix );
-        const normal = this.normal.applyMatrix3( normalMatrix ).normalize();
-        this.constant = - referencePoint.dot( normal );
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bMat( s, 4, matrix );
+        s[ 20 ] = optionalNormalMatrix ? 1 : 0;
+        if ( optionalNormalMatrix ) _bMat( s, 21, optionalNormalMatrix );
+        shimPlaneApplyMatrix4();
+        return _bGetPlane( s, 0, this );
     }
     translate( offset ) {
-        this.constant -= offset.dot( this.normal );
-        return this;
+        const s = _shimScratch();
+        _bV3N( s, 0, this.normal, this.constant );
+        _bV3( s, 4, offset );
+        shimPlaneTranslate();
+        return _bGetPlane( s, 0, this );
     }
     equals( plane ) {
         return plane.normal.equals( this.normal ) && ( plane.constant === this.constant );
@@ -3899,64 +3252,45 @@ export class Triangle {
         this.c = c;
     }
     static getNormal( a, b, c, target ) {
-        target.subVectors( c, b );
-        _tri_v0.subVectors( a, b );
-        target.cross( _tri_v0 );
-        const targetLengthSq = target.lengthSq();
-        if ( targetLengthSq > 0 ) {
-            return target.multiplyScalar( 1 / Math.sqrt( targetLengthSq ) );
-        }
-        return target.set( 0, 0, 0 );
+        const s = _shimScratch();
+        _bTri( s, 0, a, b, c );
+        shimTriangleGetNormal();
+        return _bGetV3( s, _B_OUT, target );
     }
-    // static/instance method to calculate barycentric coordinates
-    // based on: http://www.blackpawn.com/texts/pointinpoly/default.html
+    // barycentric coordinates; based on: http://www.blackpawn.com/texts/pointinpoly/default.html
     static getBarycoord( point, a, b, c, target ) {
-        _tri_v0.subVectors( c, a );
-        _tri_v1.subVectors( b, a );
-        _tri_v2.subVectors( point, a );
-        const dot00 = _tri_v0.dot( _tri_v0 );
-        const dot01 = _tri_v0.dot( _tri_v1 );
-        const dot02 = _tri_v0.dot( _tri_v2 );
-        const dot11 = _tri_v1.dot( _tri_v1 );
-        const dot12 = _tri_v1.dot( _tri_v2 );
-        const denom = ( dot00 * dot11 - dot01 * dot01 );
-        // collinear or singular triangle
-        if ( denom === 0 ) {
-            target.set( 0, 0, 0 );
-            return null;
-        }
-        const invDenom = 1 / denom;
-        const u = ( dot11 * dot02 - dot01 * dot12 ) * invDenom;
-        const v = ( dot00 * dot12 - dot01 * dot02 ) * invDenom;
-        // barycentric coordinates must always sum to 1
-        return target.set( 1 - u - v, v, u );
+        const s = _shimScratch();
+        _bTri( s, 0, a, b, c );
+        _bV3( s, 9, point );
+        const ok = shimTriangleGetBarycoord();
+        _bGetV3( s, _B_OUT, target );
+        return ok ? target : null;
     }
     static containsPoint( point, a, b, c ) {
-        // if the triangle is degenerate then we can't contain a point
-        if ( this.getBarycoord( point, a, b, c, _tri_v3 ) === null ) {
-            return false;
-        }
-        return ( _tri_v3.x >= 0 ) && ( _tri_v3.y >= 0 ) && ( ( _tri_v3.x + _tri_v3.y ) <= 1 );
+        const s = _shimScratch();
+        _bTri( s, 0, a, b, c );
+        _bV3( s, 9, point );
+        return shimTriangleContainsPoint();
     }
     static getInterpolation( point, p1, p2, p3, v1, v2, v3, target ) {
-        if ( this.getBarycoord( point, p1, p2, p3, _tri_v3 ) === null ) {
-            target.x = 0;
-            target.y = 0;
-            if ( 'z' in target ) target.z = 0;
-            if ( 'w' in target ) target.w = 0;
-            return null;
-        }
-        target.setScalar( 0 );
-        target.addScaledVector( v1, _tri_v3.x );
-        target.addScaledVector( v2, _tri_v3.y );
-        target.addScaledVector( v3, _tri_v3.z );
-        return target;
+        const s = _shimScratch();
+        _bTri( s, 0, p1, p2, p3 );
+        _bV3( s, 9, point );
+        _bV4( s, 12, v1 );
+        _bV4( s, 16, v2 );
+        _bV4( s, 20, v3 );
+        const ok = shimTriangleGetInterpolation();
+        target.x = s[ _B_OUT ];
+        target.y = s[ _B_OUT + 1 ];
+        if ( 'z' in target ) target.z = s[ _B_OUT + 2 ];
+        if ( 'w' in target ) target.w = s[ _B_OUT + 3 ];
+        return ok ? target : null;
     }
     static isFrontFacing( a, b, c, direction ) {
-        _tri_v0.subVectors( c, b );
-        _tri_v1.subVectors( a, b );
-        // strictly front facing
-        return ( _tri_v0.cross( _tri_v1 ).dot( direction ) < 0 ) ? true : false;
+        const s = _shimScratch();
+        _bTri( s, 0, a, b, c );
+        _bV3( s, 9, direction );
+        return shimTriangleIsFrontFacing();
     }
     set( a, b, c ) {
         this.a.copy( a );
@@ -3986,12 +3320,14 @@ export class Triangle {
         return this;
     }
     getArea() {
-        _tri_v0.subVectors( this.c, this.b );
-        _tri_v1.subVectors( this.a, this.b );
-        return _tri_v0.cross( _tri_v1 ).length() * 0.5;
+        _bTri( _shimScratch(), 0, this.a, this.b, this.c );
+        return shimTriangleGetArea();
     }
     getMidpoint( target ) {
-        return target.addVectors( this.a, this.b ).add( this.c ).multiplyScalar( 1 / 3 );
+        const s = _shimScratch();
+        _bTri( s, 0, this.a, this.b, this.c );
+        shimTriangleGetMidpoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     getNormal( target ) {
         return Triangle.getNormal( this.a, this.b, this.c, target );
@@ -4015,61 +3351,11 @@ export class Triangle {
         return box.intersectsTriangle( this );
     }
     closestPointToPoint( p, target ) {
-        const a = this.a, b = this.b, c = this.c;
-        let v, w;
-        // algorithm thanks to Real-Time Collision Detection by Christer Ericson,
-        // published by Morgan Kaufmann Publishers, (c) 2005 Elsevier Inc.,
-        // under the accompanying license; see chapter 5.1.5 for detailed explanation.
-        // basically, we're distinguishing which of the voronoi regions of the triangle
-        // the point lies in with the minimum amount of redundant computation.
-        _tri_vab.subVectors( b, a );
-        _tri_vac.subVectors( c, a );
-        _tri_vap.subVectors( p, a );
-        const d1 = _tri_vab.dot( _tri_vap );
-        const d2 = _tri_vac.dot( _tri_vap );
-        if ( d1 <= 0 && d2 <= 0 ) {
-            // vertex region of A; barycentric coords (1, 0, 0)
-            return target.copy( a );
-        }
-        _tri_vbp.subVectors( p, b );
-        const d3 = _tri_vab.dot( _tri_vbp );
-        const d4 = _tri_vac.dot( _tri_vbp );
-        if ( d3 >= 0 && d4 <= d3 ) {
-            // vertex region of B; barycentric coords (0, 1, 0)
-            return target.copy( b );
-        }
-        const vc = d1 * d4 - d3 * d2;
-        if ( vc <= 0 && d1 >= 0 && d3 <= 0 ) {
-            v = d1 / ( d1 - d3 );
-            // edge region of AB; barycentric coords (1-v, v, 0)
-            return target.copy( a ).addScaledVector( _tri_vab, v );
-        }
-        _tri_vcp.subVectors( p, c );
-        const d5 = _tri_vab.dot( _tri_vcp );
-        const d6 = _tri_vac.dot( _tri_vcp );
-        if ( d6 >= 0 && d5 <= d6 ) {
-            // vertex region of C; barycentric coords (0, 0, 1)
-            return target.copy( c );
-        }
-        const vb = d5 * d2 - d1 * d6;
-        if ( vb <= 0 && d2 >= 0 && d6 <= 0 ) {
-            w = d2 / ( d2 - d6 );
-            // edge region of AC; barycentric coords (1-w, 0, w)
-            return target.copy( a ).addScaledVector( _tri_vac, w );
-        }
-        const va = d3 * d6 - d5 * d4;
-        if ( va <= 0 && ( d4 - d3 ) >= 0 && ( d5 - d6 ) >= 0 ) {
-            _tri_vbc.subVectors( c, b );
-            w = ( d4 - d3 ) / ( ( d4 - d3 ) + ( d5 - d6 ) );
-            // edge region of BC; barycentric coords (0, 1-w, w)
-            return target.copy( b ).addScaledVector( _tri_vbc, w ); // edge region of BC
-        }
-        // face region
-        const denom = 1 / ( va + vb + vc );
-        // u = va * denom
-        v = vb * denom;
-        w = vc * denom;
-        return target.copy( a ).addScaledVector( _tri_vab, v ).addScaledVector( _tri_vac, w );
+        const s = _shimScratch();
+        _bTri( s, 0, this.a, this.b, this.c );
+        _bV3( s, 9, p );
+        shimTriangleClosestPointToPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     equals( triangle ) {
         return triangle.a.equals( this.a ) && triangle.b.equals( this.b ) && triangle.c.equals( this.c );
@@ -4090,82 +3376,55 @@ export class Frustum {
         return this;
     }
     copy( frustum ) {
-        const planes = this.planes;
-        for ( let i = 0; i < 6; i ++ ) {
-            planes[ i ].copy( frustum.planes[ i ] );
-        }
-        return this;
+        return this.set( ...frustum.planes );
     }
     setFromProjectionMatrix( m, coordinateSystem = 2000 ) {
-        const planes = this.planes;
-        const me = m.elements;
-        const me0 = me[ 0 ], me1 = me[ 1 ], me2 = me[ 2 ], me3 = me[ 3 ];
-        const me4 = me[ 4 ], me5 = me[ 5 ], me6 = me[ 6 ], me7 = me[ 7 ];
-        const me8 = me[ 8 ], me9 = me[ 9 ], me10 = me[ 10 ], me11 = me[ 11 ];
-        const me12 = me[ 12 ], me13 = me[ 13 ], me14 = me[ 14 ], me15 = me[ 15 ];
-        planes[ 0 ].setComponents( me3 - me0, me7 - me4, me11 - me8, me15 - me12 ).normalize();
-        planes[ 1 ].setComponents( me3 + me0, me7 + me4, me11 + me8, me15 + me12 ).normalize();
-        planes[ 2 ].setComponents( me3 + me1, me7 + me5, me11 + me9, me15 + me13 ).normalize();
-        planes[ 3 ].setComponents( me3 - me1, me7 - me5, me11 - me9, me15 - me13 ).normalize();
-        planes[ 4 ].setComponents( me3 - me2, me7 - me6, me11 - me10, me15 - me14 ).normalize();
-        if ( coordinateSystem === 2000 ) {
-            planes[ 5 ].setComponents( me3 + me2, me7 + me6, me11 + me10, me15 + me14 ).normalize();
-        } else if ( coordinateSystem === 2001 ) {
-            planes[ 5 ].setComponents( me2, me6, me10, me14 ).normalize();
-        } else {
+        const s = _shimScratch();
+        _bMat( s, 0, m );
+        s[ 16 ] = coordinateSystem;
+        if ( ! shimFrustumSetFromProjectionMatrix() ) {
             throw new Error( 'THREE.Frustum.setFromProjectionMatrix(): Invalid coordinate system: ' + coordinateSystem );
         }
-        return this;
+        return _bGetFrustum( s, _B_OUT, this );
     }
     intersectsObject( object ) {
+        let sphere;
         if ( object.boundingSphere !== undefined ) {
             if ( object.boundingSphere === null ) object.computeBoundingSphere();
-            _frustum_sphere.copy( object.boundingSphere ).applyMatrix4( object.matrixWorld );
+            sphere = object.boundingSphere;
         } else {
-            _frustum_sphere.copy( _geometryBoundingSphere( _boundsGeometryOf( object ) ) ).applyMatrix4( object.matrixWorld );
+            sphere = _geometryBoundingSphere( _boundsGeometryOf( object ) );
         }
-        return this.intersectsSphere( _frustum_sphere );
+        // `intersectsSphere( sphere.clone().applyMatrix4( object.matrixWorld ) )`
+        const s = _shimScratch();
+        _bFrustum( s, 0, this );
+        _bV3N( s, 24, sphere.center, sphere.radius );
+        _bMat( s, 28, object.matrixWorld );
+        return shimFrustumIntersectsSphereTransformed();
     }
     intersectsSprite( sprite ) {
-        _frustum_sphere.center.set( 0, 0, 0 );
-        _frustum_sphere.radius = 0.7071067811865476;
-        _frustum_sphere.applyMatrix4( sprite.matrixWorld );
-        return this.intersectsSphere( _frustum_sphere );
+        const s = _shimScratch();
+        _bFrustum( s, 0, this );
+        _bMat( s, 24, sprite.matrixWorld );
+        return shimFrustumIntersectsSprite();
     }
     intersectsSphere( sphere ) {
-        const planes = this.planes;
-        const center = sphere.center;
-        const negRadius = - sphere.radius;
-        for ( let i = 0; i < 6; i ++ ) {
-            const distance = planes[ i ].distanceToPoint( center );
-            if ( distance < negRadius ) {
-                return false;
-            }
-        }
-        return true;
+        const s = _shimScratch();
+        _bFrustum( s, 0, this );
+        _bV3N( s, 24, sphere.center, sphere.radius );
+        return shimFrustumIntersectsSphere();
     }
     intersectsBox( box ) {
-        const planes = this.planes;
-        for ( let i = 0; i < 6; i ++ ) {
-            const plane = planes[ i ];
-            // corner at max distance
-            _frustum_vector.x = plane.normal.x > 0 ? box.max.x : box.min.x;
-            _frustum_vector.y = plane.normal.y > 0 ? box.max.y : box.min.y;
-            _frustum_vector.z = plane.normal.z > 0 ? box.max.z : box.min.z;
-            if ( plane.distanceToPoint( _frustum_vector ) < 0 ) {
-                return false;
-            }
-        }
-        return true;
+        const s = _shimScratch();
+        _bFrustum( s, 0, this );
+        _bBox3( s, 24, box );
+        return shimFrustumIntersectsBox();
     }
     containsPoint( point ) {
-        const planes = this.planes;
-        for ( let i = 0; i < 6; i ++ ) {
-            if ( planes[ i ].distanceToPoint( point ) < 0 ) {
-                return false;
-            }
-        }
-        return true;
+        const s = _shimScratch();
+        _bFrustum( s, 0, this );
+        _bV3( s, 24, point );
+        return shimFrustumContainsPoint();
     }
     clone() {
         return new this.constructor().copy( this );
@@ -4192,22 +3451,18 @@ export class Spherical {
     }
     // restrict phi to be between EPS and PI-EPS
     makeSafe() {
-        const EPS = 0.000001;
-        this.phi = Math.max( EPS, Math.min( Math.PI - EPS, this.phi ) );
+        this.phi = shimSphericalMakeSafe( this.phi );
         return this;
     }
     setFromVector3( v ) {
         return this.setFromCartesianCoords( v.x, v.y, v.z );
     }
     setFromCartesianCoords( x, y, z ) {
-        this.radius = Math.sqrt( x * x + y * y + z * z );
-        if ( this.radius === 0 ) {
-            this.theta = 0;
-            this.phi = 0;
-        } else {
-            this.theta = Math.atan2( x, z );
-            this.phi = Math.acos( MathUtils.clamp( y / this.radius, - 1, 1 ) );
-        }
+        shimSphericalSetFromCartesianCoords( x, y, z );
+        const s = _shimScratch();
+        this.radius = s[ _B_OUT ];
+        this.phi = s[ _B_OUT + 1 ];
+        this.theta = s[ _B_OUT + 2 ];
         return this;
     }
     clone() {
@@ -4237,9 +3492,11 @@ export class Cylindrical {
         return this.setFromCartesianCoords( v.x, v.y, v.z );
     }
     setFromCartesianCoords( x, y, z ) {
-        this.radius = Math.sqrt( x * x + z * z );
-        this.theta = Math.atan2( x, z );
-        this.y = y;
+        shimCylindricalSetFromCartesianCoords( x, y, z );
+        const s = _shimScratch();
+        this.radius = s[ _B_OUT ];
+        this.theta = s[ _B_OUT + 1 ];
+        this.y = s[ _B_OUT + 2 ];
         return this;
     }
     clone() {
@@ -4262,38 +3519,54 @@ export class Line3 {
         return this;
     }
     getCenter( target ) {
-        return target.addVectors( this.start, this.end ).multiplyScalar( 0.5 );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        shimLine3GetCenter();
+        return _bGetV3( s, _B_OUT, target );
     }
     delta( target ) {
-        return target.subVectors( this.end, this.start );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        shimLine3Delta();
+        return _bGetV3( s, _B_OUT, target );
     }
     distanceSq() {
-        return this.start.distanceToSquared( this.end );
+        _bV3V3( _shimScratch(), 0, this.start, this.end );
+        return shimLine3DistanceSq();
     }
     distance() {
-        return this.start.distanceTo( this.end );
+        _bV3V3( _shimScratch(), 0, this.start, this.end );
+        return shimLine3Distance();
     }
     at( t, target ) {
-        return this.delta( target ).multiplyScalar( t ).add( this.start );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        s[ 6 ] = t;
+        shimLine3At();
+        return _bGetV3( s, _B_OUT, target );
     }
     closestPointToPointParameter( point, clampToLine ) {
-        _line3_startP.subVectors( point, this.start );
-        _line3_startEnd.subVectors( this.end, this.start );
-        const startEnd2 = _line3_startEnd.dot( _line3_startEnd );
-        const startEnd_startP = _line3_startEnd.dot( _line3_startP );
-        let t = startEnd_startP / startEnd2;
-        if ( clampToLine ) {
-            t = MathUtils.clamp( t, 0, 1 );
-        }
-        return t;
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        _bV3( s, 6, point );
+        s[ 9 ] = clampToLine ? 1 : 0;
+        return shimLine3ClosestPointToPointParameter();
     }
     closestPointToPoint( point, clampToLine, target ) {
-        const t = this.closestPointToPointParameter( point, clampToLine );
-        return this.delta( target ).multiplyScalar( t ).add( this.start );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        _bV3( s, 6, point );
+        s[ 9 ] = clampToLine ? 1 : 0;
+        shimLine3ClosestPointToPoint();
+        return _bGetV3( s, _B_OUT, target );
     }
     applyMatrix4( matrix ) {
-        this.start.applyMatrix4( matrix );
-        this.end.applyMatrix4( matrix );
+        const s = _shimScratch();
+        _bV3V3( s, 0, this.start, this.end );
+        _bMat( s, 6, matrix );
+        shimLine3ApplyMatrix4();
+        _bGetV3( s, 0, this.start );
+        _bGetV3( s, 3, this.end );
         return this;
     }
     equals( line ) {
@@ -4307,94 +3580,7 @@ export class Line3 {
 // module level), declared once every class they construct exists.
 const _v3_vector = new Vector3();
 const _v3_quaternion = new Quaternion();
-const _m3_m3 = new Matrix3();
-const _box2_vector = new Vector2();
-const _box3_points = [
-    new Vector3(),
-    new Vector3(),
-    new Vector3(),
-    new Vector3(),
-    new Vector3(),
-    new Vector3(),
-    new Vector3(),
-    new Vector3()
-];
-
-const _box3_vector = new Vector3();
-
 const _box3_box = new Box3();
-
-// triangle centered vertices
-
-const _box3_v0 = new Vector3();
-const _box3_v1 = new Vector3();
-const _box3_v2 = new Vector3();
-
-// triangle edge vectors
-
-const _box3_f0 = new Vector3();
-const _box3_f1 = new Vector3();
-const _box3_f2 = new Vector3();
-
-const _box3_center = new Vector3();
-const _box3_extents = new Vector3();
-const _box3_triangleNormal = new Vector3();
-const _box3_testAxis = new Vector3();
-
-function _box3_satForAxes( axes, v0, v1, v2, extents ) {
-
-    for ( let i = 0, j = axes.length - 3; i <= j; i += 3 ) {
-
-        _box3_testAxis.fromArray( axes, i );
-        // project the aabb onto the separating axis
-        const r = extents.x * Math.abs( _box3_testAxis.x ) + extents.y * Math.abs( _box3_testAxis.y ) + extents.z * Math.abs( _box3_testAxis.z );
-        // project all 3 vertices of the triangle onto the separating axis
-        const p0 = v0.dot( _box3_testAxis );
-        const p1 = v1.dot( _box3_testAxis );
-        const p2 = v2.dot( _box3_testAxis );
-        // actual test, basically see if either of the most extreme of the triangle points intersects r
-        if ( Math.max( - Math.max( p0, p1, p2 ), Math.min( p0, p1, p2 ) ) > r ) {
-
-            // points of the projected triangle are outside the projected half-length of the aabb
-            // the axis is separating and we can exit
-            return false;
-
-        }
-
-    }
-
-    return true;
-
-}
-const _sphere_box = new Box3();
-const _sphere_v1 = new Vector3();
-const _sphere_v2 = new Vector3();
-const _ray_vector = new Vector3();
-const _ray_segCenter = new Vector3();
-const _ray_segDir = new Vector3();
-const _ray_diff = new Vector3();
-
-const _ray_edge1 = new Vector3();
-const _ray_edge2 = new Vector3();
-const _ray_normal = new Vector3();
-const _plane_vector1 = new Vector3();
-const _plane_vector2 = new Vector3();
-const _plane_normalMatrix = new Matrix3();
-const _tri_v0 = new Vector3();
-const _tri_v1 = new Vector3();
-const _tri_v2 = new Vector3();
-const _tri_v3 = new Vector3();
-
-const _tri_vab = new Vector3();
-const _tri_vac = new Vector3();
-const _tri_vbc = new Vector3();
-const _tri_vap = new Vector3();
-const _tri_vbp = new Vector3();
-const _tri_vcp = new Vector3();
-const _frustum_sphere = new Sphere();
-const _frustum_vector = new Vector3();
-const _line3_startP = new Vector3();
-const _line3_startEnd = new Vector3();
 
 // ---- Bounds from scene data (Rust: `src/wasm/math.rs`) ----
 /// three.js's shared Sprite geometry (a unit quad), for the bounds of a
@@ -4406,7 +3592,7 @@ function _boundsGeometryOf( object ) {
     if ( object.isSprite !== true ) return undefined;
     if ( _spriteBoundsGeometry === null ) {
         _spriteBoundsGeometry = new BufferGeometry();
-        _spriteBoundsGeometry.setAttribute( 'position', new BufferAttribute( new Float32Array( [ - 0.5, - 0.5, 0, 0.5, - 0.5, 0, 0.5, 0.5, 0, - 0.5, 0.5, 0 ] ), 3 ) );
+        _spriteBoundsGeometry.setAttribute( 'position', new BufferAttribute( new Float32Array( shimGeomQuadCorners() ), 3 ) );
     }
     return _spriteBoundsGeometry;
 }
@@ -4453,9 +3639,6 @@ function _geometryBoundingSphere( geometry ) {
 }
 const _skinBoundsMatrix = new Matrix4();
 // InstancedMesh.computeBoundingBox / computeBoundingSphere scratch.
-const _instanceLocalMatrix = new Matrix4();
-const _instanceBox = new Box3();
-const _instanceSphere = new Sphere();
 /// The bounds of an object's vertices one by one, from its mirrored node
 /// (`WebScene.vertexBounds`): `mode` 0 a box `[min, max]`, 1 a sphere
 /// `[center, radius]`; placed by `matrix` when given. A mesh's vertices are
@@ -4476,9 +3659,8 @@ function _objectVertexBounds( object, mode, matrix ) {
             skin = new Float64Array( 32 + bones.length * 16 );
             skin.set( object.bindMatrix.elements, 0 );
             skin.set( object.bindMatrixInverse.elements, 16 );
-            for ( let i = 0; i < bones.length; i ++ ) {
-                _skinBoundsMatrix.multiplyMatrices( bones[ i ].matrixWorld, skeleton.boneInverses[ i ] );
-                skin.set( _skinBoundsMatrix.elements, 32 + i * 16 );
+            for ( let i = 0, at = 32; i < bones.length; i ++, at += 16 ) { // glue: marshal
+                _skinBoundsMatrix.multiplyMatrices( bones[ i ].matrixWorld, skeleton.boneInverses[ i ] ).toArray( skin, at );
             }
         }
     }
@@ -4507,7 +3689,7 @@ function _applyMap(w, opts) {
     _syncTextureFilters(t);
     _syncTextureUv(t);
     // CanvasTexture also wraps a WebDataTexture; route either via setMapData.
-    if (t?._w?.constructor?.name === 'WebDataTexture' || t instanceof DataTexture || t instanceof CanvasTexture) w.setMapData(t._w);
+    if (t?._w instanceof WebDataTexture || t instanceof DataTexture || t instanceof CanvasTexture) w.setMapData(t._w);
     else if (t instanceof Texture) w.setMap(t._w);
 }
 // Translate three.js's numeric filter/wrap constants to our compact
@@ -4518,7 +3700,7 @@ function _syncTextureFilters(t) {
     // mipmapped or not) and wraps as three.js defines them.
     const codes = [t.magFilter ?? 1006, t.minFilter ?? 1008, t.wrapS ?? 1001, t.wrapT ?? 1001];
     const last = t._filtersSynced;
-    if (last && last.w === t._w && codes.every((v, i) => v === last.codes[i])) return false;
+    if (last && last.w === t._w && shimSameNumbers(last.codes, codes, codes.length)) return false;
     t._filtersSynced = { w: t._w, codes };
     t._w.setFilters(...codes);
     return true;
@@ -4529,20 +3711,9 @@ function _syncTextureFilters(t) {
 // first, so with `flipY` (their default) v is read the other way up — what
 // three.js's flip on upload does.
 function _textureUvRows(t) {
-    let a, b, c, d, e, f;
-    const m = t.matrix?.elements;
-    if (t.matrixAutoUpdate === false && m) {
-        [a, b, c, d, e, f] = [m[0], m[3], m[6], m[1], m[4], m[7]];
-    } else {
-        const tx = t.offset?.x ?? 0, ty = t.offset?.y ?? 0;
-        const sx = t.repeat?.x ?? 1, sy = t.repeat?.y ?? 1;
-        const cx = t.center?.x ?? 0, cy = t.center?.y ?? 0;
-        const r = t.rotation ?? 0, cs = Math.cos(r), sn = Math.sin(r);
-        a = sx * cs; b = sx * sn; c = -sx * (cs * cx + sn * cy) + cx + tx;
-        d = -sy * sn; e = sy * cs; f = -sy * (-sn * cx + cs * cy) + cy + ty;
-    }
-    if (t._topRowFirst && t.flipY !== false) { d = -d; e = -e; f = 1 - f; }
-    return [a, b, c, d, e, f];
+    const m = t.matrixAutoUpdate === false ? t.matrix?.elements : undefined;
+    return shimTextureUvRows(m, t.offset?.x ?? 0, t.offset?.y ?? 0, t.repeat?.x ?? 1, t.repeat?.y ?? 1,
+        t.center?.x ?? 0, t.center?.y ?? 0, t.rotation ?? 0, !!t._topRowFirst && t.flipY !== false);
 }
 // Push `t`'s uv matrix to its wasm texture if it changed since the last push
 // (or the wasm texture was replaced); whether it did.
@@ -4551,7 +3722,7 @@ function _syncTextureUv(t) {
     if (!w?.setUvMatrix) return false;
     const rows = _textureUvRows(t);
     const last = t._uvSynced;
-    if (last && last.w === w && rows.every((v, i) => v === last.rows[i])) return false;
+    if (last && last.w === w && shimSameNumbers(last.rows, rows, rows.length)) return false;
     t._uvSynced = { w, rows };
     w.setUvMatrix(...rows);
     // A replaced wasm texture (a loader's image arriving) starts on `uv`.
@@ -4564,20 +3735,21 @@ function _syncTextureUv(t) {
 // without one. Before each render: any map of `material` whose matrix moved,
 // or that has not been drawn yet and whose sampler state changed, is pushed
 // and re-bound wherever it is held.
+// Which slots are pushed and re-bound is decided in Rust
+// (`three_shim::materials::texture_rebind_slots` and friends).
 function _syncMaterialTextures(material) {
     if (_syncEnvRotation(material)) _materialChanged(material);
-    const keys = material?._mapKeys;
-    if (!keys) return;
-    for (const key of keys) {
-        const tex = material[key];
-        if (!tex) continue;
-        let changed = _syncTextureUv(tex);
-        if (!tex._drawn) {
-            changed = _syncTextureFilters(tex) || changed;
-            tex._drawn = true;
-        }
-        if (changed) _rebindTexture(tex);
+    const texs = [];
+    for (const key of material?._mapKeys ?? []) texs.push(material[key]);
+    const held = new Uint8Array(texs.length), drawn = new Uint8Array(texs.length);
+    for (let i = 0; i < texs.length; i++) { held[i] = !!texs[i]; drawn[i] = !!texs[i]?._drawn; }
+    const uv = new Uint8Array(texs.length), filters = new Uint8Array(texs.length);
+    for (const i of shimTextureUvSyncSlots(held)) uv[i] = _syncTextureUv(texs[i]);
+    for (const i of shimTextureFilterSyncSlots(held, drawn)) { // glue: marshal
+        filters[i] = _syncTextureFilters(texs[i]);
+        texs[i]._drawn = true;
     }
+    for (const i of shimTextureRebindSlots(uv, filters)) _rebindTexture(texs[i]); // glue: marshal
 }
 
 // Apply the cross-material `transparent`/`opacity`/`wireframe`/`emissive`
@@ -4597,9 +3769,12 @@ function _applyCommon(w, opts) {
 function _initMaterialBase(self, opts = {}) {
     // Push side through to wasm so BackSide / DoubleSide route to the no-cull
     // triangle pipeline. (FrontSide is the default; no setter needed.)
-    const sideVal = opts.side ?? 0;
-    if (sideVal !== 0 && self._w?.setSide) {
-        self._w.setSide(sideVal);
+    // `opts` over three.js's defaults (`alphaTest` and `transparent` then fall
+    // back to what the material already holds).
+    const base = shimMaterialBaseOptions(opts, self.alphaTest,
+        typeof self.transparent === 'boolean' ? self.transparent : undefined);
+    if (base.side !== 0 && self._w?.setSide) {
+        self._w.setSide(base.side);
     }
     self.uuid = self.uuid || MathUtils.generateUUID();
     self.name = opts.name ?? self.name ?? '';
@@ -4607,14 +3782,14 @@ function _initMaterialBase(self, opts = {}) {
     // three.js clipping, read by the renderer every frame (`_syncClipPlane`);
     // `clipIntersection` / `clipShadows` are kept for code that reads them.
     if (self.clippingPlanes === undefined) self.clippingPlanes = opts.clippingPlanes ?? null;
-    if (self.clipIntersection === undefined) self.clipIntersection = opts.clipIntersection ?? false;
-    if (self.clipShadows === undefined) self.clipShadows = opts.clipShadows ?? false;
+    if (self.clipIntersection === undefined) self.clipIntersection = base.clipIntersection;
+    if (self.clipShadows === undefined) self.clipShadows = base.clipShadows;
     self.onBeforeCompile = self.onBeforeCompile || null;
     // three.js `alphaTest` and `transparent`, live: the wasm material takes
     // them when they change. `transparent` always goes across as three.js's
     // flag, so an opaque material at `opacity < 1` stays opaque, as in three.js.
     if (!Object.getOwnPropertyDescriptor(self, 'alphaTest')?.get) {
-        let alphaTest = Number(opts.alphaTest ?? self.alphaTest ?? 0) || 0;
+        let alphaTest = base.alphaTest;
         Object.defineProperty(self, 'alphaTest', {
             get: () => alphaTest,
             set: (v) => {
@@ -4629,7 +3804,7 @@ function _initMaterialBase(self, opts = {}) {
         if (alphaTest > 0) self._w?.setAlphaTest?.(alphaTest);
     }
     if (!Object.getOwnPropertyDescriptor(self, 'transparent')?.get) {
-        let transparent = !!(opts.transparent ?? (typeof self.transparent === 'boolean' ? self.transparent : false));
+        let transparent = base.transparent;
         Object.defineProperty(self, 'transparent', {
             get: () => transparent,
             set: (v) => {
@@ -4655,15 +3830,20 @@ function _initMaterialBase(self, opts = {}) {
     // code; what the wasm material was last given is remembered here and
     // compared at each render (`_syncMaterialColors`), as three.js re-reads
     // its uniforms every frame.
-    self._wColors = [['color', 'setColor'], ['emissive', 'setEmissive']]
-        .filter(([key]) => self[key]?.isColor)
-        .map(([key, setter]) => { const c = self[key]; return { key, setter, obj: c, r: c.r, g: c.g, b: c.b }; });
+    const colorKeys = shimColorSlotKeys(), colorSetters = shimColorSlotSetters();
+    const isColor = new Uint32Array(colorKeys.length);
+    for (let i = 0; i < colorKeys.length; i++) isColor[i] = self[colorKeys[i]]?.isColor === true;
+    self._wColors = [];
+    for (const i of shimFlagged(isColor)) { // glue: marshal
+        const c = self[colorKeys[i]];
+        self._wColors.push({ key: colorKeys[i], setter: colorSetters[i], obj: c, r: c.r, g: c.g, b: c.b });
+    }
     // three.js `polygonOffset` / `polygonOffsetFactor` / `polygonOffsetUnits`,
     // forwarded to the wasm material whenever one of them changes.
     if (!Object.getOwnPropertyDescriptor(self, 'polygonOffset')) {
-        const po = { on: opts.polygonOffset === true, factor: opts.polygonOffsetFactor ?? 0, units: opts.polygonOffsetUnits ?? 0 };
+        const po = { on: base.polygonOffset, factor: base.polygonOffsetFactor, units: base.polygonOffsetUnits };
         const push = () => self._w?.setPolygonOffset?.(po.on, po.factor, po.units);
-        for (const [k, f] of [['polygonOffset', 'on'], ['polygonOffsetFactor', 'factor'], ['polygonOffsetUnits', 'units']]) {
+        for (const [k, f] of [['polygonOffset', 'on'], ['polygonOffsetFactor', 'factor'], ['polygonOffsetUnits', 'units']]) { // glue: marshal
             Object.defineProperty(self, k, {
                 get: () => po[f],
                 set: (v) => { po[f] = f === 'on' ? !!v : Number(v) || 0; push(); },
@@ -4679,10 +3859,10 @@ function _initMaterialBase(self, opts = {}) {
     // writes depth unless `depthWrite` is false, as in three.js.
     if (!Object.getOwnPropertyDescriptor(self, 'depthTest')) {
         const rs = {
-            depthTest: opts.depthTest ?? true,
-            depthWrite: opts.depthWrite ?? true,
-            depthFunc: opts.depthFunc ?? LessEqualDepth,
-            colorWrite: opts.colorWrite ?? true,
+            depthTest: base.depthTest,
+            depthWrite: base.depthWrite,
+            depthFunc: base.depthFunc,
+            colorWrite: base.colorWrite,
         };
         self._pushRenderState = () => {
             self._w?.setRenderState?.(rs.depthTest, rs.depthWrite, rs.depthFunc, rs.colorWrite);
@@ -4690,7 +3870,7 @@ function _initMaterialBase(self, opts = {}) {
             self._w?.setAlphaTest?.(self.alphaTest ?? 0);
             if (typeof self.transparent === 'boolean') self._w?.setTransparent?.(self.transparent);
         };
-        for (const k of Object.keys(rs)) {
+        for (const k of Object.keys(rs)) { // glue: marshal
             Object.defineProperty(self, k, {
                 get: () => rs[k],
                 set: (v) => {
@@ -4707,7 +3887,7 @@ function _initMaterialBase(self, opts = {}) {
     }
     // three.js `toneMapped`, forwarded to the wasm material when it changes.
     if (!Object.getOwnPropertyDescriptor(self, 'toneMapped')) {
-        let toneMapped = opts.toneMapped ?? true;
+        let toneMapped = base.toneMapped;
         Object.defineProperty(self, 'toneMapped', {
             get: () => toneMapped,
             set: (v) => { toneMapped = !!v; self._w?.setToneMapped?.(toneMapped); _materialChanged(self); },
@@ -4715,11 +3895,11 @@ function _initMaterialBase(self, opts = {}) {
         });
         if (!toneMapped) self._w?.setToneMapped?.(false);
     }
-    self.blending = opts.blending ?? 1;
-    self.side = opts.side ?? 0;
-    self.opacity = opts.opacity ?? 1;
-    self.visible = opts.visible ?? true;
-    self.wireframe = opts.wireframe ?? false;
+    self.blending = base.blending;
+    self.side = base.side;
+    self.opacity = base.opacity;
+    self.visible = base.visible;
+    self.wireframe = base.wireframe;
     self.version = 0;
     // three.js `material.needsUpdate = true`: the objects drawn with it take its
     // current wasm state at the next sync.
@@ -4727,7 +3907,7 @@ function _initMaterialBase(self, opts = {}) {
         get() { return false; },
         set(v) {
             if (v !== true) return;
-            self.version++;
+            self.version = shimMaterialNextVersion(self.version);
             // `opacity` is a plain field (an animation track writes it, then
             // sets needsUpdate): the material re-reads it here.
             if (typeof self.opacity === 'number' && self._w?.setOpacity && !Object.getOwnPropertyDescriptor(self, 'opacity')?.set) {
@@ -4786,30 +3966,19 @@ export class ShaderMaterial {
         // A bare string is the common case and reads better than `{fragment}`.
         const o = typeof opts === 'string' ? { fragment: opts } : (opts || {});
         this._sm = new WebShaderMaterial(o.fragment ?? o.fragmentShader ?? '');
-        if (o.vertex ?? o.vertexShader) this._sm.setVertex(o.vertex ?? o.vertexShader);
-        // `uniforms` as three.js spells it is `{ name: { value } }`, which has
-        // no meaning against a WGSL uniform block — there are no names to bind
-        // to. An array is this renderer's spelling and goes straight in.
-        if (Array.isArray(o.uniforms) || ArrayBuffer.isView(o.uniforms)) {
-            this._sm.setData(Float32Array.from(o.uniforms));
-        }
-        for (let i = 0; i < 3; i++) {
-            const data = o['storage' + i];
-            if (data) this._sm.setStorage(i, Float32Array.from(data));
-        }
-        if (o.transparent) this._sm.setTransparent(true);
-        if (o.opacity !== undefined) this._sm.setOpacity(o.opacity);
-        if (o.side) this._sm.setSide(o.side);
-        if (o.depthWrite !== undefined) this._sm.setDepthWrite(!!o.depthWrite);
-        if (o.screenSpace) this._sm.setScreenSpace(true);
-        // three.js `alphaToCoverage` (the WGSL returns `coverage_alpha(c)`,
-        // or its samples through `frag_out`).
-        if (o.alphaToCoverage) this._sm.setAlphaToCoverage(true);
+        // The vertex stage, an array `uniforms` (three.js's `{ name: { value } }`
+        // has no meaning against a WGSL uniform block and stays JS-side),
+        // `storage0`..`storage2`, and the pipeline flags: transparent,
+        // opacity, side, depthWrite, screenSpace and three.js `alphaToCoverage`
+        // (the WGSL returns `coverage_alpha(c)`, or its samples through
+        // `frag_out`).
+        shimShaderMaterialApply(this._sm, o);
         // three.js Data3DTextures for u_vol0 / u_vol1 (uploaded on the GPU the
         // renderer opened — at once if it exists, else on the first render)
-        this._volumes = [null, null];
-        this._volumeSent = [null, null];
-        (o.volumes ?? []).slice(0, 2).forEach((t, i) => { this._volumes[i] = t ?? null; });
+        this._volumes = new Array(shimShaderVolumeSlots()).fill(null);
+        this._volumeSent = new Array(shimShaderVolumeSlots()).fill(null);
+        const volumes = (o.volumes ?? []).slice(0, this._volumes.length);
+        for (let i = 0; i < volumes.length; i++) this._volumes[i] = volumes[i] ?? null;
         this._w = this._sm.material();
         // The surface three.js code reads off a material, kept so existing code
         // does not throw on a property access.
@@ -4836,40 +4005,52 @@ export class ShaderMaterial {
     /// `needsUpdate`, or a slot cleared. Run every render by the renderer, so
     /// a volume set before the renderer existed lands on its first frame.
     _syncVolumes() {
+        // Per slot: holding a texture, one sent, and the same one at the same
+        // version as sent; which to clear and which to upload, decided in Rust.
+        const n = this._volumes.length;
+        const present = new Uint8Array(n), sent = new Uint8Array(n), same = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+            present[i] = !!this._volumes[i];
+            sent[i] = !!this._volumeSent[i];
+            same[i] = !!this._volumes[i] && this._volumeSent[i]?.tex === this._volumes[i]
+                && this._volumeSent[i]?.version === this._volumes[i].version;
+        }
         let changed = false;
-        for (let i = 0; i < 2; i++) {
-            const t = this._volumes[i];
-            const sent = this._volumeSent[i];
-            if (!t) {
-                if (sent) { this._sm.clearVolume(i); this._volumeSent[i] = null; changed = true; }
-                continue;
-            }
-            if (sent && sent.tex === t && sent.version === t.version) continue;
-            const { data, width, height, depth } = t.image ?? {};
-            try {
-                if (t.type === 1015 || data instanceof Float32Array) {
-                    this._sm.setVolumeF32(i, data instanceof Float32Array ? data : Float32Array.from(data), width, height, depth);
-                } else {
-                    const u8 = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : Uint8Array.from(data);
-                    this._sm.setVolume(i, u8, width, height, depth, t.format === 1023 ? 4 : 1);
-                }
-            } catch (e) {
-                // no renderer yet: try again next render; anything else is the
-                // data's fault and would only repeat, so say it once
-                if (!/create a WebGLRenderer/.test(String(e))) {
-                    console.error('[threers] Data3DTexture upload failed:', e);
-                    this._volumeSent[i] = { tex: t, version: t.version };
-                }
-                continue;
-            }
-            this._volumeSent[i] = { tex: t, version: t.version };
+        for (const i of shimVolumeClearSlots(present, sent)) { // glue: marshal
+            this._sm.clearVolume(i);
+            this._volumeSent[i] = null;
             changed = true;
         }
+        for (const i of shimVolumeUploadSlots(present, same)) changed = this._uploadVolume(i) || changed; // glue: marshal
         if (changed) {
             this._w = this._sm.material();
             this._pushRenderState?.();
             _materialChanged(this);
         }
+    }
+
+    /// Upload slot `i`'s texture; whether it went up.
+    _uploadVolume(i) {
+        const t = this._volumes[i];
+        const { data, width, height, depth } = t.image ?? {};
+        try {
+            if (shimVolumeIsF32(t.type, data instanceof Float32Array)) {
+                this._sm.setVolumeF32(i, data instanceof Float32Array ? data : Float32Array.from(data), width, height, depth);
+            } else {
+                const u8 = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : Uint8Array.from(data);
+                this._sm.setVolume(i, u8, width, height, depth, shimVolumeChannels(t.format));
+            }
+        } catch (e) {
+            // no renderer yet: try again next render; anything else is the
+            // data's fault and would only repeat, so say it once
+            if (!shimIsNoRendererError(String(e))) {
+                console.error('[threers] Data3DTexture upload failed:', e);
+                this._volumeSent[i] = { tex: t, version: t.version };
+            }
+            return false;
+        }
+        this._volumeSent[i] = { tex: t, version: t.version };
+        return true;
     }
 
     /**
@@ -4952,12 +4133,12 @@ function _bindDataTex(w, tex, setMap, setMapData) {
     _syncTextureFilters(tex);
     _syncTextureUv(tex);
     const call = (set, t) => { if (set) (typeof set === 'function' ? set(w, t) : w[set](t)); };
-    if (tex?._w?.constructor?.name === 'WebDataTexture' || tex instanceof DataTexture || tex instanceof CanvasTexture) {
-        call(setMapData, tex._w);
-    } else if (tex instanceof Texture) {
+    // A plain Texture through `setMap`; a DataTexture or CanvasTexture (both
+    // wrap a WebDataTexture), or any other wasm texture, through `setMapData`.
+    if (tex instanceof Texture && !(tex._w instanceof WebDataTexture || tex instanceof DataTexture || tex instanceof CanvasTexture)) {
         call(setMap, tex._w);
-    } else if (tex?._w) {
-        call(setMapData, tex._w);
+    } else {
+        call(tex._w && setMapData, tex._w);
     }
 }
 
@@ -5012,14 +4193,19 @@ function _bindMapSlot(mat, key, setMap, setMapData, value) {
 }
 // A texture changed under the materials it is bound into: bind it again in
 // each slot that still holds it (dropping the slots that moved on).
+// Which slots are live is decided in Rust (`three_shim::materials::texture_live_slots`).
 function _rebindTexture(tex) {
-    const slots = tex?._boundIn;
-    if (!slots) return;
-    for (const [id, b] of slots) {
-        const mat = b.ref.deref();
-        if (!mat || mat[b.key] !== tex) { slots.delete(id); continue; }
-        b.bind(tex);
-        _materialChanged(mat);
+    const slots = [...(tex?._boundIn ?? [])];
+    const mats = [], alive = new Uint8Array(slots.length), holds = new Uint8Array(slots.length);
+    for (let i = 0; i < slots.length; i++) {
+        mats[i] = slots[i][1].ref.deref();
+        alive[i] = !!mats[i];
+        holds[i] = mats[i]?.[slots[i][1].key] === tex;
+    }
+    for (const i of shimTextureStaleSlots(alive, holds)) tex._boundIn.delete(slots[i][0]); // glue: marshal
+    for (const i of shimTextureLiveSlots(alive, holds)) { // glue: marshal
+        slots[i][1].bind(tex);
+        _materialChanged(mats[i]);
     }
 }
 // three.js `texture.colorSpace`: an sRGB colour map is decoded by the sampler;
@@ -5222,15 +4408,12 @@ export class MeshPhongMaterial { constructor(opts = {}) { this._w = WebMaterial.
 export class MeshPhysicalMaterial {
     constructor(opts = {}) {
         const o = (typeof opts === 'object' && opts) ? opts : {};
-        const r  = 'roughness' in o ? o.roughness : 1.0;
-        const m  = 'metalness' in o ? o.metalness : 0.0;
-        const cc = 'clearcoat' in o ? o.clearcoat : 0.0;
-        const cr = 'clearcoatRoughness' in o ? o.clearcoatRoughness : 0.0;
-        this._w = WebMaterial.physical(_matColor(opts), r, m, cc, cr);
+        const p = shimPhysicalOptions(o);
+        this._w = WebMaterial.physical(_matColor(opts), p.roughness, p.metalness, p.clearcoat, p.clearcoatRoughness);
         _applyCommon(this._w, opts); _initMaterialBase(this, opts);
         _applyStandardExtras(this, opts);
-        _pbrScalars(this, r, m);
-        _physicalProps(this, o);
+        _pbrScalars(this, p.roughness, p.metalness);
+        _physicalProps(this, o, p);
     }
     /// threers (not three.js): a material from the measured presets of
     /// `materials::presets` — 'gold_foil', 'silver_foil', 'aluminum',
@@ -5243,7 +4426,7 @@ export class MeshPhysicalMaterial {
     static preset(name, param, overrides = {}) {
         const opts = _wasmMaterialPreset(String(name), param == null ? undefined : Number(param));
         // Linear [r, g, b], the working space: straight into the Color, no decode.
-        for (const key of ['color', 'specularColor', 'sheenColor', 'attenuationColor']) {
+        for (const key of shimPresetColorKeys()) { // glue: marshal
             const [r, g, b] = opts[key];
             const c = new Color();
             c.r = r; c.g = g; c.b = b;
@@ -5257,13 +4440,7 @@ export class MeshPhysicalMaterial {
 // `specularColor` and `attenuationColor` are Colors mutated in place, so they
 // join the per-render colour sync (`_syncMaterialColors`). `reflectivity` is
 // three.js's other view of `ior`.
-function _physicalProps(mat, o) {
-    const v = {
-        clearcoat: 0, clearcoatRoughness: 0, ior: 1.5, specularIntensity: 1,
-        sheen: 0, sheenRoughness: 1, iridescence: 0, iridescenceIOR: 1.3,
-        iridescenceThicknessRange: [100, 400], anisotropy: 0, anisotropyRotation: 0,
-        transmission: 0, thickness: 0, attenuationDistance: Infinity, dispersion: 0,
-    };
+function _physicalProps(mat, o, v = shimPhysicalOptions(o)) {
     const push = () => {
         const [tmin, tmax] = v.iridescenceThicknessRange;
         mat._w?.setPhysical?.(v.clearcoat, v.clearcoatRoughness, v.ior, v.specularIntensity,
@@ -5272,8 +4449,9 @@ function _physicalProps(mat, o) {
             v.attenuationDistance, v.dispersion);
         _materialChanged(mat);
     };
-    for (const key of Object.keys(v)) {
-        if (key in o) v[key] = key === 'iridescenceThicknessRange' ? [...o[key]] : Number(o[key]);
+    // `v`: the options over three.js's defaults (`reflectivity` already
+    // turned into `ior`), resolved in Rust.
+    for (const key of shimPhysicalKeys()) { // glue: marshal
         Object.defineProperty(mat, key, {
             get() { return v[key]; },
             set(x) { v[key] = key === 'iridescenceThicknessRange' ? [...x] : Number(x); push(); },
@@ -5281,19 +4459,13 @@ function _physicalProps(mat, o) {
         });
     }
     Object.defineProperty(mat, 'reflectivity', {
-        get() { return Math.min(Math.max(2.5 * (v.ior - 1) / (v.ior + 1), 0), 1); },
-        set(r) { mat.ior = (1 + 0.4 * r) / (1 - 0.4 * r); },
+        get() { return shimIorToReflectivity(v.ior); },
+        set(r) { mat.ior = shimReflectivityToIor(Number(r)); },
         configurable: true, enumerable: true,
     });
-    if ('reflectivity' in o && !('ior' in o)) {
-        const r = Number(o.reflectivity);
-        v.ior = (1 + 0.4 * r) / (1 - 0.4 * r);
-    }
     push();
     // MeshPhysicalMaterial's own maps, live, through the named-slot setters.
-    for (const key of ['specularIntensityMap', 'specularColorMap', 'clearcoatMap', 'clearcoatRoughnessMap',
-        'clearcoatNormalMap', 'iridescenceMap', 'iridescenceThicknessMap', 'sheenColorMap', 'sheenRoughnessMap',
-        'transmissionMap', 'thicknessMap', 'anisotropyMap']) {
+    for (const key of shimPhysicalMapKeys()) { // glue: marshal
         _bindMapSlot(mat, key, (w, t) => w.setNamedMap?.(key, t), (w, t) => w.setNamedMapData?.(key, t), o[key]);
     }
     // `clearcoatNormalScale`, a Vector2 edited in place: pushed whenever it
@@ -5303,7 +4475,7 @@ function _physicalProps(mat, o) {
     (mat._wVec2 ??= []).push({ key: 'clearcoatNormalScale', setter: 'setClearcoatNormalScale', x: NaN, y: NaN });
     const colours = [['sheenColor', 'setSheenColor', 0x000000], ['specularColor', 'setSpecularColor', 0xffffff],
         ['attenuationColor', 'setAttenuationColor', 0xffffff]];
-    for (const [key, setter, def] of colours) {
+    for (const [key, setter, def] of colours) { // glue: marshal
         mat[key] = new Color(key in o && o[key] != null ? o[key] : def);
         const c = mat[key];
         mat._w?.[setter]?.(new WebColor(c.r, c.g, c.b));
@@ -5314,22 +4486,23 @@ function _physicalProps(mat, o) {
     // (screen-space refraction), 'glass' (one blended layer) or 'oit'
     // (order-independent; 'glass' where the device cannot). See
     // `docs/materials.md`.
-    const modes = { blend: 0, glass: 1, oit: 2, refract: 3 };
-    let mode = o.transparencyMode in modes ? o.transparencyMode : 'blend';
+    const initial = shimTransparencyMode(o.transparencyMode);
+    let mode = initial === undefined ? 'blend' : o.transparencyMode;
     Object.defineProperty(mat, 'transparencyMode', {
         get() { return mode; },
         set(m) {
-            if (!(m in modes)) {
-                console.warn(`threers: transparencyMode '${m}' is not one of ${Object.keys(modes).join(', ')}`);
+            const code = shimTransparencyMode(m);
+            if (code === undefined) {
+                console.warn(`threers: transparencyMode '${m}' is not one of blend, glass, oit, refract`);
                 return;
             }
             mode = m;
-            mat._w?.setTransparencyMode?.(modes[m]);
+            mat._w?.setTransparencyMode?.(code);
             _materialChanged(mat);
         },
         configurable: true, enumerable: true,
     });
-    if (mode !== 'blend') mat._w?.setTransparencyMode?.(modes[mode]);
+    if (mode !== 'blend') mat._w?.setTransparencyMode?.(initial);
 }
 export class MeshNormalMaterial { constructor(opts = {}) { this._w = WebMaterial.normalMat(); _initMaterialBase(this, opts); } }
 export class MeshDepthMaterial { constructor(opts = {}) { this._w = WebMaterial.depth(); _initMaterialBase(this, opts); } }
@@ -5399,16 +4572,15 @@ export class SpriteMaterial {
 export class AtmosphereMaterial {
     constructor(opts = {}) {
         const o = (typeof opts === 'object' && opts) ? opts : {};
-        const planetR = typeof o.planetRadius === 'number' ? o.planetRadius : 1;
-        const atmoR = typeof o.atmosphereRadius === 'number' ? o.atmosphereRadius : planetR * 1.025;
-        this._w = WebMaterial.atmosphere(planetR, atmoR);
-        this.planetRadius = planetR;
-        this.atmosphereRadius = atmoR;
+        const a = shimAtmosphereOptions(o);
+        this._w = WebMaterial.atmosphere(a.planetRadius, a.atmosphereRadius);
+        this.planetRadius = a.planetRadius;
+        this.atmosphereRadius = a.atmosphereRadius;
         this._sunset = new Color(o.sunsetColor ?? 0xff7a33);
-        this._intensity = typeof o.intensity === 'number' ? o.intensity : 1.5;
-        this._falloff = typeof o.falloff === 'number' ? o.falloff : 3.0;
-        this._opacity = typeof o.opacity === 'number' ? o.opacity : 1.0;
-        this._airglow = typeof o.airglow === 'number' ? o.airglow : 0;
+        this._intensity = a.intensity;
+        this._falloff = a.falloff;
+        this._opacity = a.opacity;
+        this._airglow = a.airglow;
         this._airglowColor = new Color(o.airglowColor ?? 0x4dff8a);
         this._syncAtmosphere();
         this._syncAirglow();
@@ -5497,17 +4669,23 @@ class _SceneGraph {
         this.rootId = this.root.id;
         /// node id → WeakRef(object), for hits and control events.
         this.objects = new Map();
-        /// Objects whose unobservable state is compared at each sync.
-        this.polled = new Set();
-        /// Hidden graph: ids of the detached roots mirrored under its root.
-        this.detachedIds = new Set();
+        /// What was linked here and the sets each sync walks — objects
+        /// compared at each sync, the hidden graph's detached roots, LODs,
+        /// removed objects — with the decisions on them (`WebSceneMirror`).
+        this.mirror = new WebSceneMirror(this.rootId, scene !== null);
         /// LODs with a node here, whose levels a render may switch.
-        this.lods = new Set();
+        this.lods = { add: (lod) => this.mirror.addLod(lod._m.id) };
     }
+    /// Hidden graph: ids of the detached roots mirrored under its root.
+    get detachedIds() { return this.mirror.detachedIds(); }
     /// The object a node id stands for here, or null.
     objectOf(id) {
         const o = this.objects.get(id)?.deref();
         return o?._m?.graph === this && o._m.id === id ? o : null;
+    }
+    /// The objects node ids stand for here, skipping the ones gone.
+    objectsOf(ids) {
+        return Array.from(ids, (id) => this.objectOf(id)).filter(Boolean);
     }
 }
 let _hiddenGraphInstance = null;
@@ -5519,16 +4697,17 @@ function _hiddenGraph() {
 const _nodeFinalizer = typeof FinalizationRegistry === 'function'
     ? new FinalizationRegistry(({ graph, id }) => {
         graph.objects.delete(id);
-        graph.detachedIds.delete(id);
+        graph.mirror.forget(id);
         const h = graph.w.handleOf(id);
         if (h) graph.w.deleteNode(h);
     })
     : null;
 
+/// The top of the JS tree `obj` is in.
 function _mirrorRoot(obj) {
-    let o = obj;
-    while (o.parent) o = o.parent;
-    return o;
+    let root = obj;
+    for (let p = obj.parent; p; p = p.parent) root = p; // glue: marshal
+    return root;
 }
 function _graphOfRoot(root) {
     return root.isScene === true && root._graph ? root._graph : null;
@@ -5544,7 +4723,7 @@ function _mirrorEnsure(obj, graph) {
     const moved = m && m.kind === kind ? _mirrorMove(obj, graph) : null;
     if (!moved && obj._m) _mirrorDrop(obj);
     const handle = moved ?? obj._mirrorCreate(graph.w);
-    const rec = { graph, handle, id: handle.id, kind, parentId: undefined, childIds: null };
+    const rec = { graph, handle, id: handle.id, kind };
     obj._m = rec;
     graph.objects.set(rec.id, obj._wref ??= new WeakRef(obj));
     _nodeFinalizer?.register(obj, { graph, id: rec.id }, rec);
@@ -5557,43 +4736,38 @@ function _mirrorEnsure(obj, graph) {
 function _mirrorMove(obj, graph) {
     const m = obj._m;
     if (obj.isScene || typeof graph.w.adoptNode !== 'function' || !m.graph.w.hasNode(m.handle)) return null;
-    _nodeFinalizer?.unregister(m);
-    m.graph.objects.delete(m.id);
-    m.graph.polled.delete(obj);
-    m.graph.detachedIds.delete(m.id);
+    _mirrorForget(m);
     obj._m = null;
     return graph.w.adoptNode(m.graph.w, m.handle) ?? null;
 }
-/// Objects taken out of their parent since the last sync. Their nodes go at
-/// the next sync unless they were put back by then: a move (`add` to another
-/// parent, `attach`) goes through `remove`, and should not rebuild a subtree.
-/// Without this a removed object's node, and the geometry it holds, stayed in
-/// the scene's wasm graph until the object was garbage-collected.
-const _mirrorRemoved = new Set();
-function _mirrorDropRemoved() {
-    if (!_mirrorRemoved.size) return;
-    for (const obj of _mirrorRemoved) {
-        // still out, and its node in a Scene's graph (a root drawn or cast on
-        // its own lives in the hidden graph, and keeps its node)
-        if (obj.parent !== null || obj.isScene || !obj._m?.graph?.scene) continue;
-        const subtree = [];
-        obj.traverse((d) => { subtree.push(d); });
-        // children before parents
-        for (let i = subtree.length - 1; i >= 0; i--) {
-            const d = subtree[i];
-            if (d._m && !d.isScene) _mirrorDrop(d);
-        }
+/// Objects taken out of their parent since the last sync: the Scene graph
+/// their node is in marks it, and drops it at its next sync unless it was put
+/// back by then (a move — `add` to another parent, `attach` — goes through
+/// `remove`, and should not rebuild a subtree). Without this a removed
+/// object's node, and the geometry it holds, stayed in the scene's wasm graph
+/// until the object was garbage-collected.
+const _mirrorRemoved = { add: (obj) => obj._m?.graph.mirror.markRemoved(obj._m.id) };
+function _mirrorDropRemoved(graph) {
+    const ids = graph.mirror.removedIds();
+    if (!ids.length) return;
+    const out = new Float64Array(ids.length);
+    for (let i = 0; i < ids.length; i++) out[i] = graph.objectOf(ids[i])?.parent === null;
+    for (const d of graph.objectsOf(graph.mirror.dropRemoved(graph.w, out))) { // glue: marshal
+        _mirrorForget(d._m);
+        d._m = null;
     }
-    _mirrorRemoved.clear();
+}
+/// A node record's object is no longer mirrored by it.
+function _mirrorForget(m) {
+    _nodeFinalizer?.unregister(m);
+    m.graph.objects.delete(m.id);
+    m.graph.mirror.forget(m.id);
 }
 /// Forget the object's node (and delete it from its graph).
 function _mirrorDrop(obj) {
     const m = obj._m;
     if (!m || obj.isScene) return;
-    _nodeFinalizer?.unregister(m);
-    m.graph.objects.delete(m.id);
-    m.graph.polled.delete(obj);
-    m.graph.detachedIds.delete(m.id);
+    _mirrorForget(m);
     if (m.graph.w.hasNode(m.handle)) m.graph.w.deleteNode(m.handle);
     obj._m = null;
 }
@@ -5605,71 +4779,45 @@ function _mirrorPush(obj, flags) {
     if (flags & _D_TRS) obj._mirrorTransform(w, h, m);
     // three.js draws nothing for a single material with `visible: false`
     // (TransformControls' drag plane); casts still see it.
-    if (flags & _D_VISIBLE) w.setVisible(h, obj.visible !== false && obj.material?.visible !== false);
+    m.graph.mirror.pushState(w, h, flags, obj.visible !== false && obj.material?.visible !== false,
+        (obj.layers?.mask ?? 1) >>> 0, Number(obj.renderOrder) || 0, obj.castShadow === true,
+        obj.receiveShadow === true, Number(obj.uploadPriority) | 0);
     if (flags & _D_NAME) w.setNameUuid(h, String(obj.name ?? ''), String(obj.uuid ?? ''));
-    if (flags & _D_LAYERS) w.setLayersMask(h, (obj.layers?.mask ?? 1) >>> 0);
-    if (flags & _D_DRAW) {
-        const order = Number(obj.renderOrder) || 0;
-        w.setRenderOrder(h, Number.isFinite(order) ? order | 0 : (order < 0 ? -2147483648 : 2147483647));
-        w.setObjectCastShadow(h, obj.castShadow === true);
-        w.setObjectReceiveShadow(h, obj.receiveShadow === true);
-        w.setUploadPriority?.(h, Number(obj.uploadPriority) | 0);
-    }
     if (flags & (_D_GEOMETRY | _D_MATERIAL | _D_DATA)) obj._mirrorContent(w, h, flags, m);
     if (flags & _D_CHILDREN) _mirrorChildren(obj, m.graph);
-    if (obj._mirrorPolled()) m.graph.polled.add(obj);
-    else m.graph.polled.delete(obj);
+    m.graph.mirror.setPolled(m.id, !!obj._mirrorPolled());
 }
 /// The node's children: the object's, in order (and any internal ones, such
-/// as a BatchedMesh's slots), each mirrored first.
+/// as a BatchedMesh's slots), each mirrored first; the ones linked here anew
+/// catch up on what changed while they were elsewhere.
 function _mirrorChildren(obj, graph) {
     const m = obj._m;
-    const ids = [];
-    const take = (c) => {
-        if (!(c instanceof Object3D) || c.isScene) return;
-        _mirrorEnsure(c, graph);
-        const cm = c._m;
-        if (cm.parentId !== m.id) {
-            // Linked here now: catch up on what changed while it was elsewhere.
-            cm.parentId = m.id;
-            _mirrorCatchUp(c, graph);
-        }
-        ids.push(cm.id);
-    };
-    for (const c of obj.children) take(c);
-    const extra = obj._mirrorExtraChildren?.();
-    if (extra) for (const c of extra) take(c);
+    const all = [...obj.children, ...(obj._mirrorExtraChildren?.() ?? [])];
+    const mirrored = new Uint32Array(all.length);
+    for (let i = 0; i < all.length; i++) mirrored[i] = all[i] instanceof Object3D && !all[i].isScene;
+    const kids = [];
+    for (const i of shimFlagged(mirrored)) kids.push(all[i]);
+    for (const c of kids) _mirrorEnsure(c, graph); // glue: marshal
+    const ids = new Float64Array(kids.length);
+    for (let i = 0; i < kids.length; i++) ids[i] = kids[i]._m.id;
     // Nodes the object built under itself in Rust (a `Candle`'s parts).
-    const own = obj._mirrorOwnChildren?.();
-    if (own) ids.push(...own);
-    if (m.childIds) {
-        for (const id of m.childIds) {
-            if (ids.includes(id)) continue;
-            const gone = graph.objectOf(id);
-            if (gone?._m?.parentId === m.id) gone._m.parentId = undefined;
-        }
-    }
-    m.childIds = ids;
-    graph.w.setChildren(m.handle, new Float64Array(ids));
+    const fresh = graph.mirror.setChildren(graph.w, m.handle, Float64Array.from([...ids, ...(obj._mirrorOwnChildren?.() ?? [])]));
+    for (const c of graph.objectsOf(fresh)) _mirrorCatchUp(c, graph); // glue: marshal
     // Anything naming its children by node (an LOD's levels) re-sends them:
     // a child whose kind changed has a new node.
     obj._mirrorAfterChildren?.(graph.w, m.handle, m);
 }
 /// Push whatever is pending anywhere in `obj`'s subtree (mirrored in `graph`).
 function _mirrorCatchUp(obj, graph) {
-    const visit = (o) => {
-        if (!(o instanceof Object3D) || o._m?.graph !== graph) return;
-        if (o._dirtyFlags) {
-            _mirrorQueue.delete(o);
-            _mirrorSyncObject(o, graph);
-        } else if (o._mirrorPolled()) {
-            graph.polled.add(o);
-        }
-        for (const c of o.children) visit(c);
-        const extra = o._mirrorExtraChildren?.();
-        if (extra) for (const c of extra) visit(c);
-    };
-    visit(obj);
+    const objs = graph.objectsOf(graph.mirror.subtree(obj._m.id));
+    const ids = new Float64Array(objs.length), dirty = new Uint32Array(objs.length), polled = new Uint8Array(objs.length);
+    for (let i = 0; i < objs.length; i++) {
+        ids[i] = objs[i]._m.id;
+        dirty[i] = objs[i]._dirtyFlags;
+        polled[i] = !!objs[i]._mirrorPolled();
+    }
+    // The clean ones' polling is recorded in Rust; the dirty ones sync.
+    for (const i of graph.mirror.catchUp(ids, dirty, polled)) _mirrorSyncObject(objs[i], graph); // glue: marshal
 }
 /// Bring one queued object's node up to date in `graph`.
 function _mirrorSyncObject(obj, graph) {
@@ -5692,54 +4840,43 @@ function _mirrorSyncObject(obj, graph) {
 /// Objects whose per-sync work runs before the queue (helpers recomputing
 /// their lines), then the queue, then the compared state.
 function _mirrorPreSync(graph) {
-    for (const obj of graph.polled) obj._mirrorBeforeSync?.();
+    for (const o of graph.objectsOf(graph.mirror.polled())) o._mirrorBeforeSync?.(); // glue: marshal
 }
+/// Compare the polled objects in the graph's tree (a removed object stops
+/// being compared until it is linked again), and push what changed.
 function _mirrorPoll(graph) {
-    for (const obj of graph.polled) {
-        const m = obj._m;
-        if (m?.graph !== graph) { graph.polled.delete(obj); continue; }
-        // Only what is in the graph's tree (a removed object stops being compared
-        // until it is linked again).
-        const root = _mirrorRoot(obj);
-        const inTree = graph.scene ? root === graph.scene : graph.detachedIds.has(root._m?.id);
-        if (!inTree) { graph.polled.delete(obj); continue; }
-        obj._mirrorPoll(graph.w, m.handle, m);
-        if (obj._dirtyFlags) _mirrorSyncObject(obj, graph);
+    const objs = graph.objectsOf(graph.mirror.pollList());
+    const dirty = new Uint32Array(objs.length);
+    for (let i = 0; i < objs.length; i++) { // glue: marshal
+        objs[i]._mirrorPoll(graph.w, objs[i]._m.handle, objs[i]._m);
+        dirty[i] = objs[i]._dirtyFlags;
     }
+    for (const i of shimFlagged(dirty)) _mirrorSyncObject(objs[i], graph); // glue: marshal
 }
 /// Bring a Scene's graph up to date: everything queued for it, then the
 /// compared state. Queued objects outside any Scene are left for when they
 /// are used (they catch up when linked or cast).
 function _mirrorSyncScene(scene) {
     const graph = scene._graph;
-    _mirrorDropRemoved();
+    _mirrorDropRemoved(graph);
     _mirrorPreSync(graph);
-    if (_mirrorQueue.size) {
-        for (const obj of Array.from(_mirrorQueue)) {
-            if (!_mirrorQueue.has(obj)) continue;
-            const g = _graphOfRoot(_mirrorRoot(obj));
-            if (g === graph) _mirrorSyncObject(obj, graph);
-            else if (g === null) _mirrorQueue.delete(obj);
-        }
-    }
+    const queued = Array.from(_mirrorQueue);
+    const where = new Uint32Array(queued.length);
+    for (let i = 0; i < queued.length; i++) where[i] = _graphOfRoot(_mirrorRoot(queued[i]))?.mirror.graphId ?? 0;
+    for (const i of graph.mirror.queueDrops(where)) _mirrorQueue.delete(queued[i]); // glue: marshal
+    for (const i of graph.mirror.queueSyncs(where)) _mirrorSyncQueued(queued[i], graph); // glue: marshal
     _mirrorPoll(graph);
+}
+/// A queued object, unless an earlier sync took it off the queue.
+function _mirrorSyncQueued(obj, graph) {
+    if (_mirrorQueue.has(obj)) _mirrorSyncObject(obj, graph);
 }
 /// Mirror a root that is in no Scene into the hidden graph, up to date.
 function _mirrorSyncDetached(root) {
     const graph = _hiddenGraph();
     _mirrorEnsure(root, graph);
-    const m = root._m;
-    if (!graph.detachedIds.has(m.id) || m.parentId !== graph.rootId) {
-        graph.detachedIds.add(m.id);
-        m.parentId = graph.rootId;
-        const ids = [];
-        for (const id of graph.detachedIds) {
-            const o = graph.objectOf(id);
-            if (o && o.parent === null) ids.push(id);
-            else graph.detachedIds.delete(id);
-        }
-        graph.w.setChildren(graph.root, new Float64Array(ids));
-    }
+    const ids = graph.mirror.addDetached(root._m.id);
+    if (ids.length) graph.mirror.keepDetached(graph.w, Float64Array.from(ids, (id) => +(graph.objectOf(id)?.parent === null)));
     _mirrorPreSync(graph);
     _mirrorCatchUp(root, graph);
     _mirrorPoll(graph);
@@ -5757,11 +4894,7 @@ function _mirrorSync(obj) {
 /// `visible` is copied back from the graph — code reading it, as in three.js,
 /// sees what was drawn.
 function _lodReadBack(graph) {
-    if (!graph?.lods.size) return;
-    for (const lod of graph.lods) {
-        if (lod._m?.graph !== graph) graph.lods.delete(lod);
-        else lod._readBackLevels();
-    }
+    for (const lod of graph?.objectsOf(graph.mirror.lods()) ?? []) lod._readBackLevels(); // glue: marshal
 }
 /// What a scene's wasm fog was made from (null: no fog).
 function _sceneFogState(f) {
@@ -5769,10 +4902,9 @@ function _sceneFogState(f) {
     const c = f.color;
     return [c?.r ?? 1, c?.g ?? 1, c?.b ?? 1, f.near ?? 1, f.far ?? 1000, f.density ?? 0, f.isFogExp2 ? 1 : 0];
 }
+/// `a` holds exactly the first `n` numbers of `b` (`===` each).
 function _sameNumbers(a, b, n = b.length) {
-    if (!a || a.length !== n) return false;
-    for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
-    return true;
+    return shimSameNumbers(a ?? undefined, b, n);
 }
 
 /// Users of a geometry, material or skeleton (WeakRefs to objects), told
@@ -5783,13 +4915,14 @@ function _useBy(thing, obj) {
     users.add(obj._wref ??= new WeakRef(obj));
 }
 function _notifyUsers(thing, flag, still) {
-    const users = thing?._users;
-    if (!users) return;
-    for (const ref of users) {
-        const o = ref.deref();
-        if (!o || !still(o)) { users.delete(ref); continue; }
-        o._dirty(flag);
-    }
+    // Deleting the entry being visited is safe in a Set's iteration.
+    for (const ref of thing?._users ?? []) _notifyUser(thing._users, ref, flag, still); // glue: marshal
+}
+/// One user: told, or forgotten when it is gone or uses `thing` no more.
+function _notifyUser(users, ref, flag, still) {
+    const o = ref.deref();
+    if (o && still(o)) o._dirty(flag);
+    else users.delete(ref);
 }
 /// A material's wasm state changed (a setter, `needsUpdate`, a rebuilt
 /// uniform block): the objects drawn with it pick it up at the next sync.
@@ -5802,23 +4935,37 @@ function _materialChanged(material) {
 /// Called for every drawn material before each render.
 function _syncMaterialColors(material) {
     if (!material?._wColors && !material?._wVec2) return;
-    let changed = false;
-    for (const slot of material._wVec2 ?? []) {
-        const v = material[slot.key];
-        if (!v || (v.x === slot.x && v.y === slot.y)) continue;
-        slot.x = v.x; slot.y = v.y;
-        material._w?.[slot.setter]?.(v.x, v.y);
-        changed = true;
+    const vec2 = material._wVec2 ?? [], colors = material._wColors ?? [];
+    // [present, values…] per slot, now and as last pushed; Rust says which changed.
+    const vNow = [], vWas = [], cNow = [], cWas = [];
+    for (const s of vec2) { // glue: marshal
+        const now = material[s.key];
+        vNow.push(Number(!!now), now?.x, now?.y);
+        vWas.push(1, s.x, s.y);
     }
-    for (const slot of material._wColors ?? []) {
-        const c = material[slot.key];
-        if (!c?.isColor) continue;
-        if (c === slot.obj && c.r === slot.r && c.g === slot.g && c.b === slot.b) continue;
-        slot.obj = c; slot.r = c.r; slot.g = c.g; slot.b = c.b;
-        material._w?.[slot.setter]?.(new WebColor(c.r, c.g, c.b));
-        changed = true;
+    for (const s of colors) { // glue: marshal
+        cNow.push(..._colorSlotNow(material[s.key], s));
+        cWas.push(1, s.r, s.g, s.b, 1);
     }
-    if (changed) _materialChanged(material);
+    const v = shimChangedSlots(Float64Array.from(vWas), Float64Array.from(vNow), 3);
+    const c = shimChangedSlots(Float64Array.from(cWas), Float64Array.from(cNow), 5);
+    for (const i of v) _pushVec2Slot(material, vec2[i]); // glue: marshal
+    for (const i of c) _pushColorSlot(material, colors[i]); // glue: marshal
+    if (v.length || c.length) _materialChanged(material);
+}
+/// A colour slot's [present, r, g, b, same Color object as pushed].
+function _colorSlotNow(c, slot) {
+    return [+(c?.isColor === true), c?.r, c?.g, c?.b, +(c === slot.obj)];
+}
+function _pushVec2Slot(material, slot) {
+    const v = material[slot.key];
+    slot.x = v.x; slot.y = v.y;
+    material._w?.[slot.setter]?.(v.x, v.y);
+}
+function _pushColorSlot(material, slot) {
+    const c = material[slot.key];
+    slot.obj = c; slot.r = c.r; slot.g = c.g; slot.b = c.b;
+    material._w?.[slot.setter]?.(new WebColor(c.r, c.g, c.b));
 }
 
 /// The wasm geometry for a JS one: a BufferGeometry's current build, a
@@ -5847,7 +4994,7 @@ function _mirrorMaterials(w, h, material, obj, single = obj._wasmMaterialOverrid
     w.clearNodeMaterials(h);
     if (Array.isArray(material)) {
         if (material.length) w.setNodeMaterial(h, _wasmMaterialOf(material[0]));
-        for (const mat of material) {
+        for (const mat of material) { // glue: marshal
             w.pushNodeMaterial(h, _wasmMaterialOf(mat));
             _useBy(mat, obj);
         }
@@ -5861,20 +5008,20 @@ function _mirrorMaterials(w, h, material, obj, single = obj._wasmMaterialOverrid
 export class Layers {
     constructor() { this._mask = 1 | 0; this._owner = null; }
     get mask() { return this._mask; }
+    /// Stored as given, as three.js (`set` leaves an unsigned mask).
     set mask(v) {
-        v |= 0;
         if (v === this._mask) return;
         this._mask = v;
         this._owner?._dirty(_D_LAYERS);
     }
-    set(channel) { this.mask = (1 << channel) | 0; }
-    enable(channel) { this.mask = this._mask | (1 << channel) | 0; }
+    set(channel) { this.mask = layersSet(channel); }
+    enable(channel) { this.mask = layersEnable(this._mask, channel); }
     enableAll() { this.mask = 0xffffffff | 0; }
-    toggle(channel) { this.mask = this._mask ^ (1 << channel) | 0; }
-    disable(channel) { this.mask = this._mask & ~(1 << channel); }
+    toggle(channel) { this.mask = layersToggle(this._mask, channel); }
+    disable(channel) { this.mask = layersDisable(this._mask, channel); }
     disableAll() { this.mask = 0; }
-    test(layers) { return (this._mask & layers.mask) !== 0; }
-    isEnabled(channel) { return (this._mask & (1 << channel) | 0) !== 0; }
+    test(layers) { return layersTest(this._mask, layers.mask); }
+    isEnabled(channel) { return layersIsEnabled(this._mask, channel); }
 }
 
 /// A Vector3 that tells its owner when it changes (an object's `position`
@@ -5901,14 +5048,34 @@ class _ObservedVector3 extends Vector3 {
         this._onChange?.();
         return this;
     }
+    /// A Vector3 kernel's result in slots 0..2: one notification, after the
+    /// reads (the owner's callback may run kernels of its own).
+    _fromScratch() {
+        const s = _shimScratch();
+        this._x = s[0]; this._y = s[1]; this._z = s[2];
+        this._onChange?.();
+        return this;
+    }
     toJSON() { return { x: this._x, y: this._y, z: this._z }; }
 }
 
-const _o3dQ = new Quaternion();
-const _o3dV = new Vector3(), _o3dTarget = new Vector3(), _o3dPosition = new Vector3(), _o3dScale = new Vector3();
+const _o3dV = new Vector3(), _o3dTarget = new Vector3();
 const _o3dM = new Matrix4();
-const _o3dQuat = new Quaternion();
 const _xAxis = new Vector3(1, 0, 0), _yAxis = new Vector3(0, 1, 0), _zAxis = new Vector3(0, 0, 1);
+
+/// `Object3D.toJSON`'s `serialize`: `element` into `library` once, by uuid.
+/// Elements without a `toJSON` of their own are written as their uuid.
+function _o3dJsonSerialize(library, element, meta) {
+    if (library[element.uuid] === undefined) library[element.uuid] = element.toJSON?.(meta) ?? { uuid: element.uuid };
+    return element.uuid;
+}
+
+/// `Object3D.toJSON`'s `extractFromCache`: a library's entries, without metadata.
+function _o3dJsonExtract(cache) {
+    const values = Object.values(cache);
+    for (const d of values) Reflect.deleteProperty(d, 'metadata'); // glue: marshal
+    return values;
+}
 
 /// three.js r165 `Object3D`, mirrored (see above).
 export class Object3D {
@@ -6024,33 +5191,93 @@ export class Object3D {
     onBeforeRender() {}
     onAfterRender() {}
 
-    applyMatrix4(matrix) {
-        if (this.matrixAutoUpdate) this.updateMatrix();
-        this.matrix.premultiply(matrix);
-        this.matrix.decompose(this.position, this.quaternion, this.scale);
+    /// The matrix and TRS into scratch slots 0, 16, 19, 23 (`object3dApplyMatrix4`).
+    _putTRS(s) {
+        _elementsPut(s, 0, this.matrix.elements, 16);
+        _v3Put(s, 16, this._position);
+        _v4Put(s, 19, this._quaternion);
+        _v3Put(s, 23, this._scale);
+    }
+    /// `object3dApplyMatrix4` / `object3dAttach`'s result onto the object.
+    _applied(s) {
+        if (this.matrixAutoUpdate) this.matrixWorldNeedsUpdate = true;
+        _elementsTake(s, this.matrix.elements, 16);
+        // Every read before any write: the quaternion's change runs a kernel.
+        const px = s[16], py = s[17], pz = s[18];
+        const qx = s[19], qy = s[20], qz = s[21], qw = s[22];
+        const sx = s[23], sy = s[24], sz = s[25];
+        this._position.set(px, py, pz);
+        this._quaternion.set(qx, qy, qz, qw);
+        this._scale.set(sx, sy, sz);
         if (!this.matrixAutoUpdate) this._dirty(_D_TRS);
         return this;
     }
-    applyQuaternion(q) { this.quaternion.premultiply(q); return this; }
+    applyMatrix4(matrix) {
+        const s = _shimScratch();
+        this._putTRS(s);
+        _elementsPut(s, 26, matrix.elements, 16);
+        object3dApplyMatrix4(this.matrixAutoUpdate);
+        return this._applied(s);
+    }
+    applyQuaternion(q) {
+        const s = _shimScratch();
+        _v4Put(s, 0, this._quaternion);
+        _v4Put(s, 4, q);
+        object3dApplyQuaternion();
+        this._quaternion._fromScratch();
+        return this;
+    }
     setRotationFromAxisAngle(axis, angle) { this.quaternion.setFromAxisAngle(axis, angle); }
     setRotationFromEuler(euler) { this.quaternion.setFromEuler(euler, true); }
     setRotationFromMatrix(m) { this.quaternion.setFromRotationMatrix(m); }
     setRotationFromQuaternion(q) { this.quaternion.copy(q); }
-    rotateOnAxis(axis, angle) { _o3dQ.setFromAxisAngle(axis, angle); this.quaternion.multiply(_o3dQ); return this; }
-    rotateOnWorldAxis(axis, angle) { _o3dQ.setFromAxisAngle(axis, angle); this.quaternion.premultiply(_o3dQ); return this; }
+    rotateOnAxis(axis, angle) {
+        const s = _shimScratch();
+        _v4Put(s, 0, this._quaternion);
+        _v3Put(s, 4, axis);
+        object3dRotateOnAxis(angle);
+        this._quaternion._fromScratch();
+        return this;
+    }
+    rotateOnWorldAxis(axis, angle) {
+        const s = _shimScratch();
+        _v4Put(s, 0, this._quaternion);
+        _v3Put(s, 4, axis);
+        object3dRotateOnWorldAxis(angle);
+        this._quaternion._fromScratch();
+        return this;
+    }
     rotateX(angle) { return this.rotateOnAxis(_xAxis, angle); }
     rotateY(angle) { return this.rotateOnAxis(_yAxis, angle); }
     rotateZ(angle) { return this.rotateOnAxis(_zAxis, angle); }
     translateOnAxis(axis, distance) {
-        _o3dV.copy(axis).applyQuaternion(this.quaternion);
-        this.position.add(_o3dV.multiplyScalar(distance));
+        const s = _shimScratch();
+        _v3Put(s, 0, this._position);
+        _v4Put(s, 3, this._quaternion);
+        _v3Put(s, 7, axis);
+        object3dTranslateOnAxis(distance);
+        this._position._fromScratch();
         return this;
     }
     translateX(distance) { return this.translateOnAxis(_xAxis, distance); }
     translateY(distance) { return this.translateOnAxis(_yAxis, distance); }
     translateZ(distance) { return this.translateOnAxis(_zAxis, distance); }
-    localToWorld(vector) { this.updateWorldMatrix(true, false); return vector.applyMatrix4(this.matrixWorld); }
-    worldToLocal(vector) { this.updateWorldMatrix(true, false); return vector.applyMatrix4(_o3dM.copy(this.matrixWorld).invert()); }
+    localToWorld(vector) {
+        this.updateWorldMatrix(true, false);
+        const s = _shimScratch();
+        _v3Put(s, 0, vector);
+        _elementsPut(s, 3, this.matrixWorld.elements, 16);
+        object3dLocalToWorld();
+        return vector._fromScratch();
+    }
+    worldToLocal(vector) {
+        this.updateWorldMatrix(true, false);
+        const s = _shimScratch();
+        _v3Put(s, 0, vector);
+        _elementsPut(s, 3, this.matrixWorld.elements, 16);
+        object3dWorldToLocal();
+        return vector._fromScratch();
+    }
     /// three.js `lookAt`: cameras and lights turn -Z to the target, the rest +Z;
     /// a parent's rotation is divided out.
     lookAt(x, y, z) {
@@ -6058,15 +5285,13 @@ export class Object3D {
         else _o3dTarget.set(x, y, z);
         const parent = this.parent;
         this.updateWorldMatrix(true, false);
-        _o3dPosition.setFromMatrixPosition(this.matrixWorld);
-        if (this.isCamera || this.isLight) _o3dM.lookAt(_o3dPosition, _o3dTarget, this.up);
-        else _o3dM.lookAt(_o3dTarget, _o3dPosition, this.up);
-        this.quaternion.setFromRotationMatrix(_o3dM);
-        if (parent) {
-            _o3dM.extractRotation(parent.matrixWorld);
-            _o3dQ.setFromRotationMatrix(_o3dM);
-            this.quaternion.premultiply(_o3dQ.invert());
-        }
+        const s = _shimScratch();
+        _elementsPut(s, 0, this.matrixWorld.elements, 16);
+        _v3Put(s, 16, _o3dTarget);
+        _v3Put(s, 19, this.up);
+        if (parent) _elementsPut(s, 22, parent.matrixWorld.elements, 16);
+        object3dLookAt(this.isCamera === true || this.isLight === true, !!parent);
+        this._quaternion._fromScratch();
         if (this._lookAt) this._lookAt.copy(_o3dTarget);
     }
     add(object) {
@@ -6118,12 +5343,14 @@ export class Object3D {
     /// three.js `attach`: re-parent keeping the world transform.
     attach(object) {
         this.updateWorldMatrix(true, false);
-        _o3dM.copy(this.matrixWorld).invert();
-        if (object.parent !== null) {
-            object.parent.updateWorldMatrix(true, false);
-            _o3dM.multiply(object.parent.matrixWorld);
-        }
-        object.applyMatrix4(_o3dM);
+        const old = object.parent;
+        if (old !== null) old.updateWorldMatrix(true, false);
+        const s = _shimScratch();
+        object._putTRS(s);
+        _elementsPut(s, 26, this.matrixWorld.elements, 16);
+        if (old !== null) _elementsPut(s, 42, old.matrixWorld.elements, 16);
+        object3dAttach(old !== null, object.matrixAutoUpdate);
+        object._applied(s);
         object.removeFromParent();
         object.parent = this;
         this.children.push(object);
@@ -6154,18 +5381,21 @@ export class Object3D {
     }
     getWorldQuaternion(target = new Quaternion()) {
         this.updateWorldMatrix(true, false);
-        this.matrixWorld.decompose(_o3dPosition, target, _o3dScale);
-        return target;
+        _elementsPut(_shimScratch(), 0, this.matrixWorld.elements, 16);
+        object3dWorldQuaternion();
+        return target._fromScratch();
     }
     getWorldScale(target = new Vector3()) {
         this.updateWorldMatrix(true, false);
-        this.matrixWorld.decompose(_o3dPosition, _o3dQuat, target);
-        return target;
+        _elementsPut(_shimScratch(), 0, this.matrixWorld.elements, 16);
+        object3dWorldScale();
+        return target._fromScratch();
     }
     getWorldDirection(target = new Vector3()) {
         this.updateWorldMatrix(true, false);
-        const e = this.matrixWorld.elements;
-        return target.set(e[8], e[9], e[10]).normalize();
+        _elementsPut(_shimScratch(), 0, this.matrixWorld.elements, 16);
+        object3dWorldDirection();
+        return target._fromScratch();
     }
     /// The base kind has nothing to hit; Mesh, Line, Points and Sprite cast in
     /// Rust, and an object's own `raycast` (three.js lets code replace it) is
@@ -6188,40 +5418,61 @@ export class Object3D {
         this.matrix.compose(this.position, this.quaternion, this.scale);
         this.matrixWorldNeedsUpdate = true;
     }
-    updateMatrixWorld(force) {
-        if (this.matrixAutoUpdate) this.updateMatrix();
-        if (this.matrixWorldNeedsUpdate || force) {
-            if (this.matrixWorldAutoUpdate === true) {
-                if (this.parent === null) this.matrixWorld.copy(this.matrix);
-                else this.matrixWorld.multiplyMatrices(this.parent.matrixWorld, this.matrix);
-            }
-            this.matrixWorldNeedsUpdate = false;
-            force = true;
-        }
-        for (const c of this.children) c.updateMatrixWorld?.(force);
-    }
+    /// three.js `updateMatrixWorld`, the whole subtree in one Rust call.
+    updateMatrixWorld(force) { _o3dWorldPass(this, 0, !!force, [], true); }
+    /// three.js `updateWorldMatrix`, the ancestors and subtree in one Rust call.
     updateWorldMatrix(updateParents, updateChildren) {
-        const parent = this.parent;
-        if (updateParents === true && parent !== null) parent.updateWorldMatrix?.(true, false);
-        if (this.matrixAutoUpdate) this.updateMatrix();
-        if (this.matrixWorldAutoUpdate === true) {
-            if (parent === null || !parent.matrixWorld) this.matrixWorld.copy(this.matrix);
-            else this.matrixWorld.multiplyMatrices(parent.matrixWorld, this.matrix);
-        }
-        if (updateChildren === true) for (const c of this.children) c.updateWorldMatrix?.(false, true);
+        _o3dWorldPass(this, 1, false, updateParents === true ? _o3dWorldChain(this) : [], updateChildren === true);
     }
-    toJSON() {
-        return {
-            metadata: { version: 4.6, type: 'Object', generator: 'threers' },
-            object: {
-                uuid: this.uuid, type: this.type || this.constructor.name, name: this.name,
-                matrix: this.matrix.toArray(),
-                position: [this.position.x, this.position.y, this.position.z],
-                rotation: [this.rotation.x, this.rotation.y, this.rotation.z],
-                scale: [this.scale.x, this.scale.y, this.scale.z],
-                children: this.children.map((c) => c.toJSON?.()?.object).filter(Boolean),
-            },
+    /// three.js r165 `toJSON`. Which keys of `object` are written (defaults
+    /// left out) and which library sections the root keeps are decided in
+    /// Rust (src/three_shim/object3d/json.rs); this gathers the facts and
+    /// copies the values named.
+    toJSON(meta) {
+        // `meta` is a string when called from JSON.stringify.
+        const root = meta === undefined || typeof meta === 'string';
+        const output = {};
+        if (root) {
+            meta = {};
+            for (const k of object3dJsonLibraries()) meta[k] = {}; // glue: marshal
+            const [version, generator] = object3dJsonMetadata();
+            output.metadata = { version, type: 'Object', generator };
+        }
+        const bg = this.background, env = this.environment;
+        const facts = [
+            this.name === '', this.castShadow === true, this.receiveShadow === true, this.visible !== false,
+            this.frustumCulled !== false, this.renderOrder, Object.keys(this.userData ?? {}).length,
+            this.matrixAutoUpdate !== false, this.isInstancedMesh === true, this.instanceColor != null,
+            this.isScene === true, bg?.isColor === true, bg?.isTexture === true, env?.isTexture === true,
+            env?.isRenderTargetTexture === true, this.isMesh === true || this.isLine === true || this.isPoints === true,
+            this.isSkinnedMesh === true, this.skeleton !== undefined, this.material !== undefined,
+            this.children.length, this.animations?.length ?? 0,
+        ];
+        const value = {
+            uuid: () => this.uuid, type: () => this.type, name: () => this.name,
+            castShadow: () => this.castShadow, receiveShadow: () => this.receiveShadow, visible: () => this.visible,
+            frustumCulled: () => this.frustumCulled, renderOrder: () => this.renderOrder, userData: () => this.userData,
+            layers: () => this.layers.mask, matrix: () => this.matrix.toArray(), up: () => this.up.toArray(),
+            matrixAutoUpdate: () => this.matrixAutoUpdate,
+            count: () => this.count, instanceMatrix: () => this.instanceMatrix.toJSON(), instanceColor: () => this.instanceColor.toJSON(),
+            background: () => (bg.isColor ? bg.toJSON() : bg.toJSON(meta).uuid), environment: () => env.toJSON(meta).uuid,
+            geometry: () => _o3dJsonSerialize(meta.geometries, this.geometry, meta),
+            bindMode: () => this.bindMode, bindMatrix: () => this.bindMatrix.toArray(),
+            skeleton: () => _o3dJsonSerialize(meta.skeletons, this.skeleton, meta),
+            material: () => (Array.isArray(this.material)
+                ? this.material.map((m) => _o3dJsonSerialize(meta.materials, m, meta)) // glue: marshal
+                : _o3dJsonSerialize(meta.materials, this.material, meta)),
+            children: () => this.children.map((c) => c.toJSON(meta).object), // glue: marshal
+            animations: () => this.animations.map((a) => _o3dJsonSerialize(meta.animations, a, meta)), // glue: marshal
         };
+        const object = {};
+        for (const k of object3dJsonKeys(facts)) object[k] = value[k](); // glue: marshal
+        if (root) {
+            const counts = object3dJsonLibraries().map((k) => Object.keys(meta[k]).length); // glue: marshal
+            for (const k of object3dJsonLibraryKeys(counts)) output[k] = _o3dJsonExtract(meta[k]); // glue: marshal
+        }
+        output.object = object;
+        return output;
     }
     clone(recursive) { return new this.constructor().copy(this, recursive); }
     copy(source, recursive = true) {
@@ -6254,6 +5505,123 @@ export class Object3D {
 Object3D.DEFAULT_UP = new Vector3(0, 1, 0);
 Object3D.DEFAULT_MATRIX_AUTO_UPDATE = true;
 Object3D.DEFAULT_MATRIX_WORLD_AUTO_UPDATE = true;
+const _o3dUpdateMatrixWorld = Object3D.prototype.updateMatrixWorld;
+const _o3dUpdateWorldMatrix = Object3D.prototype.updateWorldMatrix;
+
+// `update_world_matrices`'s layout (src/three_shim/object3d.rs): a header,
+// then per node its parent's index, flags, TRS, matrix and matrixWorld, then
+// the calls (node, force) the pass leaves to the glue.
+const _O3D_HEADER = 20, _O3D_STRIDE = 44, _O3D_MATRIX = 12, _O3D_WORLD = 28;
+let _o3dWorldView = null, _o3dWorldNodes = 0;
+/// `object3dWorldChildStarts` for modes 0 and 1, taken at the first pass.
+let _o3dChildStarts = null;
+
+/// A node's flags for the pass: 1 matrixAutoUpdate, 2 matrixWorldAutoUpdate,
+/// 4 matrixWorldNeedsUpdate, 64 / 128 its own updateMatrixWorld / updateWorldMatrix.
+function _o3dFlags(x) {
+    return (x.matrixAutoUpdate ? 1 : 0) | (x.matrixWorldAutoUpdate === true ? 2 : 0)
+        | (x.matrixWorldNeedsUpdate === true ? 4 : 0) | (x.updateMatrixWorld !== _o3dUpdateMatrixWorld ? 64 : 0)
+        | (x.updateWorldMatrix !== _o3dUpdateWorldMatrix ? 128 : 0);
+}
+/// A `Float64Array` over the wasm buffer the pass runs on, with room for `n`
+/// nodes at least (Rust sizes it), taken again when the buffer or memory grew.
+function _o3dWorldBuf(n) {
+    if (_o3dWorldView === null || _o3dWorldView.byteLength === 0 || _o3dWorldNodes < n) {
+        const ptr = object3dWorldBuffer(n);
+        _o3dWorldNodes = object3dWorldCapacity();
+        _o3dWorldView = new Float64Array(shimMemory().buffer, ptr, object3dWorldLength());
+    }
+    return _o3dWorldView;
+}
+
+/// The ancestors `updateWorldMatrix(true, …)` computes above `node`, topmost
+/// first. Rust decides where the walk up stops; an ancestor with its own
+/// `updateWorldMatrix` that stops it is called here, before the pass.
+function _o3dWorldChain(node) {
+    const up = [];
+    for (let p = node.parent; p != null; p = p.parent) up.push(p);
+    const buf = _o3dWorldBuf(up.length);
+    for (let i = 0; i < up.length; i++) {
+        buf[i] = (up[i].matrixWorldAutoUpdate === true ? 2 : 0) | (up[i].updateWorldMatrix !== _o3dUpdateWorldMatrix ? 128 : 0);
+    }
+    object3dWorldAncestors(up.length);
+    const keep = buf[0];
+    up[buf[1]]?.updateWorldMatrix?.(true, false);
+    up.length = keep;
+    return up.reverse();
+}
+
+/// `updateMatrixWorld(force)` (mode 0) or `updateWorldMatrix(…, children)`
+/// (mode 1) from `root` under its ancestors `chain` (topmost first): the
+/// chain, the root and, with `children`, its subtree sent with each node's
+/// flags, every matrix computed in one Rust call, the results copied back.
+/// Rust decides which nodes the call reaches; one with its own update method
+/// (a Camera, a SkinnedMesh) it lists with the force three.js would pass it,
+/// and the glue calls it after the pass. Below such a node nothing is sent:
+/// its own method walks its subtree.
+function _o3dWorldPass(root, mode, force, chain, children) {
+    const nodes = chain, parents = [], flags = [];
+    const outer = (nodes.length > 0 ? nodes[0] : root).parent, first = nodes.length;
+    nodes.push(root);
+    for (let i = 0; i < nodes.length; i++) {
+        parents.push(-1);
+        flags.push(_o3dFlags(nodes[i]));
+    }
+    // The root's children, then each node's unless Rust's table says the
+    // node walks its own subtree (it starts the loop past the end).
+    const from = (_o3dChildStarts ??= [object3dWorldChildStarts(0), object3dWorldChildStarts(1)])[mode];
+    for (const c of children ? root.children : []) {
+        nodes.push(c);
+        parents.push(first);
+    }
+    for (let i = first + 1; i < nodes.length; i++) { // glue: marshal
+        flags.push(_o3dFlags(nodes[i]));
+        for (let k = from[flags[i]], kids = nodes[i].children; k < kids.length; k++) { // glue: marshal
+            nodes.push(kids[k]);
+            parents.push(i);
+        }
+    }
+    const n = nodes.length, buf = _o3dWorldBuf(n), pw = outer?.matrixWorld;
+    buf[0] = mode;
+    buf[1] = force ? 1 : 0;
+    buf[2] = pw ? 1 : 0;
+    buf[3] = first;
+    if (pw) _elementsPut(buf, 4, pw.elements, 16);
+    for (let i = 0, o = _O3D_HEADER; i < n; i++, o += _O3D_STRIDE) {
+        const x = nodes[i];
+        buf[o] = parents[i];
+        buf[o + 1] = flags[i];
+        buf[o + 2] = x._position._x; buf[o + 3] = x._position._y; buf[o + 4] = x._position._z;
+        buf[o + 5] = x._quaternion._x; buf[o + 6] = x._quaternion._y; buf[o + 7] = x._quaternion._z; buf[o + 8] = x._quaternion._w;
+        buf[o + 9] = x._scale._x; buf[o + 10] = x._scale._y; buf[o + 11] = x._scale._z;
+    }
+    for (let i = 0, m = _O3D_HEADER + _O3D_MATRIX, w = _O3D_HEADER + _O3D_WORLD; i < n; i++, m += _O3D_STRIDE, w += _O3D_STRIDE) { // glue: marshal
+        _elementsPut(buf, m, nodes[i].matrix.elements, nodes[i].matrixAutoUpdate ? 0 : 16);
+        _elementsPut(buf, w, nodes[i].matrixWorld.elements, 16);
+    }
+    const called = object3dUpdateWorldMatrices(n);
+    // flags out: 4 matrixWorldNeedsUpdate, 16 matrixWorld written, 32
+    // visited, 256 matrix written.
+    for (let i = 0, f = _O3D_HEADER + 1, m = _O3D_HEADER + _O3D_MATRIX, w = _O3D_HEADER + _O3D_WORLD; i < n; i++, f += _O3D_STRIDE, m += _O3D_STRIDE, w += _O3D_STRIDE) { // glue: marshal
+        _elementsGet(buf, m, nodes[i].matrix.elements, buf[f] & 256 ? 16 : 0);
+        _elementsGet(buf, w, nodes[i].matrixWorld.elements, buf[f] & 16 ? 16 : 0);
+        nodes[i].matrixWorldNeedsUpdate = buf[f] & 32 ? (buf[f] & 4) !== 0 : nodes[i].matrixWorldNeedsUpdate;
+    }
+    if (called === 0) return;
+    // Read before the calls: they run passes of their own over the buffer.
+    const objs = [], forces = [];
+    for (let k = 0, o = _O3D_HEADER + n * _O3D_STRIDE; k < called; k++, o += 2) {
+        objs.push(nodes[buf[o]]);
+        forces.push(buf[o + 1] !== 0);
+    }
+    if (mode === 0) for (let k = 0; k < objs.length; k++) objs[k].updateMatrixWorld?.(forces[k]); // glue: marshal
+    else for (let k = 0; k < objs.length; k++) objs[k].updateWorldMatrix?.(false, true); // glue: marshal
+}
+
+/// `n` values from slot `at` of `s` into `e`.
+function _elementsGet(s, at, e, n) {
+    for (let i = 0; i < n; i++) e[i] = s[at + i];
+}
 
 /// three.js `Group`.
 export class Group extends Object3D {
@@ -6289,14 +5657,9 @@ function _mirrorMeshContent(obj, w, h, flags, m) {
     }
     if (flags & _D_MATERIAL) _mirrorMaterials(w, h, obj.material, obj);
     if (flags & _D_DATA) {
-        const inf = obj.morphTargetInfluences;
-        if (inf?.length) {
-            w.setMorphTargetInfluences(h, Float32Array.from(inf));
-            m.morph = Float64Array.from(inf);
-        } else if (m.morph) {
-            w.setMorphTargetInfluences(h, new Float32Array(0));
-            m.morph = null;
-        }
+        const inf = obj.morphTargetInfluences ?? [];
+        const has = m.graph.mirror.pushMorph(w, h, Float32Array.from(inf), !!m.morph);
+        m.morph = has ? Float64Array.from(inf) : null;
     }
 }
 
@@ -6324,13 +5687,9 @@ export class Mesh extends Object3D {
         if (keys.length > 0) {
             const morphAttribute = morphAttributes[keys[0]];
             if (morphAttribute !== undefined) {
-                this.morphTargetInfluences = [];
+                this.morphTargetInfluences = new Array(morphAttribute.length).fill(0);
                 this.morphTargetDictionary = {};
-                for (let m = 0, ml = morphAttribute.length; m < ml; m++) {
-                    const name = morphAttribute[m].name || String(m);
-                    this.morphTargetInfluences.push(0);
-                    this.morphTargetDictionary[name] = m;
-                }
+                for (const [m, a] of morphAttribute.entries()) this.morphTargetDictionary[a.name || String(m)] = m;
             }
         }
         this._dirty(_D_DATA);
@@ -6417,60 +5776,84 @@ export class Skeleton {
         this.init();
     }
     init() {
-        const bones = this.bones, boneInverses = this.boneInverses;
+        const bones = this.bones;
         this.boneMatrices = new Float32Array(bones.length * 16);
-        if (boneInverses.length === 0) {
-            this.calculateInverses();
-        } else if (bones.length !== boneInverses.length) {
+        // (calculateInverses makes one per bone)
+        if (this.boneInverses.length === 0) this.calculateInverses();
+        if (bones.length !== this.boneInverses.length) {
             console.warn('THREE.Skeleton: Number of inverse bone matrices does not match amount of bones.');
             this.boneInverses = [];
             for (let i = 0, il = this.bones.length; i < il; i++) this.boneInverses.push(new Matrix4());
         }
     }
     calculateInverses() {
+        const bones = this.bones;
+        const inverses = shimSkeletonInvertAll(_packMatrices(_boneWorlds(bones)), _bonesPresent(bones));
         this.boneInverses.length = 0;
-        for (let i = 0, il = this.bones.length; i < il; i++) {
-            const inverse = new Matrix4();
-            if (this.bones[i]) inverse.copy(this.bones[i].matrixWorld).invert();
-            this.boneInverses.push(inverse);
-        }
+        for (const m of inverses) this.boneInverses.push(new Matrix4().fromArray(m));
         _notifyUsers(this, _D_DATA, (o) => o.skeleton === this);
     }
     pose() {
-        for (let i = 0, il = this.bones.length; i < il; i++) {
-            const bone = this.bones[i];
-            if (bone) bone.matrixWorld.copy(this.boneInverses[i]).invert();
+        const bones = this.bones;
+        const worlds = shimSkeletonInvertAll(_packMatrices(this.boneInverses), _bonesPresent(bones));
+        for (const [i, bone] of bones.entries()) bone?.matrixWorld.fromArray(worlds[i]); // glue: marshal
+        // each bone's parent's world matrix, where the parent is a Bone
+        const parents = [], hasParent = [];
+        for (const b of bones) {
+            parents.push(b?.parent?.isBone ? b.parent.matrixWorld : null);
+            hasParent.push(b?.parent?.isBone ? 1 : 0);
         }
-        for (let i = 0, il = this.bones.length; i < il; i++) {
-            const bone = this.bones[i];
-            if (bone) {
-                if (bone.parent && bone.parent.isBone) {
-                    bone.matrix.copy(bone.parent.matrixWorld).invert();
-                    bone.matrix.multiply(bone.matrixWorld);
-                } else {
-                    bone.matrix.copy(bone.matrixWorld);
-                }
-                bone.matrix.decompose(bone.position, bone.quaternion, bone.scale);
-            }
+        const posed = shimSkeletonLocals(_packMatrices(_boneWorlds(bones)), _packMatrices(parents), Uint8Array.from(hasParent));
+        for (const [i, bone] of bones.entries()) { // glue: marshal
+            const p = posed[i];
+            bone?.matrix.fromArray(p);
+            bone?.position.fromArray(p, 16);
+            bone?.quaternion.fromArray(p, 19);
+            bone?.scale.fromArray(p, 23);
         }
     }
     update() {
-        const bones = this.bones, boneInverses = this.boneInverses, boneMatrices = this.boneMatrices;
-        for (let i = 0, il = bones.length; i < il; i++) {
-            const matrix = bones[i] ? bones[i].matrixWorld : _o3dM.identity();
-            new Matrix4().multiplyMatrices(matrix, boneInverses[i]).toArray(boneMatrices, i * 16);
-        }
+        const worlds = _packMatrices(_boneWorlds(this.bones));
+        this.boneMatrices.set(shimSkeletonBoneMatrices(worlds, _packMatrices(this.boneInverses)));
     }
     clone() { return new Skeleton(this.bones, this.boneInverses); }
     getBoneByName(name) {
-        for (let i = 0, il = this.bones.length; i < il; i++) if (this.bones[i].name === name) return this.bones[i];
-        return undefined;
+        const names = [];
+        for (const b of this.bones) names.push(b.name);
+        return this.bones[names.indexOf(name)];
     }
     dispose() {}
 }
 
+/// A bone's node id in `graph`, mirrored first; 0 for one that is no Object3D.
+function _boneNodeId(bone, graph) {
+    if (!(bone instanceof Object3D)) return 0;
+    _mirrorEnsure(bone, graph);
+    return bone._m.id;
+}
+/// The 16 numbers of each of `matrices`, packed (the identity's for a
+/// hole), for the src/wasm/shim_object3d.rs kernels.
+function _packMatrices(matrices) {
+    const out = [];
+    for (const m of matrices) out.push(...(m ?? _o3dM.identity()).elements);
+    return Float64Array.from(out);
+}
+/// Each bone's matrixWorld (undefined for a hole in the list).
+function _boneWorlds(bones) {
+    const out = [];
+    for (const b of bones) out.push(b?.matrixWorld);
+    return out;
+}
+/// 1 for each bone there, 0 for a hole.
+function _bonesPresent(bones) {
+    const out = [];
+    for (const b of bones) out.push(b ? 1 : 0);
+    return Uint8Array.from(out);
+}
+
 const AttachedBindMode = 'attached';
 const DetachedBindMode = 'detached';
+const _skinIndex = new Vector4(), _skinWeight = new Vector4();
 
 /// three.js r165 `SkinnedMesh`. The bones are mirrored nodes; Rust computes
 /// the skinning palette from them (with the bind matrix and mode) at every
@@ -6517,23 +5900,33 @@ export class SkinnedMesh extends Mesh {
         if (s) { this.boundingSphere.center.set(s[0], s[1], s[2]); this.boundingSphere.radius = s[3]; }
     }
     normalizeSkinWeights() {
-        const vector = new Vector4();
         const skinWeight = this.geometry.attributes.skinWeight;
-        for (let i = 0, l = skinWeight.count; i < l; i++) {
-            vector.fromBufferAttribute(skinWeight, i);
-            const scale = 1.0 / (Math.abs(vector.x) + Math.abs(vector.y) + Math.abs(vector.z) + Math.abs(vector.w));
-            if (scale !== Infinity) vector.multiplyScalar(scale);
-            else vector.set(1, 0, 0, 0);
-            const o = i * skinWeight.itemSize;
-            skinWeight.array[o] = vector.x; skinWeight.array[o + 1] = vector.y;
-            skinWeight.array[o + 2] = vector.z; skinWeight.array[o + 3] = vector.w;
-        }
+        const a = Float64Array.from(skinWeight.array);
+        shimSkinNormalizeWeights(a, skinWeight.itemSize, skinWeight.count);
+        skinWeight.array.set(a);
         skinWeight.needsUpdate = true;
+    }
+    /// three.js r165: vertex `index`'s skinned position for `vector` (in
+    /// the mesh's space), from the bones' world matrices as they stand.
+    applyBoneTransform(index, vector) {
+        const g = this.geometry, skeleton = this.skeleton;
+        _skinIndex.fromBufferAttribute(g.attributes.skinIndex, index);
+        _skinWeight.fromBufferAttribute(g.attributes.skinWeight, index);
+        const s = _shimScratch();
+        _v3Put(s, 0, vector);
+        this.bindMatrix.toArray(s, 3);
+        this.bindMatrixInverse.toArray(s, 19);
+        _skinWeight.toArray(s, 35);
+        _skinIndex.toArray(s, 39);
+        shimSkinApplyBoneTransform(_packMatrices(_boneWorlds(skeleton.bones)), _packMatrices(skeleton.boneInverses));
+        return vector.fromArray(_shimScratch());
     }
     updateMatrixWorld(force) {
         super.updateMatrixWorld(force);
-        if (this.bindMode === AttachedBindMode) this.bindMatrixInverse.copy(this.matrixWorld).invert();
-        else if (this.bindMode === DetachedBindMode) this.bindMatrixInverse.copy(this.bindMatrix).invert();
+        const s = _shimScratch();
+        this.matrixWorld.toArray(s, 0);
+        this.bindMatrix.toArray(s, 16);
+        if (shimSkinBindInverse(this.bindMode)) this.bindMatrixInverse.fromArray(_shimScratch());
     }
     copy(source, recursive) {
         super.copy(source, recursive);
@@ -6557,16 +5950,12 @@ export class SkinnedMesh extends Mesh {
         if (flags & (_D_DATA | _D_GEOMETRY)) {
             const skeleton = this.skeleton;
             const bones = skeleton?.bones ?? [];
-            const ids = new Float64Array(bones.length);
-            const inverses = new Float32Array(bones.length * 16);
-            bones.forEach((bone, i) => {
-                if (bone instanceof Object3D) {
-                    _mirrorEnsure(bone, m.graph);
-                    ids[i] = bone._m.id;
-                }
-                (skeleton.boneInverses[i] ?? _o3dM.identity()).toArray(inverses, i * 16);
-            });
-            w.setSkeleton(h, ids, inverses);
+            const ids = [], inverses = [];
+            for (const [i, bone] of bones.entries()) {
+                ids.push(_boneNodeId(bone, m.graph));
+                inverses.push(skeleton.boneInverses[i]);
+            }
+            w.setSkeleton(h, new Float64Array(ids), Float32Array.from(_packMatrices(inverses)));
             w.setBindMatrix(h, Float32Array.from(this.bindMatrix.elements), this.bindMode === DetachedBindMode);
         }
     }
@@ -6693,8 +6082,8 @@ export class SoftBody {
         const B = _optional.WebSoftBuilder;
         if (!B) throw new Error('THREE.SoftBody: this wasm build has no WebSoftBuilder; rebuild web/pkg');
         const b = new B(body.field._w, body.cell ?? 0.016, body.h ?? 0.07);
-        for (const p of parts) b.addPart(p.name, p.field._w, p.cell ?? 0.0095, p.h ?? 0.04);
-        for (const c of chains) b.addChain(Float64Array.from(c.points.flat()), c.r0, c.r1, c.stiff ?? 0.16);
+        for (const p of parts) b.addPart(p.name, p.field._w, p.cell ?? 0.0095, p.h ?? 0.04); // glue: marshal
+        for (const c of chains) b.addChain(Float64Array.from(c.points.flat()), c.r0, c.r1, c.stiff ?? 0.16); // glue: marshal
         b.setMarks(Float64Array.from([...head, ...span].flat()));
         const sb = new SoftBody(b.build(seed));
         b.free?.();
@@ -6702,8 +6091,9 @@ export class SoftBody {
     }
     constructor(w) {
         this._w = w;
-        this.parts = Array.from({ length: w.partCount }, (_, i) => w.partName(i));
-        this._limits = this.parts.map(() => 0.07);
+        this.parts = [];
+        for (let i = 0; i < w.partCount; i++) this.parts.push(w.partName(i));
+        this._limits = new Array(w.partCount).fill(0.07);
         this._edges = null;
     }
     step(dt) { this._w.step(dt); }
@@ -6740,9 +6130,9 @@ export class SoftBody {
         if (m === 'sway') return this._w.setSway();
         if (m === 'still' || !m) return this._w.setStill();
         const E = this._edges ??= this._w.bodyEdges();
-        const n = E.length / 6, w = new Float32Array(n), q = new Float32Array(n);
-        for (let e = 0; e < n; e++) {
-            const mid = [E[6 * e], E[6 * e + 1], E[6 * e + 2]], dir = [E[6 * e + 3], E[6 * e + 4], E[6 * e + 5]];
+        // per edge, its weight and phase, in the callbacks' order
+        const edges = shimSoftBodyEdges(E), w = new Float32Array(edges.length), q = new Float32Array(edges.length);
+        for (const [e, [mid, dir]] of edges.entries()) {
             w[e] = m.weight(mid, dir);
             q[e] = m.phase ? m.phase(mid) : 0;
         }
@@ -6792,8 +6182,8 @@ export class SoftBody {
     }
     /// since the last call: `{ type: 'tick'|'plop'|'plip'|'tear'|'regrown', part, r, speed }`
     events() {
-        const T = ['tick', 'plop', 'plip', 'tear', 'regrown'], a = this._w.events(), out = [];
-        for (let i = 0; i < a.length; i += 4) out.push({ type: T[a[i]], part: a[i + 1], r: a[i + 2], speed: a[i + 3] });
+        const a = this._w.events(), out = [];
+        for (let i = 0; i < a.length; i += 4) out.push({ type: _SOFT_BODY_EVENTS[a[i]], part: a[i + 1], r: a[i + 2], speed: a[i + 3] });
         return out;
     }
     /// for sound: the last landing speed, the startle, the time, the body's bounce
@@ -6802,6 +6192,11 @@ export class SoftBody {
     get time() { return this._w.time; }
     dispose() { this._w.free?.(); }
 }
+/// `SoftBody.events()`'s types, by the code the wasm gives.
+const _SOFT_BODY_EVENTS = ['tick', 'plop', 'plip', 'tear', 'regrown'];
+
+/// An option given as a Vector3 or [x, y, z], as an array; `d` when not given.
+function _xyzArray(v, d) { return Array.isArray(v) || v == null ? (v ?? d) : [v.x, v.y, v.z]; }
 
 export class Fur extends Object3D {
     constructor(geometry, options = {}) {
@@ -6820,7 +6215,7 @@ export class Fur extends Object3D {
         if (!F) return null;
         const o = this.options;
         const f = new F();
-        const v3 = (v, d) => (v == null ? d : Array.isArray(v) ? v : [v.x, v.y, v.z]);
+        const v3 = _xyzArray;
         if (o.length != null) f.setLength(o.length);
         if (o.density != null) f.setDensity(o.density);
         if (o.thickness != null) f.setThickness(o.thickness);
@@ -6947,27 +6342,13 @@ export class Particles extends Object3D {
         const P = _optional.WebParticleSystem;
         if (!P) return null;
         const o = this.options;
-        const v3 = (v, d) => (v == null ? d : Array.isArray(v) ? v : [v.x, v.y, v.z]);
+        const v3 = _xyzArray;
         const wind = v3(o.wind, [0, 0, 0]);
-        const size = o.size ?? [8, 8];
-        let s;
-        switch (this.preset) {
-            case 'fire': s = P.fire(0, 0, 0, o.radius ?? 0.3); break;
-            case 'smoke': s = P.smoke(0, 0, 0, o.radius ?? 0.25); break;
-            case 'sparks': s = P.sparks(0, 0, 0); break;
-            case 'embers': s = P.embers(0, 0, 0, o.radius ?? 0.25); break;
-            case 'heatHaze': s = P.heatHaze(0, 0, 0, o.radius ?? 0.25); break;
-            case 'rain': s = P.rain(0, 0, 0, size[0], size[1], o.height ?? 6, o.rate ?? 4000, ...wind); break;
-            case 'snowfall':
-                s = P.snowfall(0, 0, 0, size[0], size[1], o.height ?? 5, o.rate ?? 4000, o.depthPerSecond ?? 0.002, ...wind);
-                break;
-            case 'sandStream': s = P.sandStream(0, 0, 0, o.rate ?? 4000, o.flow ?? 0.001); break;
-            case 'dust': s = P.dust(0, 0, 0, o.count ?? 120); break;
-            case 'fountain': s = P.fountain(0, 0, 0, o.height ?? 1.5); break;
-            default:
-                s = new P();
-                s.setEmitterPoint(0, 0, 0);
-        }
+        // [constructor, ...arguments], every default filled in; none for 'custom'
+        const preset = shimParticlesPreset(this.preset, o.radius, o.size?.[0], o.size?.[1], o.height, o.rate,
+            o.depthPerSecond, o.flow, o.count, Float64Array.from(wind));
+        const s = preset ? P[preset[0]](...preset.slice(1)) : new P();
+        if (!preset) s.setEmitterPoint(0, 0, 0);
         if (o.wind != null && this.preset !== 'rain' && this.preset !== 'snowfall') s.setWind(...wind);
         if (o.gravity != null) s.setGravity(...v3(o.gravity));
         if (o.turbulence) s.setTurbulence(o.turbulence.strength ?? 0.3, o.turbulence.scale ?? 1, o.turbulence.churn ?? 0.3);
@@ -7033,6 +6414,23 @@ export class Particles extends Object3D {
     setWind(x, y, z) {
         const m = this._m;
         m?.graph?.w?.setParticleWind?.(m.handle, x, y, z);
+    }
+    /// Link to the layer it settles on and the light it drives, each once
+    /// both are in the same wasm scene; off `_particleLinks` when both are.
+    _link() {
+        const a = this._m;
+        if (!a) return;
+        const b = this._settleOn?._m;
+        if (b && a.graph === b.graph && a.graph.w.settleParticles) {
+            a.graph.w.settleParticles(a.handle, b.handle);
+            this._settleOn = null;
+        }
+        const l = this._light?.[0]._m;
+        if (l && a.graph === l.graph && a.graph.w.lightParticles) {
+            a.graph.w.lightParticles(a.handle, l.handle, this._light[1]);
+            this._light = null;
+        }
+        if (!this._settleOn && !this._light) _particleLinks.delete(this);
     }
     _mirrorKind() { return _optional.WebParticleSystem ? 'particles' : 'group'; }
     _mirrorCreate(w) {
@@ -7243,30 +6641,7 @@ export class Weather extends Object3D {
 /// be in the same wasm scene first.
 const _particleLinks = new Set();
 function _linkParticles() {
-    for (const p of _particleLinks) {
-        const a = p._m;
-        if (!a) continue;
-        let done = true;
-        if (p._settleOn) {
-            const b = p._settleOn._m;
-            if (b && a.graph === b.graph && a.graph.w.settleParticles) {
-                a.graph.w.settleParticles(a.handle, b.handle);
-                p._settleOn = null;
-            } else {
-                done = false;
-            }
-        }
-        if (p._light) {
-            const l = p._light[0]._m;
-            if (l && a.graph === l.graph && a.graph.w.lightParticles) {
-                a.graph.w.lightParticles(a.handle, l.handle, p._light[1]);
-                p._light = null;
-            } else {
-                done = false;
-            }
-        }
-        if (done) _particleLinks.delete(p);
-    }
+    for (const p of _particleLinks) p._link(); // glue: marshal
 }
 
 export class InstancedMesh extends Mesh {
@@ -7275,13 +6650,11 @@ export class InstancedMesh extends Mesh {
         this.isInstancedMesh = true;
         this._instanceMatrix = null;
         this._instanceColor = null;
-        this.instanceMatrix = new InstancedBufferAttribute(new Float32Array((count | 0) * 16), 16);
+        this.instanceMatrix = new InstancedBufferAttribute(shimInstanceIdentities(count | 0), 16);
         this.morphTexture = null;
         this._count = count | 0;
         this.boundingBox = null;
         this.boundingSphere = null;
-        const id = new Matrix4();
-        for (let i = 0; i < this._count; i++) this.setMatrixAt(i, id);
     }
     get count() { return this._count; }
     set count(v) { if (v !== this._count) { this._count = v; this._dirty(_D_DATA); } }
@@ -7301,28 +6674,20 @@ export class InstancedMesh extends Mesh {
         color.toArray(this.instanceColor.array, index * 3);
     }
     computeBoundingBox() {
-        const geometry = this.geometry;
-        const count = this.count;
         if (this.boundingBox === null) this.boundingBox = new Box3();
-        const box = _geometryBoundingBox(geometry);
-        this.boundingBox.makeEmpty();
-        for (let i = 0; i < count; i++) {
-            this.getMatrixAt(i, _instanceLocalMatrix);
-            _instanceBox.copy(box).applyMatrix4(_instanceLocalMatrix);
-            this.boundingBox.union(_instanceBox);
-        }
+        const box = _geometryBoundingBox(this.geometry);
+        const geometry = Float64Array.from([...box.min.toArray(), ...box.max.toArray()]);
+        const b = shimInstancedBoundingBox(geometry, this.instanceMatrix.array, this.count);
+        this.boundingBox.min.fromArray(b);
+        this.boundingBox.max.fromArray(b, 3);
     }
     computeBoundingSphere() {
-        const geometry = this.geometry;
-        const count = this.count;
         if (this.boundingSphere === null) this.boundingSphere = new Sphere();
-        const sphere = _geometryBoundingSphere(geometry);
-        this.boundingSphere.makeEmpty();
-        for (let i = 0; i < count; i++) {
-            this.getMatrixAt(i, _instanceLocalMatrix);
-            _instanceSphere.copy(sphere).applyMatrix4(_instanceLocalMatrix);
-            this.boundingSphere.union(_instanceSphere);
-        }
+        const sphere = _geometryBoundingSphere(this.geometry);
+        const geometry = Float64Array.from([...sphere.center.toArray(), sphere.radius]);
+        const s = shimInstancedBoundingSphere(geometry, this.instanceMatrix.array, this.count);
+        this.boundingSphere.center.fromArray(s);
+        this.boundingSphere.radius = s[3];
     }
     copy(source, recursive) {
         super.copy(source, recursive);
@@ -7343,7 +6708,7 @@ export class InstancedMesh extends Mesh {
         if (m.kind === 'group') return;
         _mirrorMeshContent(this, w, h, flags, m);
         if (flags & _D_DATA) {
-            const n = Math.max(0, Math.min(this.count, this.instanceMatrix.count));
+            const n = shimInstanceDrawCount(this.count, this.instanceMatrix.count);
             const matrices = this.instanceMatrix.array.subarray(0, n * 16);
             w.setInstanceMatrices(h, Float32Array.from(matrices));
             m.instances = Float32Array.from(matrices);
@@ -7356,8 +6721,8 @@ export class InstancedMesh extends Mesh {
     _rcPrepare() {
         const m = this._m;
         if (!m || m.kind === 'group') return;
-        const n = Math.max(0, Math.min(this.count, this.instanceMatrix.count));
-        if (!_sameNumbers(m.instances, this.instanceMatrix.array, n * 16)) _mirrorPush(this, _D_DATA);
+        const n = shimInstanceDrawCount(this.count, this.instanceMatrix.count);
+        if (!_sameNumbers(m.instances, this.instanceMatrix.array.subarray(0, n * 16))) _mirrorPush(this, _D_DATA);
     }
 }
 
@@ -7392,33 +6757,101 @@ export class BatchedMesh extends Mesh {
     getMatrixAt(id, matrix) { const s = this._slots[id]; return s ? matrix.copy(s.matrix) : null; }
     setVisibleAt(id, value) { const s = this._slots[id]; if (s) s.visible = value; return this; }
     getVisibleAt(id) { return this._slots[id]?.visible ?? false; }
-    set material(m) { this._material = m; for (const s of this._slots ?? []) s.material = m; this._dirty(_D_MATERIAL); }
+    set material(m) {
+        this._material = m;
+        for (const s of this._slots ?? []) s.material = m; // glue: marshal
+        this._dirty(_D_MATERIAL);
+    }
     get material() { return this._material; }
     _mirrorExtraChildren() { return this._slots; }
     _mirrorKind() { return 'group'; }
     _mirrorCreate(w) { return w.createGroup(false); }
     /// Each visible draw, hits reported on this mesh with their `batchId`.
     raycast(raycaster, intersects) {
-        this._slots.forEach((s, batchId) => {
-            if (!s.visible) return;
-            // three.js casts each draw at `matrixWorld · instanceMatrix`, from
-            // this mesh's matrixWorld as it stands.
-            s.matrixWorld.multiplyMatrices(this.matrixWorld, s.matrix);
-            _rcCast(raycaster, s, intersects, false, (h) => { h.object = this; h.batchId = batchId; });
-        });
+        for (const [batchId, s] of this._slots.entries()) this._castDraw(s, batchId, raycaster, intersects); // glue: marshal
+    }
+    /// One draw: skipped when hidden, else cast with its hits tagged `batchId`.
+    _castDraw(s, batchId, raycaster, intersects) {
+        if (!s.visible) return;
+        // three.js casts each draw at `matrixWorld · instanceMatrix`, from
+        // this mesh's matrixWorld as it stands.
+        s.matrixWorld.multiplyMatrices(this.matrixWorld, s.matrix);
+        _rcCast(raycaster, s, intersects, false, (h) => { h.object = this; h.batchId = batchId; });
     }
 }
 
+/// An attribute kernel set (src/wasm/shim_geometry.rs), one per array type.
+const _attrKernelSet = (transform, normalize, gather, packed, values, scatter, expand) => ({ transform, normalize, gather, packed, values, scatter, expand });
+const _K_F32 = _attrKernelSet(shimAttrTransformF32, shimAttrNormalizeF32, shimAttrGatherF32, shimAttrPackedF32, shimAttrValuesF32, shimAttrScatterF32, shimAttrExpandF32);
+const _K_F64 = _attrKernelSet(shimAttrTransformF64, shimAttrNormalizeF64, shimAttrGatherF64, shimAttrPackedF64, shimAttrValuesF64, shimAttrScatterF64, shimAttrExpandF64);
+const _K_I8 = _attrKernelSet(shimAttrTransformI8, shimAttrNormalizeI8, shimAttrGatherI8, shimAttrPackedI8, shimAttrValuesI8, shimAttrScatterI8, shimAttrExpandI8);
+const _K_U8 = _attrKernelSet(shimAttrTransformU8, shimAttrNormalizeU8, shimAttrGatherU8, shimAttrPackedU8, shimAttrValuesU8, shimAttrScatterU8, shimAttrExpandU8);
+const _K_I16 = _attrKernelSet(shimAttrTransformI16, shimAttrNormalizeI16, shimAttrGatherI16, shimAttrPackedI16, shimAttrValuesI16, shimAttrScatterI16, shimAttrExpandI16);
+const _K_U16 = _attrKernelSet(shimAttrTransformU16, shimAttrNormalizeU16, shimAttrGatherU16, shimAttrPackedU16, shimAttrValuesU16, shimAttrScatterU16, shimAttrExpandU16);
+const _K_I32 = _attrKernelSet(shimAttrTransformI32, shimAttrNormalizeI32, shimAttrGatherI32, shimAttrPackedI32, shimAttrValuesI32, shimAttrScatterI32, shimAttrExpandI32);
+const _K_U32 = _attrKernelSet(shimAttrTransformU32, shimAttrNormalizeU32, shimAttrGatherU32, shimAttrPackedU32, shimAttrValuesU32, shimAttrScatterU32, shimAttrExpandU32);
+/// Per typed-array constructor: its `ArrayKind` code (src/three_shim/geometry.rs)
+/// and its kernels. A Uint8ClampedArray goes through the Uint8 kernels; the
+/// kind code tells them to clamp.
+const _ARRAY_KINDS = new Map([
+    [Float32Array, [0, _K_F32]], [Float64Array, [1, _K_F64]], [Int8Array, [2, _K_I8]], [Uint8Array, [3, _K_U8]],
+    [Uint8ClampedArray, [4, _K_U8]], [Int16Array, [5, _K_I16]], [Uint16Array, [6, _K_U16]], [Int32Array, [7, _K_I32]],
+    [Uint32Array, [8, _K_U32]],
+]);
+/// `array`'s kind code; one the kernels refuse when it is no typed array.
+function _arrayKind(array) { return _ARRAY_KINDS.get(array?.constructor)?.[0] ?? 255; }
+/// An attribute's kind code: `Half` (9) for a Float16BufferAttribute.
+function _attrKind(attr) { return attr._half ? 9 : _arrayKind(attr.array); }
+function _attrKernels(attr) { return _ARRAY_KINDS.get(attr.array.constructor)[1]; }
+/// The layout arguments every attribute kernel takes after the array: item
+/// size, stride, offset, count, normalized, kind.
+function _attrLayout(attr) {
+    return attr.isInterleavedBufferAttribute
+        ? [attr.itemSize, attr.data.stride, attr.offset, attr.data.count, !!attr.normalized, _attrKind(attr)]
+        : [attr.itemSize, attr.itemSize, 0, attr.count, !!attr.normalized, _attrKind(attr)];
+}
+/// A stored element as three.js's `getX` returns it, and back.
+/// Past the array's end three.js reads `undefined`: a float array returns it
+/// as is, an integer one divides it into NaN, `fromHalfFloat` bit-ops it to 0.
+function _attrGet(attr, raw) {
+    if (!(attr.normalized || attr._half)) return raw;
+    const kind = _attrKind(attr);
+    if (raw === undefined && kind !== 9) return kind <= 1 ? undefined : NaN;
+    return shimAttrDecode(raw ?? 0, kind, !!attr.normalized);
+}
+function _attrPut(attr, v) { return attr.normalized || attr._half ? shimAttrEncode(v, _attrKind(attr), !!attr.normalized) : v; }
+/// three.js's `applyMatrix3` (op 0), `applyMatrix4` (1), `applyNormalMatrix`
+/// (2), `transformDirection` (3), on any attribute.
+function _attrTransform(attr, m, op) {
+    _elementsPut(_shimScratch(), 0, m.elements, m.elements.length);
+    _attrKernels(attr).transform(attr.array, ..._attrLayout(attr), op);
+    return attr;
+}
+/// The values as three.js's accessors read them, packed, as a Float64Array.
+function _attrValues(attr) { return _attrKernels(attr).values(attr.array, ..._attrLayout(attr)); }
+/// `f` run on the attribute's values as a packed Float32Array: in place when
+/// its array is one, else on a copy written back through the setters.
+function _attrUpdate(attr, f) {
+    if (!attr.isInterleavedBufferAttribute && !attr.normalized && attr.array instanceof Float32Array) return f(attr.array);
+    const packed = _attrKernels(attr).packed(attr.array, ..._attrLayout(attr));
+    f(packed);
+    _attrKernels(attr).scatter(attr.array, ..._attrLayout(attr), packed);
+}
+
 export class BufferAttribute {
-    constructor(array, itemSize) {
+    constructor(array, itemSize, normalized = false) {
         // The array is kept as given, as three.js does: a Uint32Array index
         // stays exact past 2^24, where a Float32Array copy would round it.
         // A plain Array becomes a Float32Array.
         const arr = ArrayBuffer.isView(array) ? array : new Float32Array(array ?? []);
+        this.isBufferAttribute = true;
+        this.name = '';
         this.array = arr;
         this.itemSize = itemSize;
-        this.count = arr.length / itemSize | 0;
-        this.normalized = false;
+        this.count = shimAttrItemCount(arr.length, itemSize, true);
+        this.normalized = normalized === true;
+        this.usage = 35044; // StaticDrawUsage
+        this.updateRanges = [];
         this.version = 0;
         /// What uses this attribute (geometries, an InstancedMesh), told when
         /// it is flagged `needsUpdate`.
@@ -7446,16 +6879,54 @@ export class BufferAttribute {
     /// objects drawn with it at the next sync.
     set needsUpdate(value) {
         if (value !== true) return;
-        this.version++;
-        for (const owner of this._owners) owner._attributeChanged?.(this);
+        this.version = shimNextVersion(this.version);
+        for (const owner of this._owners) owner._attributeChanged?.(this); // glue: marshal
     }
-    getX(index) { return this.array[index * this.itemSize]; }
-    getY(index) { return this.array[index * this.itemSize + 1]; }
-    getZ(index) { return this.array[index * this.itemSize + 2]; }
-    getW(index) { return this.array[index * this.itemSize + 3]; }
+    setUsage(value) { this.usage = value; return this; }
+    addUpdateRange(start, count) { this.updateRanges.push({ start, count }); }
+    clearUpdateRanges() { this.updateRanges.length = 0; }
+    copy(source) {
+        this.name = source.name;
+        this.array = new source.array.constructor(source.array);
+        this.itemSize = source.itemSize;
+        this.count = source.count;
+        this.normalized = source.normalized;
+        this.usage = source.usage;
+        this._half = source._half;
+        return this;
+    }
+    copyAt(index1, attribute, index2) {
+        for (let i = 0, l = this.itemSize; i < l; i++) this.array[index1 * this.itemSize + i] = attribute.array[index2 * attribute.itemSize + i];
+        return this;
+    }
+    copyArray(array) { this.array.set(array); return this; }
+    set(value, offset = 0) { this.array.set(value, offset); return this; }
+    applyMatrix3(m) { return _attrTransform(this, m, 0); }
+    applyMatrix4(m) { return _attrTransform(this, m, 1); }
+    applyNormalMatrix(m) { return _attrTransform(this, m, 2); }
+    transformDirection(m) { return _attrTransform(this, m, 3); }
+    getComponent(index, component) { return _attrGet(this, this.array[index * this.itemSize + component]); }
+    setComponent(index, component, value) { this.array[index * this.itemSize + component] = _attrPut(this, value); return this; }
+    getX(index) { return this.getComponent(index, 0); }
+    getY(index) { return this.getComponent(index, 1); }
+    getZ(index) { return this.getComponent(index, 2); }
+    getW(index) { return this.getComponent(index, 3); }
+    setX(index, x) { return this.setComponent(index, 0, x); }
+    setY(index, y) { return this.setComponent(index, 1, y); }
+    setZ(index, z) { return this.setComponent(index, 2, z); }
+    setW(index, w) { return this.setComponent(index, 3, w); }
+    setXY(index, x, y) { return this.setX(index, x).setY(index, y); }
+    setXYZ(index, x, y, z) { return this.setXY(index, x, y).setZ(index, z); }
+    setXYZW(index, x, y, z, w) { return this.setXYZ(index, x, y, z).setW(index, w); }
+    clone() { return new this.constructor(this.array, this.itemSize).copy(this); }
+    toJSON() {
+        const data = { itemSize: this.itemSize, type: this.array.constructor.name, array: Array.from(this.array), normalized: this.normalized };
+        if (this.name !== '') data.name = this.name;
+        if (this.usage !== 35044) data.usage = this.usage;
+        return data;
+    }
     fromBufferAttribute(attr, index) {
-        const i = index * attr.itemSize;
-        for (let k = 0; k < attr.itemSize; k++) this.array[k] = attr.array[i + k];
+        for (let k = 0; k < attr.itemSize; k++) this.array[k] = attr.array[index * attr.itemSize + k];
         return this;
     }
 }
@@ -7509,11 +6980,11 @@ export class BufferGeometry {
     set boundsTree(t) { if (t !== this._boundsTree) { this._boundsTree = t ?? null; this._bump(); } }
     /// A change the wasm build depends on.
     _bump() {
-        this._version++;
+        this._version = shimNextVersion(this._version);
         _notifyUsers(this, _D_GEOMETRY, (o) => o.geometry === this);
     }
     _bumpRange() {
-        this._rangeVersion++;
+        this._rangeVersion = shimNextVersion(this._rangeVersion);
         _notifyUsers(this, _D_GEOMETRY, (o) => o.geometry === this);
     }
     /// An attribute was flagged `needsUpdate`.
@@ -7525,8 +6996,7 @@ export class BufferGeometry {
     _wasmGeometry() {
         // Arrays let go after the upload (`onUpload`): the build is the only
         // copy left, so it keeps drawing until the arrays come back.
-        const released = this._geom && (Object.values(this.attributes).some((a) => a && !a.isInterleavedBufferAttribute && a.array == null)
-            || (this._indexAttr && this._indexAttr.array == null));
+        const released = this._geom && this._arraysReleased();
         if (!released && !this.attributes.position?.array?.length) return null;
         if (this._geom && (released || this._geomVersion === this._version)) {
             if (this._geomRange !== this._rangeVersion) {
@@ -7542,46 +7012,49 @@ export class BufferGeometry {
         const g = WebGeometry.shareBufferGeometry(this._syncWasmFromJs());
         const dr = this._drawRange;
         if (dr.start !== 0 || dr.count !== Infinity) g.setDrawRange(dr.start, dr.count);
-        for (const name of ['position', 'normal', 'color']) {
-            const list = this._morphAttributes?.[name];
-            if (!list?.length) continue;
-            const packed = list.map(_attrPacked);
-            const n = packed[0].length;
-            const flat = new Float32Array(n * list.length);
-            packed.forEach((a, t) => flat.set(a.length === n ? a : new Float32Array(n), t * n));
-            g.setMorphAttributeList(name, flat, list.length, list[0].itemSize || 3);
-        }
+        for (const name of ['position', 'normal', 'color']) this._uploadMorphList(g, name); // glue: marshal
         if (this._morphTargetsRelative) g.setMorphTargetsRelative(true);
         if (this._boundsTree?._w && typeof g.setBoundsTree === 'function') g.setBoundsTree(this._boundsTree._w);
         this._geom = g;
         this._geomVersion = this._version;
         this._geomRange = this._rangeVersion;
         // three.js `onUpload`: the arrays are in wasm now.
-        for (const attr of Object.values(this.attributes)) {
-            if (attr && typeof attr.onUploadCallback === 'function' && attr.onUploadCallback !== BufferAttribute.prototype.onUploadCallback) attr.onUploadCallback.call(attr);
-        }
-        const index = this._indexAttr;
-        if (index && typeof index.onUploadCallback === 'function' && index.onUploadCallback !== BufferAttribute.prototype.onUploadCallback) index.onUploadCallback.call(index);
+        for (const attr of Object.values(this.attributes)) this._callOnUpload(attr); // glue: marshal
+        this._callOnUpload(this._indexAttr);
         return g;
+    }
+    /// An attribute's `onUpload` callback, when one was set.
+    _callOnUpload(attr) {
+        if (attr && typeof attr.onUploadCallback === 'function' && attr.onUploadCallback !== BufferAttribute.prototype.onUploadCallback) attr.onUploadCallback.call(attr);
+    }
+    /// Whether an array was let go after its upload (`onUpload`): a
+    /// non-interleaved attribute's or the index's.
+    _arraysReleased() {
+        const attrs = Object.values(this.attributes);
+        const gone = new Uint8Array(attrs.length + 1);
+        for (let i = 0; i < attrs.length; i++) gone[i] = attrs[i] && !attrs[i].isInterleavedBufferAttribute && attrs[i].array == null;
+        gone[attrs.length] = this._indexAttr && this._indexAttr.array == null;
+        return gone.includes(1);
+    }
+    /// One morph attribute's targets onto the build `g`, packed one after
+    /// another (a target of another length as zeros).
+    _uploadMorphList(g, name) {
+        const list = this._morphAttributes?.[name];
+        if (!list?.length) return;
+        const packed = list.map(_attrPacked);
+        const n = packed[0].length;
+        const flat = new Float32Array(n * list.length);
+        for (let t = 0, at = 0; t < packed.length; t++, at += n) flat.set(packed[t].length === n ? packed[t] : new Float32Array(n), at); // glue: marshal
+        g.setMorphAttributeList(name, flat, list.length, list[0].itemSize || 3);
     }
     _syncWasmFromJs() {
         this._w = new WebBufferGeometry();
         if (this._compactVertices) this._w.setCompactVertices?.(true);
         const uploaded = new Set();
-        for (const [name, attr] of Object.entries(this.attributes)) {
-            // Interleaved: this attribute's components out of the shared buffer.
-            const a = _attrPacked(attr);
-            if (!a?.length) continue;
-            if (attr.isInterleavedBufferAttribute) uploaded.add(attr.data);
-            const arr = a instanceof Float32Array ? a : new Float32Array(a);
-            this._w.setAttribute(name, new WebBufferAttribute(arr, attr.itemSize || 3));
-            // three.js's skinning attributes, under the names the Rust skinning reads.
-            if (name === 'skinIndex') this._w.setAttribute('joint', new WebBufferAttribute(arr, attr.itemSize || 4));
-            if (name === 'skinWeight') this._w.setAttribute('weight', new WebBufferAttribute(arr, attr.itemSize || 4));
-        }
+        for (const [name, attr] of Object.entries(this.attributes)) this._uploadAttribute(name, attr, uploaded); // glue: marshal
         // The whole buffer went over, so no range is still pending (three.js
         // clears them after its upload too).
-        for (const data of uploaded) data.clearUpdateRanges?.();
+        for (const data of uploaded) data.clearUpdateRanges?.(); // glue: marshal
         const idx = this._indexAttr?.array || this.index?.array;
         if (idx?.length) {
             this._w.setIndex(idx instanceof Uint32Array ? idx : new Uint32Array(idx));
@@ -7605,13 +7078,22 @@ export class BufferGeometry {
         delete this._geom;
         return this._w;
     }
+    /// One attribute onto `this._w`; an interleaved one's buffer into `uploaded`.
+    _uploadAttribute(name, attr, uploaded) {
+        // Interleaved: this attribute's components out of the shared buffer.
+        const a = _attrPacked(attr);
+        if (!a?.length) return;
+        if (attr.isInterleavedBufferAttribute) uploaded.add(attr.data);
+        const arr = a instanceof Float32Array ? a : new Float32Array(a);
+        this._w.setAttribute(name, new WebBufferAttribute(arr, attr.itemSize || 3));
+        // three.js's skinning attributes, under the names the Rust skinning reads.
+        if (name === 'skinIndex') this._w.setAttribute('joint', new WebBufferAttribute(arr, attr.itemSize || 4));
+        if (name === 'skinWeight') this._w.setAttribute('weight', new WebBufferAttribute(arr, attr.itemSize || 4));
+    }
     setAttribute(name, attr) {
         // A new vertex count is new topology for unindexed geometry, so the
         // polygon grouping goes — the same rule as the Rust BufferGeometry.
-        if (name === 'position' && this._polygons) {
-            const count = (a) => a?.isInterleavedBufferAttribute ? a.count : a?.array ? a.array.length / (a.itemSize || 3) : undefined;
-            if (count(this.attributes.position) !== count(attr)) this._polygons = null;
-        }
+        if (name === 'position' && this._polygons && this.attributes.position?.count !== attr?.count) this._polygons = null;
         this.attributes[name] = attr;
         attr?._owners?.add(this);
         this._bump();
@@ -7629,15 +7111,7 @@ export class BufferGeometry {
     setPolygons(counts) {
         if (counts == null) { this._polygons = null; return this; }
         const u32 = counts instanceof Uint32Array ? counts : Uint32Array.from(counts);
-        const tris = this._triangleCount();
-        let sum = 0;
-        for (let i = 0; i < u32.length; i++) {
-            if (u32[i] === 0) throw new Error(`setPolygons: polygon ${i} has zero triangles`);
-            sum += u32[i];
-        }
-        if (sum !== tris) {
-            throw new Error(`setPolygons: counts sum to ${sum} triangles but the geometry draws ${tris}`);
-        }
+        shimGeomCheckPolygons(u32, this._triangleCount());
         this._polygons = u32;
         this._warnedPolygons = false;
         return this;
@@ -7650,7 +7124,7 @@ export class BufferGeometry {
     /// sets `polygons`; vertices are untouched. Angles in radians (40° each by
     /// default): the most two triangles may fold, and the most any quad
     /// corner may be off 90°. Returns how many quads were formed.
-    inferQuads(maxFaceAngle = 40 * Math.PI / 180, maxShapeAngle = maxFaceAngle) {
+    inferQuads(maxFaceAngle = shimGeomInferQuadsAngle(), maxShapeAngle = maxFaceAngle) {
         const w = this._syncWasmFromJs();
         if (typeof w?.inferQuads !== 'function') return 0;
         const quads = w.inferQuads(maxFaceAngle, maxShapeAngle);
@@ -7676,25 +7150,16 @@ export class BufferGeometry {
             throw new Error('BufferGeometry.subdivide: this wasm build has no subdivision');
         }
         const sub = w.subdivide(levels, options?.sharpBoundary ?? true);
-        const out = new BufferGeometry();
-        for (const name of ['position', 'normal']) {
-            const arr = sub.getAttributeArray(name);
-            if (arr?.length) {
-                out.setAttribute(name, new BufferAttribute(new Float32Array(arr), sub.getAttributeItemSize(name) || 3));
-            }
-        }
-        const index = sub.getIndexArray();
-        if (index?.length) out.setIndex(new Uint32Array(index));
-        const counts = sub.polygonCounts();
-        if (counts?.length) out._polygons = new Uint32Array(counts);
-        sub.free?.();
+        // Only position and normal: the result's other attributes are not
+        // meaningful after subdivision.
+        const out = _fillFromWasm(new BufferGeometry(), sub);
+        out.attributes = { position: out.attributes.position, normal: out.attributes.normal };
         return out;
     }
     _triangleCount() {
-        const idx = this._indexAttr?.array;
-        if (idx) return Math.floor(idx.length / 3);
         const p = this.attributes.position;
-        return p?.array ? Math.floor(p.array.length / (p.itemSize || 3) / 3) : 0;
+        if (!this._indexAttr?.array && !p?.array) return 0;
+        return shimGeomTriangleCount(this._indexAttr?.array?.length, p?.array?.length, p?.itemSize);
     }
     setIndex(index) {
         this._polygons = null;
@@ -7745,9 +7210,7 @@ export class BufferGeometry {
         // where the next upload of about their size reuses them.
         const build = this._geom;
         if (build) _forEachRenderer((r) => (r.recycleGeometry ?? r.releaseGeometry)?.call(r, build));
-        const rebuildable = this.attributes.position?.array?.length
-            && !Object.values(this.attributes).some((a) => a && !a.isInterleavedBufferAttribute && a.array == null)
-            && !(this._indexAttr && this._indexAttr.array == null);
+        const rebuildable = this.attributes.position?.array?.length && !this._arraysReleased();
         if (rebuildable) {
             try { build?.free?.(); } catch { /* already freed */ }
             try { if (this._w instanceof WebBufferGeometry) this._w.free(); } catch { /* already freed */ }
@@ -7759,152 +7222,114 @@ export class BufferGeometry {
         this.dispatchEvent?.({ type: 'dispose' });
         return this;
     }
-    translate(x, y, z) {
-        const p = this.attributes.position;
-        if (!p) return this;
-        if (this._hasInterleaved()) return this._applyMatrixInPlace(new Matrix4().makeTranslation(x, y, z));
-        const a = p.array;
-        for (let i = 0; i < a.length; i += 3) {
-            a[i] += x; a[i+1] += y; a[i+2] += z;
-        }
-        // Push the mutated array back into the wasm BufferAttribute by re-setting
-        // the attribute (the wasm side took a copy at original construction).
-        this.setAttribute('position', new BufferAttribute(a, p.itemSize));
-        return this;
-    }
+    translate(x, y, z) { return this.applyMatrix4(new Matrix4().makeTranslation(x, y, z)); }
     addGroup(start, count, materialIndex = 0) {
         this._groups.push({ start, count, materialIndex });
         this._bump();
         return this;
     }
     clearGroups() { this.groups = []; return this; }
-    scale(x, y, z) {
-        const p = this.attributes.position;
-        if (!p) return this;
-        if (this._hasInterleaved()) return this._applyMatrixInPlace(new Matrix4().makeScale(x, y, z));
-        const a = p.array;
-        for (let i = 0; i < a.length; i += 3) {
-            a[i] *= x; a[i+1] *= y; a[i+2] *= z;
-        }
-        this.setAttribute('position', new BufferAttribute(a, p.itemSize));
-        return this;
+    scale(x, y, z) { return this.applyMatrix4(new Matrix4().makeScale(x, y, z)); }
+    rotateX(angle) { return this._applyAxis(angle, 'makeRotationX'); }
+    rotateY(angle) { return this._applyAxis(angle, 'makeRotationY'); }
+    rotateZ(angle) { return this._applyAxis(angle, 'makeRotationZ'); }
+    /// `rotateX/Y/Z`: by the Matrix4 `make` makes of `angle`.
+    _applyAxis(angle, make) { return this.applyMatrix4(new Matrix4()[make](angle)); }
+    /// three.js r165 `lookAt`: rotated so its +Z faces `vector`.
+    lookAt(vector) {
+        const o = new Object3D();
+        o.lookAt(vector);
+        o.updateMatrix();
+        return this.applyMatrix4(o.matrix);
     }
-    rotateX(angle) { return this._applyAxis(angle, 0); }
-    rotateY(angle) { return this._applyAxis(angle, 1); }
-    rotateZ(angle) { return this._applyAxis(angle, 2); }
-    _applyAxis(angle, axis) {
-        const p = this.attributes.position;
-        if (!p) return this;
-        if (this._hasInterleaved()) {
-            const m = new Matrix4();
-            return this._applyMatrixInPlace(axis === 0 ? m.makeRotationX(angle) : axis === 1 ? m.makeRotationY(angle) : m.makeRotationZ(angle));
-        }
-        const a = p.array;
-        const c = Math.cos(angle), s = Math.sin(angle);
-        for (let i = 0; i < a.length; i += 3) {
-            const x = a[i], y = a[i+1], z = a[i+2];
-            if (axis === 0)      { a[i+1] = y*c - z*s; a[i+2] = y*s + z*c; }
-            else if (axis === 1) { a[i]   = x*c + z*s; a[i+2] = -x*s + z*c; }
-            else                 { a[i]   = x*c - y*s; a[i+1] = x*s + y*c; }
-        }
-        this.setAttribute('position', new BufferAttribute(a, p.itemSize));
-        return this;
-    }
+    /// three.js r165 `computeVertexNormals` (and `normalizeNormals`), in
+    /// src/three_shim/geometry.rs: into the normal attribute, made when
+    /// missing, in place when it is a plain Float32Array.
     computeVertexNormals() {
-        this._syncWasmFromJs();
-        this._w.computeVertexNormals();
-        const normal = this._w.getAttributeArray?.('normal');
-        if (normal?.length) {
-            this.setAttribute('normal', new BufferAttribute(new Float32Array(normal), 3));
-        }
+        const position = this.attributes.position;
+        if (position === undefined) return this;
+        if (this.attributes.normal === undefined) this.setAttribute('normal', new BufferAttribute(new Float32Array(position.count * 3), 3));
+        const p = _attrPacked(position);
+        const index = this.index?.array;
+        const kernel = p instanceof Float64Array ? shimGeomComputeVertexNormalsF64 : shimGeomComputeVertexNormals;
+        _attrUpdate(this.attributes.normal, (normals) => kernel(p, position.itemSize, index, normals));
+        this.attributes.normal.needsUpdate = true;
         return this;
     }
-    /// Whether position, normal or tangent is an `InterleavedBufferAttribute`,
-    /// which the transforms below cannot treat as a packed array.
-    _hasInterleaved() {
-        const at = this.attributes;
-        return !!(at.position?.isInterleavedBufferAttribute || at.normal?.isInterleavedBufferAttribute
-            || at.tangent?.isInterleavedBufferAttribute);
+    normalizeNormals() {
+        const normals = this.attributes.normal;
+        _attrKernels(normals).normalize(normals.array, ..._attrLayout(normals));
+        return this;
+    }
+    /// three.js r165 `computeTangents`, in src/three_shim/geometry.rs: needs
+    /// index, position, normal and uv; makes `tangent` (4 a vertex) if missing.
+    computeTangents() {
+        const { position, normal, uv } = this.attributes;
+        if (this.index === null || position === undefined || normal === undefined || uv === undefined) {
+            console.error('THREE.BufferGeometry: .computeTangents() failed. Missing required attributes (index, position, normal or uv)');
+            return;
+        }
+        if (this.attributes.tangent === undefined) this.setAttribute('tangent', new BufferAttribute(new Float32Array(4 * position.count), 4));
+        const groups = new Uint32Array(this.groups.flatMap((g) => [g.start, g.count]));
+        _attrUpdate(this.attributes.tangent, (tangents) => shimGeomComputeTangents(
+            _attrValues(position), _attrValues(normal), _attrValues(uv), this.index.array, groups, tangents));
+        this.attributes.tangent.needsUpdate = true;
+    }
+    /// three.js r165 `setFromPoints`: Vector2s and Vector3s as positions.
+    setFromPoints(points) {
+        const position = [];
+        for (const point of points) position.push(point.x, point.y, point.z || 0);
+        return this.setAttribute('position', new Float32BufferAttribute(position, 3));
+    }
+    /// three.js's `merge(geometry, offset)` (removed in r125): the other
+    /// geometry's attributes copied in from vertex `offset` on, as far as fit.
+    merge(geometry, offset = 0) {
+        for (const key of Object.keys(this.attributes)) this._mergeAttribute(this.attributes[key], geometry.attributes[key], offset); // glue: marshal
+        return this;
+    }
+    /// `merge`'s copy of one attribute, `b` (if the other geometry has it)
+    /// into `a` from vertex `offset` on.
+    _mergeAttribute(a, b, offset) {
+        if (b === undefined) return;
+        const n = shimGeomMergeLength(a.array.length, b.array.length, b.itemSize, offset);
+        a.array.subarray(b.itemSize * offset).set(b.array.subarray(0, n));
+        a.needsUpdate = true;
     }
     /// three.js r165 `BufferGeometry.applyMatrix4`, in place on the
     /// attributes whatever their storage: position by the matrix, normal by
     /// its normal matrix, tangent as a direction; bounds recomputed if set.
     _applyMatrixInPlace(matrix) {
         const { position, normal, tangent } = this.attributes;
-        // Per vertex, through the attribute's own accessors where it is
-        // interleaved, straight on the packed array where it is not.
-        const each = (attr, f) => {
-            if (attr === undefined) return;
-            const v = new Vector3();
-            for (let i = 0, l = attr.count; i < l; i++) {
-                v.set(attr.getX(i), attr.getY(i), attr.getZ(i));
-                f(v);
-                if (attr.isInterleavedBufferAttribute) attr.setXYZ(i, v.x, v.y, v.z);
-                else { const o = i * attr.itemSize; attr.array[o] = v.x; attr.array[o + 1] = v.y; attr.array[o + 2] = v.z; }
-            }
-            attr.needsUpdate = true;
-        };
-        const nm = new Matrix3().getNormalMatrix(matrix);
-        each(position, (v) => v.applyMatrix4(matrix));
-        each(normal, (v) => v.applyNormalMatrix(nm));
-        each(tangent, (v) => v.transformDirection(matrix));
+        if (position !== undefined) {
+            position.applyMatrix4(matrix);
+            position.needsUpdate = true;
+        }
+        if (normal !== undefined) {
+            normal.applyNormalMatrix(new Matrix3().getNormalMatrix(matrix));
+            normal.needsUpdate = true;
+        }
+        if (tangent !== undefined) {
+            tangent.transformDirection(matrix);
+            tangent.needsUpdate = true;
+        }
         this._bump();
         if (this.boundingBox !== null) this.computeBoundingBox();
         if (this.boundingSphere !== null) this.computeBoundingSphere();
         return this;
     }
-    applyMatrix4(m) {
-        const p = this.attributes.position;
-        if (!p) return this;
-        if (this._hasInterleaved()) return this._applyMatrixInPlace(m);
-        const a = p.array;
-        const e = m.elements || m._w?.elements?.() || m;
-        for (let i = 0; i < a.length; i += 3) {
-            const x = a[i], y = a[i + 1], z = a[i + 2];
-            a[i]     = e[0] * x + e[4] * y + e[8]  * z + e[12];
-            a[i + 1] = e[1] * x + e[5] * y + e[9]  * z + e[13];
-            a[i + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
-        }
-        this.setAttribute('position', new BufferAttribute(a, p.itemSize));
-        const n = this.attributes.normal;
-        if (n) {
-            // For normals, multiply by the upper 3x3 of the matrix (ignoring
-            // translation) and renormalize. For non-uniform scale this should
-            // be the inverse-transpose, but for the common rotate+uniform-scale
-            // case this matches three.js's behavior in BufferGeometry.applyMatrix4.
-            const na = n.array;
-            for (let i = 0; i < na.length; i += 3) {
-                const x = na[i], y = na[i + 1], z = na[i + 2];
-                let nx = e[0] * x + e[4] * y + e[8]  * z;
-                let ny = e[1] * x + e[5] * y + e[9]  * z;
-                let nz = e[2] * x + e[6] * y + e[10] * z;
-                const len = Math.hypot(nx, ny, nz) || 1;
-                na[i] = nx / len; na[i + 1] = ny / len; na[i + 2] = nz / len;
-            }
-            this.setAttribute('normal', new BufferAttribute(na, n.itemSize));
-        }
-        return this;
-    }
+    /// A Matrix4, or its 16 elements.
+    applyMatrix4(m) { return this._applyMatrixInPlace(m.isMatrix4 ? m : new Matrix4().fromArray(m.elements ?? m)); }
     applyQuaternion(q) {
         const m = new Matrix4().makeRotationFromQuaternion(q);
         return this.applyMatrix4(m);
     }
+    /// three.js r165 `center`: translated so its bounding box is centred on
+    /// the origin.
     center() {
-        const p = this.attributes.position;
-        if (!p) return this;
-        if (p.isInterleavedBufferAttribute) {
-            this.computeBoundingBox();
-            const b = this.boundingBox;
-            return this.translate(-(b.min.x + b.max.x) * 0.5, -(b.min.y + b.max.y) * 0.5, -(b.min.z + b.max.z) * 0.5);
-        }
-        let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity, mxz = -Infinity;
-        const a = p.array;
-        for (let i = 0; i < a.length; i += 3) {
-            if (a[i]     < mnx) mnx = a[i];     if (a[i]     > mxx) mxx = a[i];
-            if (a[i + 1] < mny) mny = a[i + 1]; if (a[i + 1] > mxy) mxy = a[i + 1];
-            if (a[i + 2] < mnz) mnz = a[i + 2]; if (a[i + 2] > mxz) mxz = a[i + 2];
-        }
-        return this.translate(-(mnx + mxx) * 0.5, -(mny + mxy) * 0.5, -(mnz + mxz) * 0.5);
+        if (this.attributes.position === undefined) return this;
+        this.computeBoundingBox();
+        const offset = this.boundingBox.getCenter(new Vector3()).negate();
+        return this.translate(offset.x, offset.y, offset.z);
     }
     /// three.js r165 `toNonIndexed`: every attribute and morph attribute
     /// expanded per index, `morphTargetsRelative` and the groups kept (they
@@ -7913,22 +7338,20 @@ export class BufferGeometry {
         const idx = this.index?.array;
         if (!idx) return this;
         const expand = (src) => {
-            const a = _attrPacked(src);
-            const itemSize = src.itemSize;
-            const dst = new a.constructor(idx.length * itemSize);
-            for (let i = 0; i < idx.length; i++) {
-                const j = idx[i] * itemSize;
-                for (let k = 0; k < itemSize; k++) dst[i * itemSize + k] = a[j + k];
-            }
-            return new BufferAttribute(dst, itemSize, src.normalized === true);
+            const out = _attrKernels(src).expand(src.array, ..._attrLayout(src), idx);
+            const attr = new BufferAttribute(out instanceof src.array.constructor ? out : new src.array.constructor(out), src.itemSize, src.normalized);
+            attr._half = src._half;
+            return attr;
         };
         const out = new BufferGeometry();
-        for (const name of Object.keys(this.attributes)) out.setAttribute(name, expand(this.attributes[name]));
+        for (const name of Object.keys(this.attributes)) out.setAttribute(name, expand(this.attributes[name])); // glue: marshal
         for (const name of Object.keys(this.morphAttributes ?? {})) {
             out.morphAttributes[name] = this.morphAttributes[name].map(expand);
         }
         out.morphTargetsRelative = this.morphTargetsRelative;
-        for (const g of this.groups ?? []) out.addGroup(g.start, g.count, g.materialIndex);
+        const groups = [];
+        for (const g of this.groups ?? []) groups.push({ start: g.start, count: g.count, materialIndex: g.materialIndex });
+        out.groups = groups;
         // Unindexing keeps triangle order, so the grouping still holds.
         if (this._polygons) out._polygons = new Uint32Array(this._polygons);
         return out;
@@ -7959,25 +7382,27 @@ export class BufferGeometry {
     /// three.js `copy`: attributes, index, groups, draw range, morph
     /// attributes (and the polygon grouping).
     copy(other) {
-        for (const name of Object.keys(other.attributes)) {
-            const src = other.attributes[name];
-            // An interleaved attribute is cloned de-interleaved (three.js's
-            // `clone()` with no shared `data`).
-            this.setAttribute(name, src.isInterleavedBufferAttribute ? src.clone()
-                : new BufferAttribute(new src.array.constructor(src.array), src.itemSize));
-        }
+        for (const name of Object.keys(other.attributes)) this.setAttribute(name, this._copyOf(other.attributes[name])); // glue: marshal
         if (other.index) this.setIndex(new Uint32Array(other.index.array));
-        this.groups = (other.groups ?? []).map((g) => ({ ...g }));
+        const groups = [];
+        for (const g of other.groups ?? []) groups.push({ ...g });
+        this.groups = groups;
         if (other.drawRange) this.setDrawRange(other.drawRange.start, other.drawRange.count);
         const morph = {};
-        for (const [name, list] of Object.entries(other.morphAttributes ?? {})) {
-            morph[name] = list.map((a) => a.isInterleavedBufferAttribute ? a.clone() : new BufferAttribute(new a.array.constructor(a.array), a.itemSize));
+        for (const [name, list] of Object.entries(other.morphAttributes ?? {})) { // glue: marshal
+            morph[name] = [];
+            for (const a of list) morph[name].push(this._copyOf(a)); // glue: marshal
         }
         this.morphAttributes = morph;
         this.morphTargetsRelative = !!other.morphTargetsRelative;
         this.compactVertices = !!other._compactVertices;
         this._polygons = other._polygons ? new Uint32Array(other._polygons) : null;
         return this;
+    }
+    /// `copy`'s copy of an attribute. An interleaved one is cloned
+    /// de-interleaved (three.js's `clone()` with no shared `data`).
+    _copyOf(src) {
+        return src.isInterleavedBufferAttribute ? src.clone() : new BufferAttribute(new src.array.constructor(src.array), src.itemSize);
     }
     // Convert to the WebGeometry that Mesh/etc expect via `geom._w`. Made
     // available as a plain method (not just a getter) so subclasses that
@@ -7997,26 +7422,16 @@ export class BufferGeometry {
 /// bottom-left reproduces `PlaneGeometry`. Each grid cell is one polygon, so a
 /// wireframe draws the cell outlines and not their diagonals.
 export class QuadGeometry extends BufferGeometry {
-    constructor(corners = [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0]],
-                widthSegments = 1, heightSegments = 1) {
+    constructor(corners, widthSegments = 1, heightSegments = 1) {
         super();
+        // Numbers, `[x, y, z]` arrays or Vector3s, flattened.
         const flat = [];
-        for (const c of corners) {
-            if (typeof c === 'number') flat.push(c);
-            else if (Array.isArray(c) || ArrayBuffer.isView(c)) flat.push(c[0], c[1], c[2]);
-            else flat.push(c.x, c.y, c.z);
+        for (const c of corners ?? shimGeomQuadCorners()) {
+            flat.push(...(Number.isFinite(c) ? [c] : Array.isArray(c) || ArrayBuffer.isView(c) ? [c[0], c[1], c[2]] : [c.x, c.y, c.z]));
         }
-        const ws = Math.max(1, Math.floor(widthSegments));
-        const hs = Math.max(1, Math.floor(heightSegments));
-        const bg = WebGeometry.quad(new Float32Array(flat), ws, hs).toBufferGeometry();
-        for (const name of ['position', 'normal', 'uv']) {
-            const a = bg.getAttributeArray(name);
-            if (a) this.setAttribute(name, new BufferAttribute(new Float32Array(a), bg.getAttributeItemSize(name)));
-        }
-        const index = bg.getIndexArray();
-        if (index) this.setIndex(new Uint32Array(index));
-        const counts = bg.polygonCounts();
-        if (counts) this.setPolygons(counts);
+        const ws = shimGeomSegments(widthSegments);
+        const hs = shimGeomSegments(heightSegments);
+        _fillFromWasm(this, WebGeometry.quad(new Float32Array(flat), ws, hs));
         this.type = 'QuadGeometry';
         this.parameters = { corners: flat, widthSegments: ws, heightSegments: hs };
     }
@@ -8030,15 +7445,17 @@ export class QuadGeometry extends BufferGeometry {
 function _fillFromWasm(target, wasmGeometry) {
     const bg = typeof wasmGeometry.toBufferGeometry === 'function'
         ? wasmGeometry.toBufferGeometry() : wasmGeometry;
-    for (const name of bg.attributeNames()) {
-        const a = bg.getAttributeArray(name);
-        if (a) target.setAttribute(name, new BufferAttribute(new Float32Array(a), bg.getAttributeItemSize(name)));
+    // Every name has an array: the names are the attributes'.
+    for (const name of bg.attributeNames()) { // glue: marshal
+        target.setAttribute(name, new BufferAttribute(new Float32Array(bg.getAttributeArray(name)), bg.getAttributeItemSize(name)));
     }
     const index = bg.getIndexArray();
     if (index?.length) target.setIndex(new Uint32Array(index));
+    // `start, count, materialIndex` triples.
     const groups = bg.groupsArray();
-    target.groups = [];
-    for (let i = 0; i < groups.length; i += 3) target.addGroup(groups[i], groups[i + 1], groups[i + 2]);
+    const list = [];
+    for (let i = 0; i < groups.length; i += 3) list.push({ start: groups[i], count: groups[i + 1], materialIndex: groups[i + 2] });
+    target.groups = list;
     const counts = bg.polygonCounts();
     if (counts?.length) target._polygons = new Uint32Array(counts);
     if (bg !== wasmGeometry) bg.free?.();
@@ -8117,7 +7534,7 @@ function _mbXyz(v, y, z) {
 }
 function _mbPoints(points) {
     const out = new Float32Array(points.length * 3);
-    points.forEach((p, i) => { const v = _mbXyz(p); out[i * 3] = v[0]; out[i * 3 + 1] = v[1]; out[i * 3 + 2] = v[2]; });
+    for (let i = 0, at = 0; i < points.length; i++, at += 3) out.set(_mbXyz(points[i]).slice(0, 3), at); // glue: marshal
     return out;
 }
 
@@ -8157,12 +7574,19 @@ function _wrapWebTexture(wtex) {
     t.image = { width: wtex.width(), height: wtex.height() };
     t.magFilter = 1006; t.minFilter = 1008;
     t.wrapS = 1001; t.wrapT = 1001;
-    // EXR / equirect sky → six faces (earth-demo starfield cube).
+    // EXR / equirect sky → six faces (earth-demo starfield cube), each a
+    // texture like this one with no faces of its own.
     if (typeof wtex.cubeFaces === 'function') {
         t.cubeFaces = (faceSize = 0) => {
-            const raw = wtex.cubeFaces(faceSize);
             const out = [];
-            for (let i = 0; i < raw.length; i++) out.push(_wrapWebTexture(raw[i]));
+            for (const face of wtex.cubeFaces(faceSize)) { // glue: marshal
+                const f = Object.create(Texture.prototype);
+                f._w = face;
+                f.image = { width: face.width(), height: face.height() };
+                f.magFilter = t.magFilter; f.minFilter = t.minFilter;
+                f.wrapS = t.wrapS; f.wrapT = t.wrapT;
+                out.push(f);
+            }
             return out;
         };
     }
@@ -8190,15 +7614,9 @@ export class Line extends Object3D {
     set material(m) { this._material = m; this._dirty(_D_MATERIAL); }
     /// three.js: the distance along the strip to each vertex, as `lineDistance`.
     computeLineDistances() {
-        const geometry = this.geometry;
-        const pos = geometry.attributes?.position;
+        const pos = this.geometry.attributes?.position;
         if (!pos) return this;
-        const a = _attrPacked(pos), n = pos.count;
-        const d = new Float32Array(n);
-        for (let i = 1; i < n; i++) {
-            d[i] = d[i - 1] + Math.hypot(a[i * 3] - a[i * 3 - 3], a[i * 3 + 1] - a[i * 3 - 2], a[i * 3 + 2] - a[i * 3 - 1]);
-        }
-        _setLineDistances(this, d);
+        _setLineDistances(this, shimLineDistances(Float64Array.from(_attrPacked(pos)), pos.count));
         return this;
     }
     copy(source, recursive) {
@@ -8249,13 +7667,7 @@ export class LineSegments extends Line {
     computeLineDistances() {
         const pos = this.geometry.attributes?.position;
         if (!pos) return this;
-        const a = _attrPacked(pos), n = pos.count;
-        const d = new Float32Array(n);
-        for (let i = 0; i + 1 < n; i += 2) {
-            d[i] = i === 0 ? 0 : d[i - 1];
-            d[i + 1] = d[i] + Math.hypot(a[i * 3 + 3] - a[i * 3], a[i * 3 + 4] - a[i * 3 + 1], a[i * 3 + 5] - a[i * 3 + 2]);
-        }
-        _setLineDistances(this, d);
+        _setLineDistances(this, shimLineSegmentDistances(Float64Array.from(_attrPacked(pos)), pos.count));
         return this;
     }
     _lineMode() { return 0; }
@@ -8313,20 +7725,15 @@ export class Points extends Object3D {
 /// light, which the node is re-sent with whenever the frustum changes (and,
 /// for `mapSize`, `bias`, `normalBias` and `radius`, polled in `_lightState`).
 function _makeLightShadow(light) {
-    const store = { left: -5, right: 5, top: 5, bottom: -5, near: 0.1, far: 500 };
-    const params = { mapSize: 4096, bias: 0, normalBias: 0, fitView: 0 };
-    // The scene holds a copy of the light taken at `scene.add`, so a change
-    // made afterwards has to be pushed into that copy too.
-    const syncParams = () => {
-        w?.setShadowParams?.(params.mapSize, params.bias, params.normalBias, params.fitView);
-        if (owner) _pushLightToScene(owner);
-    };
+    // The frustum's planes and the shadow's numbers start at
+    // `three_shim::lights`'s defaults.
+    const store = shimShadowCameraDefaults();
     const sync = () => {
         light?._w?.setShadowCamera?.(store.left, store.right, store.top, store.bottom, store.near, store.far);
         light?._dirty?.(_D_DATA);
     };
     const camera = {};
-    for (const key of ['left', 'right', 'top', 'bottom', 'near', 'far']) {
+    for (const key of Object.keys(store)) { // glue: marshal
         Object.defineProperty(camera, key, {
             get() { return store[key]; },
             set(v) { store[key] = v; sync(); },
@@ -8334,11 +7741,12 @@ function _makeLightShadow(light) {
             configurable: true,
         });
     }
-    const mapSize = { width: 512, height: 512, set(w, h) { this.width = w; this.height = h; } };
+    const d = shimShadowDefaults();
+    const mapSize = { width: d.mapSize, height: d.mapSize, set(w, h) { this.width = w; this.height = h; } };
     // `fitView` is this renderer's, not three.js's: > 0 fits a directional
     // light's single shadow map to the camera out to that many world units,
     // instead of the fixed box around the origin.
-    return { camera, mapSize, bias: 0, normalBias: 0, radius: 1, fitView: 0, _sync: sync };
+    return { camera, mapSize, bias: d.bias, normalBias: d.normalBias, radius: d.radius, fitView: d.fitView, _sync: sync };
 }
 /// three.js r165 `Light`: `color` and `intensity` on an Object3D. The wasm
 /// light (`_w`) is the node's light; its parameters are compared at each sync.
@@ -8376,11 +7784,11 @@ export class Light extends Object3D {
         if (!this.target) return null;
         this.updateWorldMatrix(true, false);
         this.target.updateWorldMatrix(true, false);
-        const e = this.matrixWorld.elements, t = this.target.matrixWorld.elements;
-        const dx = t[12] - e[12], dy = t[13] - e[13], dz = t[14] - e[14];
-        // World → light frame: the inverse of the world matrix's linear part.
-        const inv = _o3dM.copy(this.matrixWorld).invert().elements;
-        return [inv[0] * dx + inv[4] * dy + inv[8] * dz, inv[1] * dx + inv[5] * dy + inv[9] * dz, inv[2] * dx + inv[6] * dy + inv[10] * dz];
+        const s = _shimScratch();
+        _elementsPut(s, 0, this.matrixWorld.elements, 16);
+        _elementsPut(s, 16, this.target.matrixWorld.elements, 16);
+        shimLightDirection();
+        return [s[0], s[1], s[2]];
     }
     /// What the wasm light is made of, compared at each sync.
     _lightState() {
@@ -8410,10 +7818,10 @@ export class Light extends Object3D {
         if (this.shadow?.mapSize) lw.setShadowMapSize?.(this.shadow.mapSize.width, this.shadow.mapSize.height);
         // three.js `SpotLight.map`: the cookie (gobo) projected through the cone.
         if (this.isSpotLight) {
-            const t = this.map;
-            if (!t?._w) lw.clearMap?.();
-            else if (t._w.constructor?.name === 'WebDataTexture') lw.setMapData?.(t._w);
-            else lw.setMap?.(t._w);
+            const tw = this.map?._w;
+            if (tw instanceof WebDataTexture) lw.setMapData?.(tw);
+            else if (tw instanceof WebTexture) lw.setMap?.(tw);
+            else lw.clearMap?.();
         }
         w.setNodeLight(h, lw);
         m.light = s;
@@ -8427,11 +7835,10 @@ export class Light extends Object3D {
 /// A number that changes when a light's `map` does — another texture, or
 /// the same one marked `needsUpdate` — for `_lightState`.
 const _lightMapIds = new WeakMap();
-let _lightMapNext = 1;
 function _lightMapKey(t) {
     if (!t) return 0;
-    if (!_lightMapIds.has(t)) _lightMapIds.set(t, _lightMapNext++);
-    return _lightMapIds.get(t) * 4096 + (t.version ?? 0);
+    if (!_lightMapIds.has(t)) _lightMapIds.set(t, shimLightMapNextId());
+    return shimLightMapKey(_lightMapIds.get(t), t.version);
 }
 export class AmbientLight extends Light {
     constructor(color = 0xffffff, intensity = 1) {
@@ -8467,11 +7874,11 @@ export class PointLight extends Light {
         this.decay = decay;
         this.shadow = _makeLightShadow(this);
     }
-    get power() { return this.intensity * 4 * Math.PI; }
-    set power(p) { this.intensity = p / (4 * Math.PI); }
+    get power() { return shimPointLightPower(this.intensity); }
+    set power(p) { this.intensity = shimPointLightIntensity(p); }
 }
 export class SpotLight extends Light {
-    constructor(color = 0xffffff, intensity = 1, distance = 0, angle = Math.PI / 3, penumbra = 0, decay = 2) {
+    constructor(color = 0xffffff, intensity = 1, distance = 0, angle = shimSpotLightDefaultAngle(), penumbra = 0, decay = 2) {
         super(color, intensity);
         this.isSpotLight = true;
         this.type = 'SpotLight';
@@ -8485,8 +7892,8 @@ export class SpotLight extends Light {
         this.map = null;
         this.shadow = _makeLightShadow(this);
     }
-    get power() { return this.intensity * Math.PI; }
-    set power(p) { this.intensity = p / Math.PI; }
+    get power() { return shimSpotLightPower(this.intensity); }
+    set power(p) { this.intensity = shimSpotLightIntensity(p); }
 }
 export class HemisphereLight extends Light {
     constructor(skyColor = 0xffffff, groundColor = 0xffffff, intensity = 1) {
@@ -8507,8 +7914,8 @@ export class RectAreaLight extends Light {
         this.width = width;
         this.height = height;
     }
-    get power() { return this.intensity * this.width * this.height * Math.PI; }
-    set power(p) { this.intensity = p / (this.width * this.height * Math.PI); }
+    get power() { return shimRectAreaLightPower(this.intensity, this.width, this.height); }
+    set power(p) { this.intensity = shimRectAreaLightIntensity(p, this.width, this.height); }
 }
 // three.js's `RectAreaLightUniformsLib` (`three/addons/lights/`): `init()`
 // uploads the area lights' LTC tables before a RectAreaLight can shade. The
@@ -8524,22 +7931,34 @@ export class Texture {
         // three.js permits `new Texture()` with no args (the image is filled
         // in later via .image / .needsUpdate). Fall back to a 1×1 white pixel.
         if (width === undefined) {
-            this._w = new WebTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
+            this._w = new WebTexture(1, 1, shimTextureWhitePixel());
             this.image = null;
         } else {
             this._w = new WebTexture(width, height, data);
             this.image = { width, height, data };
         }
         this.needsUpdate = false;
-        this.magFilter = 1006; this.minFilter = 1008;
-        this.wrapS = 1001; this.wrapT = 1001;
-        this.format = 1023; this.type = 1009;
+        // magFilter, minFilter, wrapS, wrapT, format, type.
+        Object.assign(this, shimTextureDefaults());
         this.repeat = new Vector2(1, 1);
         this.offset = new Vector2(0, 0);
         this.center = new Vector2(0, 0);
         this.rotation = 0;
     }
     static solid(r, g, b, a) { const t = Object.create(Texture.prototype); t._w = WebTexture.solid(r, g, b, a); return t; }
+}
+/// `proto[key]`, a texture's `offset`, `repeat` or `center`: a Vector2, and a
+/// plain `{ x, y }` assigned to it becomes one (missing parts `def`).
+function _defineUvVector(proto, key, def) {
+    const slot = `_${key}`;
+    Object.defineProperty(proto, key, {
+        get() { return this[slot]; },
+        set(v) {
+            this[slot] = v instanceof Vector2 ? v
+                : new Vector2(v?.x ?? def, v?.y ?? def);
+        },
+        configurable: true, enumerable: true,
+    });
 }
 // three.js `colorSpace` and `needsUpdate` on a texture: either re-binds it in
 // every material slot holding it, so a change made after binding — the usual
@@ -8549,16 +7968,9 @@ function _defineTextureState(proto) {
     // `offset`, `repeat` and `center` are Vector2s; a plain `{ x, y }` assigned
     // to one becomes one. Edits in place reach the GPU at the next render
     // (`_syncMaterialTextures`), as three.js reads the matrix every frame.
-    for (const [key, def] of [['offset', 0], ['repeat', 1], ['center', 0]]) {
-        Object.defineProperty(proto, key, {
-            get() { return this[`_${key}`]; },
-            set(v) {
-                this[`_${key}`] = v instanceof Vector2 ? v
-                    : new Vector2(v?.x ?? def, v?.y ?? def);
-            },
-            configurable: true, enumerable: true,
-        });
-    }
+    _defineUvVector(proto, 'offset', 0);
+    _defineUvVector(proto, 'repeat', 1);
+    _defineUvVector(proto, 'center', 0);
     // three.js `matrix` (a Matrix3, rebuilt from the above each frame while
     // `matrixAutoUpdate` is on) and `matrixAutoUpdate` (default true).
     Object.defineProperty(proto, 'matrix', {
@@ -8605,7 +8017,7 @@ function _defineTextureState(proto) {
         get() { return false; },
         set(v) {
             if (v !== true) return;
-            this.version = (this.version ?? 0) + 1;
+            this.version = shimTextureNextVersion(this.version);
             // Filter and wrap changes take effect here, as in three.js.
             _syncTextureFilters(this);
             _syncTextureUv(this);
@@ -8631,17 +8043,17 @@ export class CubeTexture {
         }
         this._w = null;
         this.images = args[0] ?? [];
-        this._mapping = args[1] ?? 301;
+        this._mapping = args[1] ?? shimCubeTextureDefaultMapping();
         this.colorSpace = args[9] ?? '';
         if (this.images.length === 6) this._upload();
     }
     get image() { return this.images; }
     set image(v) { this.images = v; }
     /// three.js `CubeReflectionMapping` (301) or `CubeRefractionMapping` (302).
-    get mapping() { return this._mapping ?? 301; }
+    get mapping() { return this._mapping ?? shimCubeTextureDefaultMapping(); }
     set mapping(v) {
         this._mapping = v;
-        this._w?.setRefraction?.(v === 302);
+        this._w?.setRefraction?.(shimCubeTextureIsRefraction(v));
         _rebindTexture(this);
     }
     get colorSpace() { return this._colorSpace ?? ''; }
@@ -8654,7 +8066,7 @@ export class CubeTexture {
     get needsUpdate() { return false; }
     set needsUpdate(v) {
         if (v !== true) return;
-        this.version = (this.version ?? 0) + 1;
+        this.version = shimTextureNextVersion(this.version);
         this._upload();
         _rebindTexture(this);
     }
@@ -8669,21 +8081,32 @@ export class CubeTexture {
     /// cube (square faces, all the size of the first).
     _upload() {
         const imgs = this.images;
-        if (!Array.isArray(imgs) || imgs.length !== 6 || imgs.some((i) => !i)) return;
-        const size = imgs[0].width || imgs[0].naturalWidth || 1;
-        const faces = imgs.map((img) => {
-            if (img.data && img.width === size) return new Uint8Array(img.data.buffer ?? img.data);
+        if (!Array.isArray(imgs)) return;
+        // Six images, all there; the size, and which faces are raw RGBA at
+        // it and which are drawn through a canvas, decided in Rust.
+        const present = new Uint8Array(imgs.length), hasData = new Uint8Array(imgs.length);
+        const widths = new Float64Array(imgs.length);
+        for (let i = 0; i < imgs.length; i++) {
+            present[i] = !!imgs[i];
+            hasData[i] = !!imgs[i]?.data;
+            widths[i] = imgs[i]?.width ?? NaN;
+        }
+        if (!shimCubeFacesReady(present)) return;
+        const size = shimCubeFaceSize(imgs[0].width, imgs[0].naturalWidth);
+        const faces = new Array(imgs.length);
+        for (const i of shimCubeFaceRawSlots(hasData, widths, size)) faces[i] = new Uint8Array(imgs[i].data.buffer ?? imgs[i].data);
+        for (const i of shimCubeFaceDrawnSlots(hasData, widths, size)) { // glue: marshal
             const c = typeof OffscreenCanvas !== 'undefined'
                 ? new OffscreenCanvas(size, size)
                 : Object.assign(document.createElement('canvas'), { width: size, height: size });
             const ctx = c.getContext('2d');
-            ctx.drawImage(img, 0, 0, size, size);
-            return new Uint8Array(ctx.getImageData(0, 0, size, size).data.buffer);
-        });
+            ctx.drawImage(imgs[i], 0, 0, size, size);
+            faces[i] = new Uint8Array(ctx.getImageData(0, 0, size, size).data.buffer);
+        }
         this._w = new WebCubeTexture(size, ...faces);
         this._w.setSrgb?.(this.colorSpace === 'srgb');
         this._w.setFilters?.(this.magFilter ?? 1006, this.minFilter ?? 1008);
-        this._w.setRefraction?.(this.mapping === 302);
+        this._w.setRefraction?.(shimCubeTextureIsRefraction(this.mapping));
     }
 }
 export class DataTexture {
@@ -8754,9 +8177,8 @@ export class DataTexture {
 export class CanvasTexture {
     constructor(canvas) {
         this.image = canvas;
-        this.format = 1023; this.type = 1009;
-        this.magFilter = 1006; this.minFilter = 1008;
-        this.wrapS = 1001; this.wrapT = 1001;
+        // magFilter, minFilter, wrapS, wrapT, format, type.
+        Object.assign(this, shimTextureDefaults());
         // Canvas pixels arrive top row first; `flipY` (three.js's default
         // for an image) reads them the right way up — see `_textureUvRows`.
         this.flipY = true;
@@ -8774,7 +8196,7 @@ export class CanvasTexture {
     _upload() {
         const c = this.image;
         if (!c) {
-            this._w = new WebDataTexture(1, 1, new Uint8Array([255, 255, 255, 255]));
+            this._w = new WebDataTexture(1, 1, shimTextureWhitePixel());
             this._syncUv();
             return;
         }
@@ -8843,6 +8265,8 @@ Object.defineProperty(CanvasTexture.prototype, 'needsUpdate', {
 // getSpacedPoints, computeFrenetFrames, TubeGeometry and ExtrudeGeometry's
 // `extrudePath` all work on it.
 const _CURVE_NATIVE = Symbol('threers.curveNative');
+/// `Math.PI * 2`, three.js's default `aEndAngle`, as the double it rounds to.
+const _TWO_PI = 6.283185307179586;
 const _curveWeakRef = (o) => (typeof WeakRef === 'function' ? new WeakRef(o) : { deref: () => o });
 /// A `WebCurve` calling back into `curve.getPoint` (and `getTangent`, when
 /// overridden). Held weakly, so the Rust side does not keep the curve alive.
@@ -8947,10 +8371,9 @@ export class Curve {
     getTangent(t, optionalTarget) { return this._vec(this._curve().getBaseTangent(t), optionalTarget); }
     getTangentAt(u, optionalTarget) { return this._vec(this._curve().getTangentAt(u), optionalTarget); }
     computeFrenetFrames(segments, closed) {
-        const f = this._curve().computeFrenetFrames(segments, closed);
-        const n = segments + 1;
-        const at = (k) => Array.from({ length: n }, (_, i) => new Vector3(f[(k * n + i) * 3], f[(k * n + i) * 3 + 1], f[(k * n + i) * 3 + 2]));
-        return { tangents: at(0), normals: at(1), binormals: at(2) };
+        // segments + 1 tangents, then as many normals and binormals.
+        const v = _curveVecs(3, this._curve().computeFrenetFrames(segments, closed));
+        return { tangents: v.slice(0, segments + 1), normals: v.slice(segments + 1, 2 * segments + 2), binormals: v.slice(2 * segments + 2) };
     }
     clone() { return new this.constructor().copy(this); }
     copy(source) {
@@ -8975,8 +8398,14 @@ const _xy = (v) => [v.x, v.y];
 const _xyz = (v) => [v.x, v.y, v.z];
 const _curveVecJSON = {
     toJSON(c, keys, data) { for (const k of keys) data[k] = c[k].toArray(); return data; },
-    fromJSON(c, keys, json) { for (const k of keys) c[k].fromArray(json[k]); return c; },
-    copy(c, keys, source) { for (const k of keys) c[k].copy(source[k]); return c; },
+    fromJSON(c, keys, json) {
+        for (const k of keys) c[k].fromArray(json[k]); // glue: marshal
+        return c;
+    },
+    copy(c, keys, source) {
+        for (const k of keys) c[k].copy(source[k]); // glue: marshal
+        return c;
+    },
 };
 /// A curve defined by control vectors (lines and Béziers).
 class _VectorCurve extends Curve {
@@ -9063,7 +8492,11 @@ for (const [C, dims, setter, keys] of [
 }
 
 /// SplineCurve / CatmullRomCurve3: a list of points.
-function _pointsJSON(c, data) { data.points = c.points.map((p) => p.toArray()); return data; }
+function _pointsJSON(c, data) {
+    data.points = [];
+    for (const p of c.points) data.points.push(p.toArray());
+    return data;
+}
 export class SplineCurve extends Curve {
     constructor(points = []) {
         super();
@@ -9074,9 +8507,9 @@ export class SplineCurve extends Curve {
     get _nativeDims() { return 2; }
     _syncCurve(rs) { rs.setSpline(this.points.flatMap(_xy)); }
     getPoint(t, optionalTarget) { return _curveVec(2, this._nativeCurve().getPoint(t), 0, optionalTarget); }
-    copy(source) { super.copy(source); this.points = source.points.map((p) => p.clone()); return this; }
+    copy(source) { super.copy(source); this.points = source.points.map((p) => p.clone()); return this; } // glue: marshal
     toJSON() { return _pointsJSON(this, super.toJSON()); }
-    fromJSON(json) { super.fromJSON(json); this.points = json.points.map((p) => new Vector2().fromArray(p)); return this; }
+    fromJSON(json) { super.fromJSON(json); this.points = json.points.map((p) => new Vector2().fromArray(p)); return this; } // glue: marshal
 }
 SplineCurve.prototype.getPoint[_CURVE_NATIVE] = true;
 export class CatmullRomCurve3 extends Curve {
@@ -9094,7 +8527,7 @@ export class CatmullRomCurve3 extends Curve {
     getPoint(t, optionalTarget) { return _curveVec(3, this._nativeCurve().getPoint(t), 0, optionalTarget); }
     copy(source) {
         super.copy(source);
-        this.points = source.points.map((p) => p.clone());
+        this.points = source.points.map((p) => p.clone()); // glue: marshal
         this.closed = source.closed;
         this.curveType = source.curveType;
         this.tension = source.tension;
@@ -9109,7 +8542,7 @@ export class CatmullRomCurve3 extends Curve {
     }
     fromJSON(json) {
         super.fromJSON(json);
-        this.points = json.points.map((p) => new Vector3().fromArray(p));
+        this.points = json.points.map((p) => new Vector3().fromArray(p)); // glue: marshal
         this.closed = json.closed;
         this.curveType = json.curveType;
         this.tension = json.tension;
@@ -9120,7 +8553,7 @@ CatmullRomCurve3.prototype.getPoint[_CURVE_NATIVE] = true;
 
 const _ELLIPSE_KEYS = ['aX', 'aY', 'xRadius', 'yRadius', 'aStartAngle', 'aEndAngle', 'aClockwise', 'aRotation'];
 export class EllipseCurve extends Curve {
-    constructor(aX = 0, aY = 0, xRadius = 1, yRadius = 1, aStartAngle = 0, aEndAngle = Math.PI * 2, aClockwise = false, aRotation = 0) {
+    constructor(aX = 0, aY = 0, xRadius = 1, yRadius = 1, aStartAngle = 0, aEndAngle = _TWO_PI, aClockwise = false, aRotation = 0) {
         super();
         this.isEllipseCurve = true;
         this.type = 'EllipseCurve';
@@ -9166,7 +8599,7 @@ export class CurvePath extends Curve {
     }
     _syncCurve(rs) {
         rs.setPath(!!this.autoClose);
-        for (const c of this.curves) rs.addCurve(_webCurveOf(c));
+        for (const c of this.curves) rs.addCurve(_webCurveOf(c)); // glue: marshal
     }
     _dims() {
         if (this.getPoint[_CURVE_NATIVE] && this.getTangent[_CURVE_NATIVE]) {
@@ -9193,20 +8626,20 @@ export class CurvePath extends Curve {
     getPoints(divisions = 12) { return _curveVecs(this._dims(), this._nativeCurve().getPoints(divisions)); }
     copy(source) {
         super.copy(source);
-        this.curves = source.curves.map((c) => c.clone());
+        this.curves = source.curves.map((c) => c.clone()); // glue: marshal
         this.autoClose = source.autoClose;
         return this;
     }
     toJSON() {
         const data = super.toJSON();
         data.autoClose = this.autoClose;
-        data.curves = this.curves.map((c) => c.toJSON());
+        data.curves = this.curves.map((c) => c.toJSON()); // glue: marshal
         return data;
     }
     fromJSON(json) {
         super.fromJSON(json);
         this.autoClose = json.autoClose;
-        this.curves = [...this.curves, ...json.curves.map((c) => new _Curves[c.type]().fromJSON(c))];
+        this.curves = [...this.curves, ...json.curves.map((c) => new _Curves[c.type]().fromJSON(c))]; // glue: marshal
         return this;
     }
 }
@@ -9225,34 +8658,13 @@ function _vec2s(flat) {
     for (let i = 0; i < flat.length; i += 2) out.push(new Vector2(flat[i], flat[i + 1]));
     return out;
 }
-const _v2 = (d, i) => new Vector2(d[i], d[i + 1]);
-/// `Path.curves`, read back as three.js-shaped curve descriptions.
-function _shapeCurveFromData(d) {
-    switch (d[0]) {
-        case 0: return new LineCurve(_v2(d, 1), _v2(d, 3));
-        case 1: return new QuadraticBezierCurve(_v2(d, 1), _v2(d, 3), _v2(d, 5));
-        case 2: return new CubicBezierCurve(_v2(d, 1), _v2(d, 3), _v2(d, 5), _v2(d, 7));
-        case 3: return new SplineCurve(_vec2s(d.subarray(1)));
-        default: return new EllipseCurve(d[1], d[2], d[3], d[4], d[5], d[6], d[7] !== 0, d[8]);
-    }
-}
+/// `Path.curves`, read back: Rust names each curve's three.js class and writes
+/// it as that class's `toJSON` would (`three_shim::curves::shape_curve_json`).
+function _shapeCurveFromData(json) { return new _Curves[json.type]().fromJSON(json); }
 /// `CurvePath.add(curve)` for the 2D curve types three.js's Path is made of.
-function _addShapeCurve(w, c) {
-    if (c.isEllipseCurve || c.aX !== undefined) {
-        const rx = c.xRadius ?? c.aRadius ?? 1, ry = c.yRadius ?? c.aRadius ?? 1;
-        w.addEllipseCurve(c.aX ?? 0, c.aY ?? 0, rx, ry, c.aStartAngle ?? 0, c.aEndAngle ?? Math.PI * 2, !!c.aClockwise, c.aRotation ?? 0);
-    } else if (c.isSplineCurve || Array.isArray(c.points)) {
-        w.addSplineCurve(_flat2(c.points));
-    } else if (c.v3) {
-        w.addCubicCurve(c.v0.x, c.v0.y, c.v1.x, c.v1.y, c.v2.x, c.v2.y, c.v3.x, c.v3.y);
-    } else if (c.v0 && c.v2) {
-        w.addQuadraticCurve(c.v0.x, c.v0.y, c.v1.x, c.v1.y, c.v2.x, c.v2.y);
-    } else if (c.v1 && c.v2) {
-        w.addLineCurve(c.v1.x, c.v1.y, c.v2.x, c.v2.y);
-    } else {
-        throw new TypeError(`Path.add: unsupported curve ${c?.type ?? c}`);
-    }
-}
+/// The curve type is told from the object's fields in Rust
+/// (`three_shim::curves::shape_curve_of`).
+function _addShapeCurve(w, c) { w.addCurveObject(c); }
 export class Path extends CurvePath {
     constructor(points) {
         super();
@@ -9268,10 +8680,13 @@ export class Path extends CurvePath {
     /// A snapshot: edit a path through its methods, or assign a new array.
     get curves() {
         const out = [];
-        for (let i = 0, n = this._w.curveCount(); i < n; i++) out.push(_shapeCurveFromData(this._w.curveData(i)));
+        for (let i = 0, n = this._w.curveCount(); i < n; i++) out.push(_shapeCurveFromData(this._w.curveJson(i)));
         return out;
     }
-    set curves(list) { this._w.clearCurves(); for (const c of list) _addShapeCurve(this._w, c); }
+    set curves(list) {
+        this._w.clearCurves();
+        for (const c of list) _addShapeCurve(this._w, c); // glue: marshal
+    }
     add(curve) { _addShapeCurve(this._w, curve); }
     setFromPoints(points) { this._w.setFromPoints(_flat2(points)); return this; }
     moveTo(x, y) { this._w.moveTo(x, y); return this; }
@@ -9314,32 +8729,32 @@ export class Shape extends Path {
         this.type = 'Shape';
         this.holes = [];
     }
-    getPointsHoles(divisions) { return this.holes.map((h) => h.getPoints(divisions)); }
+    getPointsHoles(divisions) { return this.holes.map((h) => h.getPoints(divisions)); } // glue: marshal
     extractPoints(divisions) {
         return { shape: this.getPoints(divisions), holes: this.getPointsHoles(divisions) };
     }
-    copy(source) { super.copy(source); this.holes = (source.holes ?? []).map((h) => h.clone()); return this; }
+    copy(source) { super.copy(source); this.holes = (source.holes ?? []).map((h) => h.clone()); return this; } // glue: marshal
     toJSON() {
         const data = super.toJSON();
         data.uuid = this.uuid;
-        data.holes = this.holes.map((h) => h.toJSON());
+        data.holes = this.holes.map((h) => h.toJSON()); // glue: marshal
         return data;
     }
     fromJSON(json) {
         super.fromJSON(json);
         this.uuid = json.uuid;
-        this.holes = json.holes.map((h) => new Path().fromJSON(h));
+        this.holes = json.holes.map((h) => new Path().fromJSON(h)); // glue: marshal
         return this;
     }
 }
 /// A `WebShapeList` (shapes + holes) as JS Shapes.
 function _shapesFromWasmList(list) {
     const out = [];
-    for (let i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) { // glue: marshal
         const s = new Shape();
         s._w.free();
         s._w = list.outline(i);
-        for (let j = 0, n = list.holeCount(i); j < n; j++) {
+        for (let j = 0, n = list.holeCount(i); j < n; j++) { // glue: marshal
             const h = new Path();
             h._w.free();
             h._w = list.hole(i, j);
@@ -9352,21 +8767,18 @@ function _shapesFromWasmList(list) {
 /// JS Shapes (or one Shape) as a `WebShapeList`; a plain point array is
 /// taken as an outline. The caller frees it.
 function _wasmShapeList(shapes) {
-    const pathOf = (p) => {
-        if (p?._w instanceof WebShapeCurvePath) return { w: p._w, own: false };
-        const w = new WebShapeCurvePath();
-        w.setFromPoints(_flat2(Array.isArray(p) ? p : p.getPoints()));
-        return { w, own: true };
-    };
+    // A copy the caller frees, of the path or of a path through the points.
+    const pathOf = (p) => (p?._w instanceof WebShapeCurvePath ? p._w.clone()
+        : WebShapeCurvePath.fromPoints(_flat2(Array.isArray(p) ? p : p.getPoints())));
     const list = new WebShapeList();
-    for (const s of (Array.isArray(shapes) ? shapes : [shapes])) {
-        const o = pathOf(s);
-        list.addShape(o.w);
-        if (o.own) o.w.free();
-        for (const hole of s.holes ?? []) {
+    for (const s of (Array.isArray(shapes) ? shapes : [shapes])) { // glue: marshal
+        const w = pathOf(s);
+        list.addShape(w);
+        w.free();
+        for (const hole of s.holes ?? []) { // glue: marshal
             const h = pathOf(hole);
-            list.addHole(h.w);
-            if (h.own) h.w.free();
+            list.addHole(h);
+            h.free();
         }
     }
     return list;
@@ -9390,7 +8802,7 @@ export class ShapePath {
     splineThru(pts) { this.currentPath.splineThru(pts); return this; }
     toShapes(isCCW) {
         const subs = new WebShapeList();
-        for (const p of this.subPaths) subs.addShape(p._w);
+        for (const p of this.subPaths) subs.addShape(p._w); // glue: marshal
         const shapes = subs.toShapes(!!isCCW);
         subs.free();
         const out = _shapesFromWasmList(shapes);
@@ -9422,8 +8834,7 @@ export const InterpolateDiscrete = 2300, InterpolateLinear = 2301, InterpolateSm
 export const ZeroCurvatureEnding = 2400, ZeroSlopeEnding = 2401, WrapAroundEnding = 2402;
 
 /// Objects the mixer addresses — roots, nodes found, group members, groups —
-/// numbered once each.
-let _animNextKey = 1;
+/// numbered once each (by Rust).
 const _animKeys = new WeakMap();
 const _animRefs = new Map();
 const _animKeyFinalizer = typeof FinalizationRegistry === 'function'
@@ -9432,7 +8843,7 @@ const _animKeyFinalizer = typeof FinalizationRegistry === 'function'
 function _animKey(obj) {
     let k = _animKeys.get(obj);
     if (k === undefined) {
-        k = _animNextKey++;
+        k = animNewNodeKey();
         _animKeys.set(obj, k);
         _animRefs.set(k, new WeakRef(obj));
         _animKeyFinalizer?.register(obj, k);
@@ -9454,15 +8865,21 @@ function _animFindPlain(root, nodeName) {
         const bone = root.skeleton.getBoneByName?.(nodeName);
         if (bone !== undefined) return bone;
     }
-    const search = (children) => {
-        for (const c of children || []) {
-            if (c.name === nodeName || c.uuid === nodeName) return c;
-            const r = search(c.children);
-            if (r) return r;
+    // Depth first, pre-order, the first whose name or uuid matches (the
+    // walk in Rust).
+    const nodes = Array.from(root.children || []);
+    const walk = new WebTreeWalk(nodes.length, true);
+    try {
+        for (let i = walk.next(); i >= 0; i = walk.next()) { // glue: marshal
+            const c = nodes[i];
+            const kids = Array.from(c.children || []);
+            walk.visit(kids.length, true, c.name === nodeName || c.uuid === nodeName);
+            nodes.push(...kids);
         }
-        return null;
-    };
-    return search(root.children);
+        return nodes[walk.found] ?? null;
+    } finally {
+        walk.free();
+    }
 }
 
 /// Callback: `PropertyBinding.findNode(root, nodeName)` — the root itself, or
@@ -9500,28 +8917,18 @@ function _animAccessor(node, objectName, objectIndex, propertyName, propertyInde
         return null;
     }
     if (objectName) {
-        switch (objectName) {
-            case 'materials':
-                if (!targetObject.material) { console.error('THREE.PropertyBinding: Can not bind to material as node does not have a material.', path); return null; }
-                if (!targetObject.material.materials) { console.error('THREE.PropertyBinding: Can not bind to material.materials as node.material does not have a materials array.', path); return null; }
-                targetObject = targetObject.material.materials;
-                break;
-            case 'bones':
-                if (!targetObject.skeleton) { console.error('THREE.PropertyBinding: Can not bind to bones as node does not have a skeleton.', path); return null; }
-                targetObject = targetObject.skeleton.bones;
-                for (let i = 0; i < targetObject.length; i++) {
-                    if (targetObject[i].name === objectIndex) { objectIndex = i; break; }
-                }
-                break;
-            case 'map':
-                if ('map' in targetObject) { targetObject = targetObject.map; break; }
-                if (!targetObject.material) { console.error('THREE.PropertyBinding: Can not bind to material as node does not have a material.', path); return null; }
-                if (!targetObject.material.map) { console.error('THREE.PropertyBinding: Can not bind to material.map as node.material does not have a map.', path); return null; }
-                targetObject = targetObject.material.map;
-                break;
-            default:
-                if (targetObject[objectName] === undefined) { console.error('THREE.PropertyBinding: Can not bind to objectName of node undefined.', path); return null; }
-                targetObject = targetObject[objectName];
+        // Rust picks the properties to follow (`materials`, `bones`, `map`,
+        // any `node[objectName]`) from what the node has.
+        const n = targetObject;
+        const facts = Uint8Array.of(!!n.material, !!n.material?.materials, !!n.skeleton, 'map' in n, !!n.material?.map,
+            n[objectName] !== undefined);
+        const steps = animObjectPath(String(objectName), facts);
+        if (!steps.length) { console.error(animObjectError(String(objectName), facts), path); return null; }
+        for (const k of steps) targetObject = targetObject[k];
+        // A bone is named by its name; its index is what is bound.
+        if (objectName === 'bones') {
+            const bone = animFindIndexBy(targetObject, 'name', objectIndex);
+            objectIndex = bone >= 0 ? bone : objectIndex;
         }
         if (objectIndex !== undefined) {
             if (targetObject[objectIndex] === undefined) { console.error('THREE.PropertyBinding: Trying to bind to objectIndex of objectName, but is undefined.', path); return null; }
@@ -9535,9 +8942,8 @@ function _animAccessor(node, objectName, objectIndex, propertyName, propertyInde
     }
     // versioning: a material re-reads itself, a node its world matrix
     const t = targetObject;
-    const version = t.needsUpdate !== undefined ? () => { t.needsUpdate = true; }
-        : t.matrixWorldNeedsUpdate !== undefined ? () => { t.matrixWorldNeedsUpdate = true; }
-        : null;
+    const versionKey = animVersionKey(t.needsUpdate !== undefined, t.matrixWorldNeedsUpdate !== undefined);
+    const version = versionKey ? () => { t[versionKey] = true; } : null;
     const asBool = typeName === 'bool';
     if (propertyIndex !== undefined) {
         if (propertyName === 'morphTargetInfluences') {
@@ -9559,15 +8965,15 @@ function _animAccessor(node, objectName, objectIndex, propertyName, propertyInde
         const set = p.isEuler
             ? (v, o) => { p.set(v[o], v[o + 1], v[o + 2]); version?.(); }
             : (v, o) => { p.fromArray(v, o); version?.(); };
-        return { width: Math.min(valueSize, p.toArray().length), get: () => p.toArray(), set };
+        return { width: animCopyCount(valueSize, p.toArray().length), get: () => p.toArray(), set };
     }
     if (Array.isArray(nodeProperty)) {
         const dest = nodeProperty;
         return {
-            width: Math.max(1, dest.length),
+            width: animArrayWidth(dest.length),
             get: () => dest,
             set: (v, o, n) => {
-                for (let i = 0, m = Math.min(dest.length, n); i !== m; ++i) dest[i] = v[o + i];
+                for (let i = 0, m = animCopyCount(dest.length, n); i !== m; ++i) dest[i] = v[o + i];
                 version?.();
             },
         };
@@ -9606,17 +9012,11 @@ function _animInit() {
 function _animFlush() {
     if (!animationWritesPending()) return;
     const w = takeAnimationWrites();
-    for (let i = 0, n = w.length; i < n;) {
-        const count = w[i + 1];
-        _animTargets.get(w[i])?.set(w, i + 2, count);
-        i += 2 + count;
-    }
-    const s = takeAnimationStringWrites();
-    for (let i = 0; i < s.length; i += 2) {
-        const acc = _animTargets.get(s[i]);
-        if (acc?.setString) acc.setString(s[i + 1]);
-    }
-    for (const t of takeAnimationReleased()) _animTargets.delete(t);
+    const [targets, starts, counts] = animWriteRecords(w);
+    for (let i = 0; i < targets.length; i++) _animTargets.get(targets[i])?.set(w, starts[i], counts[i]); // glue: marshal
+    const [stringTargets, strings] = animSplitPairs(takeAnimationStringWrites());
+    for (let i = 0; i < stringTargets.length; i++) _animTargets.get(stringTargets[i])?.setString?.(strings[i]); // glue: marshal
+    for (const t of takeAnimationReleased()) _animTargets.delete(t); // glue: marshal
 }
 
 // ---- Interpolants ----
@@ -9673,8 +9073,8 @@ export class Interpolant {
     }
     getSettings_() { return this.settings || this.DefaultSettings_; }
     copySampleValue_(index) {
-        const result = this.resultBuffer, values = this.sampleValues, stride = this.valueSize, offset = index * stride;
-        for (let i = 0; i !== stride; ++i) result[i] = values[offset + i];
+        const result = this.resultBuffer, values = this.sampleValues, stride = this.valueSize;
+        for (let i = 0; i !== stride; ++i) result[i] = values[index * stride + i];
         return result;
     }
     interpolate_() { throw new Error('call to abstract method'); }
@@ -9694,10 +9094,9 @@ _INTERPOLANT_KIND.set(DiscreteInterpolant, 0).set(LinearInterpolant, 1).set(Cubi
 
 // ---- Keyframe tracks ----
 
-let _trackVersion = 0;
-
 /// three.js `KeyframeTrack`. Its arrays are the ones three.js code reads;
 /// `shift`, `scale`, `trim`, `optimize` and `validate` run in Rust.
+/// `_version` is a fresh token whenever the arrays or interpolation change.
 export class KeyframeTrack {
     constructor(name, times, values, interpolation) {
         if (name === undefined) throw new Error('THREE.KeyframeTrack: track name is undefined');
@@ -9705,7 +9104,7 @@ export class KeyframeTrack {
         this.name = name;
         this.times = AnimationUtils.convertArray(times, this.TimeBufferType);
         this.values = AnimationUtils.convertArray(values, this.ValueBufferType);
-        this._version = ++_trackVersion;
+        this._version = {};
         this.setInterpolation(interpolation || this.DefaultInterpolation);
     }
     static toJSON(track) {
@@ -9724,59 +9123,59 @@ export class KeyframeTrack {
     InterpolantFactoryMethodLinear(result) { return new LinearInterpolant(this.times, this.values, this.getValueSize(), result); }
     InterpolantFactoryMethodSmooth(result) { return new CubicInterpolant(this.times, this.values, this.getValueSize(), result); }
     setInterpolation(interpolation) {
-        let factoryMethod;
-        switch (interpolation) {
-            case InterpolateDiscrete: factoryMethod = this.InterpolantFactoryMethodDiscrete; break;
-            case InterpolateLinear: factoryMethod = this.InterpolantFactoryMethodLinear; break;
-            case InterpolateSmooth: factoryMethod = this.InterpolantFactoryMethodSmooth; break;
+        const factoryMethod = this._interpolantFactory(interpolation);
+        if (factoryMethod !== undefined) return this._useInterpolant(factoryMethod);
+        // three.js falls back to the default once, with no interpolant yet,
+        // and throws when the default has no factory either.
+        if (this.createInterpolant === undefined) {
+            const fallback = interpolation === this.DefaultInterpolation ? undefined : this._interpolantFactory(this.DefaultInterpolation);
+            if (fallback === undefined) throw new Error('unsupported interpolation for ' + this.ValueTypeName + ' keyframe track named ' + this.name);
+            this._useInterpolant(fallback);
         }
-        if (factoryMethod === undefined) {
-            const message = 'unsupported interpolation for ' + this.ValueTypeName + ' keyframe track named ' + this.name;
-            if (this.createInterpolant === undefined) {
-                if (interpolation !== this.DefaultInterpolation) this.setInterpolation(this.DefaultInterpolation);
-                else throw new Error(message);
-            }
-            console.warn('THREE.KeyframeTrack:', message);
-            return this;
-        }
+        console.warn('THREE.KeyframeTrack:', 'unsupported interpolation for ' + this.ValueTypeName + ' keyframe track named ' + this.name);
+        return this;
+    }
+    _interpolantFactory(interpolation) {
+        const method = animInterpolantFactoryName(interpolation);
+        return method === undefined ? undefined : this[method];
+    }
+    _useInterpolant(factoryMethod) {
         this.createInterpolant = factoryMethod;
         this._gltfCubic = false;
-        this._version = ++_trackVersion;
+        this._version = {};
         return this;
     }
     getInterpolation() {
-        switch (this.createInterpolant) {
-            case this.InterpolantFactoryMethodDiscrete: return InterpolateDiscrete;
-            case this.InterpolantFactoryMethodLinear: return InterpolateLinear;
-            case this.InterpolantFactoryMethodSmooth: return InterpolateSmooth;
-        }
+        const m = this.createInterpolant;
+        return animInterpolationOf(m === this.InterpolantFactoryMethodDiscrete, m === this.InterpolantFactoryMethodLinear,
+            m === this.InterpolantFactoryMethodSmooth);
     }
-    getValueSize() { return this.values.length / this.times.length; }
+    getValueSize() { return animValueSize(this.values.length, this.times.length); }
     /// The track as Rust data (the caller frees it).
     _toWasm() {
-        const type = this.ValueTypeName;
-        const v = this.values;
         const interp = this.createInterpolant?.isInterpolantFactoryMethodGLTFCubicSpline || this._gltfCubic
             ? 1 : (this.getInterpolation() ?? 0);
-        const w = new WebAnimTrack(type, String(this.name), Float32Array.from(this.times, Number),
-            type === 'bool' || type === 'string' ? undefined : (v instanceof Float32Array ? v : Float32Array.from(v, Number)),
-            type === 'bool' ? Uint8Array.from(v, (x) => (x ? 1 : 0)) : undefined,
-            type === 'string' ? Array.from(v, (x) => String(x)) : undefined,
-            interp);
+        const w = WebAnimTrack.fromJs(this.ValueTypeName, String(this.name), Float32Array.from(this.times, Number),
+            this.values, interp);
         if (this.modifiers?.length) w.setModifiers(...TrackModifier._encode(this.modifiers));
         return w;
     }
     /// Take back the arrays of a Rust track (after an edit there).
     _fromWasm(w, inPlace) {
-        const type = this.ValueTypeName;
         const times = w.times;
         if (inPlace && this.times.length === times.length && ArrayBuffer.isView(this.times)) this.times.set(times);
         else this.times = AnimationUtils.convertArray(times, this.TimeBufferType);
-        const values = type === 'bool' ? Array.from(w.bools, (b) => b !== 0)
-            : type === 'string' ? w.strings : w.values;
+        const values = w.jsValues;
         if (inPlace && this.values.length === values.length && ArrayBuffer.isView(this.values)) this.values.set(values);
         else this.values = AnimationUtils.convertArray(values, this.ValueBufferType);
-        this._version = ++_trackVersion;
+        this._version = {};
+    }
+    /// Take a Rust track's values into this track's own array, as three.js
+    /// edits them in place.
+    _takeValues(w) {
+        const v = w.jsValues;
+        if (ArrayBuffer.isView(this.values) && this.values.length === v.length) this.values.set(v);
+        else for (let k = 0; k < v.length; k++) this.values[k] = v[k];
     }
     _edit(op, inPlace) {
         const w = this._toWasm();
@@ -9839,7 +9238,7 @@ const _TRACK_TYPES = {
 /// glTF cubic track should keep).
 function _trackFromWasm(w, type, like) {
     const C = _TRACK_TYPES[type] || NumberKeyframeTrack;
-    const values = type === 'bool' ? Array.from(w.bools, (b) => b !== 0) : type === 'string' ? w.strings : w.values;
+    const values = w.jsValues;
     const interp = w.interpolation;
     const track = C === BooleanKeyframeTrack || C === StringKeyframeTrack
         ? new C(w.name, w.times, values) : new C(w.name, w.times, values, interp || undefined);
@@ -9858,18 +9257,7 @@ export class TrackModifier {
     static cycles({ before = Infinity, after = Infinity } = {}) { return { kind: 'cycles', before, after }; }
     static stepped({ stepSize = 0.1 } = {}) { return { kind: 'stepped', stepSize }; }
     static limit({ min = -Infinity, max = Infinity } = {}) { return { kind: 'limit', min, max }; }
-    static _encode(modifiers) {
-        const kinds = [], params = [];
-        for (const m of modifiers || []) {
-            switch (m.kind) {
-                case 'noise': kinds.push(0); params.push(m.amplitude, m.frequency, m.seed); break;
-                case 'cycles': kinds.push(1); params.push(m.before, m.after, 0); break;
-                case 'stepped': kinds.push(2); params.push(m.stepSize, 0, 0); break;
-                case 'limit': kinds.push(3); params.push(m.min, m.max, 0); break;
-            }
-        }
-        return [Uint8Array.from(kinds), Float64Array.from(params)];
-    }
+    static _encode(modifiers) { return animEncodeTrackModifiers(modifiers || []); }
     static remapTime(modifiers, t, track) {
         if (!modifiers?.length) return t;
         const [k, p] = TrackModifier._encode(modifiers);
@@ -9890,36 +9278,28 @@ export class TrackModifier {
 function _clipWasm(clip) {
     const tracks = clip.tracks;
     const c = clip._wasm;
-    if (c && c.tracks === tracks && c.n === tracks.length && c.uuid === clip.uuid && c.name === clip.name
-        && c.duration === clip.duration && c.blendMode === clip.blendMode) {
-        let same = true;
-        for (let i = 0; i < tracks.length && same; i++) {
-            const t = tracks[i], s = c.sig[i];
-            same = s[0] === t && s[1] === t.times && s[2] === t.values && s[3] === t._version && s[4] === t.name
-                && s[5] === t.createInterpolant && s[6] === t.modifiers;
-        }
-        if (same) return c.w;
-    }
+    // What each track's copy was made from, compared item by item in Rust.
+    const sig = [];
+    for (const t of tracks) sig.push(t, t.times, t.values, t._version, t.name, t.createInterpolant, t.modifiers);
+    if (c && c.tracks === tracks && c.uuid === clip.uuid && c.name === clip.name && c.duration === clip.duration
+        && c.blendMode === clip.blendMode && animSameItems(c.sig, sig)) return c.w;
     c?.w.free();
     const w = new WebAnimClip(String(clip.name), clip.duration, clip.blendMode, String(clip.uuid));
-    for (const t of tracks) {
+    for (const t of tracks) { // glue: marshal
         const tw = t._toWasm ? t._toWasm() : KeyframeTrack.prototype._toWasm.call(t);
         w.addTrack(tw);
         tw.free();
     }
-    clip._wasm = {
-        w, tracks, n: tracks.length, uuid: clip.uuid, name: clip.name, duration: clip.duration, blendMode: clip.blendMode,
-        sig: tracks.map((t) => [t, t.times, t.values, t._version, t.name, t.createInterpolant, t.modifiers]),
-    };
+    clip._wasm = { w, tracks, uuid: clip.uuid, name: clip.name, duration: clip.duration, blendMode: clip.blendMode, sig };
     return w;
 }
 
 /// A JS clip for a Rust one (`like`: the clip whose tracks it came from).
 function _clipFromWasm(w, ClipClass = AnimationClip, like = null) {
     const tracks = [];
-    for (let i = 0; i < w.trackCount; i++) {
+    for (let i = 0; i < w.trackCount; i++) { // glue: marshal
         const tw = w.track(i);
-        const prior = like?.tracks.find((t) => t.name === tw.name);
+        const prior = like?.tracks[animFindIndexBy(like.tracks, 'name', tw.name)];
         tracks.push(_trackFromWasm(tw, w.trackType(i), prior));
         tw.free();
     }
@@ -9949,7 +9329,7 @@ export class AnimationClip {
         return JSON.parse(_clipWasm(clip).toJSON());
     }
     static CreateFromMorphTargetSequence(name, morphTargetSequence, fps, noLoop) {
-        const w = WebAnimClip.createFromMorphTargetSequence(String(name), morphTargetSequence.map((m) => String(m.name)), fps, !!noLoop);
+        const w = WebAnimClip.createFromMorphTargetSequence(String(name), morphTargetSequence.map((m) => String(m.name)), fps, !!noLoop); // glue: marshal
         const clip = _clipFromWasm(w, this);
         w.free();
         return clip;
@@ -9960,19 +9340,18 @@ export class AnimationClip {
             const o = objectOrClipArray;
             clipArray = o.geometry && o.geometry.animations || o.animations;
         }
-        for (let i = 0; i < clipArray.length; i++) if (clipArray[i].name === name) return clipArray[i];
-        return null;
+        return clipArray[animFindIndexBy(clipArray, 'name', name)] ?? null;
     }
     static CreateClipsFromMorphTargetSequences(morphTargets, fps, noLoop) {
-        const list = WebAnimClip.createClipsFromMorphTargetSequences(morphTargets.map((m) => String(m.name)), fps, !!noLoop);
-        return list.map((w) => { const c = _clipFromWasm(w, this); w.free(); return c; });
+        const list = WebAnimClip.createClipsFromMorphTargetSequences(morphTargets.map((m) => String(m.name)), fps, !!noLoop); // glue: marshal
+        return list.map((w) => { const c = _clipFromWasm(w, this); w.free(); return c; }); // glue: marshal
     }
     static parseAnimation(animation, bones) {
         if (!animation) {
             console.error('THREE.AnimationClip: No animation in JSONLoader data.');
             return null;
         }
-        const w = WebAnimClip.parseAnimation(JSON.stringify(animation), (bones || []).map((b) => String(b?.name ?? '')));
+        const w = WebAnimClip.parseAnimation(JSON.stringify(animation), (bones || []).map((b) => String(b?.name ?? ''))); // glue: marshal
         if (!w) return null;
         const clip = _clipFromWasm(w, this);
         w.free();
@@ -9984,17 +9363,34 @@ export class AnimationClip {
         this._wasm.duration = this.duration;
         return this;
     }
+    // A track subclass overriding trim / validate / optimize gets its own
+    // method called, per track, as three.js does; otherwise the clip's tracks
+    // are edited in one call into Rust.
     trim() {
-        for (let i = 0; i < this.tracks.length; i++) this.tracks[i].trim(0, this.duration);
+        if (!this._overridden('trim')) return this._editTracks((w) => w.trimTracks());
+        for (const t of this.tracks) t.trim(0, this.duration); // glue: marshal
         return this;
     }
     validate() {
-        let valid = true;
-        for (let i = 0; i < this.tracks.length; i++) valid = valid && this.tracks[i].validate();
-        return valid;
+        if (!this._overridden('validate')) return _clipWasm(this).validateTracks();
+        return this.tracks.every((t) => t.validate()); // glue: marshal
     }
     optimize() {
-        for (let i = 0; i < this.tracks.length; i++) this.tracks[i].optimize();
+        if (!this._overridden('optimize')) return this._editTracks((w) => w.optimizeTracks());
+        for (const t of this.tracks) t.optimize(); // glue: marshal
+        return this;
+    }
+    /// Some track has its own `name` method, not KeyframeTrack's.
+    _overridden(name) { return animAnyUnlike(this.tracks, name, KeyframeTrack.prototype[name]); }
+    /// Edit the Rust copy, then give each track its new arrays.
+    _editTracks(op) {
+        const w = _clipWasm(this);
+        op(w);
+        this.tracks.forEach((t, i) => { // glue: marshal
+            const tw = w.track(i);
+            KeyframeTrack.prototype._fromWasm.call(t, tw, false);
+            tw.free();
+        });
         return this;
     }
     clone() {
@@ -10017,29 +9413,14 @@ export const AnimationUtils = {
     isTypedArray(object) { return ArrayBuffer.isView(object) && !(object instanceof DataView); },
     getKeyframeOrder(times) { return Array.from(getKeyframeOrder(Float64Array.from(times, Number))); },
     sortedArray(values, stride, order) {
-        const nValues = values.length;
-        const result = new values.constructor(nValues);
-        for (let i = 0, dstOffset = 0; dstOffset !== nValues; ++i) {
-            const srcOffset = order[i] * stride;
-            for (let j = 0; j !== stride; ++j) result[dstOffset++] = values[srcOffset + j];
-        }
+        const result = new values.constructor(values.length);
+        const src = animSortedSourceIndices(values.length, stride, Uint32Array.from(order));
+        for (let i = 0; i < src.length; i++) result[i] = values[src[i]];
         return result;
     },
     /// The AOS key flattener (keys may hold three.js math objects).
     flattenJSON(jsonKeys, times, values, valuePropertyName) {
-        let i = 1, key = jsonKeys[0];
-        while (key !== undefined && key[valuePropertyName] === undefined) key = jsonKeys[i++];
-        if (key === undefined) return;
-        let value = key[valuePropertyName];
-        if (value === undefined) return;
-        const push = Array.isArray(value) ? (v) => values.push(...v)
-            : value.toArray !== undefined ? (v) => v.toArray(values, values.length)
-            : (v) => values.push(v);
-        do {
-            value = key[valuePropertyName];
-            if (value !== undefined) { times.push(key.time); push(value); }
-            key = jsonKeys[i++];
-        } while (key !== undefined);
+        animFlattenJSON(jsonKeys, times, values, String(valuePropertyName));
     },
     subclip(sourceClip, name, startFrame, endFrame, fps = 30) {
         const w = _clipWasm(sourceClip).subclip(String(name), startFrame, endFrame, fps);
@@ -10052,16 +9433,11 @@ export const AnimationUtils = {
         if (referenceClip === targetClip) w.makeClipAdditive(referenceFrame, fps);
         else w.makeClipAdditiveFrom(referenceFrame, _clipWasm(referenceClip), fps);
         // three.js edits the target's value arrays in place
-        for (let i = 0; i < targetClip.tracks.length; i++) {
-            const t = targetClip.tracks[i];
+        targetClip.tracks.forEach((t, i) => { // glue: marshal
             const tw = w.track(i);
-            if (t.ValueTypeName !== 'bool' && t.ValueTypeName !== 'string') {
-                const v = tw.values;
-                if (ArrayBuffer.isView(t.values) && t.values.length === v.length) t.values.set(v);
-                else for (let k = 0; k < v.length; k++) t.values[k] = v[k];
-            }
+            KeyframeTrack.prototype._takeValues.call(t, tw);
             tw.free();
-        }
+        });
         targetClip.blendMode = AdditiveAnimationBlendMode;
         targetClip._wasm = null;
         w.free();
@@ -10309,13 +9685,12 @@ export class AnimationMixer {
     }
     /// After an uncache: actions the Rust mixer forgot are only weakly held.
     _reconcile() {
-        const cached = new Set(this._w.cachedActions());
-        for (const [id, a] of this._actions) {
-            if (cached.has(id)) continue;
+        animUncachedIds(Float64Array.from(this._actions.keys()), this._w.cachedActions()).forEach((id) => { // glue: marshal
+            const a = this._actions.get(id);
             this._actions.delete(id);
             this._loose.set(id, new WeakRef(a));
             _actionFinalizer?.register(a, { w: this._w, id });
-        }
+        });
     }
     _action(id, clip, localRoot) {
         if (id < 0) return null;
@@ -10325,8 +9700,8 @@ export class AnimationMixer {
         return a;
     }
     _clipOfUuid(uuid) {
-        for (const a of this._actions.values()) if (a._clip?.uuid === uuid) return a._clip;
-        return null;
+        const clips = Array.from(this._actions.values(), (a) => a._clip);
+        return clips[animFindIndexBy(clips, 'uuid', uuid)] ?? null;
     }
     clipAction(clip, optionalRoot, blendMode) {
         const root = optionalRoot || this._root;
@@ -10353,9 +9728,10 @@ export class AnimationMixer {
         if (e[0] === 1) this.dispatchEvent({ type: 'finished', action, direction: e[2] });
         else this.dispatchEvent({ type: 'loop', action, loopDelta: e[2] });
     }
+    /// Dispatch the events the Rust update stops at, one per resume (a
+    /// listener may change the mixer before the update goes on).
     _run() {
-        const w = this._w;
-        for (let e = w.resume(); e[0] !== 0; e = w.resume()) this._dispatchFrom(e);
+        for (let e = this._w.resume(); e[0] !== 0; e = this._w.resume()) this._dispatchFrom(e); // glue: marshal
         _animFlush();
     }
     update(deltaTime) {
@@ -10406,21 +9782,35 @@ function _cameraFromWasm(camera) {
     camera.lookAt(t.x, t.y, t.z);
 }
 function _controlViewport(domElement) {
-    const w = domElement?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 800);
-    const h = domElement?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 600);
-    return [Math.max(1, w), Math.max(1, h)];
+    const win = typeof window !== 'undefined' ? window : null;
+    return shimControlViewport(domElement?.clientWidth, domElement?.clientHeight, win?.innerWidth, win?.innerHeight);
 }
+// An input event's modifiers as `three_shim::controls::orbit::modifier` bits:
+// ctrl 1, meta 2, shift 4, touch 8.
+function _controlModifiers(e) {
+    return (e.ctrlKey ? 1 : 0) | (e.metaKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.pointerType === 'touch' ? 8 : 0);
+}
+// `three_shim::controls::orbit::kind`.
+const _CONTROL_INPUT = { DOWN: 0, MOVE: 1, UP: 2, CANCEL: 3, WHEEL: 4, KEY_DOWN: 5, KEY_UP: 6 };
+const _now = () => (typeof performance !== 'undefined' ? performance.now() : NaN);
 
+// OrbitControls — three.js r165 over `three_shim::controls::orbit` (Rust):
+// which pointers are tracked, what a button or a one- / two-finger touch
+// starts, pinch, keyboard panning, wheel zoom (to the cursor), damping and
+// its frame clock, saveState / reset, and when `start` / `end` / `change`
+// fire are decided there. This class keeps the DOM listeners, pointer
+// capture and the dispatch of what Rust reports.
 export class OrbitControls {
     constructor(camera, domElement) {
         this._camera = camera;
+        this.object = camera;
         this.domElement = domElement;
         this.enabled = true;
         this.enableDamping = false;
         this.dampingFactor = 0.05;
         this.autoRotate = false;
         this.autoRotateSpeed = 2.0;
-        // three.js-compatible public knobs (synced into wasm each update).
+        // three.js-compatible public knobs (passed to wasm with each event and update).
         this.target = camera?._lookAt ? camera._lookAt.clone() : new Vector3();
         // three.js's button and touch mapping, and pan in the screen plane
         // (MapControls swaps the buttons and pans over the ground).
@@ -10439,12 +9829,9 @@ export class OrbitControls {
         this.rotateSpeed = 1.0;
         this.zoomSpeed = 1.0;
         this.panSpeed = 1.0;
-        this._rotating = false;
-        this._panning = false;
-        this._lastX = 0;
-        this._lastY = 0;
-        this._dragPointerId = null;
-        this._lastT = (typeof performance !== 'undefined' ? performance.now() : 0);
+        this.zoomToCursor = false;
+        this.keyPanSpeed = 7.0;
+        this._keyElement = null;
         this._w = null;
         if (camera) {
             if (typeof camera._sync === 'function') camera._sync();
@@ -10453,160 +9840,127 @@ export class OrbitControls {
             camera._w.setUp?.(camera.up.x, camera.up.y, camera.up.z);
             if (camera._lookAt) camera._w.lookAt(camera._lookAt.x, camera._lookAt.y, camera._lookAt.z);
             this._w = new WebOrbitControls(camera._w);
-            if (typeof this._w.setTarget === 'function') {
-                this._w.setTarget(this.target.x, this.target.y, this.target.z);
-            }
+            this._w.setTarget(this.target.x, this.target.y, this.target.z);
             camera._orbitControlled = true;
+            this.saveState();
         }
 
         this._onContextMenu = (e) => e.preventDefault();
-        this._onPointerDown = (e) => {
-            if (!this.enabled) return;
-            const root = this.domElement;
-            if (!root) return;
-            // three.js's `onMouseDown`: the button's action, with
-            // ctrl / meta / shift swapping rotate and pan.
-            const action = e.button === 0 ? this.mouseButtons.LEFT
-                : e.button === 1 ? this.mouseButtons.MIDDLE
-                : e.button === 2 ? this.mouseButtons.RIGHT : -1;
-            const swap = e.ctrlKey || e.metaKey || e.shiftKey;
-            let rotate = false, pan = false;
-            if (action === _MOUSE.ROTATE) { if (swap) pan = this.enablePan; else rotate = this.enableRotate; }
-            else if (action === _MOUSE.PAN) { if (swap) rotate = this.enableRotate; else pan = this.enablePan; }
-            if (!rotate && !pan) return;
-            e.preventDefault();
-            this._dragPointerId = e.pointerId;
-            this._rotating = rotate;
-            this._panning = pan;
-            this.dispatchEvent({ type: 'start' });
-            this._lastX = e.clientX;
-            this._lastY = e.clientY;
-            root.setPointerCapture?.(e.pointerId);
-            const doc = root.ownerDocument || (typeof document !== 'undefined' ? document : null);
-            if (doc) {
-                doc.addEventListener('pointermove', this._onPointerMove);
-                doc.addEventListener('pointerup', this._onPointerUp);
-                doc.addEventListener('pointercancel', this._onPointerUp);
-            }
-        };
-        this._onPointerMove = (e) => {
-            if (!this.enabled || e.pointerId !== this._dragPointerId) return;
-            if (!this._rotating && !this._panning) return;
-            const dx = e.clientX - this._lastX;
-            const dy = e.clientY - this._lastY;
-            this._lastX = e.clientX;
-            this._lastY = e.clientY;
-            if (dx || dy) this.update(dx, dy, 0, this._rotating, this._panning);
-        };
-        this._onPointerUp = (e) => {
-            if (this._dragPointerId != null && e.pointerId !== this._dragPointerId) return;
-            this._endDrag();
-        };
-        this._onWheel = (e) => {
-            if (!this.enabled || !this.enableZoom) return;
-            e.preventDefault();
-            this.update(0, 0, e.deltaY, false, false);
-        };
+        this._onPointerDown = (e) => this._input(_CONTROL_INPUT.DOWN, e, e.button);
+        this._onPointerMove = (e) => this._input(_CONTROL_INPUT.MOVE, e, e.button);
+        this._onPointerUp = (e) => this._input(_CONTROL_INPUT.UP, e, e.button);
+        this._onWheel = (e) => this._input(_CONTROL_INPUT.WHEEL, e, e.deltaMode);
+        this._onKeyDown = (e) => this._input(_CONTROL_INPUT.KEY_DOWN, e, e.keyCode);
 
         if (domElement?.addEventListener) {
             domElement.addEventListener('contextmenu', this._onContextMenu);
             domElement.addEventListener('pointerdown', this._onPointerDown);
+            domElement.addEventListener('pointercancel', this._onPointerUp);
             domElement.addEventListener('wheel', this._onWheel, { passive: false });
             if (!domElement.style.touchAction) domElement.style.touchAction = 'none';
         }
     }
-    _endDrag() {
+    /// The knobs and the element's size into wasm.
+    _configure() {
+        const win = typeof window !== 'undefined' ? window : null;
+        const el = this.domElement;
+        this._w.configure([
+            this.enabled, this.enableRotate, this.enableZoom, this.enablePan, this.enableDamping,
+            this.dampingFactor, this.autoRotate, this.autoRotateSpeed, this.minDistance, this.maxDistance,
+            this.minPolarAngle, this.maxPolarAngle, this.minAzimuthAngle, this.maxAzimuthAngle,
+            this.rotateSpeed, this.zoomSpeed, this.panSpeed, this.screenSpacePanning, this.zoomToCursor,
+            this.keyPanSpeed, this.mouseButtons?.LEFT, this.mouseButtons?.MIDDLE, this.mouseButtons?.RIGHT,
+            this.touches?.ONE, this.touches?.TWO,
+        ], el?.clientWidth, el?.clientHeight, win?.innerWidth, win?.innerHeight);
+    }
+    /// One DOM event into wasm, and what it reports done here.
+    _input(kind, e, button) {
+        if (!this._w) return;
+        this._configure();
+        const rect = this.domElement?.getBoundingClientRect?.();
+        if (rect) this._w.setRect(rect.left, rect.top, rect.width, rect.height);
+        const flags = this._w.input(kind, e.clientX ?? 0, e.clientY ?? 0, button ?? 0, _controlModifiers(e),
+            e.deltaY ?? 0, e.pointerId ?? 0);
+        this._apply(flags, e);
+    }
+    /// `three_shim::controls::orbit::flag`: preventDefault 1, capture 2,
+    /// start 4, update 8, release 16, end 32.
+    _apply(flags, e) {
         const root = this.domElement;
-        const dragging = this._dragPointerId != null;
-        if (root && dragging) {
-            root.releasePointerCapture?.(this._dragPointerId);
-            const doc = root.ownerDocument || (typeof document !== 'undefined' ? document : null);
-            if (doc) {
-                doc.removeEventListener('pointermove', this._onPointerMove);
-                doc.removeEventListener('pointerup', this._onPointerUp);
-                doc.removeEventListener('pointercancel', this._onPointerUp);
-            }
+        const doc = root?.ownerDocument || (typeof document !== 'undefined' ? document : null);
+        if (flags & 1) e?.preventDefault?.();
+        if (flags & 2) {
+            root?.setPointerCapture?.(e.pointerId);
+            doc?.addEventListener('pointermove', this._onPointerMove);
+            doc?.addEventListener('pointerup', this._onPointerUp);
+            doc?.addEventListener('pointercancel', this._onPointerUp);
         }
-        this._dragPointerId = null;
-        this._rotating = false;
-        this._panning = false;
-        if (dragging) this.dispatchEvent({ type: 'end' });
+        if (flags & 4) this.dispatchEvent({ type: 'start' });
+        if (flags & 8) this.update();
+        if (flags & 16) {
+            if (e) root?.releasePointerCapture?.(e.pointerId);
+            doc?.removeEventListener('pointermove', this._onPointerMove);
+            doc?.removeEventListener('pointerup', this._onPointerUp);
+            doc?.removeEventListener('pointercancel', this._onPointerUp);
+        }
+        if (flags & 32) this.dispatchEvent({ type: 'end' });
+    }
+    listenToKeyEvents(domElement) {
+        domElement.addEventListener('keydown', this._onKeyDown);
+        this._keyElement = domElement;
+    }
+    stopListenToKeyEvents() {
+        this._keyElement?.removeEventListener('keydown', this._onKeyDown);
+        this._keyElement = null;
     }
     dispose() {
-        this._endDrag();
+        if (this._w) this._apply(this._w.cancel(), null);
         const root = this.domElement;
         if (root?.removeEventListener) {
             root.removeEventListener('contextmenu', this._onContextMenu);
             root.removeEventListener('pointerdown', this._onPointerDown);
+            root.removeEventListener('pointercancel', this._onPointerUp);
             root.removeEventListener('wheel', this._onWheel);
         }
+        this.stopListenToKeyEvents();
         if (this._camera) this._camera._orbitControlled = false;
     }
-    _syncLimits() {
-        if (typeof this._w.setLimits === 'function') {
-            const maxD = Number.isFinite(this.maxDistance) ? this.maxDistance : 1e6;
-            this._w.setLimits(
-                Math.max(0, this.minDistance),
-                Math.max(this.minDistance, maxD),
-                this.minPolarAngle,
-                this.maxPolarAngle,
-                this.rotateSpeed,
-                this.zoomSpeed,
-                this.panSpeed,
-                this.enableDamping ? (this.dampingFactor ?? 0.05) : 0,
-            );
-        }
-        if (typeof this._w.setTarget === 'function') {
-            this._w.setTarget(this.target.x, this.target.y, this.target.z);
-        }
-        this._w.setScreenSpacePanning?.(this.screenSpacePanning !== false);
+    saveState() {
+        const p = this._camera.position, t = this.target;
+        this._w?.saveState(p.x, p.y, p.z, t.x, t.y, t.z, this._camera.zoom ?? 1);
     }
-    _syncMotion() {
-        if (typeof this._w.setMotion === 'function') {
-            const radPerSec = (this.autoRotateSpeed * Math.PI) / 30;
-            this._w.setMotion(
-                !!this.enableDamping,
-                this.dampingFactor ?? 0.05,
-                !!this.autoRotate,
-                radPerSec,
-            );
+    reset() {
+        const s = this._w?.savedState();
+        if (!s) return;
+        this._camera.position.set(s[0], s[1], s[2]);
+        this.target.set(s[3], s[4], s[5]);
+        if (this._camera.zoom !== undefined) {
+            this._camera.zoom = s[6];
+            this._camera.updateProjectionMatrix?.();
         }
+        this.dispatchEvent({ type: 'change' });
+        this.update();
     }
-    update(dx = 0, dy = 0, wheel = 0, rotating = false, panning = false) {
+    update() {
         if (!this._w) return false;
-        const p0 = this._camera.position, x0 = p0.x, y0 = p0.y, z0 = p0.z;
-        const t0 = this.target, tx = t0.x, ty = t0.y, tz = t0.z;
+        const p = this._camera.position, t = this.target;
         // three.js re-reads the camera's position and `target` at every
         // update, so either set from outside (an animation, a saved view)
-        // moves the orbit. Push them into wasm when they changed since the
-        // controls last wrote them.
-        const s = this._synced;
-        if (!s || s[0] !== x0 || s[1] !== y0 || s[2] !== z0 || s[3] !== tx || s[4] !== ty || s[5] !== tz) {
-            // The pose as three.js holds it — position, target and the
-            // world `up` the orbit turns about — not the camera's matrix,
-            // whose own y axis is not `up` once it tilts.
+        // moves the orbit: the pose as three.js holds it — position, target
+        // and the world `up` the orbit turns about — not the camera's
+        // matrix, whose own y axis is not `up` once it tilts.
+        if (this._w.poseMoved(p.x, p.y, p.z, t.x, t.y, t.z)) {
             const up = this._camera.up;
             this._camera._w.setUp?.(up.x, up.y, up.z);
-            this._camera._w.setPosition?.(x0, y0, z0);
-            this._camera._w.lookAt?.(tx, ty, tz);
-            this._camera._lookAt?.set(tx, ty, tz);
-            this._w.setTarget?.(tx, ty, tz);
-            this._w.reseedFromCamera?.(this._camera._w);
+            this._camera._w.setPosition?.(p.x, p.y, p.z);
+            this._camera._w.lookAt?.(t.x, t.y, t.z);
+            this._camera._lookAt?.set(t.x, t.y, t.z);
+            this._w.setTarget(t.x, t.y, t.z);
+            this._w.reseedFromCamera(this._camera._w);
         }
-        this._syncLimits();
-        this._syncMotion();
-        const [w, h] = _controlViewport(this.domElement);
-        const now = (typeof performance !== 'undefined' ? performance.now() : this._lastT + 16.6);
-        const dt = Math.min(0.1, Math.max(0.0, (now - this._lastT) / 1000));
-        this._lastT = now;
-        if (typeof this._w.updateDt === 'function') {
-            this._w.updateDt(this._camera._w, dx, dy, wheel, rotating, panning, w, h, dt || 1 / 60);
-        } else {
-            this._w.update(this._camera._w, dx, dy, wheel, rotating, panning, w, h);
-        }
+        this._configure();
+        const changed = this._w.step(this._camera._w, _now());
         this._syncFromWasm();
-        const p = this._camera.position, t = this.target;
-        const changed = p.x !== x0 || p.y !== y0 || p.z !== z0 || t.x !== tx || t.y !== ty || t.z !== tz;
         if (changed) this.dispatchEvent({ type: 'change' });
         return changed;
     }
@@ -10616,17 +9970,11 @@ export class OrbitControls {
         _cameraFromWasm(this._camera);
         const t = this._camera._w.readTarget();
         this.target.set(t.x, t.y, t.z);
-        const p = this._camera.position;
-        this._synced = [p.x, p.y, p.z, t.x, t.y, t.z];
     }
     resetFromCamera() {
         if (typeof this._camera._sync === 'function') this._camera._sync();
         if (this._camera._lookAt) this.target.copy(this._camera._lookAt);
-        if (typeof this._w?.reseedFromCamera === 'function') {
-            this._w.reseedFromCamera(this._camera._w);
-        } else {
-            this._w = new WebOrbitControls(this._camera._w);
-        }
+        this._w?.reseedFromCamera(this._camera._w);
     }
 }
 
@@ -10634,42 +9982,10 @@ export class OrbitControls {
 // Cinematic camera helpers — additive; do NOT replace OrbitControls /
 // AnimationMixer. Mirrors threers-animation SpeedRamp / CameraPath / shots.
 // ---------------------------------------------------------------------------
-const _CAM_EASINGS = {
-    linear: (t) => t,
-    quadIn: (t) => t * t,
-    quadOut: (t) => t * (2 - t),
-    cubicIn: (t) => t * t * t,
-    cubicOut: (t) => 1 - Math.pow(1 - t, 3),
-    cubicInOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-    smooth: (t) => t * t * (3 - 2 * t),
-    smootherstep: (t) => t * t * t * (t * (t * 6 - 15) + 10),
-};
-
 /** Map linear 0..1 → shaped parameter (ease / cruise / smootherstep). */
 export function speedRamp(kind, t, opts = {}) {
-    t = Math.min(1, Math.max(0, t));
-    if (kind == null || kind === 'linear') return t;
-    if (typeof kind === 'function') return kind(t);
-    if (kind === 'smooth') return _CAM_EASINGS.smooth(t);
-    if (kind === 'smoother' || kind === 'smootherstep') return _CAM_EASINGS.smootherstep(t);
-    if (kind === 'inOut' || kind === 'ramp') {
-        const a = Math.min(1, Math.max(0, opts.easeIn ?? 0.25));
-        const b = Math.min(1 - a, Math.max(0, opts.easeOut ?? 0.25));
-        const mid = 1 - a - b;
-        if (t <= a) {
-            if (a <= 1e-8) return 0;
-            const u = t / a;
-            return a * _CAM_EASINGS.smooth(u);
-        }
-        if (t >= 1 - b) {
-            if (b <= 1e-8) return 1;
-            const u = (t - (1 - b)) / b;
-            return a + mid + b * _CAM_EASINGS.smooth(u);
-        }
-        return a + mid * ((t - a) / Math.max(1e-8, mid));
-    }
-    const ease = _CAM_EASINGS[kind] || _CAM_EASINGS.cubicInOut;
-    return ease(t);
+    if (typeof kind === 'function') return kind(shimCamClamp01(t));
+    return shimCamSpeedRamp(kind ?? undefined, t, opts.easeIn, opts.easeOut);
 }
 
 function _v3(p) {
@@ -10679,54 +9995,29 @@ function _v3(p) {
     return new Vector3();
 }
 
-function _sampleLinear(points, u) {
-    const n = points.length - 1;
-    const f = u * n;
-    const i = Math.min(n - 1, Math.floor(f));
-    const t = f - i;
-    return new Vector3().lerpVectors(points[i], points[i + 1], t);
+/// A `Vector3` from the first three numbers of a kernel's result.
+function _v3Of(r) { return new Vector3(r[0], r[1], r[2]); }
+
+/// Points as the flat `[x, y, z, …]` the camera kernels take.
+function _flat3(points) {
+    const out = [];
+    for (const p of points) out.push(p.x, p.y, p.z);
+    return out;
 }
 
-function _sampleBezier(points, u) {
-    const segments = Math.floor((points.length - 1) / 3);
-    if (segments <= 0) return _sampleLinear(points, u);
-    const f = u * segments;
-    const s = Math.min(segments - 1, Math.floor(f));
-    const t = f - s;
-    const i = s * 3;
-    const p0 = points[i], c0 = points[i + 1], c1 = points[i + 2], p1 = points[i + 3];
-    const omt = 1 - t;
-    return new Vector3(
-        omt * omt * omt * p0.x + 3 * omt * omt * t * c0.x + 3 * omt * t * t * c1.x + t * t * t * p1.x,
-        omt * omt * omt * p0.y + 3 * omt * omt * t * c0.y + 3 * omt * t * t * c1.y + t * t * t * p1.y,
-        omt * omt * omt * p0.z + 3 * omt * omt * t * c0.z + 3 * omt * t * t * c1.z + t * t * t * p1.z,
-    );
+/// `{ position, target, fov }` as the `[pos, target, fov]` the pose kernels take.
+function _camPose(p) {
+    return [p.position.x, p.position.y, p.position.z, p.target.x, p.target.y, p.target.z, p.fov];
 }
 
-function _sampleCatmull(points, u) {
-    const n = points.length - 1;
-    const f = u * n;
-    const i = Math.min(n - 1, Math.floor(f));
-    const t = f - i;
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[Math.min(points.length - 1, i + 1)];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const t2 = t * t, t3 = t2 * t;
-    return new Vector3(
-        (-0.5 * t3 + t2 - 0.5 * t) * p0.x + (1.5 * t3 - 2.5 * t2 + 1) * p1.x + (-1.5 * t3 + 2 * t2 + 0.5 * t) * p2.x + (0.5 * t3 - 0.5 * t2) * p3.x,
-        (-0.5 * t3 + t2 - 0.5 * t) * p0.y + (1.5 * t3 - 2.5 * t2 + 1) * p1.y + (-1.5 * t3 + 2 * t2 + 0.5 * t) * p2.y + (0.5 * t3 - 0.5 * t2) * p3.y,
-        (-0.5 * t3 + t2 - 0.5 * t) * p0.z + (1.5 * t3 - 2.5 * t2 + 1) * p1.z + (-1.5 * t3 + 2 * t2 + 0.5 * t) * p2.z + (0.5 * t3 - 0.5 * t2) * p3.z,
-    );
+/// A `[pos, target, fov]` kernel result as `{ position, target, fov }`.
+function _camPoseOf(r) {
+    return { position: new Vector3(r[0], r[1], r[2]), target: new Vector3(r[3], r[4], r[5]), fov: r[6] };
 }
 
 function _sampleCurve(points, kind, u) {
-    if (!points || points.length === 0) return new Vector3();
-    if (points.length === 1) return points[0].clone();
-    u = Math.min(1, Math.max(0, u));
-    if (kind === 'bezier') return _sampleBezier(points, u);
-    if (kind === 'linear') return _sampleLinear(points, u);
-    return _sampleCatmull(points, u);
+    if (points?.length === 1) return points[0].clone();
+    return _v3Of(shimCamSampleCurve(_flat3(points ?? []), kind ?? undefined, u));
 }
 
 /** World-space eye path (+ optional interest) with speed ramp + arc-length. */
@@ -10780,58 +10071,23 @@ export class CameraPath {
         return this;
     }
     rebuildArcLength() {
-        const SAMPLES = 64;
-        this._lengths = [0];
-        if (this.points.length < 2) {
-            this.totalLength = 0;
-            return this;
-        }
-        let prev = _sampleCurve(this.points, this.kind, 0);
-        let acc = 0;
-        for (let i = 1; i <= SAMPLES; i++) {
-            const p = _sampleCurve(this.points, this.kind, i / SAMPLES);
-            acc += p.distanceTo(prev);
-            this._lengths.push(acc);
-            prev = p;
-        }
-        this.totalLength = acc;
+        this._lengths = Array.from(shimCamArcLengths(_flat3(this.points), this.kind ?? undefined));
+        this.totalLength = this._lengths[this._lengths.length - 1];
         return this;
     }
     _arcParameter(t) {
-        if (this._lengths.length < 2 || this.totalLength <= 1e-8) return t;
-        const want = t * this.totalLength;
-        let lo = 0, hi = this._lengths.length - 1;
-        while (lo + 1 < hi) {
-            const mid = (lo + hi) >> 1;
-            if (this._lengths[mid] < want) lo = mid;
-            else hi = mid;
-        }
-        const l0 = this._lengths[lo], l1 = this._lengths[hi];
-        const local = (want - l0) / Math.max(1e-8, l1 - l0);
-        const u0 = lo / (this._lengths.length - 1);
-        const u1 = hi / (this._lengths.length - 1);
-        return u0 + (u1 - u0) * local;
+        return shimCamArcParameter(this._lengths, this.totalLength, t);
     }
     sampleEye(t) {
         const u = this._arcParameter(speedRamp(this.ramp, t, this.rampOpts));
         return _sampleCurve(this.points, this.kind, u);
     }
     sampleTarget(t) {
-        t = Math.min(1, Math.max(0, t));
-        const u = this._arcParameter(speedRamp(this.ramp, t, this.rampOpts));
-        if (this.interest.length >= 2) {
-            return _sampleCurve(this.interest, this.interestKind, u);
-        }
-        if (this.fixedTarget) return this.fixedTarget.clone();
-        if (this.lookAhead > 0 && this.totalLength > 1e-6) {
-            const ahead = Math.min(1, u + this.lookAhead / this.totalLength);
-            return _sampleCurve(this.points, this.kind, ahead);
-        }
-        const eye = _sampleCurve(this.points, this.kind, u);
-        const next = _sampleCurve(this.points, this.kind, Math.min(1, u + 0.01));
-        const dir = next.clone().sub(eye);
-        if (dir.lengthSq() < 1e-10) return eye.clone().add(new Vector3(0, 0, -1));
-        return eye.clone().add(dir.normalize());
+        const u = this._arcParameter(speedRamp(this.ramp, shimCamClamp01(t), this.rampOpts));
+        const f = this.fixedTarget;
+        return _v3Of(shimCamPathTarget(
+            _flat3(this.points), this.kind ?? undefined, _flat3(this.interest), this.interestKind ?? undefined,
+            f ? [f.x, f.y, f.z] : [], this.lookAhead, this.totalLength, u));
     }
 }
 
@@ -10882,7 +10138,7 @@ export class CameraAnimator {
         this._to.pos.copy(position ? _v3(position) : cam.position);
         this._to.target.copy(target ? _v3(target) : this._from.target);
         this._to.fov = fov ?? this._from.fov;
-        this._duration = Math.max(0, duration);
+        this._duration = shimCamNonNeg(duration);
         this._elapsed = 0;
         this._ramp = ramp || easing || 'cubicInOut';
         this._rampOpts = { easeIn, easeOut };
@@ -10896,20 +10152,9 @@ export class CameraAnimator {
         duration = 1, easing, ramp, easeIn, easeOut, fov,
     } = {}) {
         const cam = this.camera;
-        const eye = cam.position.clone();
+        const eye = cam.position;
         const tgt = (cam._lookAt || new Vector3()).clone();
-        const off = eye.clone().sub(tgt);
-        const r0 = Math.max(1e-4, off.length());
-        const phi0 = Math.acos(Math.min(1, Math.max(-1, off.y / r0)));
-        const theta0 = Math.atan2(off.x, off.z);
-        const r1 = Math.max(1e-4, r0 + radiusDelta);
-        const phi1 = Math.min(Math.PI - 1e-3, Math.max(1e-3, phi0 + elevation));
-        const theta1 = theta0 + azimuth;
-        const toPos = new Vector3(
-            tgt.x + r1 * Math.sin(phi1) * Math.sin(theta1),
-            tgt.y + r1 * Math.cos(phi1),
-            tgt.z + r1 * Math.sin(phi1) * Math.cos(theta1),
-        );
+        const toPos = _v3Of(shimCamOrbitBy([eye.x, eye.y, eye.z], [tgt.x, tgt.y, tgt.z], azimuth, elevation, radiusDelta));
         return this.flyTo({
             position: toPos, target: tgt, fov, duration,
             easing, ramp, easeIn, easeOut,
@@ -10947,17 +10192,12 @@ export class CameraAnimator {
         targetFov, duration = 1, easing, ramp, easeIn, easeOut,
     } = {}) {
         const cam = this.camera;
-        const eye = cam.position.clone();
+        const eye = cam.position;
         const tgt = (cam._lookAt || new Vector3()).clone();
         const fov0 = cam.fov ?? cam._fov ?? 50;
         const fov1 = targetFov ?? fov0;
-        const dist0 = Math.max(1e-4, eye.distanceTo(tgt));
         // similar triangles: dist * tan(fov/2) ≈ constant framing size
-        const half0 = (fov0 * Math.PI) / 360;
-        const half1 = (fov1 * Math.PI) / 360;
-        const dist1 = dist0 * Math.tan(half0) / Math.max(1e-6, Math.tan(half1));
-        const dir = eye.clone().sub(tgt).normalize();
-        const toPos = tgt.clone().add(dir.multiplyScalar(dist1));
+        const toPos = _v3Of(shimCamVertigo([eye.x, eye.y, eye.z], [tgt.x, tgt.y, tgt.z], fov0, fov1));
         return this.flyTo({
             position: toPos, target: tgt, fov: fov1, duration,
             easing, ramp, easeIn, easeOut,
@@ -10967,7 +10207,7 @@ export class CameraAnimator {
     followPath({ path, duration = 1, ramp, easeIn, easeOut } = {}) {
         this._path = path instanceof CameraPath ? path : new CameraPath(path || {});
         if (ramp != null) this._path.withRamp(ramp, { easeIn, easeOut });
-        this._duration = Math.max(0, duration);
+        this._duration = shimCamNonNeg(duration);
         this._elapsed = 0;
         this._ramp = this._path.ramp;
         this._rampOpts = this._path.rampOpts || {};
@@ -10978,8 +10218,8 @@ export class CameraAnimator {
     get isActive() { return this._active; }
     update(dt) {
         if (!this._active) return false;
-        this._elapsed += Math.max(0, dt);
-        let u = this._duration <= 0 ? 1 : Math.min(1, this._elapsed / this._duration);
+        const [elapsed, u] = shimCamAnimatorStep(this._elapsed, this._duration, dt);
+        this._elapsed = elapsed;
         const cam = this.camera;
         if (this._mode === 'path' && this._path) {
             const eye = this._path.sampleEye(u);
@@ -10988,10 +10228,11 @@ export class CameraAnimator {
             _applyCamView(cam, eye, look, fov);
         } else {
             const s = speedRamp(this._ramp, u, this._rampOpts);
-            const pos = new Vector3().lerpVectors(this._from.pos, this._to.pos, s);
-            const look = new Vector3().lerpVectors(this._from.target, this._to.target, s);
-            const fov = this._from.fov + (this._to.fov - this._from.fov) * s;
-            _applyCamView(cam, pos, look, fov);
+            const f = this._from, t = this._to;
+            const p = _camPoseOf(shimCamLerpPose(
+                _camPose({ position: f.pos, target: f.target, fov: f.fov }),
+                _camPose({ position: t.pos, target: t.target, fov: t.fov }), s));
+            _applyCamView(cam, p.position, p.target, p.fov);
         }
         if (u >= 1) {
             this._active = false;
@@ -11012,8 +10253,9 @@ export class ShotTimeline {
         this.looping = true;
     }
     push(shot) {
+        const index = this.shots.length;
         this.shots.push(shot);
-        return this.shots.length - 1;
+        return index;
     }
     hold(name, { position, target, fov = 50, duration = 1, transition } = {}) {
         return this.push({
@@ -11048,35 +10290,26 @@ export class ShotTimeline {
             transition: transition || { type: 'cut' },
         });
     }
+    _durations() {
+        return Float64Array.from(this.shots, (sh) => sh.duration);
+    }
     duration() {
-        return this.shots.reduce((s, sh) => s + Math.max(0, sh.duration || 0), 0);
+        return shimCamShotsDuration(this._durations());
     }
     seek(time) {
-        const total = this.duration();
-        if (total <= 0) { this.time = 0; return this; }
-        let t = Math.max(0, time);
-        if (this.looping) t %= total;
-        else t = Math.min(total, t);
-        this.time = t;
+        this.time = shimCamShotsSeek(time, 0, this._durations(), this.looping);
         return this;
     }
     update(dt) {
-        if (Number.isFinite(dt)) this.seek(this.time + dt);
+        if (Number.isFinite(dt)) this.time = shimCamShotsSeek(this.time, dt, this._durations(), this.looping);
         return this;
     }
     _shotAt(time) {
-        let acc = 0;
-        for (let i = 0; i < this.shots.length; i++) {
-            const end = acc + this.shots[i].duration;
-            if (time < end || i + 1 === this.shots.length) {
-                return { index: i, local: Math.max(0, time - acc) };
-            }
-            acc = end;
-        }
-        return { index: 0, local: 0 };
+        const [index, local] = shimCamShotAt(this._durations(), time);
+        return { index, local };
     }
     _sampleShot(shot, local) {
-        const u = shot.duration <= 0 ? 1 : Math.min(1, Math.max(0, local / shot.duration));
+        const u = shimCamShotProgress(shot.duration, local);
         if (shot.kind === 'hold') {
             return {
                 position: shot.position.clone(),
@@ -11093,11 +10326,7 @@ export class ShotTimeline {
         }
         // fly
         const s = speedRamp(shot.ramp, u, { easeIn: shot.easeIn, easeOut: shot.easeOut });
-        return {
-            position: new Vector3().lerpVectors(shot.from.position, shot.to.position, s),
-            target: new Vector3().lerpVectors(shot.from.target, shot.to.target, s),
-            fov: shot.from.fov + (shot.to.fov - shot.from.fov) * s,
-        };
+        return _camPoseOf(shimCamLerpPose(_camPose(shot.from), _camPose(shot.to), s));
     }
     sample() {
         if (!this.shots.length) {
@@ -11107,20 +10336,16 @@ export class ShotTimeline {
         const cur = this.shots[index];
         let pose = this._sampleShot(cur, local);
         if (index > 0 && cur.transition && cur.transition.type === 'blend') {
-            const dur = Math.min(cur.duration, Math.max(0, cur.transition.duration ?? 0.5));
-            if (dur > 0 && local < dur) {
+            const b = shimCamShotBlend(cur.duration, cur.transition.duration ?? undefined, local);
+            if (b !== undefined) {
                 const prev = this.shots[index - 1];
                 const prevPose = this._sampleShot(prev, prev.duration);
                 const bu = speedRamp(
                     cur.transition.ramp || 'cubicInOut',
-                    local / dur,
+                    b,
                     { easeIn: cur.transition.easeIn, easeOut: cur.transition.easeOut },
                 );
-                pose = {
-                    position: new Vector3().lerpVectors(prevPose.position, pose.position, bu),
-                    target: new Vector3().lerpVectors(prevPose.target, pose.target, bu),
-                    fov: prevPose.fov + (pose.fov - prevPose.fov) * bu,
-                };
+                pose = _camPoseOf(shimCamLerpPose(_camPose(prevPose), _camPose(pose), bu));
             }
         }
         pose.shotIndex = index;
@@ -11137,25 +10362,13 @@ export class ShotTimeline {
 // ---------------------------------------------------------------------------
 // General motion primitives (mirror threers-animation Tween / Spring / Timeline)
 // ---------------------------------------------------------------------------
-const _EASING_FNS = {
-    linear: (t) => t,
-    quadIn: (t) => t * t,
-    quadOut: (t) => t * (2 - t),
-    quadInOut: (t) => (t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t),
-    cubicIn: (t) => t * t * t,
-    cubicOut: (t) => { const u = 1 - t; return 1 - u * u * u; },
-    cubicInOut: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-    smooth: (t) => t * t * (3 - 2 * t),
-    smoother: (t) => t * t * t * (t * (t * 6 - 15) + 10),
-    backOut: (t) => { const c = 1.70158; const u = t - 1; return 1 + u * u * ((c + 1) * u + c); },
-};
-
+/// An easing by name (src/three_shim/controls/tools.rs), or a user function.
 function _ease(name, t) {
     if (typeof name === 'function') return name(t);
-    return (_EASING_FNS[name] || _EASING_FNS.linear)(Math.min(1, Math.max(0, t)));
+    return shimCamEase(name ?? undefined, t);
 }
 
-function _lerpScalar(a, b, t) { return a + (b - a) * t; }
+function _lerpScalar(a, b, t) { return shimCamLerp(a, b, t); }
 function _lerpAny(a, b, t) {
     if (typeof a === 'number') return _lerpScalar(a, b, t);
     if (a?.isQuaternion || (a?.w != null && typeof a.slerp === 'function')) {
@@ -11177,7 +10390,7 @@ export class Tween {
     constructor(from, to, duration = 1) {
         this.from = from;
         this.to = to;
-        this.duration = Math.max(0, duration);
+        this.duration = shimCamNonNeg(duration);
         this.delay = 0;
         this.easing = 'cubicOut';
         this.repeat = 0;
@@ -11189,25 +10402,17 @@ export class Tween {
         this.onComplete = null;
     }
     setEasing(e) { this.easing = e; return this; }
-    setDelay(d) { this.delay = Math.max(0, d); return this; }
+    setDelay(d) { this.delay = shimCamNonNeg(d); return this; }
     setRepeat(n, yoyo = false) { this.repeat = n; this.yoyo = yoyo; return this; }
     value() { return this._value; }
     isFinished() { return this.finished; }
     update(dt) {
         if (this.finished || !Number.isFinite(dt)) return this._value;
-        this.elapsed += Math.max(0, dt);
-        const active = this.elapsed - this.delay;
-        if (active < 0) return this._value;
-        const dur = this.duration || 1e-8;
-        let cycle = Math.floor(active / dur);
-        let u = (active % dur) / dur;
-        const maxCycles = this.repeat === Infinity ? Infinity : (this.repeat + 1);
-        if (cycle >= maxCycles) {
-            u = 1;
-            this.finished = true;
-            cycle = maxCycles - 1;
-        }
-        if (this.yoyo && (cycle % 2 === 1)) u = 1 - u;
+        const [elapsed, active, u, finished] = shimCamTweenStep(
+            this.elapsed, this.delay, this.duration, this.repeat, !!this.yoyo, dt);
+        this.elapsed = elapsed;
+        if (!active) return this._value;
+        this.finished = finished === 1;
         const e = _ease(this.easing, u);
         this._value = _lerpAny(this.from, this.to, e);
         this.onUpdate?.(this._value, e);
@@ -11216,14 +10421,19 @@ export class Tween {
     }
 }
 
+/// A spring's number or vector as the components the spring kernels take.
+function _springParts(v) {
+    return typeof v === 'number' ? [v] : [v.x, v.y, v.z ?? 0];
+}
+
 /** Damped spring chasing a moving target (no fixed duration). */
 export class Spring {
     constructor(value, angularFrequency = 8, dampingRatio = 1) {
         this.value = typeof value === 'number' ? value : (value.clone?.() || value);
         this.velocity = typeof value === 'number' ? 0 : new Vector3();
         this.target = typeof value === 'number' ? value : (value.clone?.() || value);
-        this.angularFrequency = Math.max(0, angularFrequency);
-        this.dampingRatio = Math.max(0, dampingRatio);
+        this.angularFrequency = shimCamNonNeg(angularFrequency);
+        this.dampingRatio = shimCamNonNeg(dampingRatio);
         this.restThreshold = 1e-3;
     }
     static criticallyDamped(value, frequency = 8) {
@@ -11234,36 +10444,20 @@ export class Spring {
         return this;
     }
     isSettled() {
-        if (typeof this.value === 'number') {
-            return Math.abs(this.value - this.target) < this.restThreshold
-                && Math.abs(this.velocity) < this.restThreshold;
-        }
-        const d = this.value.distanceTo?.(this.target) ?? 0;
-        const v = this.velocity.length?.() ?? 0;
-        return d < this.restThreshold && v < this.restThreshold;
+        return shimCamSpringSettled(
+            _springParts(this.value), _springParts(this.velocity), _springParts(this.target), this.restThreshold);
     }
     update(dt) {
-        if (!Number.isFinite(dt) || dt <= 0) return this.value;
-        const w = this.angularFrequency;
-        const z = this.dampingRatio;
+        const r = shimCamSpringStep(
+            _springParts(this.value), _springParts(this.velocity), _springParts(this.target),
+            this.angularFrequency, this.dampingRatio, this.restThreshold, dt);
         if (typeof this.value === 'number') {
-            const x = this.value - this.target;
-            const a = -2 * z * w * this.velocity - w * w * x;
-            this.velocity += a * dt;
-            this.value += this.velocity * dt;
-            if (this.isSettled()) { this.value = this.target; this.velocity = 0; }
+            this.value = r[0];
+            this.velocity = r[1];
             return this.value;
         }
-        const x = this.value.clone().sub(this.target);
-        const a = this.velocity.clone().multiplyScalar(-2 * z * w).addScaledVector
-            ? this.velocity.clone().multiplyScalar(-2 * z * w).add(x.multiplyScalar(-w * w))
-            : this.velocity.clone().multiplyScalar(-2 * z * w).add(x.multiplyScalar(-w * w));
-        this.velocity.add(a.multiplyScalar(dt));
-        this.value.add(this.velocity.clone().multiplyScalar(dt));
-        if (this.isSettled()) {
-            this.value.copy(this.target);
-            this.velocity.set(0, 0, 0);
-        }
+        this.value.set(r[0], r[1], r[2]);
+        this.velocity.set(r[3], r[4], r[5]);
         return this.value;
     }
 }
@@ -11283,8 +10477,8 @@ export class Timeline {
     }
     add(start, duration, easing = 'linear') {
         const id = this.tracks.length;
-        this.tracks.push({ start, duration: Math.max(0, duration), easing });
-        this.duration = Math.max(this.duration, start + duration);
+        this.tracks.push({ start, duration: shimCamNonNeg(duration), easing });
+        this.duration = shimCamTimelineEnd(this.duration, start, duration);
         return id;
     }
     then(duration, easing = 'linear') {
@@ -11292,7 +10486,9 @@ export class Timeline {
     }
     addMarker(time, name, data = null) {
         this.markers.push({ time, name, data });
-        this.markers.sort((a, b) => a.time - b.time);
+        const order = shimCamMarkerOrder(Float64Array.from(this.markers, (m) => m.time));
+        const sorted = Array.from(order, (i) => this.markers[i]);
+        this.markers.splice(0, this.markers.length, ...sorted);
         return this;
     }
     setTimeRemap(fnOrSamples) {
@@ -11300,51 +10496,33 @@ export class Timeline {
         return this;
     }
     _remap(t) {
-        if (!this.timeRemap) return t;
-        if (typeof this.timeRemap === 'function') return this.timeRemap(t);
         const s = this.timeRemap;
-        if (!s.length) return t;
-        if (t <= s[0].t) return s[0].v;
-        if (t >= s[s.length - 1].t) return s[s.length - 1].v;
-        for (let i = 0; i < s.length - 1; i++) {
-            if (t >= s[i].t && t <= s[i + 1].t) {
-                const u = (t - s[i].t) / (s[i + 1].t - s[i].t || 1);
-                return s[i].v + (s[i + 1].v - s[i].v) * u;
-            }
-        }
-        return t;
+        if (!s) return t;
+        if (typeof s === 'function') return s(t);
+        return shimCamTimelineRemap(Float64Array.from(s, (p) => p.t), Float64Array.from(s, (p) => p.v), t);
     }
     update(dt) {
         if (!this.playing || !Number.isFinite(dt)) return this;
-        this.seek(this.elapsed + dt * this.speed);
+        this.seek(shimCamTimelineAdvance(this.elapsed, dt, this.speed));
         return this;
     }
     seek(time) {
         this.elapsed = time;
-        let t = time;
-        if (this.duration > 0) {
-            if (this.repeat === Infinity) t = ((t % this.duration) + this.duration) % this.duration;
-            else t = Math.min(this.duration, Math.max(0, t));
-        }
-        this.time = this._remap(t);
+        this.time = this._remap(shimCamTimelineWrap(time, this.duration, this.repeat));
         return this;
     }
     progressOf(id) {
         const tr = this.tracks[id];
-        if (!tr || tr.duration <= 0) return 0;
-        const u = (this.time - tr.start) / tr.duration;
-        return _ease(tr.easing, Math.min(1, Math.max(0, u)));
+        if (!tr) return 0;
+        const u = shimCamTimelineProgress(this.time, tr.start, tr.duration);
+        return u === undefined ? 0 : _ease(tr.easing, u);
     }
     valueOf(id, from, to) {
         return _lerpAny(from, to, this.progressOf(id));
     }
     markerAt(time = this.time) {
-        let hit = null;
-        for (const m of this.markers) {
-            if (m.time <= time) hit = m;
-            else break;
-        }
-        return hit;
+        const i = shimCamMarkerAt(Float64Array.from(this.markers, (m) => m.time), time);
+        return i === undefined ? null : this.markers[i];
     }
 }
 
@@ -11382,7 +10560,7 @@ export class ObjectSpring {
 export class PoseBlend {
     constructor(target, duration = 0.25) {
         this.target = target;
-        this.duration = Math.max(0, duration);
+        this.duration = shimCamNonNeg(duration);
         this.state = 'animated';
         this.elapsed = 0;
         this._anchorPos = target.position.clone();
@@ -11409,33 +10587,29 @@ export class PoseBlend {
         const sPos = simulated?.position || simulated;
         const aQuat = animated?.quaternion;
         const sQuat = simulated?.quaternion;
-        if (aPos?.clone) this._lastAnimPos.copy(aPos);
-        else if (aPos) this._lastAnimPos.set(aPos.x, aPos.y, aPos.z);
+        if (aPos) this._lastAnimPos.set(aPos.x, aPos.y, aPos.z);
         if (aQuat) this._lastAnimQuat.copy(aQuat);
 
-        if (this.state === 'animated') {
+        const state = this.state;
+        if (state === 'animated') {
             this.target.position.copy(aPos);
             if (aQuat && this.target.quaternion) this.target.quaternion.copy(aQuat);
-        } else if (this.state === 'simulated') {
+        }
+        if (state === 'simulated') {
             this.target.position.copy(sPos);
             if (sQuat && this.target.quaternion) this.target.quaternion.copy(sQuat);
-        } else {
-            this.elapsed += dt;
-            const u = this.duration <= 0 ? 1 : Math.min(1, this.elapsed / this.duration);
-            const e = _ease('cubicInOut', u);
-            if (this.state === 'toSimulated') {
-                this.target.position.lerpVectors(this._anchorPos, sPos, e);
-                if (sQuat && this.target.quaternion) {
-                    this.target.quaternion.copy(this._anchorQuat).slerp(sQuat, e);
-                }
-                if (u >= 1) this.state = 'simulated';
-            } else {
-                this.target.position.lerpVectors(this._anchorPos, aPos, e);
-                if (aQuat && this.target.quaternion) {
-                    this.target.quaternion.copy(this._anchorQuat).slerp(aQuat, e);
-                }
-                if (u >= 1) this.state = 'animated';
+        }
+        if (state !== 'animated' && state !== 'simulated') {
+            const [elapsed, u, e] = shimCamPoseBlendStep(this.elapsed, this.duration, dt);
+            this.elapsed = elapsed;
+            const toSim = state === 'toSimulated';
+            const pos = toSim ? sPos : aPos;
+            const quat = toSim ? sQuat : aQuat;
+            this.target.position.lerpVectors(this._anchorPos, pos, e);
+            if (quat && this.target.quaternion) {
+                this.target.quaternion.copy(this._anchorQuat).slerp(quat, e);
             }
+            if (u >= 1) this.state = toSim ? 'simulated' : 'animated';
         }
         this.target._sync?.();
         return this.state;
@@ -11476,26 +10650,25 @@ export class FirstPersonControls {
         this._camera = camera;
         this.domElement = domElement;
         this.enabled = true;
-        this._rotating = false;
-        this._keys = {};
+        // The look drag and the held keys (W A S D, arrows) are tracked in
+        // Rust (`three_shim::controls::orbit::FirstPersonInput`); a move
+        // crosses with its movementX / movementY, a key with its keyCode.
+        const input = (kind, e, x, y, button) => {
+            if (this._w.input(camera._w, kind, x ?? 0, y ?? 0, button ?? 0, _controlModifiers(e), 0, e.pointerId ?? 0, this.enabled)) {
+                _cameraFromWasm(this._camera);
+            }
+        };
         if (domElement?.addEventListener) {
-            domElement.addEventListener('pointerdown', () => { this._rotating = true; });
-            domElement.addEventListener('pointerup', () => { this._rotating = false; });
-            domElement.addEventListener('pointermove', (e) => {
-                if (!this.enabled || !this._rotating) return;
-                this.update(e.movementX, e.movementY, 1 / 60, true);
-            });
-            domElement.addEventListener('keydown', (e) => { this._keys[e.code] = true; });
-            domElement.addEventListener('keyup', (e) => { this._keys[e.code] = false; });
+            domElement.addEventListener('pointerdown', (e) => input(_CONTROL_INPUT.DOWN, e, e.clientX, e.clientY, e.button));
+            domElement.addEventListener('pointerup', (e) => input(_CONTROL_INPUT.UP, e, e.clientX, e.clientY, e.button));
+            domElement.addEventListener('pointermove', (e) => input(_CONTROL_INPUT.MOVE, e, e.movementX, e.movementY, e.button));
+            domElement.addEventListener('keydown', (e) => input(_CONTROL_INPUT.KEY_DOWN, e, 0, 0, e.keyCode));
+            domElement.addEventListener('keyup', (e) => input(_CONTROL_INPUT.KEY_UP, e, 0, 0, e.keyCode));
         }
     }
-    update(dx = 0, dy = 0, dt = 1 / 60, rotating = false) {
-        const fwd = (this._keys['KeyW'] || this._keys['ArrowUp']) ? 1 : 0;
-        const back = (this._keys['KeyS'] || this._keys['ArrowDown']) ? 1 : 0;
-        const left = (this._keys['KeyA'] || this._keys['ArrowLeft']) ? 1 : 0;
-        const right = (this._keys['KeyD'] || this._keys['ArrowRight']) ? 1 : 0;
-        this._w.setMoveInput(fwd - back, right - left, 0);
-        this._w.update(this._camera._w, dx, dy, dt, rotating);
+    /// three.js `update(delta)`: move by the held keys for `delta` seconds.
+    update(delta) {
+        this._w.step(this._camera._w, delta);
         _cameraFromWasm(this._camera);
     }
 }
@@ -11620,14 +10793,12 @@ function _ppToArray(kind, v) {
     return [];
 }
 // Wasm object ids for `objs` and everything under them.
+// (NaN for an object with none, which `setObjects` drops.)
 function _ppObjectIds(objs) {
     const ids = [];
-    const visit = (o) => {
-        if (!o) return;
-        if (o._handle?.id !== undefined) ids.push(o._handle.id);
-        for (const c of o.children || []) visit(c);
-    };
-    for (const o of objs || []) visit(o);
+    for (const o of objs || []) { // glue: marshal
+        o?.traverse((c) => ids.push(c._handle?.id ?? NaN)); // glue: marshal
+    }
     return ids;
 }
 function _ppTextureHandle(t) {
@@ -11635,78 +10806,89 @@ function _ppTextureHandle(t) {
 }
 
 // Define `pass.uniforms[name].value` / `pass[name]` accessors over `w`.
+// How a parameter is read and written, by the mode `shimPassSchema` gives:
+// `live` keeps a three.js object (pushed again by `_ppSync`), `held` the
+// JavaScript value (a texture, a list of objects).
+function _ppAccessors() {
+    _ppAccessors.table ??= { get: _ppAccessorsGet(), set: _ppAccessorsSet() };
+    return _ppAccessors.table;
+}
+function _ppAccessorsGet() {
+    return {
+        live: (pass, w, name, kind) => (pass._ppLive[name] ??= _ppMakeLive(kind, w.get(name))),
+        held: (pass, w, name) => pass._ppHeld[name] ?? null,
+        bool: (pass, w, name) => !!w.get(name),
+        value: (pass, w, name) => w.get(name),
+    };
+}
+function _ppAccessorsSet() {
+    return {
+    texture: (pass, w, name, kind, v) => {
+        pass._ppHeld[name] = v;
+        const h = _ppTextureHandle(v);
+        return h ? w.setTexture(name, h) : w.clearTexture(name);
+    },
+    cubeTexture: (pass, w, name, kind, v) => {
+        pass._ppHeld[name] = v;
+        const h = _ppTextureHandle(v);
+        return h ? w.setCubeTexture(name, h) : w.clearTexture(name);
+    },
+    objects: (pass, w, name, kind, v) => {
+        pass._ppHeld[name] = v;
+        return w.setObjects(name, new Float64Array(_ppObjectIds(v)));
+    },
+    // A vector or colour object stays live; anything else is pushed once.
+    live: (pass, w, name, kind, v) => {
+        delete pass._ppLive[name];
+        if (v != null && typeof v === 'object' && (v.isColor || v instanceof Color || typeof v.x === 'number')) {
+            pass._ppLive[name] = v;
+        }
+        return w.set(name, _ppToArray(kind, v));
+    },
+    floats: (pass, w, name, kind, v) => {
+        pass._ppLive[name] = v;
+        return w.set(name, _ppToArray(kind, v));
+    },
+    bool: (pass, w, name, kind, v) => w.set(name, v == null ? [] : !!v),
+    number: (pass, w, name, kind, v) => w.set(name, v == null ? [] : Number(v)),
+    };
+}
+
+// Define `pass.uniforms[name].value` / `pass[name]` accessors over `w`.
 function _ppForward(pass, w, uniforms) {
     pass.uniforms = uniforms || {};
-    uniforms = pass.uniforms;
     pass._ppLive = {};
     pass._ppHeld = {};
-    for (const { name, kind, uniform } of w.paramSchema()) {
-        const holder = uniform ? (uniforms[name] ??= {}) : pass;
-        const key = uniform ? 'value' : name;
-        const prior = Object.getOwnPropertyDescriptor(holder, key);
-        if (prior && !prior.configurable) continue;
-        const isVector = kind === 'vec2' || kind === 'vec3' || kind === 'vec4' || kind === 'color';
-        Object.defineProperty(holder, key, {
-            configurable: true,
-            enumerable: true,
-            get() {
-                if (isVector || kind === 'floats') {
-                    return (pass._ppLive[name] ??= _ppMakeLive(kind, w.get(name)));
-                }
-                if (kind === 'texture' || kind === 'cubeTexture' || kind === 'objects') {
-                    return pass._ppHeld[name] ?? null;
-                }
-                const v = w.get(name);
-                return kind === 'bool' ? !!v : v;
-            },
-            set(v) {
-                if (kind === 'texture' || kind === 'cubeTexture') {
-                    pass._ppHeld[name] = v;
-                    const h = _ppTextureHandle(v);
-                    if (!h) w.clearTexture(name);
-                    else if (kind === 'cubeTexture') w.setCubeTexture(name, h);
-                    else w.setTexture(name, h);
-                    return;
-                }
-                if (kind === 'objects') {
-                    pass._ppHeld[name] = v;
-                    w.setObjects(name, new Float64Array(_ppObjectIds(v)));
-                    return;
-                }
-                if (isVector) {
-                    if (v != null && typeof v === 'object' && (v.isColor || v instanceof Color || typeof v.x === 'number')) {
-                        pass._ppLive[name] = v;
-                    } else {
-                        delete pass._ppLive[name];
-                    }
-                    w.set(name, _ppToArray(kind, v));
-                    return;
-                }
-                if (kind === 'floats') {
-                    pass._ppLive[name] = v;
-                    w.set(name, _ppToArray(kind, v));
-                    return;
-                }
-                w.set(name, v == null ? [] : (kind === 'bool' ? !!v : Number(v)));
-            },
-        });
+    pass._ppKinds = {};
+    for (const p of shimPassSchema(w)) { // glue: marshal
+        _ppDefine(pass, w, p);
     }
+}
+function _ppDefine(pass, w, entry) {
+    const { name, kind, uniform, get, set } = entry;
+    const holder = uniform ? (pass.uniforms[name] ??= {}) : pass;
+    const key = uniform ? 'value' : name;
+    if (Object.getOwnPropertyDescriptor(holder, key)?.configurable === false) return;
+    pass._ppKinds[name] = kind;
+    Object.defineProperty(holder, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => _ppAccessors().get[get](pass, w, name, kind),
+        set: (v) => { _ppAccessors().set[set](pass, w, name, kind, v); },
+    });
 }
 // Push the live objects — mutated in place by the page — to the Rust pass.
 function _ppSync(pass) {
     const w = pass._w;
-    for (const name in pass._ppLive) {
-        const v = pass._ppLive[name];
-        const kind = v?.isColor || v instanceof Color ? 'color'
-            : (v && typeof v.w === 'number') ? 'vec4'
-            : (v && typeof v.z === 'number') ? 'vec3'
-            : (v && typeof v.x === 'number') ? 'vec2' : 'floats';
-        w.set(name, _ppToArray(kind, v));
+    for (const name in pass._ppLive) { // glue: marshal
+        w.set(name, _ppToArray(pass._ppKinds[name], pass._ppLive[name]));
     }
-    for (const name in pass._ppHeld) {
-        const v = pass._ppHeld[name];
-        if (Array.isArray(v)) w.setObjects(name, new Float64Array(_ppObjectIds(v)));
+    for (const name in pass._ppHeld) { // glue: marshal
+        _ppSyncHeld(w, name, pass._ppHeld[name]);
     }
+}
+function _ppSyncHeld(w, name, v) {
+    if (Array.isArray(v)) w.setObjects(name, new Float64Array(_ppObjectIds(v)));
 }
 
 /** The base of every pass: `enabled`, `needsSwap`, `clear`,
@@ -11725,7 +10907,7 @@ class _Pass {
     set clear(v) { this._w.clear = !!v; }
     get renderToScreen() { return this._w.renderToScreen; }
     set renderToScreen(v) { this._w.renderToScreen = !!v; }
-    setSize(width, height) { this._w.setSize(Math.max(1, width | 0), Math.max(1, height | 0)); }
+    setSize(width, height) { shimPassSetSize(this._w, '', width, height); }
     /** `[scene, camera]` for each scene reference, in the Rust pass's order. */
     _sceneRefs() { return []; }
     _beforeRender(_renderer) {}
@@ -11751,6 +10933,18 @@ function _ppWrapTarget(renderer, wrt, cache) {
 }
 
 let _ppEmptyScene = null;
+// An enabled pass's `[scene, camera]` references into `refs` (`[pass, n]`
+// and the objects), and their ids into `ids` (NaN for none).
+function _ppCollectRefs(p, refs, ids) {
+    if (!p.enabled) return;
+    p._sceneRefs().forEach(([scene, camera], n) => { // glue: marshal
+        refs.passes.push([p, n]);
+        refs.scenes.push(scene);
+        refs.cameras.push(camera);
+        ids.scenes.push(scene?.id ?? NaN);
+        ids.cameras.push(camera?.id ?? NaN);
+    });
+}
 // The chain runs in Rust, so a pass has to be one of the ported ones.
 function _ppCheckPass(pass) {
     if (!(pass?._w instanceof WebPass)) {
@@ -11800,19 +10994,18 @@ export class EffectComposer {
         }
     }
     isLastEnabledPass(passIndex) {
-        for (let i = passIndex + 1; i < this.passes.length; i++) {
-            if (this.passes[i].enabled) return false;
-        }
-        return true;
+        return shimComposerIsLastEnabled(this.passes.map((p) => p.enabled), passIndex); // glue: marshal
     }
     swapBuffers() { this._w.swapBuffers(); }
-    setSize(width, height) { this._w.setSize(Math.max(1, width | 0), Math.max(1, height | 0)); }
+    setSize(width, height) { shimComposerSetSize(this._w, width, height); }
     setPixelRatio(ratio) { this._w.setPixelRatio(ratio); }
     reset(renderTarget) {
         if (renderTarget?._w) {
             const old = this._w;
             this._w = WebEffectComposer.withTarget(renderTarget._w);
-            for (const p of this.passes) this._w.addPass(p._w);
+            for (const p of this.passes) { // glue: marshal
+                this._w.addPass(p._w);
+            }
             old.free?.();
         } else {
             this._w.reset();
@@ -11822,45 +11015,42 @@ export class EffectComposer {
     render(deltaTime) {
         if (deltaTime === undefined) deltaTime = this.clock.getDelta();
         const renderer = this.renderer;
-        // Scenes and cameras by slot: the Rust passes name them by index.
-        const scenes = [];
-        const cameras = [];
-        const pairs = [];
-        for (const p of this.passes) {
+        // Each enabled pass's scene references; the Rust passes name scenes
+        // and cameras by slot (three_shim::postfx::slots).
+        const refs = { passes: [], scenes: [], cameras: [] };
+        const ids = { scenes: [], cameras: [] };
+        for (const p of this.passes) { // glue: marshal
             _ppSync(p);
             p._beforeRender(renderer);
-            if (!p.enabled) continue;
-            p._sceneRefs().forEach(([scene, camera], n) => {
-                let si = scene ? scenes.indexOf(scene) : 0;
-                if (scene && si === -1) { si = scenes.length; scenes.push(scene); }
-                let ci = camera ? cameras.indexOf(camera) : 0;
-                if (camera && ci === -1) { ci = cameras.length; cameras.push(camera); }
-                p._w.setSceneSlot(n, Math.max(0, si), Math.max(0, ci));
-                if (scene && camera) pairs.push([scene, camera]);
-            });
+            _ppCollectRefs(p, refs, ids);
         }
-        if (scenes.length > 2 || cameras.length > 4) {
+        const s = shimComposerSlots(new Float64Array(ids.scenes), new Float64Array(ids.cameras));
+        if (s.scenes.length > 2 || s.cameras.length > 4) {
             throw new Error('EffectComposer: at most two scenes and four cameras per composer');
         }
-        for (const [scene, camera] of pairs) renderer._prepareRender(scene, camera);
+        for (let k = 0; k < refs.passes.length; k++) { // glue: marshal
+            refs.passes[k][0]._w.setSceneSlot(refs.passes[k][1], s.scene[k], s.camera[k]);
+        }
+        for (const k of s.pairs) { // glue: marshal
+            renderer._prepareRender(refs.scenes[k], refs.cameras[k]);
+        }
         // Particles, fur and candles move on the renderer's clock, as in
         // `renderer.render` — once a frame for each scene drawn.
-        for (const scene of scenes) renderer._stepFur(scene._w, pairs.find((p) => p[0] === scene)?.[1]);
-        for (const c of cameras) c._sync?.();
+        for (let j = 0; j < s.scenes.length; j++) { // glue: marshal
+            renderer._stepFur(refs.scenes[s.scenes[j]]._w, refs.cameras[s.fur[j]]);
+        }
+        for (const k of s.cameras) { // glue: marshal
+            refs.cameras[k]._sync?.();
+        }
         const r = renderer._w;
-        if (cameras.length === 0) {
-            this._w.render0(r, deltaTime);
-            return;
-        }
-        const c = [0, 1, 2, 3].map((i) => (cameras[i] ?? cameras[0])._w);
-        if (scenes.length === 0) {
-            _ppEmptyScene ??= new WebScene();
-            this._w.render1(r, _ppEmptyScene, c[0], c[1], c[2], c[3], deltaTime);
-        } else if (scenes.length === 1) {
-            this._w.render1(r, scenes[0]._w, c[0], c[1], c[2], c[3], deltaTime);
-        } else {
-            this._w.render2(r, scenes[0]._w, scenes[1]._w, c[0], c[1], c[2], c[3], deltaTime);
-        }
+        const c = Array.from(s.cameras4, (k) => refs.cameras[k]._w); // glue: marshal
+        const scene = (j) => refs.scenes[s.scenes[j]]?._w ?? (_ppEmptyScene ??= new WebScene());
+        const draw = [
+            () => this._w.render0(r, deltaTime),
+            () => this._w.render1(r, scene(0), c[0], c[1], c[2], c[3], deltaTime),
+            () => this._w.render2(r, scene(0), scene(1), c[0], c[1], c[2], c[3], deltaTime),
+        ];
+        draw[s.arity]();
     }
     dispose() { this._w.free?.(); }
 }
@@ -12034,6 +11224,11 @@ export const LensVignetteShader = _ppShader('LensVignetteShader', {
 export const InvertShader = _ppShader('InvertShader', { tDiffuse: { value: null }, amount: { value: 1.0 } });
 
 const _ppWarned = new Set();
+const _ppCloneValue = (v) => (v?.clone ? v.clone() : v);
+// A shader's own value through the accessor `_ppForward` put in its place.
+function _ppSetInitial(u, v) {
+    if (v != null && Object.getOwnPropertyDescriptor(u, 'value')?.set) u.value = v;
+}
 export class ShaderPass extends _Pass {
     constructor(shader, textureID = 'tDiffuse') {
         const name = shader?.name ?? 'unspecified';
@@ -12041,19 +11236,17 @@ export class ShaderPass extends _Pass {
             _ppWarned.add(name);
             console.warn(`ShaderPass: no port of "${name}"; the pass copies its input`);
         }
-        // three.js clones the shader's uniforms; the ported ones forward.
+        // three.js clones the shader's uniforms; the ported ones forward,
+        // a user shader's stay this plain object.
         const uniforms = {};
-        for (const k in shader?.uniforms || {}) {
-            const v = shader.uniforms[k].value;
-            uniforms[k] = { value: v?.clone ? v.clone() : v };
-        }
         const initial = {};
-        for (const k in uniforms) initial[k] = uniforms[k].value;
+        for (const k in shader?.uniforms || {}) { // glue: marshal
+            initial[k] = _ppCloneValue(shader.uniforms[k].value);
+            uniforms[k] = { value: initial[k] };
+        }
         super(WebPass.shaderPass(name), uniforms);
-        for (const k in initial) {
-            if (initial[k] != null && Object.getOwnPropertyDescriptor(uniforms[k], 'value')?.set) {
-                uniforms[k].value = initial[k];
-            }
+        for (const k in initial) { // glue: marshal
+            _ppSetInitial(uniforms[k], initial[k]);
         }
         this.textureID = textureID;
         this.material = { uniforms: this.uniforms, name };
@@ -12067,8 +11260,8 @@ export class FXAAPass extends ShaderPass {
         super(FXAAShader);
     }
     setSize(width, height) {
-        super.setSize(width, height);
-        this.material.uniforms.resolution.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
+        shimPassSetSize(this._w, 'FXAAPass', width, height);
+        this.material.uniforms.resolution.value.fromArray(this._w.get('resolution'));
     }
 }
 
@@ -12117,16 +11310,22 @@ export class OutputPass extends _Pass {
     }
 }
 
+// Vector3s over a flat `[x, y, z, …]`.
+function _ppVectors3(f) {
+    const out = [];
+    for (let i = 0; i < f.length; i += 3) { // glue: marshal
+        out.push(new Vector3().fromArray(f, i));
+    }
+    return out;
+}
+
 export class UnrealBloomPass extends _Pass {
-    constructor(resolution = new Vector2(256, 256), strength = 1, radius = 0, threshold = 0) {
-        super(WebPass.unrealBloomPass(resolution.x | 0, resolution.y | 0, strength ?? 1, radius ?? 0, threshold ?? 0));
+    constructor(resolution, strength, radius, threshold) {
+        super(shimPassNew('UnrealBloomPass', [resolution?.x, resolution?.y, strength, radius, threshold]));
     }
     // three.js keeps the tints as `bloomTintColors`, an array of Vector3.
     get bloomTintColors() {
-        if (!this._tints) {
-            const f = this._w.get('bloomTintColors') || [];
-            this._tints = [0, 1, 2, 3, 4].map((i) => new Vector3(f[3 * i], f[3 * i + 1], f[3 * i + 2]));
-        }
+        this._tints ??= _ppVectors3(this._w.get('bloomTintColors') || []);
         return this._tints;
     }
     set bloomTintColors(v) { this._tints = v; }
@@ -12155,10 +11354,8 @@ export class DotScreenPass extends _Pass {
 
 export class HalftonePass extends _Pass {
     constructor(width, height, params = {}) {
-        super(WebPass.halftonePass(width | 0, height | 0));
-        for (const key in params) {
-            if (this.uniforms[key]) this.uniforms[key].value = params[key];
-        }
+        super(shimPassNew('HalftonePass', [width, height]));
+        shimPassAssign(this._w, params);
     }
 }
 
@@ -12515,26 +11712,13 @@ export class LUTPass extends _Pass {
         // The shim once took `(lut, lutSize)`.
         const opts = (options && (options.isTexture || options.image || options.isData3DTexture))
             ? { lut: options, lutSize: legacySize } : options;
-        super(WebPass.lutPass('intensity' in opts ? opts.intensity : 1));
+        super(shimPassNew('LUTPass', [opts.intensity]));
         this.lut = opts.lut || null;
     }
     get lut() { return this._lut ?? null; }
     set lut(v) {
         this._lut = v;
-        const img = v?.image;
-        const size = img?.width ?? 0;
-        const data = img?.data;
-        if (!v || !size || !data) { this._w.setLut(0, undefined); return; }
-        const n = size * size * size;
-        const channels = Math.round(data.length / n);
-        const scale = data instanceof Uint8Array || data instanceof Uint8ClampedArray ? 1 / 255 : 1;
-        const rgba = new Float32Array(n * 4);
-        for (let i = 0; i < n; i++) {
-            for (let c = 0; c < 4; c++) {
-                rgba[i * 4 + c] = c < channels ? data[i * channels + c] * scale : 1;
-            }
-        }
-        this._w.setLut(size, rgba);
+        shimPassSetLut(this._w, v?.image?.width, v?.image?.data);
     }
 }
 
@@ -12571,21 +11755,20 @@ SSAOPass.OUTPUT = { Default: 0, SSAO: 1, Blur: 2, Depth: 3, Normal: 4 };
 
 export class SAOPass extends _Pass {
     constructor(scene, camera, resolution = new Vector2(256, 256)) {
-        super(WebPass.saoPass(resolution.x | 0, resolution.y | 0));
+        super(shimPassNew('SAOPass', [resolution?.x, resolution?.y]));
         this.scene = scene;
         this.camera = camera;
-        // three.js keeps the tunables in `params`; each forwards.
+        // three.js keeps the tunables in `params` (the table's group); each
+        // forwards.
         const w = this._w;
-        this.params = {};
-        for (const name of ['output', 'saoBias', 'saoIntensity', 'saoScale', 'saoKernelRadius',
-            'saoMinResolution', 'saoBlur', 'saoBlurRadius', 'saoBlurStdDev', 'saoBlurDepthCutoff']) {
-            Object.defineProperty(this.params, name, {
-                enumerable: true,
-                get: () => w.get(name),
-                set: (v) => w.set(name, typeof v === 'boolean' ? v : Number(v)),
-            });
-            delete this[name];
-        }
+        const value = (k) => w.get(String(k));
+        this.params = new Proxy({}, {
+            get: (_, k) => value(k),
+            set: (_, k, v) => { shimPassSet(w, 'SAOPass', 'params', String(k), v); return true; },
+            has: (_, k) => value(k) !== undefined,
+            ownKeys: () => shimPassGroupNames('SAOPass', 'params'),
+            getOwnPropertyDescriptor: (_, k) => ({ value: value(k), writable: true, enumerable: true, configurable: true }),
+        });
     }
     _sceneRefs() { return [[this.scene, this.camera]]; }
 }
@@ -12595,7 +11778,7 @@ SAOPass.OUTPUT = { Default: 0, SAO: 1, Normal: 2 };
  *  pdParameters)`. `parameters` (a G-buffer of one's own) is not ported. */
 export class GTAOPass extends _Pass {
     constructor(scene, camera, width = 512, height = 512, parameters, aoParameters, pdParameters) {
-        super(WebPass.gtaoPass(width | 0, height | 0));
+        super(shimPassNew('GTAOPass', [width, height]));
         this.scene = scene;
         this.camera = camera;
         this.width = width;
@@ -12606,19 +11789,8 @@ export class GTAOPass extends _Pass {
         if (aoParameters !== undefined) this.updateGtaoMaterial(aoParameters);
         if (pdParameters !== undefined) this.updatePdMaterial(pdParameters);
     }
-    updateGtaoMaterial(p) {
-        for (const k of ['radius', 'distanceExponent', 'thickness', 'distanceFallOff', 'scale', 'samples']) {
-            if (p[k] !== undefined) this._w.set(k, Number(p[k]));
-        }
-        if (p.screenSpaceRadius !== undefined) this._w.set('screenSpaceRadius', !!p.screenSpaceRadius);
-    }
-    updatePdMaterial(p) {
-        for (const [k, w] of [['lumaPhi', 'lumaPhi'], ['depthPhi', 'depthPhi'], ['normalPhi', 'normalPhi'],
-            ['radius', 'pdRadius'], ['radiusExponent', 'pdRadiusExponent'], ['rings', 'pdRings'],
-            ['samples', 'pdSamples']]) {
-            if (p[k] !== undefined) this._w.set(w, Number(p[k]));
-        }
-    }
+    updateGtaoMaterial(p) { shimPassApply(this._w, 'GTAOPass', 'ao', p); }
+    updatePdMaterial(p) { shimPassApply(this._w, 'GTAOPass', 'pd', p); }
     setSceneClipBox(box) {
         if (box) this._w.gtaoSetSceneClipBox([box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]);
         else this._w.gtaoSetSceneClipBox(undefined, undefined);
@@ -12682,11 +11854,10 @@ export class TAARenderPass extends _Pass {
 
 export class RenderPixelatedPass extends _Pass {
     constructor(pixelSize, scene, camera, options = {}) {
-        super(WebPass.renderPixelatedPass(Math.max(1, pixelSize | 0)));
+        super(shimPassNew('RenderPixelatedPass', [pixelSize]));
         this.scene = scene;
         this.camera = camera;
-        this.normalEdgeStrength = options.normalEdgeStrength || 0.3;
-        this.depthEdgeStrength = options.depthEdgeStrength || 0.4;
+        shimPassApply(this._w, 'RenderPixelatedPass', 'options', options);
     }
     setPixelSize(pixelSize) { this.pixelSize = pixelSize; }
     _sceneRefs() { return [[this.scene, this.camera]]; }
@@ -12720,15 +11891,17 @@ export class TransitionPass extends RenderTransitionPass {
 /** AdaptiveToneMappingPass as three.js shipped it until r152. */
 export class AdaptiveToneMappingPass extends _Pass {
     constructor(adaptive, resolution) {
-        super(WebPass.adaptiveToneMappingPass(adaptive !== undefined ? !!adaptive : true, resolution ?? 256));
+        super(shimPassNew('AdaptiveToneMappingPass', [adaptive, resolution]));
     }
     reset() { this._w.reset(); }
     setAdaptive(adaptive) { this.adaptive = !!adaptive; }
-    setAdaptionRate(rate) { if (rate) this.adaptionRate = Math.abs(rate); }
-    setMinLuminance(minLum) { if (minLum) this.minLuminance = minLum; }
-    setMaxLuminance(maxLum) { if (maxLum) this.maxLuminance = maxLum; }
-    setAverageLuminance(avgLum) { if (avgLum) this.averageLuminance = avgLum; }
-    setMiddleGrey(middleGrey) { if (middleGrey) this.middleGrey = middleGrey; }
+    // three.js's setters skip a falsy value; the rate is taken positive.
+    setAdaptionRate(rate) { this._set('adaptionRate', rate); }
+    setMinLuminance(minLum) { this._set('minLuminance', minLum); }
+    setMaxLuminance(maxLum) { this._set('maxLuminance', maxLum); }
+    setAverageLuminance(avgLum) { this._set('averageLuminance', avgLum); }
+    setMiddleGrey(middleGrey) { this._set('middleGrey', middleGrey); }
+    _set(name, v) { shimPassSet(this._w, 'AdaptiveToneMappingPass', 'set', name, v); }
 }
 
 // ---- Helpers ----
@@ -12965,21 +12138,6 @@ export class Stats {
 // normals agree to f32 precision (relative error ~1e-6 of the scene's
 // extent), not bit for bit.
 
-/// three.js's `Raycaster.intersect` walk.
-function _rcIntersect(object, raycaster, intersects, recursive) {
-    if (!object) return;
-    let propagate = true;
-    const layers = object.layers;
-    if (!layers || layers.test(raycaster.layers)) {
-        const result = object.raycast?.(raycaster, intersects);
-        if (result === false) propagate = false;
-    }
-    if (propagate === true && recursive === true) {
-        const children = object.children ?? [];
-        for (let i = 0, l = children.length; i < l; i++) _rcIntersect(children[i], raycaster, intersects, true);
-    }
-}
-function _rcAscSort(a, b) { return a.distance - b.distance; }
 /// A built-in kind's cast: onto the raycaster's batch (inside
 /// `intersectObject(s)`), else cast now. `firstOnly` keeps only the
 /// object's nearest hit (three-mesh-bvh's `firstHitOnly`); `remap` edits
@@ -13026,18 +12184,7 @@ function _rcEnqueue(batch, obj, intersects, firstOnly, remap) {
 function _rcRecord(raw, obj) {
     const p = raw.point;
     const hit = { distance: raw.distance, point: new Vector3(p.x, p.y, p.z), object: obj };
-    if (raw.face) {
-        if (raw.uv) hit.uv = new Vector2(raw.uv.x, raw.uv.y);
-        if (raw.uv1) hit.uv1 = new Vector2(raw.uv1.x, raw.uv1.y);
-        if (raw.normal) hit.normal = new Vector3(raw.normal.x, raw.normal.y, raw.normal.z);
-        const f = raw.face;
-        hit.face = { a: f.a, b: f.b, c: f.c, normal: new Vector3(f.normal.x, f.normal.y, f.normal.z), materialIndex: f.materialIndex };
-        hit.faceIndex = raw.faceIndex;
-        if (raw.instanceId !== undefined) hit.instanceId = raw.instanceId;
-        // threers extensions.
-        hit.polygonIndex = raw.polygonIndex ?? null;
-        if (raw.barycoord) hit.barycoord = new Vector3(raw.barycoord.x, raw.barycoord.y, raw.barycoord.z);
-    } else if (obj.isPoints) {
+    if (obj.isPoints) {
         hit.distanceToRay = raw.distanceToRay;
         hit.index = raw.index;
         hit.face = null;
@@ -13046,9 +12193,18 @@ function _rcRecord(raw, obj) {
         hit.face = null;
         hit.faceIndex = null;
     } else {
-        // Sprite.
+        // A surface: a mesh's hit has a face (and what Rust found of the
+        // rest), a sprite's only its uv.
+        const f = raw.face;
         if (raw.uv) hit.uv = new Vector2(raw.uv.x, raw.uv.y);
-        hit.face = null;
+        if (raw.uv1) hit.uv1 = new Vector2(raw.uv1.x, raw.uv1.y);
+        if (raw.normal) hit.normal = new Vector3(raw.normal.x, raw.normal.y, raw.normal.z);
+        hit.face = f ? { a: f.a, b: f.b, c: f.c, normal: new Vector3(f.normal.x, f.normal.y, f.normal.z), materialIndex: f.materialIndex } : null;
+        if (f) hit.faceIndex = raw.faceIndex;
+        if (raw.instanceId !== undefined) hit.instanceId = raw.instanceId;
+        // threers extensions.
+        if (f) hit.polygonIndex = raw.polygonIndex ?? null;
+        if (raw.barycoord) hit.barycoord = new Vector3(raw.barycoord.x, raw.barycoord.y, raw.barycoord.z);
     }
     return hit;
 }
@@ -13061,11 +12217,12 @@ export class Raycaster {
         this.far = far;
         this.camera = null;
         this.layers = new Layers();
-        this.params = { Mesh: {}, Line: { threshold: 1 }, LOD: {}, Points: { threshold: 1 }, Sprite: {} };
+        this._w = new WebRaycaster();
+        // The thresholds' defaults are Rust's.
+        this.params = { Mesh: {}, Line: { threshold: this._w.lineThreshold }, LOD: {}, Points: { threshold: this._w.pointsThreshold }, Sprite: {} };
         /// three-mesh-bvh: a mesh with a `boundsTree` reports only its nearest
         /// hit (needs `acceleratedRaycast` installed, as in three.js).
         this.firstHitOnly = false;
-        this._w = new WebRaycaster();
         // three.js's rule: invisible objects are hit.
         this._w.includeInvisible = true;
         this._batch = null;
@@ -13104,15 +12261,31 @@ export class Raycaster {
     intersectObject(object, recursive = true, intersects = []) {
         return this.intersectObjects([object], recursive, intersects);
     }
+    /// three.js's `intersect` walk, in Rust: each object passing the layer
+    /// test has its `raycast` called, and its children walked (when
+    /// `recursive`) unless that returned false. Then the hits in distance order.
     intersectObjects(objects, recursive = true, intersects = []) {
         const batch = this._beginBatch();
+        const nodes = Array.from(objects);
+        const walk = new WebTreeWalk(nodes.length, recursive === true);
         try {
-            for (let i = 0, l = objects.length; i < l; i++) _rcIntersect(objects[i], this, intersects, recursive);
+            for (let i = walk.next(); i >= 0; i = walk.next()) { // glue: marshal
+                const o = nodes[i];
+                const result = walk.layersPass(o?.layers?.mask, this.layers.mask) ? o?.raycast?.(this, intersects) : undefined;
+                const kids = o?.children ?? [];
+                walk.visit(kids.length, result !== false, false);
+                nodes.push(...kids);
+            }
             this._castBatch(batch);
         } finally {
             this._batch = batch.outer;
+            walk.free();
         }
-        intersects.sort(_rcAscSort);
+        const distances = new Float64Array(intersects.length);
+        for (let i = 0; i < intersects.length; i++) distances[i] = intersects[i].distance;
+        const hits = intersects.slice();
+        const order = shimDistanceOrder(distances);
+        for (let i = 0; i < order.length; i++) intersects[i] = hits[order[i]];
         return intersects;
     }
     _beginBatch() {
@@ -13136,11 +12309,11 @@ export class Raycaster {
         } else {
             w.setCameraMatrices(undefined, false);
         }
-        for (const [graph, e] of batch.graphs) {
+        for (const [graph, e] of batch.graphs) { // glue: marshal
             const hits = w.intersectEach(graph.w, new Float64Array(e.ids), new Uint8Array(e.first), new Float32Array(e.worlds));
-            for (const raw of hits) {
+            // Every hit is of an object cast, so has its entry.
+            for (const raw of hits) { // glue: marshal
                 const entry = e.entries.get(raw.objectId);
-                if (!entry) continue;
                 const hit = _rcRecord(raw, entry.obj);
                 entry.remap?.(hit);
                 entry.intersects.push(hit);
@@ -13195,13 +12368,7 @@ export class Scene extends Object3D {
     }
     _bindEnvironment(env) {
         const cubeRTId = env?._cubeRTId;
-        if (cubeRTId) {
-            this._w.setEnvironmentCube(cubeRTId);
-        } else if (env?._w) {
-            this._w.setEnvironmentMap(env._w);
-        } else {
-            this._w.clearEnvironment();
-        }
+        this._w[shimEnvironmentMethod(!!cubeRTId, !!env?._w)](cubeRTId || env?._w);
     }
     get environment() { return this._environment; }
     // three.js `scene.environmentIntensity` (default 1).
@@ -13374,23 +12541,16 @@ export class PerspectiveCamera extends Camera {
         return this;
     }
     setFocalLength(focalLength) {
-        const vExtentSlope = 0.5 * this.getFilmHeight() / focalLength;
-        this.fov = MathUtils.RAD2DEG * 2 * Math.atan(vExtentSlope);
+        this.fov = shimFovFromFocalLength(focalLength, this.getFilmHeight());
         this.updateProjectionMatrix();
     }
-    getFocalLength() {
-        const vExtentSlope = Math.tan(MathUtils.DEG2RAD * 0.5 * this.fov);
-        return 0.5 * this.getFilmHeight() / vExtentSlope;
-    }
-    getEffectiveFOV() {
-        return MathUtils.RAD2DEG * 2 * Math.atan(Math.tan(MathUtils.DEG2RAD * 0.5 * this.fov) / this.zoom);
-    }
-    getFilmWidth() { return this.filmGauge * Math.min(this.aspect, 1); }
-    getFilmHeight() { return this.filmGauge / Math.max(this.aspect, 1); }
+    getFocalLength() { return shimFocalLength(this.fov, this.getFilmHeight()); }
+    getEffectiveFOV() { return shimEffectiveFov(this.fov, this.zoom); }
+    getFilmWidth() { return shimFilmWidth(this.filmGauge, this.aspect); }
+    getFilmHeight() { return shimFilmHeight(this.filmGauge, this.aspect); }
     setViewOffset(fullWidth, fullHeight, x, y, width, height) {
-        this.aspect = fullWidth / fullHeight;
-        if (this.view === null) this.view = { enabled: true, fullWidth: 1, fullHeight: 1, offsetX: 0, offsetY: 0, width: 1, height: 1 };
-        Object.assign(this.view, { enabled: true, fullWidth, fullHeight, offsetX: x, offsetY: y, width, height });
+        this.aspect = shimViewAspect(fullWidth, fullHeight);
+        this.view = Object.assign(this.view ?? {}, { enabled: true, fullWidth, fullHeight, offsetX: x, offsetY: y, width, height });
         this.updateProjectionMatrix();
     }
     clearViewOffset() {
@@ -13401,28 +12561,15 @@ export class PerspectiveCamera extends Camera {
     /// `projectionMatrix`; the wasm camera takes fov, aspect, near/far and the
     /// film offset as a lens shift.
     updateProjectionMatrix() {
-        const near = this.near;
-        let top = near * Math.tan(MathUtils.DEG2RAD * 0.5 * this.fov) / this.zoom;
-        let height = 2 * top;
-        let width = this.aspect * height;
-        let left = -0.5 * width;
-        const view = this.view;
-        if (this.view !== null && this.view.enabled) {
-            const fullWidth = view.fullWidth, fullHeight = view.fullHeight;
-            left += view.offsetX * width / fullWidth;
-            top -= view.offsetY * height / fullHeight;
-            width *= view.width / fullWidth;
-            height *= view.height / fullHeight;
-        }
-        const skew = this.filmOffset;
-        if (skew !== 0) left += near * skew / this.getFilmWidth();
-        this.projectionMatrix.makePerspective(left, left + width, top, top - height, near, this.far);
-        this.projectionMatrixInverse.copy(this.projectionMatrix).invert();
+        const m = shimPerspectiveProjection(this.fov, this.aspect, this.near, this.far, this.zoom,
+            this.filmGauge, this.filmOffset, _viewOffsetArgs(this.view));
+        this.projectionMatrix.fromArray(m);
+        this.projectionMatrixInverse.fromArray(m, 16);
         this._w.setAspect(this.aspect);
         this._w.setFov?.(this._fov);
         this._w.setFrustum?.(0, 0, 0, 0, this.near, this.far, this.zoom);
         if (typeof this._w.setShift === 'function') {
-            this._w.setShift(this.filmGauge ? (this.filmOffset / this.filmGauge) : 0, 0);
+            this._w.setShift(m[32], 0);
         }
         return this;
     }
@@ -13454,8 +12601,7 @@ export class OrthographicCamera extends Camera {
         return this;
     }
     setViewOffset(fullWidth, fullHeight, x, y, width, height) {
-        if (this.view === null) this.view = { enabled: true, fullWidth: 1, fullHeight: 1, offsetX: 0, offsetY: 0, width: 1, height: 1 };
-        Object.assign(this.view, { enabled: true, fullWidth, fullHeight, offsetX: x, offsetY: y, width, height });
+        this.view = Object.assign(this.view ?? {}, { enabled: true, fullWidth, fullHeight, offsetX: x, offsetY: y, width, height });
         this.updateProjectionMatrix();
     }
     clearViewOffset() {
@@ -13463,24 +12609,20 @@ export class OrthographicCamera extends Camera {
         this.updateProjectionMatrix();
     }
     updateProjectionMatrix() {
-        const dx = (this.right - this.left) / (2 * this.zoom);
-        const dy = (this.top - this.bottom) / (2 * this.zoom);
-        const cx = (this.right + this.left) / 2;
-        const cy = (this.top + this.bottom) / 2;
-        let left = cx - dx, right = cx + dx, top = cy + dy, bottom = cy - dy;
-        if (this.view !== null && this.view.enabled) {
-            const scaleW = (this.right - this.left) / this.view.fullWidth / this.zoom;
-            const scaleH = (this.top - this.bottom) / this.view.fullHeight / this.zoom;
-            left += scaleW * this.view.offsetX;
-            right = left + scaleW * this.view.width;
-            top -= scaleH * this.view.offsetY;
-            bottom = top - scaleH * this.view.height;
-        }
-        this.projectionMatrix.makeOrthographic(left, right, top, bottom, this.near, this.far);
-        this.projectionMatrixInverse.copy(this.projectionMatrix).invert();
-        this._w.setFrustum?.(left, right, top, bottom, this.near, this.far, 1);
+        const m = shimOrthographicProjection(this.left, this.right, this.top, this.bottom, this.near, this.far,
+            this.zoom, _viewOffsetArgs(this.view));
+        this.projectionMatrix.fromArray(m);
+        this.projectionMatrixInverse.fromArray(m, 16);
+        this._w.setFrustum?.(m[32], m[33], m[34], m[35], this.near, this.far, 1);
         return this;
     }
+}
+
+/// A camera's `view` for `shimPerspectiveProjection` / `shimOrthographicProjection`:
+/// `[fullWidth, fullHeight, offsetX, offsetY, width, height]` while enabled,
+/// else empty.
+function _viewOffsetArgs(view) {
+    return view?.enabled ? [view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height] : [];
 }
 
 // ---- Renderer ----
@@ -13491,14 +12633,11 @@ const _DEFAULT_SCENE_BACKGROUND = 0x111111;
 /// `Color` — or null. Hex rather than r/g/b because the shim's `Color` keeps
 /// authored bytes, and the hex round-trip is what decodes them to linear.
 function _clearColorHex(color) {
-    if (color && typeof color.getHex === 'function') return color.getHex() >>> 0;
-    if (typeof color === 'number' && Number.isFinite(color)) return color >>> 0;
-    if (typeof color === 'string') return new Color(color).getHex() >>> 0;
-    if (color && typeof color === 'object' && 'r' in color) {
-        const b = (v) => Math.max(0, Math.min(255, Math.round(Number(v) * 255)));
-        return ((b(color.r) << 16) | (b(color.g) << 8) | b(color.b)) >>> 0;
-    }
-    return null;
+    if (typeof color === 'string') return new Color(color).getHex();
+    if (typeof color?.getHex === 'function') return shimClearColorHex(color.getHex()) ?? null;
+    if (typeof color === 'number') return shimClearColorHex(color) ?? null;
+    if (!color || typeof color !== 'object' || !('r' in color)) return null;
+    return shimClearColorRgbHex(Number(color.r), Number(color.g), Number(color.b));
 }
 /// three.js clipping, resolved to the one world-space plane threers clips an
 /// object by (`Object3D::clip_plane`, discarded per fragment in every colour
@@ -13593,9 +12732,9 @@ export class WebGLRenderer {
         if (!_wasmReady) await initThreers();
         const backend = parameters.backend ?? 'auto';
         const lazy = parameters.lazy === true;
-        const make = (c, b) => WebRenderer.newWith
-            ? WebRenderer.newWith(c, b, lazy)
-            : (lazy ? WebRenderer.newLazy(c) : WebRenderer.new(c));
+        // older builds have no `newWith`: their constructors by `lazy`
+        const legacy = lazy ? WebRenderer.newLazy : WebRenderer.new;
+        const make = (c, b) => (WebRenderer.newWith ? WebRenderer.newWith(c, b, lazy) : legacy.call(WebRenderer, c));
         let w;
         try {
             w = await make(canvas, backend);
@@ -13722,16 +12861,15 @@ export class WebGLRenderer {
     /// left out: keep rendering while it is above zero.
     get uploadBudget() { return this._w.uploadBudget ?? null; }
     set uploadBudget(bytes) {
-        const b = bytes == null || !Number.isFinite(Number(bytes)) ? undefined : Math.max(0, Number(bytes));
-        this._w.setUploadBudget?.(b);
+        this._w.setUploadBudget?.(shimUploadBudget(bytes == null ? undefined : Number(bytes)));
     }
     get deferredUploads() { return this._w.deferredUploads ?? 0; }
     /// threers: bytes of buffers from replaced or disposed geometry kept for
     /// reuse by the next upload of about their size (default 64 MiB). 0 frees
     /// them outright.
-    get bufferPoolBytes() { return this._bufferPoolBytes ?? 64 * 1024 * 1024; }
+    get bufferPoolBytes() { return shimBufferPoolBytes(this._bufferPoolBytes); }
     set bufferPoolBytes(bytes) {
-        this._bufferPoolBytes = Math.max(0, Number(bytes) || 0);
+        this._bufferPoolBytes = shimBufferPoolBytes(Number(bytes));
         this._w.setBufferPoolBytes?.(this._bufferPoolBytes);
     }
     /// three.js `info`, as far as threers counts: what is on the GPU now.
@@ -13768,7 +12906,7 @@ export class WebGLRenderer {
         if (!scene?.isScene || !camera?._w) return materials;
         this._prepareRender(scene, camera);
         scene.traverse?.((o) => {
-            for (const m of Array.isArray(o.material) ? o.material : (o.material ? [o.material] : [])) materials.add(m);
+            for (const m of [].concat(o.material ?? [])) materials.add(m); // glue: marshal
         });
         if (this._w.compile) this._w.compile(scene._w, camera._w);
         return materials;
@@ -13807,7 +12945,7 @@ export class WebGLRenderer {
         const tick = (t) => {
             this._raf = requestAnimationFrame(tick);
             const ahead = this.maxFramesAhead;
-            if (ahead > 0 && t - ranAt < 250 && (this._w?.framesInFlight?.() ?? 0) >= ahead) return;
+            if (shimSkipFrame(t, ranAt, ahead, this._w?.framesInFlight?.() ?? 0)) return;
             ranAt = t;
             this._loop?.(t);
         };
@@ -13819,8 +12957,7 @@ export class WebGLRenderer {
     setSize(w, h, updateStyle = true) {
         this._width = w;
         this._height = h;
-        this._canvas.width = Math.floor(w * this._pixelRatio);
-        this._canvas.height = Math.floor(h * this._pixelRatio);
+        [this._canvas.width, this._canvas.height] = shimDrawingBufferSize(w, h, this._pixelRatio);
         if (updateStyle !== false && this._canvas.style) {
             this._canvas.style.width = `${w}px`;
             this._canvas.style.height = `${h}px`;
@@ -13841,15 +12978,14 @@ export class WebGLRenderer {
         this.setSize(this._width, this._height, false);
     }
     getDrawingBufferSize(target = new Vector2()) {
-        return target.set(Math.floor(this._width * this._pixelRatio), Math.floor(this._height * this._pixelRatio));
+        return target.fromArray(shimDrawingBufferSize(this._width, this._height, this._pixelRatio));
     }
     setDrawingBufferSize(width, height, pixelRatio) {
         this._width = width;
         this._height = height;
         this._pixelRatio = pixelRatio;
         this._w.setPixelRatio?.(pixelRatio);
-        this._canvas.width = Math.floor(width * pixelRatio);
-        this._canvas.height = Math.floor(height * pixelRatio);
+        [this._canvas.width, this._canvas.height] = shimDrawingBufferSize(width, height, pixelRatio);
         this._w.setSize(this._canvas.width, this._canvas.height);
         this._resetViewport(width, height);
     }
@@ -13889,7 +13025,7 @@ export class WebGLRenderer {
         const hex = _clearColorHex(color);
         if (hex == null) return;
         this._clearColor = new Color(hex);
-        this._clearAlpha = Number.isFinite(Number(alpha)) ? Number(alpha) : 1;
+        this._clearAlpha = shimClearAlpha(Number(alpha));
         this._clearColorSet = true;
     }
     getClearColor(target = new Color()) { return target.setHex(this._clearColor.getHex()); }
@@ -13913,15 +13049,12 @@ export class WebGLRenderer {
     /// renderer that never set one).
     _syncClearBackground(scene) {
         if (!scene?._w || scene._background != null) return;
-        if (this._clearColorSet) {
-            scene._w.background = _color(this._clearColor.getHex());
-            scene._w.setBackgroundAlpha?.(this._clearAlpha);
-            scene._bgFromClearColor = true;
-        } else if (scene._bgFromClearColor) {
-            scene._w.background = _color(_DEFAULT_SCENE_BACKGROUND);
-            scene._w.setBackgroundAlpha?.(scene._backgroundAlpha ?? 1);
-            scene._bgFromClearColor = false;
-        }
+        const bg = shimClearBackground(!!this._clearColorSet, this._clearColor.getHex(), this._clearAlpha,
+            !!scene._bgFromClearColor, scene._backgroundAlpha);
+        if (!bg.length) return;
+        scene._w.background = _color(bg[0]);
+        scene._w.setBackgroundAlpha?.(bg[1]);
+        scene._bgFromClearColor = bg[2] === 1;
     }
     setRenderTarget(target) {
         if (target === null || target === undefined) {
@@ -13952,7 +13085,7 @@ export class WebGLRenderer {
     /// effects); `p2` is a `[x, y, z, w]` array of per-effect tuning values.
     /// For SSAO (kind 11), pass `depthRT`, `normalRT`, and `cam` from
     /// `_postFxCameraFrom()`.
-    applyPostFx(inputRT, effectKind, time = 0, p2 = [0, 0, 0, 0], additive = false, depthRT = null, normalRT = null, cam = null, p3 = [0, 0, 0, 0]) {
+    applyPostFx(inputRT, effectKind, time = 0, p2 = new Float64Array(4), additive = false, depthRT = null, normalRT = null, cam = null, p3 = new Float64Array(4)) {
         if (!inputRT?._w) return;
         const depthId = depthRT?._w?.id ?? 0;
         const normalId = normalRT?._w?.id ?? 0;
@@ -13965,7 +13098,7 @@ export class WebGLRenderer {
             c.near, c.far, c.kernelRadius, c.kernelSize, c.proj, c.invProj,
         );
     }
-    applyPostFxToRT(inputRT, outputRT, effectKind, time = 0, p2 = [0, 0, 0, 0], depthRT = null, normalRT = null, cam = null, p3 = [0, 0, 0, 0]) {
+    applyPostFxToRT(inputRT, outputRT, effectKind, time = 0, p2 = new Float64Array(4), depthRT = null, normalRT = null, cam = null, p3 = new Float64Array(4)) {
         if (!inputRT?._w) return;
         if (!outputRT._w) {
             outputRT._w = (outputRT._halfFloat || outputRT.type === HalfFloatType) && WebRenderTarget.newHalfFloat
@@ -14026,7 +13159,7 @@ export class WebGLRenderer {
             this._w.render(scene._w, camera._w);
         }
         _lodReadBack(scene._graph);
-        this._frame = (this._frame ?? 0) + 1;
+        this._frame = shimNextFrame(this._frame);
     }
     /// threers extension: draw `overlay`'s cue (a `CaptionOverlay`) over every
     /// frame from now on, at `renderer.captionTime` seconds; null stops.
@@ -14037,18 +13170,15 @@ export class WebGLRenderer {
     /// fling it.
     _stepFur(w, camera) {
         if (!w?.stepFur) return;
-        const now = (globalThis.performance?.now?.() ?? Date.now()) / 1000;
-        if (this._furStart === undefined) {
-            this._furStart = now;
-            this._furLast = now;
-        }
-        const dt = Math.min(Math.max(now - this._furLast, 1 / 240), 0.1);
+        const nowMs = globalThis.performance?.now?.() ?? Date.now();
+        const [start, now, elapsed, dt] = shimFurStep(nowMs, this._furStart, this._furLast);
+        this._furStart = start;
         this._furLast = now;
-        w.stepFur(now - this._furStart, dt);
+        w.stepFur(elapsed, dt);
         // Particles, snow and sand, on the same clock; alpha-blended
         // particles sorted from the camera.
         // Candles flicker on the same clock.
-        w.stepCandles?.(now - this._furStart);
+        w.stepCandles?.(elapsed);
         if (w.stepParticles) {
             _linkParticles();
             const e = camera?.matrixWorld?.elements;
@@ -14097,17 +13227,8 @@ export class WebGLRenderer {
         scene._syncColors?.();
         scene._syncEnvironmentRotation?.();
         scene.traverse?.((o) => {
-            const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-            for (const m of mats) {
-                _syncMaterialColors(m);
-                _syncMaterialTextures(m);
-                m._syncVolumes?.();
-                m._runOnBeforeCompile?.();
-                if (m.updateUniforms) {
-                    m.updateUniforms();
-                    _materialChanged(m);
-                }
-            }
+            const mats = [].concat(o.material ?? []);
+            for (const m of mats) _syncMaterialForRender(m); // glue: marshal
             if (o.onBeforeRender && o.onBeforeRender !== Object3D.prototype.onBeforeRender) hooks.push(o);
             // anything with a plane now, or one sent before that may need clearing
             if (mats.length && (o._m?.clip || globalClip || (this.localClippingEnabled && mats[0].clippingPlanes?.length))) clipped.push(o);
@@ -14118,7 +13239,7 @@ export class WebGLRenderer {
         if (!this._inRender && hooks.length) {
             this._inRender = true;
             camera?.updateWorldMatrix?.(true, false);
-            for (const o of hooks) o.onBeforeRender(this, scene, camera);
+            for (const o of hooks) o.onBeforeRender(this, scene, camera); // glue: marshal
             this._inRender = false;
         }
         // three.js: `scene.updateMatrixWorld()` and `camera.updateMatrixWorld()`;
@@ -14126,11 +13247,24 @@ export class WebGLRenderer {
         if (scene.matrixWorldAutoUpdate !== false) scene.updateMatrixWorld?.();
         else scene._syncNow?.();
         // after the sync, so objects added this frame have their nodes
-        for (const o of clipped) _syncClipPlane(this, o);
-        // Orbit/trackball controls own the wasm camera pose — don't push stale JS over it.
-        if (!camera?._orbitControlled) camera?._sync?.();
-        else if (camera.zoom != null) camera._w?.setZoom?.(camera.zoom);
+        for (const o of clipped) _syncClipPlane(this, o); // glue: marshal
+        // Orbit/trackball controls own the wasm camera pose — don't push stale
+        // JS over it; only their zoom (a camera without one has none to push).
+        if (camera?._orbitControlled) camera._w?.setZoom?.(camera.zoom ?? 1);
+        else camera?._sync?.();
         this._syncClearBackground(scene);
+    }
+}
+/// A material's per-frame sync before a render: colours and textures,
+/// `onBeforeCompile` on its first, and `updateUniforms` (Sky and such).
+function _syncMaterialForRender(m) {
+    _syncMaterialColors(m);
+    _syncMaterialTextures(m);
+    m._syncVolumes?.();
+    m._runOnBeforeCompile?.();
+    if (m.updateUniforms) {
+        m.updateUniforms();
+        _materialChanged(m);
     }
 }
 export const WebGPURenderer = WebGLRenderer;
@@ -14145,15 +13279,8 @@ function _captionsWasm() {
 /// `[r, g, b, a]` bytes from '#rgb', '#rrggbb', '#rrggbbaa', 0xRRGGBB or a Color.
 function _rgba8(c, alpha = 255) {
     if (Array.isArray(c)) return [c[0] | 0, c[1] | 0, c[2] | 0, c[3] ?? alpha];
-    if (typeof c === 'string' && c.startsWith('#')) {
-        let h = c.slice(1);
-        if (h.length === 3) h = h.split('').map((x) => x + x).join('');
-        const n = parseInt(h.slice(0, 6), 16);
-        const a = h.length >= 8 ? parseInt(h.slice(6, 8), 16) : alpha;
-        return [(n >> 16) & 255, (n >> 8) & 255, n & 255, a];
-    }
-    const hex = _clearColorHex(c) ?? 0xffffff;
-    return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255, alpha];
+    if (typeof c === 'string' && c.startsWith('#')) return shimRgba8Css(c, alpha);
+    return shimRgba8Hex(_clearColorHex(c) ?? 0xffffff, alpha);
 }
 
 /// threers extension (not in three.js): a timed-text track, WebVTT or SRT,
@@ -14352,9 +13479,8 @@ export class QuadView {
     /// Size the panes are laid out at: the renderer's (as `render` uses),
     /// else the element's CSS size.
     _viewSize(el) {
-        const r = this._renderer;
-        if (r?.getSize) { const s = r.getSize(new Vector2()); if (s.x > 0 && s.y > 0) return [s.x, s.y]; }
-        return [Math.max(1, el?.clientWidth || 1), Math.max(1, el?.clientHeight || 1)];
+        const s = this._renderer?.getSize?.(new Vector2());
+        return Array.from(shimQuadViewSize(s?.x, s?.y, el?.clientWidth, el?.clientHeight));
     }
     /// Mouse/touch interaction on `domElement`: drag in the perspective pane
     /// orbits `camera` (right/middle drag pans), drag in an orthographic pane
@@ -14958,11 +14084,10 @@ VideoExporter.from = function from(renderer, scene, camera, options = {}) {
 function _flatPoints(points, dims) {
     const out = new Float64Array(points.length * dims);
     for (let i = 0; i < points.length; i++) {
-        const p = points[i];
-        out[i * dims] = p.x ?? p[0];
-        out[i * dims + 1] = p.y ?? p[1];
-        if (dims === 3) out[i * dims + 2] = p.z ?? p[2];
+        out[i * dims] = points[i].x ?? points[i][0];
+        out[i * dims + 1] = points[i].y ?? points[i][1];
     }
+    if (dims === 3) for (let i = 0; i < points.length; i++) out[i * 3 + 2] = points[i].z ?? points[i][2];
     return out;
 }
 /// The `WebBufferGeometry` of any geometry the shim knows — a JS
@@ -14995,7 +14120,8 @@ export class CapsuleGeometry extends BufferGeometry {
         super();
         this.type = 'CapsuleGeometry';
         this.parameters = { radius, length, capSegments, radialSegments };
-        _fillFromWasm(this, WebGeometry.capsule(radius, length, Math.floor(capSegments), Math.floor(radialSegments)));
+        // Counts floored as three.js's: the integer arguments truncate.
+        _fillFromWasm(this, WebGeometry.capsule(radius, length, capSegments, radialSegments));
     }
 }
 
@@ -15017,7 +14143,7 @@ export class BoxGeometry extends BufferGeometry {
     }
 }
 export class SphereGeometry extends BufferGeometry {
-    constructor(radius = 1, widthSegments = 32, heightSegments = 16, phiStart = 0, phiLength = Math.PI * 2,
+    constructor(radius = 1, widthSegments = 32, heightSegments = 16, phiStart = 0, phiLength = _TWO_PI,
                 thetaStart = 0, thetaLength = Math.PI) {
         super();
         _primitive(this, 'SphereGeometry',
@@ -15034,7 +14160,7 @@ export class PlaneGeometry extends BufferGeometry {
 }
 export class CylinderGeometry extends BufferGeometry {
     constructor(radiusTop = 1, radiusBottom = 1, height = 1, radialSegments = 32, heightSegments = 1,
-                openEnded = false, thetaStart = 0, thetaLength = Math.PI * 2) {
+                openEnded = false, thetaStart = 0, thetaLength = _TWO_PI) {
         super();
         _primitive(this, 'CylinderGeometry',
             { radiusTop, radiusBottom, height, radialSegments, heightSegments, openEnded, thetaStart, thetaLength },
@@ -15043,7 +14169,7 @@ export class CylinderGeometry extends BufferGeometry {
 }
 export class ConeGeometry extends BufferGeometry {
     constructor(radius = 1, height = 1, radialSegments = 32, heightSegments = 1, openEnded = false,
-                thetaStart = 0, thetaLength = Math.PI * 2) {
+                thetaStart = 0, thetaLength = _TWO_PI) {
         super();
         // three.js keeps CylinderGeometry's parameter names on a cone.
         _primitive(this, 'ConeGeometry',
@@ -15053,14 +14179,14 @@ export class ConeGeometry extends BufferGeometry {
     }
 }
 export class TorusGeometry extends BufferGeometry {
-    constructor(radius = 1, tube = 0.4, radialSegments = 12, tubularSegments = 48, arc = Math.PI * 2) {
+    constructor(radius = 1, tube = 0.4, radialSegments = 12, tubularSegments = 48, arc = _TWO_PI) {
         super();
         _primitive(this, 'TorusGeometry', { radius, tube, radialSegments, tubularSegments, arc },
             [radius, tube, radialSegments, tubularSegments, arc]);
     }
 }
 export class CircleGeometry extends BufferGeometry {
-    constructor(radius = 1, segments = 32, thetaStart = 0, thetaLength = Math.PI * 2) {
+    constructor(radius = 1, segments = 32, thetaStart = 0, thetaLength = _TWO_PI) {
         super();
         _primitive(this, 'CircleGeometry', { radius, segments, thetaStart, thetaLength },
             [radius, segments, thetaStart, thetaLength]);
@@ -15068,7 +14194,7 @@ export class CircleGeometry extends BufferGeometry {
 }
 export class RingGeometry extends BufferGeometry {
     constructor(innerRadius = 0.5, outerRadius = 1, thetaSegments = 32, phiSegments = 1, thetaStart = 0,
-                thetaLength = Math.PI * 2) {
+                thetaLength = _TWO_PI) {
         super();
         _primitive(this, 'RingGeometry',
             { innerRadius, outerRadius, thetaSegments, phiSegments, thetaStart, thetaLength },
@@ -15108,11 +14234,12 @@ export class DodecahedronGeometry extends BufferGeometry {
 }
 export class LatheGeometry extends BufferGeometry {
     constructor(points = [new Vector2(0, -0.5), new Vector2(0.5, 0), new Vector2(0, 0.5)],
-                segments = 12, phiStart = 0, phiLength = Math.PI * 2) {
+                segments = 12, phiStart = 0, phiLength = _TWO_PI) {
         super();
         this.type = 'LatheGeometry';
         this.parameters = { points, segments, phiStart, phiLength };
-        _fillFromWasm(this, WebGeometry.lathe(_flatPoints(points, 2), Math.floor(segments), phiStart, phiLength));
+        // three.js's `Math.floor(segments)`: the integer argument truncates.
+        _fillFromWasm(this, WebGeometry.lathe(_flatPoints(points, 2), segments, phiStart, phiLength));
     }
 }
 
@@ -15126,12 +14253,17 @@ export class TubeGeometry extends BufferGeometry {
         this.type = 'TubeGeometry';
         this.parameters = { path, tubularSegments, radius, radialSegments, closed };
         const result = WebGeometry.tubeFromCurve(_webCurveOf(path), tubularSegments, radius, radialSegments, closed);
-        // three.js exposes the frames it built from.
-        const f = result.frames(), n = f.length / 9;
-        const at = (k) => Array.from({ length: n }, (_, i) => new Vector3(f[(k * n + i) * 3], f[(k * n + i) * 3 + 1], f[(k * n + i) * 3 + 2]));
-        this.tangents = at(0);
-        this.normals = at(1);
-        this.binormals = at(2);
+        // three.js exposes the frames it built from: every tangent, then
+        // every normal, then every binormal.
+        const f = result.frames();
+        this.tangents = [];
+        this.normals = [];
+        this.binormals = [];
+        for (let t = 0, n = f.length / 3, b = n + n; t < f.length / 3; t += 3, n += 3, b += 3) {
+            this.tangents.push(new Vector3().fromArray(f, t));
+            this.normals.push(new Vector3().fromArray(f, n));
+            this.binormals.push(new Vector3().fromArray(f, b));
+        }
         _fillFromWasm(this, result.geometry());
         result.free();
     }
@@ -15229,20 +14361,20 @@ export class ShapeGeometry extends BufferGeometry {
 function _extrudeCustomUVs(geometry, result, uvgen) {
     // Grown face by face, as three.js's `verticesArray` is when it calls.
     const all = result.positions();
+    const kinds = result.faceKinds();
+    // Per face: the floats built when it calls, its call's arguments, and
+    // which of the UVs returned go out (`shimGeomExtrudeUvPlan`).
+    const plan = shimGeomExtrudeUvPlan(kinds), n = kinds.length;
+    const end = plan.subarray(0, n), a = plan.subarray(n, 2 * n), b = plan.subarray(2 * n, 3 * n);
+    const c = plan.subarray(3 * n, 4 * n), d = plan.subarray(4 * n, 5 * n);
+    const from = plan.subarray(5 * n, 6 * n), to = plan.subarray(6 * n, 7 * n), picks = plan.subarray(7 * n);
     const vertices = [];
     const uv = [];
-    let n = 0;
-    for (const kind of result.faceKinds()) {
-        const add = kind === 3 ? 3 : 6;
-        for (let k = n * 3, end = (n + add) * 3; k < end; k++) vertices.push(all[k]);
-        if (kind === 3) {
-            n += 3;
-            for (const p of uvgen.generateTopUV(geometry, vertices, n - 3, n - 2, n - 1)) uv.push(p.x, p.y);
-        } else {
-            n += 6;
-            const q = uvgen.generateSideWallUV(geometry, vertices, n - 6, n - 3, n - 2, n - 1);
-            for (const k of [0, 1, 3, 1, 2, 3]) uv.push(q[k].x, q[k].y);
-        }
+    for (let f = 0; f < n; f++) { // glue: marshal
+        for (let k = vertices.length; k < end[f]; k++) vertices.push(all[k]); // glue: marshal
+        const q = kinds[f] === 3 ? uvgen.generateTopUV(geometry, vertices, a[f], b[f], c[f])
+            : uvgen.generateSideWallUV(geometry, vertices, a[f], b[f], c[f], d[f]);
+        for (let k = from[f]; k < to[f]; k++) uv.push(q[picks[k]].x, q[picks[k]].y); // glue: marshal
     }
     geometry.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
 }
@@ -15390,42 +14522,28 @@ export class ConvexGeometry extends BufferGeometry {
 // `new ParametricGeometry(func, slices, stacks)`.
 /// three.js r165 `ParametricGeometry` (examples/jsm/geometries): the surface
 /// `func(u, v, target)` sampled on a `slices` × `stacks` grid, normals from
-/// finite differences. The callback is user code, so this runs in JS.
+/// finite differences. The callback is user code, so the calls are made here,
+/// in three.js's order; where they are made and the buffers built from the
+/// points they give is Rust (`shimGeomParametricSamples`, `shimGeomParametric`).
 export class ParametricGeometry extends BufferGeometry {
-    constructor(func = (u, v, target) => target.set(u, v, Math.cos(u) * Math.sin(v)), slices = 8, stacks = 8) {
+    constructor(func = (u, v, target) => target.set(u, v, shimGeomParametricDefault(u, v)), slices = 8, stacks = 8) {
         super();
         this.type = 'ParametricGeometry';
         this.parameters = { func, slices, stacks };
-        const indices = [], vertices = [], normals = [], uvs = [];
-        const EPS = 0.00001;
-        const normal = new Vector3(), p0 = new Vector3(), p1 = new Vector3(), pu = new Vector3(), pv = new Vector3();
-        const sliceCount = slices + 1;
-        for (let i = 0; i <= stacks; i++) {
-            const v = i / stacks;
-            for (let j = 0; j <= slices; j++) {
-                const u = j / slices;
-                func(u, v, p0);
-                vertices.push(p0.x, p0.y, p0.z);
-                if (u - EPS >= 0) { func(u - EPS, v, p1); pu.subVectors(p0, p1); } else { func(u + EPS, v, p1); pu.subVectors(p1, p0); }
-                if (v - EPS >= 0) { func(u, v - EPS, p1); pv.subVectors(p0, p1); } else { func(u, v + EPS, p1); pv.subVectors(p1, p0); }
-                normal.crossVectors(pu, pv).normalize();
-                normals.push(normal.x, normal.y, normal.z);
-                uvs.push(u, v);
-            }
+        // Every u, then every v, then each call's target: three's p0 for the
+        // point, p1 for its neighbours.
+        const samples = shimGeomParametricSamples(slices, stacks);
+        const us = samples.subarray(0, samples.length / 3);
+        const vs = samples.subarray(samples.length / 3, samples.length * 2 / 3);
+        const targets = samples.subarray(samples.length * 2 / 3);
+        const points = new Float64Array(us.length * 3);
+        const p = [new Vector3(), new Vector3()];
+        for (let i = 0, at = 0; i < us.length; i++, at += 3) { // glue: marshal
+            const t = p[targets[i]];
+            func(us[i], vs[i], t);
+            t.toArray(points, at);
         }
-        for (let i = 0; i < stacks; i++) {
-            for (let j = 0; j < slices; j++) {
-                const a = i * sliceCount + j;
-                const b = i * sliceCount + j + 1;
-                const c = (i + 1) * sliceCount + j + 1;
-                const d = (i + 1) * sliceCount + j;
-                indices.push(a, b, d, b, c, d);
-            }
-        }
-        this.setIndex(new Uint32Array(indices));
-        this.setAttribute('position', new BufferAttribute(new Float32Array(vertices), 3));
-        this.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
-        this.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
+        _fillFromWasm(this, shimGeomParametric(points, slices, stacks));
     }
 }
 
@@ -17134,8 +16252,8 @@ export class DragControls extends EventDispatcher {
     getRaycaster() { return this._raycaster; }
     _updatePointer(event) {
         const rect = this._dom.getBoundingClientRect();
-        this._pointer.x = (event.clientX - rect.left) / rect.width * 2 - 1;
-        this._pointer.y = -(event.clientY - rect.top) / rect.height * 2 + 1;
+        this._pointer.fromArray(_optional.shimControlPointerNdc(event.clientX, event.clientY,
+            rect.left, rect.top, rect.width, rect.height));
     }
     /// The nearest hit among the draggables, three.js's cast.
     _pick() {
@@ -17149,18 +16267,17 @@ export class DragControls extends EventDispatcher {
         return [Float32Array.from(c.matrixWorld.elements), Float32Array.from([q.x, q.y, q.z, q.w])];
     }
     /// Rust's events and cursor, onto the objects: a dragged object takes the
-    /// node's new position (or rotation), then each event is dispatched.
+    /// pose Rust read off its node, then each event is dispatched.
     _apply(outcome, graph) {
-        for (const ev of outcome.events) {
+        for (const ev of outcome.events) { // glue: marshal
             const object = graph.objectOf(ev.objectId);
-            if (ev.type === 'drag' && object?._m) {
-                const t = graph.w.getTRS(object._m.handle);
-                if (this.mode === 'rotate') object.quaternion.set(t[3], t[4], t[5], t[6]);
-                else object.position.set(t[0], t[1], t[2]);
-            }
+            this._applyPose(object, ev.pose);
             this.dispatchEvent({ type: ev.type, object });
         }
         if (outcome.cursor !== undefined && this._dom?.style) this._dom.style.cursor = outcome.cursor;
+    }
+    _applyPose(object, pose) {
+        if (pose && object?._m) object[pose.field].fromArray(pose.value);
     }
     _pointerDown(event) {
         if (this.enabled === false) return;
@@ -17208,8 +16325,6 @@ export class DragControls extends EventDispatcher {
 // `update(delta)`'s translate-and-turn run in Rust; this class forwards the
 // DOM events (keys on `window`, the pointer on the element) and applies the
 // pose to the object.
-const _flyMoveKeys = ['up', 'down', 'left', 'right', 'forward', 'back', 'pitchUp', 'pitchDown',
-    'yawLeft', 'yawRight', 'rollLeft', 'rollRight'];
 export class FlyControls extends EventDispatcher {
     constructor(object, domElement) {
         super();
@@ -17222,7 +16337,7 @@ export class FlyControls extends EventDispatcher {
         // `moveState` reads and writes through to Rust, so code that sets
         // `moveState.forward = 1` and calls `updateMovementVector()` works.
         const state = {};
-        for (const [i, key] of _flyMoveKeys.entries()) {
+        for (const [i, key] of _optional.WebFlyControls.moveStateKeys().entries()) { // glue: marshal
             Object.defineProperty(state, key, {
                 enumerable: true,
                 get: () => this._w.moveState()[i],
@@ -17337,31 +16452,31 @@ export class ArcballControls {
         this.domElement = domElement || (typeof document !== 'undefined' ? document.body : null);
         this.enabled = true;
         this.target = new Vector3();
-        this._rotating = false;
         this._ndc = new Vector2();
         Object.assign(this, EventDispatcherMixin);
         if (this.domElement?.addEventListener) {
-            this._onDown = (e) => { if (e.button === 0) this._rotating = true; this._updateNdc(e); };
-            this._onMove = (e) => { if (this._rotating) this._updateNdc(e); };
-            this._onUp = () => { this._rotating = false; };
-            this._onWheel = (e) => { if (this.enabled && this._w && this.camera?._w) { this._w.update(this.camera._w, this._ndc.x, this._ndc.y, e.deltaY, false); _cameraFromWasm(this.camera); } };
+            this._onDown = (e) => this._updateNdc(_CONTROL_INPUT.DOWN, e);
+            this._onMove = (e) => this._updateNdc(_CONTROL_INPUT.MOVE, e);
+            this._onUp = (e) => this._updateNdc(_CONTROL_INPUT.UP, e);
+            this._onWheel = (e) => this._updateNdc(_CONTROL_INPUT.WHEEL, e);
             this.domElement.addEventListener('pointerdown', this._onDown);
             this.domElement.addEventListener('pointermove', this._onMove);
             this.domElement.addEventListener('pointerup', this._onUp);
             this.domElement.addEventListener('wheel', this._onWheel);
         }
     }
-    _updateNdc(e) {
-        const rect = this.domElement.getBoundingClientRect();
-        this._ndc.set(
-            ((e.clientX - rect.left) / rect.width) * 2 - 1,
-            -(((e.clientY - rect.top) / rect.height) * 2 - 1),
-        );
-        if (this.enabled && this._w) {
-            this._w.setTarget(this.target.x, this.target.y, this.target.z);
-            this._w.update(this.camera._w, this._ndc.x, this._ndc.y, 0, this._rotating);
-            _cameraFromWasm(this.camera);
-        }
+    /// One pointer / wheel event into wasm (`ArcballInput`): the rotating
+    /// state, the pointer's NDC over the element and the camera update.
+    _updateNdc(kind, e) {
+        if (!this._w || !this.camera?._w) return;
+        const rect = this.domElement.getBoundingClientRect?.();
+        if (rect) this._w.setRect(rect.left, rect.top, rect.width, rect.height);
+        this._w.setTarget(this.target.x, this.target.y, this.target.z);
+        const applied = this._w.input(this.camera._w, kind, e.clientX ?? 0, e.clientY ?? 0, e.button ?? 0,
+            _controlModifiers(e), e.deltaY ?? 0, e.pointerId ?? 0, this.enabled);
+        const n = this._w.ndc();
+        this._ndc.set(n[0], n[1]);
+        if (applied) _cameraFromWasm(this.camera);
     }
     update() {}
     dispose() {
@@ -17414,6 +16529,14 @@ function _tcGeometry(g) {
 const _tcRustProps = ['enabled', 'axis', 'mode', 'translationSnap', 'rotationSnap', 'scaleSnap',
     'space', 'size', 'dragging', 'showX', 'showY', 'showZ', 'rotationAngle'];
 const _tcMatrix = new Matrix4();
+// How each of Rust's events (`src/wasm/controls.rs` `events_to_js`) reaches
+// the control: a property change, a pose field of the attached object, or
+// an event to dispatch.
+const _tcEmit = {
+    prop(tc, e) { tc._emitProp(e.name, e.value); },
+    pose(tc, e) { tc._object?.[e.field].fromArray(e.value); },
+    event(tc, e) { tc.dispatchEvent(e.event); },
+};
 export class TransformControls extends Object3D {
     constructor(camera, domElement) {
         super();
@@ -17434,39 +16557,37 @@ export class TransformControls extends Object3D {
         // The gizmo: materials shared as three.js shares them, handles in the
         // order `setupGizmo` adds them, groups in the order they are created.
         const materials = [];
-        this._materialStates = new Float64Array(W.materialCount() * 2);
-        for (let i = 0, n = W.materialCount(); i < n; i++) {
+        for (let i = 0, n = W.materialCount(); i < n; i++) { // glue: marshal
             const d = W.materialInfo(i);
-            this._materialStates[i * 2] = d.color;
-            this._materialStates[i * 2 + 1] = d.opacity;
             const params = { depthTest: false, depthWrite: false, fog: false, toneMapped: false, transparent: true,
                 color: d.color, opacity: d.opacity };
             materials.push(d.line ? new LineBasicMaterial(params) : new MeshBasicMaterial(params));
         }
         this._materials = materials;
         const gizmo = new TransformControlsGizmo();
+        this._groups = [];
+        for (const g of this._w.gizmoGroups()) { // glue: marshal
+            const group = new Object3D();
+            group.visible = g.visible;
+            gizmo[g.group][g.mode] = group;
+            gizmo.add(group);
+            this._groups.push(group);
+        }
         this._handles = [];
-        for (let i = 0, n = this._w.handleCount(); i < n; i++) {
+        for (let i = 0, n = this._w.handleCount(); i < n; i++) { // glue: marshal
             const info = this._w.handleInfo(i);
-            let group = gizmo[info.group][info.mode];
-            if (!group) {
-                group = gizmo[info.group][info.mode] = new Object3D();
-                if (info.group === 'picker') group.visible = false;
-                gizmo.add(group);
-            }
             const geometry = _tcGeometry(this._w.handleGeometry(i));
             const object = info.line ? new Line(geometry, materials[info.material]) : new Mesh(geometry, materials[info.material]);
             object.name = info.name;
             object.tag = info.tag;
             object.renderOrder = Infinity;
-            group.add(object);
+            this._groups[info.groupIndex].add(object);
             this._handles.push(object);
         }
         this._gizmo = gizmo;
         this.add(gizmo);
         this._plane = new TransformControlsPlane(_tcGeometry(W.planeGeometry()));
         this.add(this._plane);
-        this._handleStates = null;
 
         // three.js's public working vectors, refreshed from Rust.
         this.worldPosition = new Vector3();
@@ -17483,11 +16604,8 @@ export class TransformControls extends Object3D {
         this._getPointer = (event) => {
             if (this.domElement?.ownerDocument?.pointerLockElement) return { x: 0, y: 0, button: event.button };
             const rect = this.domElement.getBoundingClientRect();
-            return {
-                x: (event.clientX - rect.left) / rect.width * 2 - 1,
-                y: -(event.clientY - rect.top) / rect.height * 2 + 1,
-                button: event.button,
-            };
+            const p = _optional.shimControlPointerNdc(event.clientX, event.clientY, rect.left, rect.top, rect.width, rect.height);
+            return { x: p[0], y: p[1], button: event.button };
         };
         this._onPointerHover = (event) => {
             if (!this.enabled) return;
@@ -17537,19 +16655,9 @@ export class TransformControls extends Object3D {
         this.dispatchEvent({ type: 'change' });
     }
     /// Rust's events, in order: property changes, the object's new pose, the
-    /// control's own events.
+    /// control's own events (`kind` says which, see `_tcEmit`).
     _emit(events) {
-        const o = this._object;
-        for (const e of events) {
-            switch (e.type) {
-                case 'prop': this._emitProp(e.name, e.value); break;
-                case 'position': o?.position.set(e.value[0], e.value[1], e.value[2]); break;
-                case 'quaternion': o?.quaternion.set(e.value[0], e.value[1], e.value[2], e.value[3]); break;
-                case 'scale': o?.scale.set(e.value[0], e.value[1], e.value[2]); break;
-                case 'mouseDown': case 'mouseUp': this.dispatchEvent({ type: e.type, mode: e.mode }); break;
-                default: this.dispatchEvent({ type: e.type });
-            }
-        }
+        for (const e of events) _tcEmit[e.kind](this, e); // glue: marshal
         this._readWorld();
     }
     _readWorld() {
@@ -17611,38 +16719,22 @@ export class TransformControls extends Object3D {
     /// objects (only what changed), and the plane's pose.
     _applyGizmo() {
         // Only the current mode's gizmo and helper show.
-        const mode = this.mode, g = this._gizmo;
-        for (const m of ['translate', 'rotate', 'scale']) {
-            if (g.gizmo[m]) g.gizmo[m].visible = mode === m;
-            if (g.helper[m]) g.helper[m].visible = mode === m;
+        const shown = this._w.groupVisibility();
+        for (let i = 0; i < shown.length; i++) this._groups[i].visible = shown[i];
+        for (const c of this._w.handleChanges()) { // glue: marshal
+            const h = this._handles[c.index];
+            h.position.fromArray(c.position);
+            h.quaternion.fromArray(c.quaternion);
+            h.scale.fromArray(c.scale);
+            h.visible = c.visible;
         }
-        const s = this._w.handleStates();
-        const last = this._handleStates;
-        for (let i = 0, n = this._handles.length; i < n; i++) {
-            const k = i * 11;
-            if (last) {
-                let same = true;
-                for (let j = 0; j < 11; j++) if (s[k + j] !== last[k + j]) { same = false; break; }
-                if (same) continue;
-            }
-            const h = this._handles[i];
-            h.position.set(s[k], s[k + 1], s[k + 2]);
-            h.quaternion.set(s[k + 3], s[k + 4], s[k + 5], s[k + 6]);
-            h.scale.set(s[k + 7], s[k + 8], s[k + 9]);
-            h.visible = s[k + 10] !== 0;
-        }
-        this._handleStates = s;
-        const m = this._w.materialStates();
-        const lastM = this._materialStates;
-        for (let i = 0, n = this._materials.length; i < n; i++) {
-            if (lastM[i * 2] === m[i * 2] && lastM[i * 2 + 1] === m[i * 2 + 1]) continue;
-            const mat = this._materials[i];
-            mat.color?.setHex(m[i * 2]);
-            mat.opacity = m[i * 2 + 1];
+        for (const c of this._w.materialChanges()) { // glue: marshal
+            const mat = this._materials[c.index];
+            mat.color?.setHex(c.color);
+            mat.opacity = c.opacity;
             mat._w?.setOpacity?.(mat.opacity);
             _materialChanged(mat);
         }
-        this._materialStates = m;
         const p = this._w.planeTransform();
         this._plane.position.set(p[0], p[1], p[2]);
         this._plane.quaternion.set(p[3], p[4], p[5], p[6]);
@@ -17652,13 +16744,10 @@ export class TransformControls extends Object3D {
         if (!this._w.wantsHover()) return;
         if (pointer !== null) this._raycaster.setFromCamera(pointer, this._camera);
         const picker = this._gizmo.picker[this.mode];
-        let name;
-        if (picker) {
-            for (const hit of this._raycaster.intersectObject(picker, true)) {
-                if (hit.object.visible) { name = hit.object.name; break; }
-            }
-        }
-        this._emit(this._w.pointerHover(name));
+        const hits = picker ? this._raycaster.intersectObject(picker, true) : [];
+        const names = [], visible = [];
+        for (const h of hits) { names.push(h.object.name); visible.push(h.object.visible); } // glue: marshal
+        this._emit(this._w.pointerHoverHits(names, Uint8Array.from(visible)));
     }
     pointerDown(pointer) {
         const o = this._object;
@@ -17756,7 +16845,7 @@ export class WebGLRenderTarget {
     setSize(w, h) {
         this.width = w;
         this.height = h;
-        this._w?.setSize(Math.max(1, w | 0), Math.max(1, h | 0));
+        this._w?.setSize(...shimRenderTargetSize(w, h));
     }
     clone() {
         return new WebGLRenderTarget(this.width, this.height, {
@@ -17778,7 +16867,7 @@ export class WebGLCubeRenderTarget extends WebGLRenderTarget {
         this._cubeSide = size;
         // The .texture is a CubeTexture sampled from this RT. We construct it
         // with a 1×1 white placeholder; the real cube view binds at sample time.
-        const w = new Uint8Array([255, 255, 255, 255]);
+        const w = shimTextureWhitePixel();
         this.texture = new CubeTexture(1, w, w, w, w, w, w);
     }
 }
@@ -17789,39 +16878,41 @@ export class WebGL3DRenderTarget extends WebGLRenderTarget {}
 // Side constants re-exported at top of module (see FrontSide/BackSide/DoubleSide above).
 
 // ---- Pass 9: constants + MathUtils ----
+/// `setQuaternionFromProperEuler`'s orders, numbered as `PROPER_EULER_ORDERS`.
+const _PROPER_EULER_ORDERS = [ 'XYX', 'YZY', 'ZXZ', 'XZX', 'YXY', 'ZYZ' ];
+/// `generateUUID`'s generator, seeded from `Math.random()` on first use.
+let _uuidSeeded = false;
 export const MathUtils = {
     DEG2RAD: Math.PI / 180, RAD2DEG: 180 / Math.PI,
-    generateUUID: (() => {
-        const hex = []; for (let i = 0; i < 256; i++) hex[i] = (i < 16 ? '0' : '') + i.toString(16);
-        return function () {
-            const a = Math.random() * 0xffffffff | 0, b = Math.random() * 0xffffffff | 0,
-                  c = Math.random() * 0xffffffff | 0, d = Math.random() * 0xffffffff | 0;
-            return (hex[a & 0xff] + hex[(a >> 8) & 0xff] + hex[(a >> 16) & 0xff] + hex[(a >> 24) & 0xff] + '-' +
-                    hex[b & 0xff] + hex[(b >> 8) & 0xff] + '-' +
-                    hex[((b >> 16) & 0x0f) | 0x40] + hex[(b >> 24) & 0xff] + '-' +
-                    hex[(c & 0x3f) | 0x80] + hex[(c >> 8) & 0xff] + '-' +
-                    hex[(c >> 16) & 0xff] + hex[(c >> 24) & 0xff] + hex[d & 0xff] + hex[(d >> 8) & 0xff] + hex[(d >> 16) & 0xff] + hex[(d >> 24) & 0xff]).toUpperCase();
-        };
-    })(),
-    clamp: (v, mn, mx) => Math.max(mn, Math.min(mx, v)),
-    euclideanModulo: (n, m) => ((n % m) + m) % m,
-    mapLinear: (x, a1, a2, b1, b2) => b1 + (x - a1) * (b2 - b1) / (a2 - a1),
-    inverseLerp: (x, y, v) => x !== y ? (v - x) / (y - x) : 0,
-    lerp: (x, y, t) => (1 - t) * x + t * y,
-    damp: (x, y, lambda, dt) => MathUtils.lerp(x, y, 1 - Math.exp(-lambda * dt)),
-    pingpong: (x, length = 1) => length - Math.abs(MathUtils.euclideanModulo(x, length * 2) - length),
-    smoothstep: (x, mn, mx) => { if (x <= mn) return 0; if (x >= mx) return 1; x = (x - mn) / (mx - mn); return x * x * (3 - 2 * x); },
-    smootherstep: (x, mn, mx) => { if (x <= mn) return 0; if (x >= mx) return 1; x = (x - mn) / (mx - mn); return x * x * x * (x * (x * 6 - 15) + 10); },
-    randInt: (low, high) => low + Math.floor(Math.random() * (high - low + 1)),
-    randFloat: (low, high) => low + Math.random() * (high - low),
-    randFloatSpread: (range) => range * (0.5 - Math.random()),
-    seededRandom: (s) => { s = s ?? Math.random() * 1e9; let t = s + 0x6D2B79F5; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (((t ^ (t >>> 14)) >>> 0) / 4294967296); },
-    degToRad: (d) => d * (Math.PI / 180),
-    radToDeg: (r) => r * (180 / Math.PI),
-    isPowerOfTwo: (v) => (v & (v - 1)) === 0 && v !== 0,
-    ceilPowerOfTwo: (v) => Math.pow(2, Math.ceil(Math.log(v) / Math.LN2)),
-    floorPowerOfTwo: (v) => Math.pow(2, Math.floor(Math.log(v) / Math.LN2)),
-    setQuaternionFromProperEuler(q, a, b, c, order) { q.setFromEuler(new Euler(a, b, c, order)); },
+    generateUUID() {
+        if ( ! _uuidSeeded ) {
+            mathUtilsSeedUuid( _jsRandom() );
+            _uuidSeeded = true;
+        }
+        return mathUtilsGenerateUuid();
+    },
+    clamp: mathUtilsClamp,
+    euclideanModulo: mathUtilsEuclideanModulo,
+    mapLinear: mathUtilsMapLinear,
+    inverseLerp: mathUtilsInverseLerp,
+    lerp: mathUtilsLerp,
+    damp: mathUtilsDamp,
+    pingpong: (x, length = 1) => mathUtilsPingpong(x, length),
+    smoothstep: mathUtilsSmoothstep,
+    smootherstep: mathUtilsSmootherstep,
+    randInt: (low, high) => mathUtilsRandInt(low, high, _jsRandom()),
+    randFloat: (low, high) => mathUtilsRandFloat(low, high, _jsRandom()),
+    randFloatSpread: (range) => mathUtilsRandFloatSpread(range, _jsRandom()),
+    seededRandom: (s) => mathUtilsSeededRandom(s),
+    degToRad: mathUtilsDegToRad,
+    radToDeg: mathUtilsRadToDeg,
+    isPowerOfTwo: mathUtilsIsPowerOfTwo,
+    ceilPowerOfTwo: mathUtilsCeilPowerOfTwo,
+    floorPowerOfTwo: mathUtilsFloorPowerOfTwo,
+    setQuaternionFromProperEuler(q, a, b, c, order) {
+        if (mathUtilsSetQuaternionFromProperEuler(a, b, c, _PROPER_EULER_ORDERS.indexOf(order))) q._fromScratch();
+        else console.warn('THREE.MathUtils: .setQuaternionFromProperEuler() encountered an unknown order: ' + order);
+    },
     normalize: _normalize,
     denormalize: _denormalize,
 };
@@ -17832,9 +16923,12 @@ export const REVISION = '165';
 Object.assign(Object3D.prototype, EventDispatcherMixin);
 /// Add three.js's event methods to `proto`, keeping any it defines itself.
 function _mixEvents(proto) {
-    for (const [k, v] of Object.entries(EventDispatcherMixin)) {
-        if (!(k in proto)) proto[k] = v;
-    }
+    // Runs as the module loads, before the wasm: the mixin goes on, then what
+    // `proto` defined itself goes back over it. (A subclass's inherited
+    // methods are the mixin's, mixed into its base first.)
+    const own = Object.getOwnPropertyDescriptors(proto);
+    Object.assign(proto, EventDispatcherMixin);
+    Object.defineProperties(proto, own);
 }
 // Geometries and textures dispatch `dispose`, as three.js's do.
 for (const C of [BufferGeometry, Texture, DataTexture, CanvasTexture]) _mixEvents(C.prototype);
@@ -17865,9 +16959,11 @@ export class Material {
     }
     clone() { return new this.constructor().copy(this); }
     copy(other) {
-        for (const k of ['opacity','transparent','side','visible','alphaTest','blending','depthTest','depthWrite','colorWrite','toneMapped','wireframe']) {
-            if (other[k] !== undefined) this[k] = other[k];
-        }
+        // The keys `other` defines, chosen in Rust, copied across.
+        const keys = shimMaterialCopyKeys();
+        const defined = new Uint32Array(keys.length);
+        for (let i = 0; i < keys.length; i++) defined[i] = other[keys[i]] !== undefined;
+        for (const i of shimFlagged(defined)) this[keys[i]] = other[keys[i]];
         this.uniforms = { ...other.uniforms };
         this.userData = JSON.parse(JSON.stringify(other.userData || {}));
         return this;
@@ -17898,7 +16994,20 @@ export class Material {
 }
 _mixEvents(Material.prototype);
 export class LightShadow { constructor(camera) { this.camera = camera; this.bias = 0; this.normalBias = 0; this.radius = 1; this.blurSamples = 8; this.mapSize = new Vector2(512, 512); this.map = null; this.matrix = new Matrix4(); } }
-export class LightProbe extends Light { constructor() { super(); this.sh = new SphericalHarmonics3(); } }
+/// three.js `LightProbe`: diffuse light as a `SphericalHarmonics3`.
+export class LightProbe extends Light {
+    constructor(sh = new SphericalHarmonics3(), intensity = 1) {
+        super(undefined, intensity);
+        this.isLightProbe = true;
+        this.type = 'LightProbe';
+        this.sh = sh;
+    }
+    copy(source, recursive) {
+        super.copy(source, recursive);
+        this.sh.copy(source.sh);
+        return this;
+    }
+}
 
 // Cameras.
 export class ArrayCamera extends PerspectiveCamera { constructor(cameras = []) { super(); this.cameras = cameras; this.isArrayCamera = true; } }
@@ -17917,28 +17026,21 @@ export class StereoCamera {
         camera.updateWorldMatrix?.(true, false);
         const eye = new Vector3().setFromMatrixPosition(camera.matrixWorld);
         const forward = camera.getWorldDirection(new Vector3());
-        const target = eye.clone().add(forward);
         const up = new Vector3(0, 1, 0).applyQuaternion(camera.getWorldQuaternion(new Quaternion()));
-        let right = new Vector3().crossVectors(forward, up);
-        if (right.lengthSq() < 1e-10) right.set(1, 0, 0);
-        else right.normalize();
-        const half = this.eyeSep * 0.5;
-        const apply = (cam, sign) => {
+        // [left eye xyz, right eye xyz, target xyz, aspect]
+        const s = shimStereoEyes(eye.toArray(), forward.toArray(), up.toArray(), this.eyeSep, camera.aspect, this.aspect);
+        const apply = (cam, at) => {
             cam.fov = camera.fov ?? camera._fov ?? 50;
-            cam.aspect = (camera.aspect || 1) * 0.5 * this.aspect;
+            cam.aspect = s[9];
             cam.near = camera.near;
             cam.far = camera.far;
-            cam.position.set(
-                eye.x + right.x * half * sign,
-                eye.y + right.y * half * sign,
-                eye.z + right.z * half * sign,
-            );
-            cam.lookAt(target.x, target.y, target.z);
+            cam.position.fromArray(s, at);
+            cam.lookAt(s[6], s[7], s[8]);
             cam.updateProjectionMatrix?.();
             cam._sync?.();
         };
-        apply(this.cameraL, -1);
-        apply(this.cameraR, +1);
+        apply(this.cameraL, 0);
+        apply(this.cameraR, 3);
     }
 }
 export class CubeCamera extends Object3D {
@@ -17947,19 +17049,21 @@ export class CubeCamera extends Object3D {
         this.near = near; this.far = far;
         this.renderTarget = renderTarget;
         this.coordinateSystem = 2000;
-        // 6 perspective cameras pointing in the cube face directions.
-        const mk = (lookAt, up) => {
+        // 6 perspective cameras pointing in the cube face directions: per
+        // face a look direction then an up.
+        const faces = shimCubeCameraFaces();
+        const mk = (face) => {
             const cam = new PerspectiveCamera(90, 1, near, far);
-            cam._lookAt = new Vector3(lookAt[0], lookAt[1], lookAt[2]);
-            cam.up = new Vector3(up[0], up[1], up[2]);
+            cam._lookAt = new Vector3().fromArray(faces, face * 6);
+            cam.up = new Vector3().fromArray(faces, face * 6 + 3);
             return cam;
         };
-        this.cameraPX = mk([ 1, 0, 0], [0,-1, 0]);
-        this.cameraNX = mk([-1, 0, 0], [0,-1, 0]);
-        this.cameraPY = mk([ 0, 1, 0], [0, 0, 1]);
-        this.cameraNY = mk([ 0,-1, 0], [0, 0,-1]);
-        this.cameraPZ = mk([ 0, 0, 1], [0,-1, 0]);
-        this.cameraNZ = mk([ 0, 0,-1], [0,-1, 0]);
+        this.cameraPX = mk(0);
+        this.cameraNX = mk(1);
+        this.cameraPY = mk(2);
+        this.cameraNY = mk(3);
+        this.cameraPZ = mk(4);
+        this.cameraNZ = mk(5);
     }
     update(renderer, scene) {
         const rt = this.renderTarget;
@@ -17973,10 +17077,10 @@ export class CubeCamera extends Object3D {
         // Rendered from the cube camera's world position, as three.js's are.
         this.updateWorldMatrix(true, false);
         const p = new Vector3().setFromMatrixPosition(this.matrixWorld);
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 6; i++) { // glue: marshal
             const cam = cams[i];
             cam.position.copy(p);
-            const t = new Vector3(p.x + cam._lookAt.x, p.y + cam._lookAt.y, p.z + cam._lookAt.z);
+            const t = new Vector3().fromArray(shimCubeFaceTarget(p.x, p.y, p.z, i));
             cam._lookAtTarget = t;
             cam._w.setPosition(p.x, p.y, p.z);
             // Push the face camera's specific up vector before lookAt; +Y/-Y
@@ -18055,10 +17159,12 @@ export class VideoTexture extends Texture {
     }
     _gpuVideo(video) {
         const proto = WebDataTexture.prototype;
-        if (!WebDataTexture.newStreamed || !proto || !proto.writeVideo) return false;
+        const streamed = !!(WebDataTexture.newStreamed && proto?.writeVideo);
         const w = video.videoWidth, h = video.videoHeight;
-        if (!w || !h || video.readyState < 2) return false;
-        if (!this._w || !this._gpu || this._lw !== w || this._lh !== h) {
+        // 0 fall back to a canvas, 1 a new streamed texture, 2 the one it has.
+        const plan = shimVideoGpuPlan(streamed, w, h, video.readyState, !!(this._w && this._gpu), this._lw, this._lh);
+        if (plan === 0) return false;
+        if (plan === 1) {
             this._w = WebDataTexture.newStreamed(w, h);
             this._gpu = true;
             this._lw = w;
@@ -18067,17 +17173,16 @@ export class VideoTexture extends Texture {
             this._syncUv();
         }
         // Copy only when the video has a new frame, where the browser says.
-        if (typeof video.requestVideoFrameCallback === 'function') {
-            if (!this._watching) {
-                this._watching = true;
-                const watch = () => {
-                    this._fresh = true;
-                    video.requestVideoFrameCallback(watch);
-                };
+        const callbacks = typeof video.requestVideoFrameCallback === 'function';
+        if (callbacks && !this._watching) {
+            this._watching = true;
+            const watch = () => {
+                this._fresh = true;
                 video.requestVideoFrameCallback(watch);
-            }
-            if (!this._fresh) return true;
+            };
+            video.requestVideoFrameCallback(watch);
         }
+        if (!shimVideoShouldCopy(callbacks, !!this._fresh)) return true;
         if (!this._w.writeVideo(video)) return false;
         this._fresh = false;
         this.needsUpdate = true;
@@ -18094,11 +17199,10 @@ export class VideoTexture extends Texture {
         const canvas = this._canvas;
         const ctx = this._ctx;
         if (!canvas || !ctx) return;
-        const w = video.videoWidth || 1280;
-        const h = video.videoHeight || 720;
+        const [w, h] = shimVideoCanvasSize(video.videoWidth, video.videoHeight);
         if (canvas.width !== w) canvas.width = w;
         if (canvas.height !== h) canvas.height = h;
-        if (video.readyState >= 2) {
+        if (shimVideoHasFrame(video.readyState)) {
             try { ctx.drawImage(video, 0, 0, w, h); } catch (_err) { /* seek */ }
         } else {
             ctx.fillStyle = '#000';
@@ -18151,17 +17255,13 @@ export class Data3DTexture {
         this.uuid = MathUtils.generateUUID();
         this.name = '';
         this.image = { data, width, height, depth };
-        this.format = 1028; // RedFormat
-        this.type = data instanceof Float32Array ? 1015 : 1009; // FloatType : UnsignedByteType
-        this.magFilter = 1003; this.minFilter = 1003; // NearestFilter
-        this.wrapS = 1001; this.wrapT = 1001; this.wrapR = 1001; // ClampToEdgeWrapping
-        this.generateMipmaps = false;
-        this.flipY = false;
-        this.unpackAlignment = 1;
+        // format, type, magFilter, minFilter, wrapS / wrapT / wrapR,
+        // generateMipmaps, flipY, unpackAlignment.
+        Object.assign(this, shimData3DTextureDefaults(data instanceof Float32Array));
         this.userData = {};
         this.version = 0;
     }
-    set needsUpdate(v) { if (v) this.version++; }
+    set needsUpdate(v) { if (v) this.version = shimTextureNextVersion(this.version); }
     get needsUpdate() { return false; }
     clone() {
         const t = new Data3DTexture(this.image.data, this.image.width, this.image.height, this.image.depth);
@@ -18172,10 +17272,25 @@ export class Data3DTexture {
 }
 export class DataArrayTexture extends DataTexture {}
 export class FramebufferTexture extends Texture { constructor(w, h) { super(w, h, new Uint8Array(w * h * 4)); this.isFramebufferTexture = true; } }
-export class Source { constructor(data = null) { this.data = data; this.uuid = String(Math.random()).slice(2); } toJSON() { return { uuid: this.uuid }; } }
+/// three.js `Source`: a texture's image data, shared between textures;
+/// `needsUpdate = true` bumps `version`.
+export class Source {
+    constructor(data = null) {
+        this.isSource = true;
+        this.uuid = MathUtils.generateUUID();
+        this.data = data;
+        this.dataReady = true;
+        this.version = 0;
+    }
+    set needsUpdate(v) { if (v === true) this.version = shimTextureNextVersion(this.version); }
+    get needsUpdate() { return false; }
+    toJSON() { return { uuid: this.uuid }; }
+}
 
 // Buffer-attribute typed subclasses (all behave the same — just enforce a typed array on creation).
-function _typedBufferAttr(Ctor) { return class extends BufferAttribute { constructor(arr, itemSize, normalized = false) { super(arr instanceof Ctor ? arr : new Ctor(arr), itemSize); this.normalized = normalized; } }; }
+// `half`: a Float16BufferAttribute, whose Uint16Array holds half-float bits that
+// getX / setX convert (three.js's `fromHalfFloat` / `toHalfFloat`).
+function _typedBufferAttr(Ctor, half = false) { return class extends BufferAttribute { constructor(arr, itemSize, normalized = false) { super(arr instanceof Ctor ? arr : new Ctor(arr), itemSize, normalized); this._half = half; } }; }
 export class Int8BufferAttribute    extends _typedBufferAttr(Int8Array)    {}
 export class Int16BufferAttribute   extends _typedBufferAttr(Int16Array)   {}
 export class Int32BufferAttribute   extends _typedBufferAttr(Int32Array)   {}
@@ -18183,36 +17298,14 @@ export class Uint8BufferAttribute   extends _typedBufferAttr(Uint8Array)   {}
 export class Uint8ClampedBufferAttribute extends _typedBufferAttr(Uint8ClampedArray) {}
 export class Uint16BufferAttribute  extends _typedBufferAttr(Uint16Array)  {}
 export class Uint32BufferAttribute  extends _typedBufferAttr(Uint32Array)  {}
-export class Float16BufferAttribute extends _typedBufferAttr(Uint16Array)  {}
+export class Float16BufferAttribute extends _typedBufferAttr(Uint16Array, true) {}
 export class Float32BufferAttribute extends _typedBufferAttr(Float32Array) {}
 export class Float64BufferAttribute extends _typedBufferAttr(Float64Array) {}
 export class InstancedBufferAttribute extends BufferAttribute { constructor(arr, itemSize, normalized = false, meshPerAttribute = 1) { super(arr, itemSize); this.meshPerAttribute = meshPerAttribute; } }
 // three.js r165 `MathUtils.denormalize` / `normalize`: an integer component
 // of a `normalized` attribute to its float value, and back.
-function _denormalize(value, array) {
-    switch (array.constructor) {
-        case Float32Array: return value;
-        case Uint32Array: return value / 4294967295.0;
-        case Uint16Array: return value / 65535.0;
-        case Uint8Array: return value / 255.0;
-        case Int32Array: return Math.max(value / 2147483647.0, -1.0);
-        case Int16Array: return Math.max(value / 32767.0, -1.0);
-        case Int8Array: return Math.max(value / 127.0, -1.0);
-        default: throw new Error('Invalid component type.');
-    }
-}
-function _normalize(value, array) {
-    switch (array.constructor) {
-        case Float32Array: return value;
-        case Uint32Array: return Math.round(value * 4294967295.0);
-        case Uint16Array: return Math.round(value * 65535.0);
-        case Uint8Array: return Math.round(value * 255.0);
-        case Int32Array: return Math.round(value * 2147483647.0);
-        case Int16Array: return Math.round(value * 32767.0);
-        case Int8Array: return Math.round(value * 127.0);
-        default: throw new Error('Invalid component type.');
-    }
-}
+function _denormalize(value, array) { return shimAttrDecode(value, _arrayKind(array), true); }
+function _normalize(value, array) { return shimAttrEncode(value, _arrayKind(array), true); }
 /// three.js r165 `InterleavedBuffer`: one array holding several attributes,
 /// `stride` elements a vertex. The renderer's vertex buffers are its own
 /// packing (see `GpuMesh`), so this is de-interleaved where geometry crosses
@@ -18223,7 +17316,7 @@ export class InterleavedBuffer {
         this.isInterleavedBuffer = true;
         this.array = array;
         this.stride = stride;
-        this.count = array !== undefined ? array.length / stride : 0;
+        this.count = array !== undefined ? shimAttrItemCount(array.length, stride, false) : 0;
         this.usage = 35044; // StaticDrawUsage
         this._updateRange = { offset: 0, count: -1 };
         this.updateRanges = [];
@@ -18236,8 +17329,8 @@ export class InterleavedBuffer {
     onUploadCallback() {}
     set needsUpdate(value) {
         if (value !== true) return;
-        this.version++;
-        for (const owner of this._owners) owner._attributeChanged?.(this);
+        this.version = shimNextVersion(this.version);
+        for (const owner of this._owners) owner._attributeChanged?.(this); // glue: marshal
     }
     get updateRange() { return this._updateRange; }
     setUsage(value) { this.usage = value; return this; }
@@ -18251,9 +17344,7 @@ export class InterleavedBuffer {
         return this;
     }
     copyAt(index1, attribute, index2) {
-        index1 *= this.stride;
-        index2 *= attribute.stride;
-        for (let i = 0, l = this.stride; i < l; i++) this.array[index1 + i] = attribute.array[index2 + i];
+        for (let i = 0, l = this.stride; i < l; i++) this.array[index1 * this.stride + i] = attribute.array[index2 * attribute.stride + i];
         return this;
     }
     set(value, offset = 0) { this.array.set(value, offset); return this; }
@@ -18278,7 +17369,6 @@ export class InterleavedBuffer {
         return { uuid: this.uuid, buffer: this.array.buffer._uuid, type: this.array.constructor.name, stride: this.stride };
     }
 }
-const _ibaVector = new Vector3();
 /// three.js r165 `InterleavedBufferAttribute`: `itemSize` components at
 /// `offset` within each `stride` of `data`.
 export class InterleavedBufferAttribute {
@@ -18295,38 +17385,12 @@ export class InterleavedBufferAttribute {
     set needsUpdate(value) { this.data.needsUpdate = value; }
     /// Who to tell on `needsUpdate`: the buffer's, since that is shared.
     get _owners() { return this.data._owners; }
-    applyMatrix4(m) {
-        for (let i = 0, l = this.data.count; i < l; i++) {
-            _ibaVector.fromBufferAttribute(this, i);
-            _ibaVector.applyMatrix4(m);
-            this.setXYZ(i, _ibaVector.x, _ibaVector.y, _ibaVector.z);
-        }
-        return this;
-    }
-    applyNormalMatrix(m) {
-        for (let i = 0, l = this.count; i < l; i++) {
-            _ibaVector.fromBufferAttribute(this, i);
-            _ibaVector.applyNormalMatrix(m);
-            this.setXYZ(i, _ibaVector.x, _ibaVector.y, _ibaVector.z);
-        }
-        return this;
-    }
-    transformDirection(m) {
-        for (let i = 0, l = this.count; i < l; i++) {
-            _ibaVector.fromBufferAttribute(this, i);
-            _ibaVector.transformDirection(m);
-            this.setXYZ(i, _ibaVector.x, _ibaVector.y, _ibaVector.z);
-        }
-        return this;
-    }
-    getComponent(index, component) {
-        let value = this.array[index * this.data.stride + this.offset + component];
-        if (this.normalized) value = _denormalize(value, this.array);
-        return value;
-    }
+    applyMatrix4(m) { return _attrTransform(this, m, 1); }
+    applyNormalMatrix(m) { return _attrTransform(this, m, 2); }
+    transformDirection(m) { return _attrTransform(this, m, 3); }
+    getComponent(index, component) { return _attrGet(this, this.array[index * this.data.stride + this.offset + component]); }
     setComponent(index, component, value) {
-        if (this.normalized) value = _normalize(value, this.array);
-        this.data.array[index * this.data.stride + this.offset + component] = value;
+        this.data.array[index * this.data.stride + this.offset + component] = _attrPut(this, value);
         return this;
     }
     setX(index, x) { return this.setComponent(index, 0, x); }
@@ -18337,42 +17401,11 @@ export class InterleavedBufferAttribute {
     getY(index) { return this.getComponent(index, 1); }
     getZ(index) { return this.getComponent(index, 2); }
     getW(index) { return this.getComponent(index, 3); }
-    setXY(index, x, y) {
-        index = index * this.data.stride + this.offset;
-        if (this.normalized) { x = _normalize(x, this.array); y = _normalize(y, this.array); }
-        this.data.array[index + 0] = x;
-        this.data.array[index + 1] = y;
-        return this;
-    }
-    setXYZ(index, x, y, z) {
-        index = index * this.data.stride + this.offset;
-        if (this.normalized) { x = _normalize(x, this.array); y = _normalize(y, this.array); z = _normalize(z, this.array); }
-        this.data.array[index + 0] = x;
-        this.data.array[index + 1] = y;
-        this.data.array[index + 2] = z;
-        return this;
-    }
-    setXYZW(index, x, y, z, w) {
-        index = index * this.data.stride + this.offset;
-        if (this.normalized) {
-            x = _normalize(x, this.array); y = _normalize(y, this.array);
-            z = _normalize(z, this.array); w = _normalize(w, this.array);
-        }
-        this.data.array[index + 0] = x;
-        this.data.array[index + 1] = y;
-        this.data.array[index + 2] = z;
-        this.data.array[index + 3] = w;
-        return this;
-    }
+    setXY(index, x, y) { return this.setX(index, x).setY(index, y); }
+    setXYZ(index, x, y, z) { return this.setXY(index, x, y).setZ(index, z); }
+    setXYZW(index, x, y, z, w) { return this.setXYZ(index, x, y, z).setW(index, w); }
     /// The raw (still normalized-integer) components, packed `itemSize` a vertex.
-    _deinterleaved() {
-        const array = [];
-        for (let i = 0; i < this.count; i++) {
-            const index = i * this.data.stride + this.offset;
-            for (let j = 0; j < this.itemSize; j++) array.push(this.data.array[index + j]);
-        }
-        return array;
-    }
+    _deinterleaved() { return _attrKernels(this).gather(this.array, ..._attrLayout(this)); }
     clone(data) {
         if (data === undefined) {
             const out = new BufferAttribute(new this.array.constructor(this._deinterleaved()), this.itemSize, this.normalized);
@@ -18387,7 +17420,7 @@ export class InterleavedBufferAttribute {
     }
     toJSON(data) {
         if (data === undefined) {
-            return { itemSize: this.itemSize, type: this.array.constructor.name, array: this._deinterleaved(), normalized: this.normalized };
+            return { itemSize: this.itemSize, type: this.array.constructor.name, array: Array.from(this._deinterleaved()), normalized: this.normalized };
         }
         if (data.interleavedBuffers === undefined) data.interleavedBuffers = {};
         if (data.interleavedBuffers[this.data.uuid] === undefined) {
@@ -18418,18 +17451,8 @@ export class InstancedInterleavedBuffer extends InterleavedBuffer {
 /// (`normalized` integers to [0, 1] / [-1, 1]). Plain attributes are returned
 /// as they are; their arrays are already packed.
 function _attrPacked(attr) {
-    if (!attr?.isInterleavedBufferAttribute) return attr?.array;
-    const { data, itemSize, offset } = attr;
-    const src = data.array, stride = data.stride, n = Math.floor(data.count);
-    const out = new Float32Array(n * itemSize);
-    for (let i = 0; i < n; i++) {
-        const b = i * stride + offset;
-        for (let j = 0; j < itemSize; j++) {
-            const v = src[b + j];
-            out[i * itemSize + j] = attr.normalized ? _denormalize(v, src) : v;
-        }
-    }
-    return out;
+    if (!attr?.array || !(attr.isInterleavedBufferAttribute || attr.normalized || attr._half)) return attr?.array;
+    return _attrKernels(attr).packed(attr.array, ..._attrLayout(attr));
 }
 export class GLBufferAttribute { constructor(buf, type, itemSize, elementSize, count) { this.buffer = buf; this.type = type; this.itemSize = itemSize; this.elementSize = elementSize; this.count = count; } }
 export class InstancedBufferGeometry extends BufferGeometry { constructor() { super(); this.instanceCount = 0; } }
@@ -18465,18 +17488,16 @@ export class LOD extends Object3D {
     set autoUpdate(v) { v = !!v; if (v !== this._autoUpdate) { this._autoUpdate = v; this._dirty(_D_DATA); } }
     copy(source) {
         super.copy(source, false);
-        for (const level of source.levels) this.addLevel(level.object.clone(), level.distance, level.hysteresis);
+        for (const level of source.levels) this.addLevel(level.object.clone(), level.distance, level.hysteresis); // glue: marshal
         this.autoUpdate = source.autoUpdate;
         return this;
     }
     addLevel(object, distance = 0, hysteresis = 0) {
-        distance = Math.abs(distance);
-        const levels = this.levels;
-        let l;
-        for (l = 0; l < levels.length; l++) {
-            if (distance < levels[l].distance) break;
-        }
-        levels.splice(l, 0, { distance, hysteresis, object });
+        const distances = [];
+        for (const level of this.levels) distances.push(level.distance);
+        // the distance made positive, and where it goes among the levels
+        const [d, at] = shimLodInsert(Float64Array.from(distances), distance);
+        this.levels.splice(at, 0, { distance: d, hysteresis, object });
         this.add(object);
         this._dirty(_D_DATA);
         return this;
@@ -18506,10 +17527,10 @@ export class LOD extends Object3D {
         if (this.levels.length > 1) {
             const h = this._handle;
             if (!h) return;
-            _lodV1.setFromMatrixPosition(camera.matrixWorld);
-            _lodV2.setFromMatrixPosition(this.matrixWorld);
-            const distance = _lodV1.distanceTo(_lodV2) / (camera.zoom ?? 1);
-            this._m.graph.w.updateLodAtDistance(h, distance);
+            const s = _shimScratch();
+            camera.matrixWorld.toArray(s, 0);
+            this.matrixWorld.toArray(s, 16);
+            this._m.graph.w.updateLodAtDistance(h, shimLodCameraDistance(camera.zoom));
             this._readBackLevels();
         }
     }
@@ -18519,11 +17540,13 @@ export class LOD extends Object3D {
     _readBackLevels() {
         const m = this._m;
         if (!m || !m.graph.w.hasNode(m.handle)) return;
-        const shown = m.graph.w.lodLevelsVisible(m.handle);
-        const sent = this._sentLevels;
-        for (let i = 0; i < sent.length && i < shown.length; i++) {
-            if (!(sent[i]._dirtyFlags & _D_VISIBLE)) sent[i]._visible = shown[i] === 1;
+        const sent = this._sentLevels, visible = [], pending = [];
+        for (const o of sent) {
+            visible.push(o._visible ? 1 : 0);
+            pending.push(o._dirtyFlags & _D_VISIBLE ? 1 : 0);
         }
+        const now = shimLodReadBack(m.graph.w.lodLevelsVisible(m.handle), Uint8Array.from(visible), Uint8Array.from(pending));
+        for (const [i, o] of sent.entries()) o._visible = now[i];
         this._currentLevel = m.graph.w.lodCurrentLevel(m.handle);
     }
     _mirrorKind() { return 'lod'; }
@@ -18539,19 +17562,23 @@ export class LOD extends Object3D {
     /// whose object was removed; with no node under the LOD it has nothing to
     /// show), each mirrored first so it has a node to name.
     _sendLevels(w, h, m) {
-        const sent = this.levels.filter((l) => l.object instanceof Object3D && l.object.parent === this);
-        for (const l of sent) _mirrorEnsure(l.object, m.graph);
-        this._sentLevels = sent.map((l) => l.object);
-        w.setLodLevels(
-            h,
-            new Float64Array(sent.map((l) => l.object._m.id)),
-            new Float32Array(sent.map((l) => l.distance)),
-            new Float32Array(sent.map((l) => l.hysteresis)),
-        );
+        const isChild = [], sent = [];
+        for (const l of this.levels) isChild.push(l.object instanceof Object3D && l.object.parent === this ? 1 : 0);
+        for (const i of shimLodSentLevels(Uint8Array.from(isChild))) sent.push(this.levels[i]);
+        for (const l of sent) _mirrorEnsure(l.object, m.graph); // glue: marshal
+        const ids = [], distances = [], hysteresis = [];
+        this._sentLevels = [];
+        for (const l of sent) {
+            this._sentLevels.push(l.object);
+            ids.push(l.object._m.id);
+            distances.push(l.distance);
+            hysteresis.push(l.hysteresis);
+        }
+        w.setLodLevels(h, new Float64Array(ids), new Float32Array(distances), new Float32Array(hysteresis));
         m.graph.lods.add(this);
     }
 }
-const _lodV1 = new Vector3(), _lodV2 = new Vector3();
+const _lodV1 = new Vector3();
 
 // Helpers.
 
@@ -18569,7 +17596,105 @@ Cache.enabled = false;
 Cache.files = {};
 export class Fog { constructor(color = 0xffffff, near = 1, far = 1000) { this.color = new Color(color); this.near = near; this.far = far; this.isFog = true; } clone() { return new Fog(this.color.getHex(), this.near, this.far); } }
 export class FogExp2 { constructor(color = 0xffffff, density = 0.00025) { this.color = new Color(color); this.density = density; this.isFogExp2 = true; } }
-export class SphericalHarmonics3 { constructor() { this.coefficients = []; for (let i = 0; i < 9; i++) this.coefficients.push(new Vector3()); } set(coeffs) { for (let i = 0; i < 9; i++) this.coefficients[i].copy(coeffs[i]); return this; } zero() { for (const c of this.coefficients) c.set(0, 0, 0); return this; } }
+/// three.js `SphericalHarmonics3`: nine Vector3 coefficients. The maths is
+/// `three_shim::lights::Sh3` (src/wasm/shim_textures.rs): the coefficients go
+/// through the scratch buffer at 0..27, an operand SH3 or normal at 27.
+export class SphericalHarmonics3 {
+    constructor() {
+        this.isSphericalHarmonics3 = true;
+        this.coefficients = [];
+        for (let i = 0; i < 9; i++) this.coefficients.push(new Vector3());
+    }
+    set(coefficients) {
+        for (let i = 0; i < 9; i++) { // glue: marshal
+            this.coefficients[i].copy(coefficients[i]);
+        }
+        return this;
+    }
+    zero() {
+        for (const c of this.coefficients) { // glue: marshal
+            c.set(0, 0, 0);
+        }
+        return this;
+    }
+    getAt(normal, target) {
+        const s = _shimScratch();
+        _sh3Put(s, 0, this);
+        _v3Put(s, 27, normal);
+        shimSh3GetAt();
+        return target.set(s[0], s[1], s[2]);
+    }
+    getIrradianceAt(normal, target) {
+        const s = _shimScratch();
+        _sh3Put(s, 0, this);
+        _v3Put(s, 27, normal);
+        shimSh3GetIrradianceAt();
+        return target.set(s[0], s[1], s[2]);
+    }
+    /// This and `sh` (when given) into the scratch buffer, `kernel(x)`, and
+    /// the result back into this.
+    _combine(sh, kernel, x) {
+        const s = _shimScratch();
+        _sh3Put(s, 0, this);
+        if (sh) _sh3Put(s, 27, sh);
+        kernel(x);
+        _sh3Take(s, 0, this);
+        return this;
+    }
+    add(sh) { return this._combine(sh, shimSh3Add); }
+    addScaledSH(sh, s) { return this._combine(sh, shimSh3AddScaled, s); }
+    scale(s) { return this._combine(null, shimSh3Scale, s); }
+    lerp(sh, alpha) { return this._combine(sh, shimSh3Lerp, alpha); }
+    equals(sh) {
+        const s = _shimScratch();
+        _sh3Put(s, 0, this);
+        _sh3Put(s, 27, sh);
+        return shimSh3Equals();
+    }
+    copy(sh) { return this.set(sh.coefficients); }
+    clone() { return new this.constructor().copy(this); }
+    fromArray(array, offset = 0) {
+        for (let i = 0; i < 9; i++) {
+            const c = this.coefficients[i];
+            c.x = array[offset + i * 3];
+            c.y = array[offset + i * 3 + 1];
+            c.z = array[offset + i * 3 + 2];
+        }
+        return this;
+    }
+    toArray(array = [], offset = 0) {
+        for (let i = 0; i < 9; i++) {
+            const c = this.coefficients[i];
+            array[offset + i * 3] = c.x;
+            array[offset + i * 3 + 1] = c.y;
+            array[offset + i * 3 + 2] = c.z;
+        }
+        return array;
+    }
+    static getBasisAt(normal, shBasis) {
+        const s = _shimScratch();
+        _v3Put(s, 0, normal);
+        shimSh3BasisAt();
+        for (let i = 0; i < 9; i++) shBasis[i] = s[i];
+    }
+}
+/// A SphericalHarmonics3's 27 numbers into / out of scratch slots `at`...
+function _sh3Put(s, at, sh) {
+    for (let i = 0; i < 9; i++) {
+        const c = sh.coefficients[i];
+        s[at + i * 3] = c.x;
+        s[at + i * 3 + 1] = c.y;
+        s[at + i * 3 + 2] = c.z;
+    }
+}
+function _sh3Take(s, at, sh) {
+    for (let i = 0; i < 9; i++) {
+        const c = sh.coefficients[i];
+        c.x = s[at + i * 3];
+        c.y = s[at + i * 3 + 1];
+        c.z = s[at + i * 3 + 2];
+    }
+}
 export class Uniform { constructor(value) { this.value = value; } clone() { return new Uniform(this.value?.clone ? this.value.clone() : this.value); } }
 export class UniformsGroup { constructor() { this.uniforms = []; this.name = ''; } add(u) { this.uniforms.push(u); return this; } setName(n) { this.name = n; return this; } }
 export const UniformsLib = { common: {}, lights: {}, points: {}, sprite: {}, shadowmap: {}, fog: {} };
@@ -18584,11 +17709,11 @@ export const ShapeUtils = {
     area(contour) { return shapeUtilsArea(_flat2(contour)); },
     isClockWise(pts) { return ShapeUtils.area(pts) < 0; },
     triangulateShape(contour, holes = []) {
-        const lengths = new Uint32Array(holes.map((h) => h.length));
+        const lengths = new Uint32Array(holes.map((h) => h.length)); // glue: marshal
         const r = shapeUtilsTriangulate(_flat2(contour), _flat2(holes.flat()), lengths);
         // three.js drops a repeated closing point from the caller's arrays.
-        if (r[0]) contour.pop();
-        holes.forEach((h, i) => { if (r[i + 1]) h.pop(); });
+        const lists = [contour, ...holes];
+        for (const i of shapeUtilsTrimmed(r, lists.length)) lists[i].pop(); // glue: marshal
         const faces = [];
         for (let i = holes.length + 1; i < r.length; i += 3) faces.push([r[i], r[i + 1], r[i + 2]]);
         return faces;
@@ -18606,7 +17731,7 @@ export class PMREMGenerator {
     }
     fromScene(scene, _sigma = 0, near = 0.1, far = 100, size = 256) {
         // three.js r16x passes `{ size, position }` as the fourth-onward options
-        if (size && typeof size === 'object') size = size.size ?? 256;
+        size = shimPmremSceneSize(Number(size?.size ?? size));
         // The room every three.js app lights with, built exactly in wasm (HDR,
         // ray-cast) rather than rasterised through a cube camera.
         if (scene?.isRoomEnvironment && typeof WebPmremGenerator.roomEnvironment === 'function') {
@@ -18621,13 +17746,9 @@ export class PMREMGenerator {
     }
     fromEquirectangular(tex, _renderTarget = null) {
         const img = tex?.image?.data || tex?.image;
-        const w = tex?.image?.width || tex?.source?.data?.width || 512;
-        const h = tex?.image?.height || tex?.source?.data?.height || 256;
-        const size = 128;
-        let data;
-        if (img instanceof Uint8Array) data = Array.from(img);
-        else if (img?.data) data = Array.from(img.data);
-        else data = [];
+        const [w, h, size] = shimPmremEquirectPlan(
+            tex?.image?.width || tex?.source?.data?.width, tex?.image?.height || tex?.source?.data?.height);
+        const data = Array.from((img instanceof Uint8Array ? img : img?.data) ?? []);
         const out_w = WebPmremGenerator.fromEquirectangular(data, w, h, size);
         const texOut = Object.create(CubeTexture.prototype);
         texOut._w = out_w;
@@ -18655,35 +17776,8 @@ export class PMREMGenerator {
 
 // ---- Math add-ons ----
 
-// Oriented Bounding Box: three.js r165 `examples/jsm/math/OBB.js`.
-const _obb_a = {
-    c: null, // center
-    u: [ new Vector3(), new Vector3(), new Vector3() ], // basis vectors
-    e: [] // half width
-};
-
-const _obb_b = {
-    c: null, // center
-    u: [ new Vector3(), new Vector3(), new Vector3() ], // basis vectors
-    e: [] // half width
-};
-
-const _obb_R = [[], [], []];
-const _obb_AbsR = [[], [], []];
-const _obb_t = [];
-
-const _obb_xAxis = new Vector3();
-const _obb_yAxis = new Vector3();
-const _obb_zAxis = new Vector3();
-const _obb_v1 = new Vector3();
-const _obb_size = new Vector3();
-const _obb_closestPoint = new Vector3();
-const _obb_rotationMatrix = new Matrix3();
-const _obb_aabb = new Box3();
-const _obb_matrix = new Matrix4();
-const _obb_inverse = new Matrix4();
-const _obb_localRay = new Ray();
-
+// Oriented Bounding Box: three.js r165 `examples/jsm/math/OBB.js`, computed in
+// Rust (`Obb` in src/three_shim/bounds.rs), packed as the Box3 glue above.
 export class OBB {
     constructor( center = new Vector3(), halfSize = new Vector3(), rotation = new Matrix3() ) {
         this.center = center;
@@ -18696,229 +17790,90 @@ export class OBB {
         this.rotation = rotation;
         return this;
     }
-    copy( _obb_obb ) {
-        this.center.copy( _obb_obb.center );
-        this.halfSize.copy( _obb_obb.halfSize );
-        this.rotation.copy( _obb_obb.rotation );
+    copy( obb ) {
+        this.center.copy( obb.center );
+        this.halfSize.copy( obb.halfSize );
+        this.rotation.copy( obb.rotation );
         return this;
     }
     clone() {
         return new this.constructor().copy( this );
     }
     getSize( result ) {
-        return result.copy( this.halfSize ).multiplyScalar( 2 );
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        shimObbGetSize();
+        return _bGetV3( s, _B_OUT, result );
     }
-    /**
-    * Reference: Closest Point on OBB to Point in Real-Time Collision Detection
-    * by Christer Ericson (chapter 5.1.4)
-    */
     clampPoint( point, result ) {
-        const halfSize = this.halfSize;
-        _obb_v1.subVectors( point, this.center );
-        this.rotation.extractBasis( _obb_xAxis, _obb_yAxis, _obb_zAxis );
-        // start at the center position of the OBB
-        result.copy( this.center );
-        // project the target onto the OBB axes and walk towards that point
-        const x = MathUtils.clamp( _obb_v1.dot( _obb_xAxis ), - halfSize.x, halfSize.x );
-        result.add( _obb_xAxis.multiplyScalar( x ) );
-        const y = MathUtils.clamp( _obb_v1.dot( _obb_yAxis ), - halfSize.y, halfSize.y );
-        result.add( _obb_yAxis.multiplyScalar( y ) );
-        const z = MathUtils.clamp( _obb_v1.dot( _obb_zAxis ), - halfSize.z, halfSize.z );
-        result.add( _obb_zAxis.multiplyScalar( z ) );
-        return result;
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3( s, 15, point );
+        shimObbClampPoint();
+        return _bGetV3( s, _B_OUT, result );
     }
     containsPoint( point ) {
-        _obb_v1.subVectors( point, this.center );
-        this.rotation.extractBasis( _obb_xAxis, _obb_yAxis, _obb_zAxis );
-        // project _obb_v1 onto each axis and check if these points lie inside the OBB
-        return Math.abs( _obb_v1.dot( _obb_xAxis ) ) <= this.halfSize.x &&
-                Math.abs( _obb_v1.dot( _obb_yAxis ) ) <= this.halfSize.y &&
-                Math.abs( _obb_v1.dot( _obb_zAxis ) ) <= this.halfSize.z;
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3( s, 15, point );
+        return shimObbContainsPoint();
     }
     intersectsBox3( box3 ) {
-        return this.intersectsOBB( _obb_obb.fromBox3( box3 ) );
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bBox3( s, 15, box3 );
+        return shimObbIntersectsBox3();
     }
     intersectsSphere( sphere ) {
-        // find the point on the OBB closest to the sphere center
-        this.clampPoint( sphere.center, _obb_closestPoint );
-        // if that point is inside the sphere, the OBB and sphere intersect
-        return _obb_closestPoint.distanceToSquared( sphere.center ) <= ( sphere.radius * sphere.radius );
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3N( s, 15, sphere.center, sphere.radius );
+        return shimObbIntersectsSphere();
     }
-    /**
-    * Reference: OBB-OBB Intersection in Real-Time Collision Detection
-    * by Christer Ericson (chapter 4.4.1)
-    *
-    */
-    intersectsOBB( _obb_obb, epsilon = Number.EPSILON ) {
-        // prepare data structures (the code uses the same nomenclature like the reference)
-        _obb_a.c = this.center;
-        _obb_a.e[ 0 ] = this.halfSize.x;
-        _obb_a.e[ 1 ] = this.halfSize.y;
-        _obb_a.e[ 2 ] = this.halfSize.z;
-        this.rotation.extractBasis( _obb_a.u[ 0 ], _obb_a.u[ 1 ], _obb_a.u[ 2 ] );
-        _obb_b.c = _obb_obb.center;
-        _obb_b.e[ 0 ] = _obb_obb.halfSize.x;
-        _obb_b.e[ 1 ] = _obb_obb.halfSize.y;
-        _obb_b.e[ 2 ] = _obb_obb.halfSize.z;
-        _obb_obb.rotation.extractBasis( _obb_b.u[ 0 ], _obb_b.u[ 1 ], _obb_b.u[ 2 ] );
-        // compute rotation _obb_matrix expressing _obb_b in _obb_a's coordinate frame
-        for ( let i = 0; i < 3; i ++ ) {
-            for ( let j = 0; j < 3; j ++ ) {
-                _obb_R[ i ][ j ] = _obb_a.u[ i ].dot( _obb_b.u[ j ] );
-            }
-        }
-        // compute translation vector
-        _obb_v1.subVectors( _obb_b.c, _obb_a.c );
-        // bring translation into _obb_a's coordinate frame
-        _obb_t[ 0 ] = _obb_v1.dot( _obb_a.u[ 0 ] );
-        _obb_t[ 1 ] = _obb_v1.dot( _obb_a.u[ 1 ] );
-        _obb_t[ 2 ] = _obb_v1.dot( _obb_a.u[ 2 ] );
-        // compute common subexpressions. Add in an epsilon term to
-        // counteract arithmetic errors when two edges are parallel and
-        // their cross product is (near) null
-        for ( let i = 0; i < 3; i ++ ) {
-            for ( let j = 0; j < 3; j ++ ) {
-                _obb_AbsR[ i ][ j ] = Math.abs( _obb_R[ i ][ j ] ) + epsilon;
-            }
-        }
-        let ra, rb;
-        // test axes L = A0, L = A1, L = A2
-        for ( let i = 0; i < 3; i ++ ) {
-            ra = _obb_a.e[ i ];
-            rb = _obb_b.e[ 0 ] * _obb_AbsR[ i ][ 0 ] + _obb_b.e[ 1 ] * _obb_AbsR[ i ][ 1 ] + _obb_b.e[ 2 ] * _obb_AbsR[ i ][ 2 ];
-            if ( Math.abs( _obb_t[ i ] ) > ra + rb ) return false;
-        }
-        // test axes L = B0, L = B1, L = B2
-        for ( let i = 0; i < 3; i ++ ) {
-            ra = _obb_a.e[ 0 ] * _obb_AbsR[ 0 ][ i ] + _obb_a.e[ 1 ] * _obb_AbsR[ 1 ][ i ] + _obb_a.e[ 2 ] * _obb_AbsR[ 2 ][ i ];
-            rb = _obb_b.e[ i ];
-            if ( Math.abs( _obb_t[ 0 ] * _obb_R[ 0 ][ i ] + _obb_t[ 1 ] * _obb_R[ 1 ][ i ] + _obb_t[ 2 ] * _obb_R[ 2 ][ i ] ) > ra + rb ) return false;
-        }
-        // test axis L = A0 x B0
-        ra = _obb_a.e[ 1 ] * _obb_AbsR[ 2 ][ 0 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 1 ][ 0 ];
-        rb = _obb_b.e[ 1 ] * _obb_AbsR[ 0 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 0 ][ 1 ];
-        if ( Math.abs( _obb_t[ 2 ] * _obb_R[ 1 ][ 0 ] - _obb_t[ 1 ] * _obb_R[ 2 ][ 0 ] ) > ra + rb ) return false;
-        // test axis L = A0 x B1
-        ra = _obb_a.e[ 1 ] * _obb_AbsR[ 2 ][ 1 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 1 ][ 1 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 0 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 0 ][ 0 ];
-        if ( Math.abs( _obb_t[ 2 ] * _obb_R[ 1 ][ 1 ] - _obb_t[ 1 ] * _obb_R[ 2 ][ 1 ] ) > ra + rb ) return false;
-        // test axis L = A0 x B2
-        ra = _obb_a.e[ 1 ] * _obb_AbsR[ 2 ][ 2 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 1 ][ 2 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 0 ][ 1 ] + _obb_b.e[ 1 ] * _obb_AbsR[ 0 ][ 0 ];
-        if ( Math.abs( _obb_t[ 2 ] * _obb_R[ 1 ][ 2 ] - _obb_t[ 1 ] * _obb_R[ 2 ][ 2 ] ) > ra + rb ) return false;
-        // test axis L = A1 x B0
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 2 ][ 0 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 0 ][ 0 ];
-        rb = _obb_b.e[ 1 ] * _obb_AbsR[ 1 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 1 ][ 1 ];
-        if ( Math.abs( _obb_t[ 0 ] * _obb_R[ 2 ][ 0 ] - _obb_t[ 2 ] * _obb_R[ 0 ][ 0 ] ) > ra + rb ) return false;
-        // test axis L = A1 x B1
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 2 ][ 1 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 0 ][ 1 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 1 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 1 ][ 0 ];
-        if ( Math.abs( _obb_t[ 0 ] * _obb_R[ 2 ][ 1 ] - _obb_t[ 2 ] * _obb_R[ 0 ][ 1 ] ) > ra + rb ) return false;
-        // test axis L = A1 x B2
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 2 ][ 2 ] + _obb_a.e[ 2 ] * _obb_AbsR[ 0 ][ 2 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 1 ][ 1 ] + _obb_b.e[ 1 ] * _obb_AbsR[ 1 ][ 0 ];
-        if ( Math.abs( _obb_t[ 0 ] * _obb_R[ 2 ][ 2 ] - _obb_t[ 2 ] * _obb_R[ 0 ][ 2 ] ) > ra + rb ) return false;
-        // test axis L = A2 x B0
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 1 ][ 0 ] + _obb_a.e[ 1 ] * _obb_AbsR[ 0 ][ 0 ];
-        rb = _obb_b.e[ 1 ] * _obb_AbsR[ 2 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 2 ][ 1 ];
-        if ( Math.abs( _obb_t[ 1 ] * _obb_R[ 0 ][ 0 ] - _obb_t[ 0 ] * _obb_R[ 1 ][ 0 ] ) > ra + rb ) return false;
-        // test axis L = A2 x B1
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 1 ][ 1 ] + _obb_a.e[ 1 ] * _obb_AbsR[ 0 ][ 1 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 2 ][ 2 ] + _obb_b.e[ 2 ] * _obb_AbsR[ 2 ][ 0 ];
-        if ( Math.abs( _obb_t[ 1 ] * _obb_R[ 0 ][ 1 ] - _obb_t[ 0 ] * _obb_R[ 1 ][ 1 ] ) > ra + rb ) return false;
-        // test axis L = A2 x B2
-        ra = _obb_a.e[ 0 ] * _obb_AbsR[ 1 ][ 2 ] + _obb_a.e[ 1 ] * _obb_AbsR[ 0 ][ 2 ];
-        rb = _obb_b.e[ 0 ] * _obb_AbsR[ 2 ][ 1 ] + _obb_b.e[ 1 ] * _obb_AbsR[ 2 ][ 0 ];
-        if ( Math.abs( _obb_t[ 1 ] * _obb_R[ 0 ][ 2 ] - _obb_t[ 0 ] * _obb_R[ 1 ][ 2 ] ) > ra + rb ) return false;
-        // since no separating axis is found, the OBBs must be intersecting
-        return true;
+    intersectsOBB( obb, epsilon = Number.EPSILON ) {
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bObb( s, 15, obb );
+        s[ 30 ] = epsilon;
+        return shimObbIntersectsObb();
     }
-    /**
-    * Reference: Testing Box Against Plane in Real-Time Collision Detection
-    * by Christer Ericson (chapter 5.2.3)
-    */
     intersectsPlane( plane ) {
-        this.rotation.extractBasis( _obb_xAxis, _obb_yAxis, _obb_zAxis );
-        // compute the projection interval radius of this OBB onto L(_obb_t) = this->center + _obb_t * p.normal;
-        const r = this.halfSize.x * Math.abs( plane.normal.dot( _obb_xAxis ) ) +
-                this.halfSize.y * Math.abs( plane.normal.dot( _obb_yAxis ) ) +
-                this.halfSize.z * Math.abs( plane.normal.dot( _obb_zAxis ) );
-        // compute distance of the OBB's center from the plane
-        const d = plane.normal.dot( this.center ) - plane.constant;
-        // Intersection occurs when distance d falls within [-r,+r] interval
-        return Math.abs( d ) <= r;
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3N( s, 15, plane.normal, plane.constant );
+        return shimObbIntersectsPlane();
     }
-    /**
-    * Performs _obb_a ray/OBB intersection test and stores the intersection point
-    * to the given 3D vector. If no intersection is detected, *null* is returned.
-    */
     intersectRay( ray, result ) {
-        // the idea is to perform the intersection test in the local space
-        // of the OBB.
-        this.getSize( _obb_size );
-        _obb_aabb.setFromCenterAndSize( _obb_v1.set( 0, 0, 0 ), _obb_size );
-        // create _obb_a 4x4 transformation _obb_matrix
-        _obb_matrix.setFromMatrix3( this.rotation );
-        _obb_matrix.setPosition( this.center );
-        // transform ray to the local space of the OBB
-        _obb_inverse.copy( _obb_matrix ).invert();
-        _obb_localRay.copy( ray ).applyMatrix4( _obb_inverse );
-        // perform ray <-> AABB intersection test
-        if ( _obb_localRay.intersectBox( _obb_aabb, result ) ) {
-            // transform the intersection point back to world space
-            return result.applyMatrix4( _obb_matrix );
-        } else {
-            return null;
-        }
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3V3( s, 15, ray.origin, ray.direction );
+        return shimObbIntersectRay() ? _bGetV3( s, _B_OUT, result ) : null;
     }
-    /**
-    * Performs _obb_a ray/OBB intersection test. Returns either true or false if
-    * there is _obb_a intersection or not.
-    */
     intersectsRay( ray ) {
-        return this.intersectRay( ray, _obb_v1 ) !== null;
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bV3V3( s, 15, ray.origin, ray.direction );
+        return shimObbIntersectsRay();
     }
     fromBox3( box3 ) {
-        box3.getCenter( this.center );
-        box3.getSize( this.halfSize ).multiplyScalar( 0.5 );
-        this.rotation.identity();
-        return this;
+        const s = _shimScratch();
+        _bBox3( s, 0, box3 );
+        shimObbFromBox3();
+        return _bGetObb( s, 0, this );
     }
-    equals( _obb_obb ) {
-        return _obb_obb.center.equals( this.center ) &&
-            _obb_obb.halfSize.equals( this.halfSize ) &&
-            _obb_obb.rotation.equals( this.rotation );
+    equals( obb ) {
+        return obb.center.equals( this.center ) &&
+            obb.halfSize.equals( this.halfSize ) &&
+            obb.rotation.equals( this.rotation );
     }
-    applyMatrix4( _obb_matrix ) {
-        const e = _obb_matrix.elements;
-        let sx = _obb_v1.set( e[ 0 ], e[ 1 ], e[ 2 ] ).length();
-        const sy = _obb_v1.set( e[ 4 ], e[ 5 ], e[ 6 ] ).length();
-        const sz = _obb_v1.set( e[ 8 ], e[ 9 ], e[ 10 ] ).length();
-        const det = _obb_matrix.determinant();
-        if ( det < 0 ) sx = - sx;
-        _obb_rotationMatrix.setFromMatrix4( _obb_matrix );
-        const invSX = 1 / sx;
-        const invSY = 1 / sy;
-        const invSZ = 1 / sz;
-        _obb_rotationMatrix.elements[ 0 ] *= invSX;
-        _obb_rotationMatrix.elements[ 1 ] *= invSX;
-        _obb_rotationMatrix.elements[ 2 ] *= invSX;
-        _obb_rotationMatrix.elements[ 3 ] *= invSY;
-        _obb_rotationMatrix.elements[ 4 ] *= invSY;
-        _obb_rotationMatrix.elements[ 5 ] *= invSY;
-        _obb_rotationMatrix.elements[ 6 ] *= invSZ;
-        _obb_rotationMatrix.elements[ 7 ] *= invSZ;
-        _obb_rotationMatrix.elements[ 8 ] *= invSZ;
-        this.rotation.multiply( _obb_rotationMatrix );
-        this.halfSize.x *= sx;
-        this.halfSize.y *= sy;
-        this.halfSize.z *= sz;
-        _obb_v1.setFromMatrixPosition( _obb_matrix );
-        this.center.add( _obb_v1 );
-        return this;
+    applyMatrix4( matrix ) {
+        const s = _shimScratch();
+        _bObb( s, 0, this );
+        _bMat( s, 15, matrix );
+        shimObbApplyMatrix4();
+        return _bGetObb( s, 0, this );
     }
 }
-const _obb_obb = new OBB();
 
 // Math Capsule. Mirrors three.js's `examples/jsm/math/Capsule.js` — a swept
 // sphere defined by two endpoints + radius. Used for character/physics collision.
@@ -18968,10 +17923,10 @@ export class ImprovedNoise {
 export class RoundedBoxGeometry extends BufferGeometry {
     constructor(width = 1, height = 1, depth = 1, segments = 2, radius = 0.1) {
         super();
-        const s = segments * 2 + 1;
+        const s = shimGeomRoundedBoxDivisions(segments);
         this.type = 'BoxGeometry';
         this.parameters = { width: 1, height: 1, depth: 1, widthSegments: s, heightSegments: s, depthSegments: s };
-        _fillFromWasm(this, WebGeometry.roundedBox(width, height, depth, Math.max(0, Math.floor(segments)), radius));
+        _fillFromWasm(this, WebGeometry.roundedBox(width, height, depth, shimGeomRoundedBoxSegments(segments), radius));
     }
 }
 

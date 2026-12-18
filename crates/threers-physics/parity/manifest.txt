@@ -69,3 +69,6 @@ flex_strain        600    5      1e-12  mj-only
 flex_implicit     500    5      1e-12  mj-only
 flex_implicit_bend     500    5      1e-12  mj-only
 flex_raw     500    5      1e-12  mj-only
+flex_passive     500    5      1e-12  mj-only
+flex_raw_interp     500    5      1e-12  mj-only
+mesh_builtin     500    5      1e-12  mj-only

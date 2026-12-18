@@ -77,31 +77,38 @@ fn prop_to_js(v: &PropValue) -> JsValue {
     }
 }
 
-/// Events for JS, in order: `{ type: 'prop', name, value }`,
-/// `{ type: 'position' | 'quaternion' | 'scale', value: [...] }`,
-/// `{ type: 'change' | 'objectChange' }`, `{ type: 'mouseDown' | 'mouseUp', mode }`.
+/// Events for JS, in order, each as the shim applies it (see
+/// [`emit_of`](crate::three_shim::controls::gizmo::emit_of)):
+/// `{ kind: 'prop', name, value }`, `{ kind: 'pose', field, value: [...] }`
+/// for the object's position / quaternion / scale, and
+/// `{ kind: 'event', event: { type, mode? } }` to dispatch.
 fn events_to_js(events: &[TcEvent]) -> js_sys::Array {
+    use crate::three_shim::controls::gizmo::{emit_of, Emit};
     let out = js_sys::Array::new();
-    let nums = |v: &[f64]| -> JsValue { js_sys::Float64Array::from(v).into() };
     for e in events {
         let o = js_sys::Object::new();
-        let (kind, extra): (&str, Option<(&str, JsValue)>) = match e {
-            TcEvent::Prop(name, value) => {
+        let kind = match emit_of(e) {
+            Emit::Prop(name, value) => {
                 js_set(&o, "name", &JsValue::from_str(name));
-                ("prop", Some(("value", prop_to_js(value))))
+                js_set(&o, "value", &prop_to_js(value));
+                "prop"
             }
-            TcEvent::SetPosition(p) => ("position", Some(("value", nums(p)))),
-            TcEvent::SetQuaternion(q) => ("quaternion", Some(("value", nums(q)))),
-            TcEvent::SetScale(s) => ("scale", Some(("value", nums(s)))),
-            TcEvent::Change => ("change", None),
-            TcEvent::ObjectChange => ("objectChange", None),
-            TcEvent::MouseDown(m) => ("mouseDown", Some(("mode", JsValue::from_str(m)))),
-            TcEvent::MouseUp(m) => ("mouseUp", Some(("mode", JsValue::from_str(m)))),
+            Emit::Pose(field, value) => {
+                js_set(&o, "field", &JsValue::from_str(field));
+                js_set(&o, "value", &js_sys::Float64Array::from(value).into());
+                "pose"
+            }
+            Emit::Event(kind, mode) => {
+                let ev = js_sys::Object::new();
+                js_set(&ev, "type", &JsValue::from_str(kind));
+                if let Some(m) = mode {
+                    js_set(&ev, "mode", &JsValue::from_str(m));
+                }
+                js_set(&o, "event", &ev.into());
+                "event"
+            }
         };
-        js_set(&o, "type", &JsValue::from_str(kind));
-        if let Some((k, v)) = extra {
-            js_set(&o, k, &v);
-        }
+        js_set(&o, "kind", &JsValue::from_str(kind));
         out.push(&o.into());
     }
     out
@@ -115,15 +122,102 @@ fn pointer_of(has: bool, x: f64, y: f64, button: i32) -> Option<Pointer> {
 #[wasm_bindgen]
 pub struct WebTransformControls {
     inner: TransformControls,
+    /// The gizmo's groups in creation order, and each handle's group.
+    groups: Vec<(Group, crate::controls::transform::gizmo::Mode)>,
+    handle_group: Vec<usize>,
+    /// The handle and material states last handed to JS.
+    sent_handles: Option<Vec<f64>>,
+    sent_materials: Vec<f64>,
 }
 
 #[wasm_bindgen]
 impl WebTransformControls {
     #[wasm_bindgen(constructor)]
     pub fn new() -> WebTransformControls {
+        let inner = TransformControls::new();
+        let (groups, handle_group) = crate::three_shim::controls::gizmo::gizmo_groups(inner.handles());
         WebTransformControls {
-            inner: TransformControls::new(),
+            inner,
+            groups,
+            handle_group,
+            sent_handles: None,
+            sent_materials: MATERIALS
+                .iter()
+                .flat_map(|m| [m.color as f64, m.opacity])
+                .collect(),
         }
+    }
+
+    /// The gizmo's groups in the order to create them:
+    /// `[{ group: 'gizmo'|'picker'|'helper', mode, visible }]`.
+    #[wasm_bindgen(js_name = gizmoGroups)]
+    pub fn gizmo_groups(&self) -> js_sys::Array {
+        use crate::three_shim::controls::gizmo::{group_name, group_starts_visible};
+        let out = js_sys::Array::new();
+        for &(g, m) in &self.groups {
+            let o = js_sys::Object::new();
+            js_set(&o, "group", &JsValue::from_str(group_name(g)));
+            js_set(&o, "mode", &JsValue::from_str(m.name()));
+            js_set(&o, "visible", &JsValue::from_bool(group_starts_visible(g)));
+            out.push(&o.into());
+        }
+        out
+    }
+
+    /// Whether each group (as [`gizmo_groups`](Self::gizmo_groups)) shows
+    /// after the last update: the current mode's gizmo and helper.
+    #[wasm_bindgen(js_name = groupVisibility)]
+    pub fn group_visibility(&self) -> js_sys::Array {
+        crate::three_shim::controls::gizmo::group_visibility(&self.groups, self.inner.mode())
+            .into_iter()
+            .map(JsValue::from_bool)
+            .collect()
+    }
+
+    /// The handles whose state changed since last asked:
+    /// `[{ index, position, quaternion, scale, visible }]`.
+    #[wasm_bindgen(js_name = handleChanges)]
+    pub fn handle_changes(&mut self) -> js_sys::Array {
+        let s = self.handle_states();
+        let out = js_sys::Array::new();
+        for i in crate::three_shim::controls::gizmo::changed_records(self.sent_handles.as_deref(), &s, 11) {
+            let r = &s[i * 11..i * 11 + 11];
+            let o = js_sys::Object::new();
+            js_set(&o, "index", &JsValue::from_f64(i as f64));
+            js_set(&o, "position", &js_sys::Float64Array::from(&r[0..3]).into());
+            js_set(&o, "quaternion", &js_sys::Float64Array::from(&r[3..7]).into());
+            js_set(&o, "scale", &js_sys::Float64Array::from(&r[7..10]).into());
+            js_set(&o, "visible", &JsValue::from_bool(r[10] != 0.0));
+            out.push(&o.into());
+        }
+        self.sent_handles = Some(s);
+        out
+    }
+
+    /// The materials whose colour or opacity changed since last asked:
+    /// `[{ index, color, opacity }]`.
+    #[wasm_bindgen(js_name = materialChanges)]
+    pub fn material_changes(&mut self) -> js_sys::Array {
+        let m = self.material_states();
+        let out = js_sys::Array::new();
+        for i in crate::three_shim::controls::gizmo::changed_records(Some(&self.sent_materials), &m, 2) {
+            let o = js_sys::Object::new();
+            js_set(&o, "index", &JsValue::from_f64(i as f64));
+            js_set(&o, "color", &JsValue::from_f64(m[i * 2]));
+            js_set(&o, "opacity", &JsValue::from_f64(m[i * 2 + 1]));
+            out.push(&o.into());
+        }
+        self.sent_materials = m;
+        out
+    }
+
+    /// `pointerHover` from the cast at the current mode's pickers: the hit
+    /// handles' names and visibility, nearest first.
+    #[wasm_bindgen(js_name = pointerHoverHits)]
+    pub fn pointer_hover_hits(&mut self, names: Vec<String>, visible: &[u8]) -> js_sys::Array {
+        let visible: Vec<bool> = visible.iter().map(|&v| v != 0).collect();
+        let hit = crate::three_shim::controls::gizmo::first_visible_hit(&names, &visible);
+        events_to_js(&self.inner.pointer_hover(hit))
     }
 
     /// How many handles the gizmo has (all modes and groups).
@@ -159,6 +253,11 @@ impl WebTransformControls {
         );
         js_set(&o, "line", &JsValue::from_bool(h.line));
         js_set(&o, "material", &JsValue::from_f64(h.material as f64));
+        js_set(
+            &o,
+            "groupIndex",
+            &JsValue::from_f64(self.handle_group[i] as f64),
+        );
         o.into()
     }
 
@@ -393,6 +492,20 @@ fn geometry_to_js(g: &crate::controls::transform::gizmo::GizmoGeometry) -> JsVal
     o.into()
 }
 
+/// A pointer event's client position over the element's bounding rect as
+/// NDC `[x, y]`, as DragControls and TransformControls compute it.
+#[wasm_bindgen(js_name = shimControlPointerNdc)]
+pub fn shim_control_pointer_ndc(
+    client_x: f64,
+    client_y: f64,
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+) -> Vec<f64> {
+    crate::three_shim::controls::gizmo::pointer_ndc([client_x, client_y], [left, top], [width, height]).to_vec()
+}
+
 /// three.js r165 `FlyControls`.
 #[wasm_bindgen]
 pub struct WebFlyControls {
@@ -503,6 +616,15 @@ impl WebFlyControls {
         ];
     }
 
+    /// `moveState`'s keys, in [`move_state`](Self::move_state)'s order.
+    #[wasm_bindgen(js_name = moveStateKeys)]
+    pub fn move_state_keys() -> Vec<String> {
+        crate::three_shim::controls::gizmo::FLY_MOVE_KEYS
+            .iter()
+            .map(|k| k.to_string())
+            .collect()
+    }
+
     /// `[moveVector ×3, rotationVector ×3]`.
     pub fn vectors(&self) -> Vec<f64> {
         let (m, r) = (self.inner.move_vector, self.inner.rotation_vector);
@@ -583,10 +705,11 @@ impl WebOrbitControls {
     }
 }
 
-// ---- controls ----
 #[wasm_bindgen]
 pub struct WebOrbitControls {
     pub(super) inner: crate::OrbitControls,
+    /// The shim's pointer / touch / key state (`shim_controls.rs`).
+    pub(super) input: crate::three_shim::controls::orbit::OrbitInput,
 }
 #[wasm_bindgen]
 impl WebOrbitControls {
@@ -598,6 +721,7 @@ impl WebOrbitControls {
         };
         WebOrbitControls {
             inner: crate::OrbitControls::new(&c),
+            input: Default::default(),
         }
     }
     #[wasm_bindgen(js_name = setLimits)]
@@ -738,6 +862,7 @@ impl WebTrackballControls {
 #[wasm_bindgen]
 pub struct WebArcballControls {
     pub(super) inner: crate::ArcballControls,
+    pub(super) input: crate::three_shim::controls::orbit::ArcballInput,
 }
 #[wasm_bindgen]
 impl WebArcballControls {
@@ -749,6 +874,7 @@ impl WebArcballControls {
         };
         WebArcballControls {
             inner: crate::ArcballControls::new(&c),
+            input: Default::default(),
         }
     }
     #[wasm_bindgen(js_name = setTarget)]
@@ -781,6 +907,7 @@ impl WebArcballControls {
 #[wasm_bindgen]
 pub struct WebFirstPersonControls {
     pub(super) inner: crate::FirstPersonControls,
+    pub(super) input: crate::three_shim::controls::orbit::FirstPersonInput,
 }
 #[wasm_bindgen]
 impl WebFirstPersonControls {
@@ -792,6 +919,7 @@ impl WebFirstPersonControls {
         };
         WebFirstPersonControls {
             inner: crate::FirstPersonControls::new(&c),
+            input: Default::default(),
         }
     }
     pub fn update(&mut self, camera: &mut WebCamera, dx: f32, dy: f32, dt: f32, rotating: bool) {

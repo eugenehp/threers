@@ -29,6 +29,7 @@ async function loadShim(dir) {
 
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShim(pkgDir) : null;
 const skip = !S && `no wasm build with WebOrbitControls.reseedFromCamera in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 const near = (a, b, eps = 1e-4) => Math.abs(a - b) < eps;
 
 describe('OrbitControls and a pose set from outside', { skip }, () => {
@@ -69,6 +70,60 @@ describe('OrbitControls and a pose set from outside', { skip }, () => {
       // three.js's lookAt with world up: the camera's x axis is level.
       const right = new S.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
       assert.ok(Math.abs(right.y) < 1e-4, `camera rolled at ${elev}/${azim}: right ${right.toArray()}`);
+    }
+  });
+
+  it('pointer, wheel and reset run through the Rust input state', () => {
+    const on = {}, docOn = {};
+    const doc = { addEventListener: (t, f) => { docOn[t] = f; }, removeEventListener: (t) => { delete docOn[t]; } };
+    const el = {
+      style: {}, clientWidth: 400, clientHeight: 400, ownerDocument: doc, captured: null,
+      addEventListener(t, f) { on[t] = f; }, removeEventListener(t) { delete on[t]; },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
+      setPointerCapture(id) { this.captured = id; }, releasePointerCapture() { this.captured = null; },
+    };
+    const cam = new S.PerspectiveCamera(50, 1, 0.1, 100);
+    cam.position.set(0, 0, 5);
+    const controls = new S.OrbitControls(cam, el);
+    const events = [];
+    for (const t of ['start', 'change', 'end']) controls.addEventListener(t, () => events.push(t));
+    const ev = (o) => ({ preventDefault() { this.prevented = true; }, pointerId: 3, button: 0, pointerType: 'mouse', ...o });
+    const down = ev({ clientX: 100, clientY: 100 });
+    on.pointerdown(down);
+    assert.ok(down.prevented && el.captured === 3 && docOn.pointermove, 'a rotate captures and follows the document');
+    docOn.pointermove(ev({ clientX: 160, clientY: 100 }));
+    assert.ok(Math.abs(cam.position.x) > 1, `rotated to ${cam.position.toArray()}`);
+    docOn.pointerup(ev({ clientX: 160, clientY: 100 }));
+    assert.equal(docOn.pointermove, undefined);
+    assert.deepEqual(events, ['start', 'change', 'end']);
+    const wheel = ev({ deltaY: 100, deltaMode: 0 });
+    on.wheel(wheel);
+    assert.ok(wheel.prevented);
+    assert.deepEqual(events.slice(3), ['start', 'change', 'end']);
+    assert.ok(Math.abs(cam.position.length() - 5) > 0.1, 'the wheel dollies');
+    controls.reset();
+    assert.ok(cam.position.distanceTo(new S.Vector3(0, 0, 5)) < 1e-4, `reset to ${cam.position.toArray()}`);
+  });
+
+  it('a positive deltaY dollies out, as in three.js r165', () => {
+    // Pixels, lines, pages, and a ctrl-wheel (a trackpad pinch).
+    for (const o of [{ deltaMode: 0, deltaY: 100 }, { deltaMode: 1, deltaY: 3 }, { deltaMode: 2, deltaY: 0.5 },
+      { deltaMode: 0, deltaY: 4, ctrlKey: true }]) {
+      for (const sign of [1, -1]) {
+        const on = {};
+        const el = {
+          style: {}, clientWidth: 400, clientHeight: 400, ownerDocument: { addEventListener() {}, removeEventListener() {} },
+          addEventListener(t, f) { on[t] = f; }, removeEventListener(t) { delete on[t]; },
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
+        };
+        const cam = new S.PerspectiveCamera(50, 1, 0.1, 100);
+        cam.position.set(0, 0, 5);
+        const controls = new S.OrbitControls(cam, el);
+        controls.update();
+        on.wheel({ preventDefault() {}, clientX: 200, clientY: 200, ...o, deltaY: sign * o.deltaY });
+        const d = cam.position.distanceTo(controls.target);
+        assert.ok(sign > 0 ? d > 5 + 1e-3 : d < 5 - 1e-3, `${JSON.stringify(o)} × ${sign}: distance ${d}`);
+      }
     }
   });
 

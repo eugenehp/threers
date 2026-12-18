@@ -29,6 +29,7 @@ fn f16_round_wgsl() -> &'static str {
     let start = source
         .find("fn f16_round(x: f32) -> f32 {")
         .expect("f16_round in postfx");
+<<<<<<< Updated upstream
     // To the brace that closes the body, counted: the shader's source comes
     // through `wgsl!` without its indentation, so an inner block's `}` sits
     // at the start of a line just as the function's own does.
@@ -49,6 +50,9 @@ fn f16_round_wgsl() -> &'static str {
             None
         })
         .expect("end of f16_round");
+=======
+    let end = start + source[start..].find("\n}\n").expect("end of f16_round") + 3;
+>>>>>>> Stashed changes
     &source[start..end]
 }
 

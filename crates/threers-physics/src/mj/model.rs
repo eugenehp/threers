@@ -507,6 +507,11 @@ pub enum SensorType {
     Tactile {
         geom: usize,
         taxels: Arc<Vec<[f32; 3]>>,
+        /// Each taxel's frame — normal, then the two tangents the slip
+        /// channels read — when the mesh has three normals per vertex, and
+        /// the mesh's principal-frame rotation they are turned by.
+        frames: Option<Arc<Vec<[f32; 3]>>>,
+        quat: Q4,
     },
     User,
 }
@@ -1783,11 +1788,14 @@ impl Model {
                         )
                     }
                     K::Tactile { geom, source, .. } => {
-                        let taxels = super::mesh::process(source.as_ref()?, false)?.vert;
+                        let md = super::mesh::process(source.as_ref()?, false)?;
+                        let frames = (md.normal.len() == 3 * md.vert.len()).then(|| Arc::new(md.normal));
                         (
                             T::Tactile {
                                 geom: geom_id(geom)?,
-                                taxels: Arc::new(taxels),
+                                taxels: Arc::new(md.vert),
+                                frames,
+                                quat: md.quat,
                             },
                             Acc,
                         )
@@ -1986,6 +1994,9 @@ impl Model {
             })
             .collect();
         super::setconst::set_const(&mut m);
+        if let Some(e) = m.flexes.iter().find_map(|f| f.error.clone()) {
+            return Err(e);
+        }
         Ok(m)
     }
 }

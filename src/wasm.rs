@@ -40,6 +40,25 @@ mod generators;
 mod gltf;
 // Scene data behind the shim's Box3 / Sphere / Frustum: geometry and vertex bounds.
 mod math;
+// The shim's logic (`crate::three_shim`) by area, and the scratch buffer its
+// kernels pass numbers through.
+mod shim_abi;
+mod shim_animation;
+
+mod shim_bounds;
+mod shim_color;
+mod shim_controls;
+mod shim_curves;
+mod shim_geometry;
+mod shim_helpers;
+mod shim_loaders;
+mod shim_materials;
+mod shim_math;
+mod shim_misc;
+mod shim_object3d;
+mod shim_postfx;
+mod shim_renderer;
+mod shim_textures;
 mod mesh_builder;
 mod mesh_state;
 // The shim's scene-graph mirror: nodes, structure, raycasting, DragControls.

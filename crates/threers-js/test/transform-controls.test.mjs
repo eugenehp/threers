@@ -54,6 +54,7 @@ const T_FLY = S ? (await jsm('FlyControls.js')).FlyControls : null;
 const T_MAP = S ? (await jsm('MapControls.js')).MapControls : null;
 const skip = !ready ? 'three@0.165 or a wasm build is missing'
   : !S ? `the wasm build in ${pkgDir} predates the TransformControls bindings` : false;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // ---- DOM stub ----
 

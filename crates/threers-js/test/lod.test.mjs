@@ -37,6 +37,7 @@ const haveThree = existsSync(join(threeDir, 'build/three.module.js'));
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const THREE = haveThree ? await import(pathToFileURL(join(threeDir, 'build/three.module.js')).href) : null;
 const skip = (!S && `no wasm build with createLod in ${pkgDir}`) || (!haveThree && 'three missing');
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 /// The same LOD built on one side: levels at 0, 10 (hysteresis 0.2) and 50,
 /// added out of order, under a scene, offset so distance is from the world

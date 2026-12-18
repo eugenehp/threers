@@ -213,3 +213,47 @@ pub(super) fn intersection_to_js(h: &crate::core::Intersection) -> JsValue {
     }
     o.into()
 }
+
+/// The shim's tree walk (`three_shim::raycast::TreeWalk`): `Raycaster`'s
+/// `intersect` descent and `PropertyBinding.findNode`'s search.
+#[wasm_bindgen]
+pub struct WebTreeWalk {
+    inner: crate::three_shim::raycast::TreeWalk,
+}
+
+#[wasm_bindgen]
+impl WebTreeWalk {
+    #[wasm_bindgen(constructor)]
+    pub fn new(roots: u32, descend: bool) -> WebTreeWalk {
+        WebTreeWalk { inner: crate::three_shim::raycast::TreeWalk::new(roots, descend) }
+    }
+
+    /// The next entry to visit, -1 when the walk is over.
+    #[wasm_bindgen(js_name = next)]
+    pub fn pop(&mut self) -> i32 {
+        self.inner.pop().map_or(-1, |i| i as i32)
+    }
+
+    pub fn visit(&mut self, children: u32, enter: bool, found: bool) {
+        self.inner.visit(children, enter, found);
+    }
+
+    /// The entry a visit reported found, -1 for none.
+    #[wasm_bindgen(getter)]
+    pub fn found(&self) -> i32 {
+        self.inner.found().map_or(-1, |i| i as i32)
+    }
+
+    /// Whether an object with layer `mask` (undefined: no `layers`) is cast
+    /// by a raycaster with `against`.
+    #[wasm_bindgen(js_name = layersPass)]
+    pub fn layers_pass(&self, mask: Option<f64>, against: f64) -> bool {
+        crate::three_shim::raycast::layers_pass(mask, against)
+    }
+}
+
+/// The stable ascending order of hit `distances`, as indices.
+#[wasm_bindgen(js_name = shimDistanceOrder)]
+pub fn shim_distance_order(distances: Vec<f64>) -> Vec<u32> {
+    crate::three_shim::raycast::distance_order(&distances)
+}

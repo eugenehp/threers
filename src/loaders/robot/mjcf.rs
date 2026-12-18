@@ -380,23 +380,69 @@ fn read_raw_flex(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), R
     if !(1..=3).contains(&dim) {
         return Err(RobotLoadError::Invalid(format!("flex {name:?}: dim must be 1, 2 or 3")));
     }
-    if a.contains_key("node") || a.contains_key("dof") {
-        model.warn_once(format!(
-            "MJCF: flex {name:?}: interpolated raw flexes are not read; left out"
-        ));
-        return Ok(());
-    }
-    let bodies: Vec<usize> = a
-        .get("body")
-        .map(|v| v.split_whitespace().collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|n| {
-            model.bodies.iter().position(|b| b.name == n).ok_or_else(|| {
-                RobotLoadError::Invalid(format!("flex {name:?}: unknown body {n:?}"))
+    let body_list = |key: &str| -> Result<Vec<usize>, RobotLoadError> {
+        a.get(key)
+            .map(|v| v.split_whitespace().collect::<Vec<_>>())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|n| {
+                model.bodies.iter().position(|b| b.name == n).ok_or_else(|| {
+                    RobotLoadError::Invalid(format!("flex {name:?}: unknown body {n:?}"))
+                })
             })
-        })
-        .collect::<Result<_, _>>()?;
+            .collect()
+    };
+    let bodies = body_list("body")?;
+    // Interpolated (`node`, `dof`, `cellcount`): the vertices ride a grid
+    // of node bodies.
+    let nodes = body_list("node")?;
+    let order = match a.get("dof").map(String::as_str) {
+        Some("trilinear") => 1,
+        Some("quadratic") => 2,
+        _ => 0,
+    };
+    let cellcount: [i32; 3] = match a.get("cellcount") {
+        Some(v) => {
+            let c = floats(v)?;
+            [0, 1, 2].map(|i| c.get(i).copied().unwrap_or(1.0) as i32)
+        }
+        None => [1, 1, 1],
+    };
+    if !nodes.is_empty() {
+        if order == 0 {
+            return Err(RobotLoadError::Invalid(format!(
+                "flex {name:?}: Interpolation order must be explicitly specified (dof is missing)"
+            )));
+        }
+        if cellcount.iter().any(|&c| c == 0) {
+            return Err(RobotLoadError::Invalid(format!(
+                "flex {name:?}: cellcount cannot be 0 in any dimension when interpolation order > 0"
+            )));
+        }
+        let expected: i32 = cellcount.iter().map(|&c| c * order + 1).product();
+        if nodes.len() as i32 != expected {
+            return Err(RobotLoadError::Invalid(format!(
+                "flex {name:?}: number of nodes ({}) does not match cellcount and dof expected ({expected})",
+                nodes.len()
+            )));
+        }
+        let contact = e.find_child("contact");
+        let selfc = contact.and_then(|c| c.attributes.get("selfcollide")).map(String::as_str);
+        if selfc != Some("none") {
+            return Err(RobotLoadError::Invalid(format!(
+                "flex {name:?}: trilinear interpolation cannot do self-collision"
+            )));
+        }
+        if contact.and_then(|c| c.attributes.get("internal")).is_some_and(|v| v == "true") {
+            return Err(RobotLoadError::Invalid(format!(
+                "flex {name:?}: trilinear interpolation cannot do internal collisions"
+            )));
+        }
+    }
+    let nodecoord: Vec<f64> = a
+        .get("nodecoord")
+        .map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect())
+        .unwrap_or_default();
     let vertex: Vec<f64> = a
         .get("vertex")
         .map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect())
@@ -477,6 +523,12 @@ fn read_raw_flex(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), R
     ex.rigid = false;
     ex.edge_equality = 0;
     ex.raw_bodies = bodies;
+    if !nodes.is_empty() {
+        ex.dof = if order == 1 { 3 } else { 4 };
+        ex.cellcount = cellcount;
+        ex.raw_node = nodecoord.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        ex.raw_nodes = nodes;
+    }
     let at = model.flexes.iter().take_while(|f| f.exact.as_deref().is_some_and(|x| !x.raw_bodies.is_empty())).count();
     model.flexes.insert(
         at,
@@ -805,6 +857,383 @@ fn from_axes(x: Vector3, y: Vector3, z: Vector3) -> Quaternion {
     Quaternion::from_rotation_matrix(&m).normalize()
 }
 
+/// A built-in mesh's vertices, faces (none for a cone or wedge) and
+/// normals, in single precision as `mjCMesh::Make*` writes them.
+#[allow(clippy::type_complexity)]
+fn builtin_mesh(kind: &str, p: &[f64]) -> Result<(Vec<f32>, Option<Vec<f32>>, Vec<f32>), String> {
+    use std::f64::consts::PI;
+    let need = |n: usize, what: &str| -> Result<(), String> {
+        if p.len() != n {
+            Err(format!("{what} requires {n} parameter{}", if n > 1 { "s" } else { "" }))
+        } else {
+            Ok(())
+        }
+    };
+    let aux_c = |w: f64, m: f64| w.cos().abs().powf(m).copysign(w.cos());
+    let aux_s = |w: f64, m: f64| w.sin().abs().powf(m).copysign(w.sin());
+    let faces = |f: Vec<usize>| Some(f.into_iter().map(|i| i as f32).collect::<Vec<f32>>());
+    match kind {
+        "hemisphere" => {
+            need(1, "Hemisphere mesh type")?;
+            let res = p[0] as i64;
+            if res < 0 {
+                return Err("Hemisphere resolution cannot be negative".into());
+            }
+            if res > 10 {
+                return Err("Hemisphere resolution cannot be greater than 10".into());
+            }
+            let res = res as usize;
+            const NORTH: [f64; 3] = [0.0, 0.0, 1.0];
+            const EQ: [[f64; 3]; 4] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
+            let nvert = 1 + 2 * (res + 1) * (res + 2) + 1;
+            let mut vert = vec![0f32; 3 * nvert];
+            vert[2] = 1.0;
+            let mut v = 1;
+            for row in 0..=res {
+                for side in 0..4 {
+                    let factor = (row + 1) as f64 / (res + 1) as f64;
+                    let mut start = [0.0; 3];
+                    let mut end = [0.0; 3];
+                    for i in 0..3 {
+                        start[i] = NORTH[i] + factor * (EQ[side][i] - NORTH[i]);
+                        end[i] = NORTH[i] + factor * (EQ[(side + 1) % 4][i] - NORTH[i]);
+                    }
+                    let delta: [f64; 3] = [0, 1, 2].map(|i| (end[i] - start[i]) / (row + 1) as f64);
+                    for i in 0..row + 1 {
+                        let q: [f64; 3] = [0, 1, 2].map(|j| start[j] + i as f64 * delta[j]);
+                        let norm = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt();
+                        for j in 0..3 {
+                            vert[3 * v + j] = (q[j] / norm) as f32;
+                        }
+                        v += 1;
+                    }
+                }
+            }
+            let mut f: Vec<usize> = vec![0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1];
+            for row in 0..res {
+                let start_curr = 2 * row * (row + 1) + 1;
+                let count_curr = 4 * (row + 1);
+                let start_next = start_curr + count_curr;
+                let count_next = 4 * (row + 2);
+                for side in 0..4 {
+                    for i in 0..row + 2 {
+                        let vc = i + (row + 1) * side;
+                        let vn = i + (row + 2) * side;
+                        f.extend([start_curr + vc % count_curr, start_next + vn % count_next, start_next + (vn + 1) % count_next]);
+                        if i < row + 1 {
+                            f.extend([start_curr + vc % count_curr, start_next + (vn + 1) % count_next, start_curr + (vc + 1) % count_curr]);
+                        }
+                    }
+                }
+            }
+            let start = 2 * res * (res + 1) + 1;
+            let count = 4 * (res + 1);
+            for i in 0..count {
+                f.extend([start + i, nvert - 1, start + (i + 1) % count]);
+            }
+            Ok((vert, faces(f), Vec::new()))
+        }
+        "sphere" => {
+            need(1, "Sphere mesh type")?;
+            let subdiv = p[0] as i64;
+            if subdiv < 0 {
+                return Err("Sphere subdivision cannot be negative".into());
+            }
+            if subdiv > 4 {
+                return Err("Sphere subdivision cannot be greater than 4".into());
+            }
+            let phi = ((1.0 + 5f64.sqrt()) / 2.0) as f32;
+            let mut vert: Vec<f32> = vec![
+                -1.0, phi, 0.0, 1.0, phi, 0.0, -1.0, -phi, 0.0, 1.0, -phi, 0.0, //
+                0.0, -1.0, phi, 0.0, 1.0, phi, 0.0, -1.0, -phi, 0.0, 1.0, -phi, //
+                phi, 0.0, -1.0, phi, 0.0, 1.0, -phi, 0.0, -1.0, -phi, 0.0, 1.0,
+            ];
+            let norm = (1.0 + (phi * phi) as f64).sqrt();
+            for v in &mut vert {
+                *v = (*v as f64 / norm) as f32;
+            }
+            let mut face: Vec<usize> = vec![
+                0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3,
+                4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+            ];
+            for _ in 0..subdiv {
+                let mut cache: std::collections::HashMap<(usize, usize), usize> = Default::default();
+                let mut mid = |a: usize, b: usize, vert: &mut Vec<f32>| -> usize {
+                    let key = (a.min(b), a.max(b));
+                    if let Some(&i) = cache.get(&key) {
+                        return i;
+                    }
+                    let (v1, v2) = ([vert[3 * a], vert[3 * a + 1], vert[3 * a + 2]], [vert[3 * b], vert[3 * b + 1], vert[3 * b + 2]]);
+                    let mut m = [(v1[0] + v2[0]) / 2.0f32, (v1[1] + v2[1]) / 2.0f32, (v1[2] + v2[2]) / 2.0f32];
+                    let n = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+                    for x in &mut m {
+                        *x /= n;
+                    }
+                    let i = vert.len() / 3;
+                    vert.extend(m);
+                    cache.insert(key, i);
+                    i
+                };
+                let mut nf = Vec::with_capacity(face.len() * 4);
+                for t in face.chunks(3) {
+                    let (v1, v2, v3) = (t[0], t[1], t[2]);
+                    let m12 = mid(v1, v2, &mut vert);
+                    let m23 = mid(v2, v3, &mut vert);
+                    let m31 = mid(v3, v1, &mut vert);
+                    nf.extend([v1, m12, m31, v2, m23, m12, v3, m31, m23, m12, m23, m31]);
+                }
+                face = nf;
+            }
+            Ok((vert, faces(face), Vec::new()))
+        }
+        "supersphere" => {
+            need(3, "Supersphere mesh type")?;
+            let res = p[0] as i64;
+            if res < 3 {
+                return Err("Supersphere resolution must be greater than 2".into());
+            }
+            let (e, n) = (p[1], p[2]);
+            if e < 0.0 {
+                return Err("Supersphere 'e' cannot be negative".into());
+            }
+            if n < 0.0 {
+                return Err("Supersphere 'n' cannot be negative".into());
+            }
+            let res = res as usize;
+            let nvert = (res - 1) * res + 2;
+            let mut vert: Vec<f32> = vec![0.0, 0.0, -1.0];
+            for i in 1..res {
+                let v = -PI / 2.0 + i as f64 * PI / res as f64;
+                for j in 0..res {
+                    let u = -PI + j as f64 * 2.0 * PI / res as f64;
+                    vert.push((aux_c(v, n) * aux_c(u, e)) as f32);
+                    vert.push((aux_c(v, n) * aux_s(u, e)) as f32);
+                    vert.push(aux_s(v, n) as f32);
+                }
+            }
+            vert.extend([0.0, 0.0, 1.0]);
+            let mut f = Vec::new();
+            for j in 0..res {
+                f.extend([0, 1 + (j + 1) % res, 1 + j]);
+            }
+            for i in 0..res - 2 {
+                for j in 0..res {
+                    let v1 = 1 + i * res + j;
+                    let v2 = 1 + i * res + (j + 1) % res;
+                    let v4 = 1 + (i + 1) * res + j;
+                    let v3 = 1 + (i + 1) * res + (j + 1) % res;
+                    f.extend([v1, v2, v4, v2, v3, v4]);
+                }
+            }
+            let last = 1 + (res - 2) * res;
+            for j in 0..res {
+                f.extend([last + j, last + (j + 1) % res, nvert - 1]);
+            }
+            Ok((vert, faces(f), Vec::new()))
+        }
+        "supertorus" => {
+            need(4, "Supertorus mesh type")?;
+            let res = p[0] as i64;
+            if res < 3 {
+                return Err("Supertorus resolution must be greater than 3".into());
+            }
+            let (radius, s, t) = (p[1], p[2], p[3]);
+            if radius <= 0.0 || radius > 1.0 {
+                return Err("Supertorus radius must be in (0, 1]".into());
+            }
+            if s <= 0.0 {
+                return Err("Supertorus 's' must be greater than 0".into());
+            }
+            if t <= 0.0 {
+                return Err("Supertorus 't' must be greater than 0".into());
+            }
+            let res = res as usize;
+            let mut vert = vec![0f32; 3 * res * res];
+            for i in 0..res {
+                for j in 0..res {
+                    let u = 2.0 * PI * i as f64 / res as f64;
+                    let v = 2.0 * PI * j as f64 / res as f64;
+                    let k = i * res + j;
+                    vert[3 * k] = ((1.0 + radius * aux_c(v, s)) * aux_c(u, t)) as f32;
+                    vert[3 * k + 1] = ((1.0 + radius * aux_c(v, s)) * aux_s(u, t)) as f32;
+                    vert[3 * k + 2] = (radius * aux_s(v, s)) as f32;
+                }
+            }
+            let mut f = Vec::new();
+            for i in 0..res {
+                for j in 0..res {
+                    let (inx, jn) = ((i + 1) % res, (j + 1) % res);
+                    let (v1, v2, v3, v4) = (i * res + j, inx * res + j, inx * res + jn, i * res + jn);
+                    f.extend([v1, v2, v4, v2, v3, v4]);
+                }
+            }
+            Ok((vert, faces(f), Vec::new()))
+        }
+        "wedge" | "plate" => {
+            let wedge = kind == "wedge";
+            if wedge {
+                if p.len() != 5 {
+                    return Err("Wedge builtin mesh types require 5 parameters".into());
+                }
+            } else {
+                need(2, "Plate builtin mesh type")?;
+            }
+            let res = [p[0] as i64, p[1] as i64];
+            if wedge {
+                let (fov, gamma) = ([p[2], p[3]], p[4]);
+                if fov[0] <= 0.0 || fov[0] > 180.0 {
+                    return Err("fov[0] must be a float between (0, 180] degrees".into());
+                }
+                if fov[1] <= 0.0 || fov[1] > 90.0 {
+                    return Err("`fov[1]` must be a float between (0, 90] degrees".into());
+                }
+                if res[0] <= 0 || res[1] <= 0 {
+                    return Err("Horizontal and vertical resolutions must be positive".into());
+                }
+                if !(0.0..=1.0).contains(&gamma) {
+                    return Err("`gamma` must be a nonnegative float between [0, 1]".into());
+                }
+            } else if res[0] <= 0 || res[1] <= 0 {
+                return Err("Horizontal and vertical resolutions must be positive".into());
+            }
+            let res = [res[0] as usize, res[1] as usize];
+            let linspace = |lo: f64, hi: f64, n: usize| -> Vec<f64> {
+                let inc = if n > 1 { (hi - lo) / (n - 1) as f64 } else { 0.0 };
+                let mut out = Vec::with_capacity(n);
+                let mut x = lo;
+                for _ in 0..n {
+                    out.push(x);
+                    x += inc;
+                }
+                out
+            };
+            let mut xe = linspace(-1.0, 1.0, res[0] + 1);
+            let mut ye = linspace(-1.0, 1.0, res[1] + 1);
+            let mut vert = vec![0f32; 3 * res[0] * res[1]];
+            let mut normal = vec![0f32; 9 * res[0] * res[1]];
+            if wedge {
+                let (fov, gamma) = ([p[2], p[3]], p[4]);
+                let fovea = |x: f64| -> f64 {
+                    if gamma == 0.0 {
+                        return x;
+                    }
+                    let g = gamma.clamp(0.0, 1.0);
+                    g * x.powf(5.0) + (1.0 - g) * x
+                };
+                for x in &mut xe {
+                    *x = fovea(*x);
+                }
+                for y in &mut ye {
+                    *y = fovea(*y);
+                }
+                for x in &mut xe {
+                    *x *= fov[0] * PI / 180.0;
+                }
+                for y in &mut ye {
+                    *y *= fov[1] * PI / 180.0;
+                }
+                let normvec = |v: &mut [f64; 3]| {
+                    let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    if n < 1e-14 {
+                        return;
+                    }
+                    if (n - 1.0).abs() > 1e-14 {
+                        for x in v.iter_mut() {
+                            *x /= n;
+                        }
+                    }
+                };
+                for i in 0..res[0] {
+                    for j in 0..res[1] {
+                        let a = 0.5 * (xe[i + 1] + xe[i]);
+                        let e = 0.5 * (ye[j + 1] + ye[j]);
+                        let r = 1.0;
+                        let k = i * res[1] + j;
+                        vert[3 * k] = (r * e.cos() * a.sin()) as f32;
+                        vert[3 * k + 1] = (r * e.sin()) as f32;
+                        vert[3 * k + 2] = (-r * e.cos() * a.cos()) as f32;
+                        let mut ta = [r * e.cos() * a.cos(), 0.0, r * e.cos() * a.sin()];
+                        let mut te = [-r * e.sin() * a.sin(), r * e.cos(), r * e.sin() * a.cos()];
+                        normvec(&mut ta);
+                        normvec(&mut te);
+                        let n = [
+                            te[1] * ta[2] - te[2] * ta[1],
+                            te[2] * ta[0] - te[0] * ta[2],
+                            te[0] * ta[1] - te[1] * ta[0],
+                        ];
+                        for c in 0..3 {
+                            normal[9 * k + c] = n[c] as f32;
+                            normal[9 * k + 3 + c] = ta[c] as f32;
+                            normal[9 * k + 6 + c] = te[c] as f32;
+                        }
+                    }
+                }
+                return Ok((vert, None, normal));
+            }
+            let mut f = vec![0usize; 6 * (res[0] - 1) * (res[1] - 1)];
+            for i in 0..res[0] {
+                for j in 0..res[1] {
+                    let k = i * res[1] + j;
+                    let dx = 2.0 / res[0] as f64;
+                    let dy = 2.0 / res[1] as f64;
+                    vert[3 * k] = (-1.0 + (i as f64 + 0.5) * dx) as f32;
+                    vert[3 * k + 1] = (-1.0 + (j as f64 + 0.5) * dy) as f32;
+                    vert[3 * k + 2] = -1.0;
+                    normal[9 * k] = 1.0;
+                    normal[9 * k + 4] = 1.0;
+                    normal[9 * k + 8] = 1.0;
+                    if i > 0 && j > 0 {
+                        let c = (i - 1) * (res[1] - 1) + j - 1;
+                        f[6 * c..6 * c + 6].copy_from_slice(&[
+                            (i - 1) * res[1] + j - 1,
+                            i * res[1] + j - 1,
+                            (i - 1) * res[1] + j,
+                            i * res[1] + j,
+                            (i - 1) * res[1] + j,
+                            i * res[1] + j - 1,
+                        ]);
+                    }
+                }
+            }
+            Ok((vert, faces(f), normal))
+        }
+        "cone" => {
+            need(2, "Cone mesh type")?;
+            let nedge = p[0] as usize;
+            let radius = p[1];
+            let n = 3 * (nedge + if radius > 0.0 { nedge } else { 1 });
+            let mut vert = vec![0f32; n];
+            for i in 0..nedge {
+                let ang = 2.0 * i as f64 * PI / nedge as f64;
+                vert[3 * i] = ang.cos() as f32;
+                vert[3 * i + 1] = ang.sin() as f32;
+                vert[3 * i + 2] = -1.0;
+            }
+            if radius > 0.0 {
+                for i in nedge..2 * nedge {
+                    let ang = 2.0 * i as f64 * PI / nedge as f64;
+                    vert[3 * i] = (radius * ang.cos()) as f32;
+                    vert[3 * i + 1] = (radius * ang.sin()) as f32;
+                    vert[3 * i + 2] = 1.0;
+                }
+            } else {
+                vert[3 * nedge + 2] = 1.0;
+            }
+            Ok((vert, None, Vec::new()))
+        }
+        other => Err(format!("unknown mesh builtin {other:?}")),
+    }
+}
+
+/// A mesh's `scale` in double precision (MuJoCo's `mjCMesh::scale`).
+fn scale64(attrs: &Attrs) -> [f64; 3] {
+    let v: Vec<f64> = attrs
+        .get("scale")
+        .map(|s| s.split_whitespace().filter_map(|t| t.parse().ok()).collect())
+        .unwrap_or_default();
+    [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(1.0))
+}
+
 fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(), RobotLoadError> {
     for m in a.find_children("mesh") {
         let attrs = ctx.resolve(m, "mesh", "main");
@@ -827,20 +1256,45 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
                     faces,
                     scale: [1.0; 3],
                     keep_frame: true,
+                    normals: Vec::new(),
                 }),
             );
             ctx.meshes.insert(name.clone(), Arc::new(g));
             continue;
         }
-        let Some(file) = attrs.get("file") else {
-            match (attrs.get("name"), attrs.get("vertex")) {
-                (Some(name), Some(v)) => {
+        // A built-in mesh (`mjs_makeMesh`): its vertices, faces and
+        // normals made as MuJoCo makes them.
+        let builtin = match attrs.get("builtin").map(String::as_str) {
+            Some("none") | None => None,
+            Some(kind) => {
+                let params: Vec<f64> = attrs
+                    .get("params")
+                    .map(|p| p.split_whitespace().filter_map(|t| t.parse().ok()).collect())
+                    .ok_or_else(|| {
+                        RobotLoadError::Invalid(format!("mesh builtin {kind:?} needs params"))
+                    })?;
+                Some(builtin_mesh(kind, &params).map_err(RobotLoadError::Invalid)?)
+            }
+        };
+        let Some(file) = attrs.get("file").filter(|_| builtin.is_none()) else {
+            let vertex_attr = match &builtin {
+                Some(b) => Some(b.0.clone()),
+                None => attrs.get("vertex").map(|v| floats(v)).transpose()?,
+            };
+            match (attrs.get("name"), vertex_attr) {
+                (Some(name), Some(vertex)) => {
                     let scale = match attrs.get("scale") {
                         Some(s) => vec3(s)?,
                         None => Vector3::ONE,
                     };
-                    let vertex = floats(v)?;
-                    let face = attrs.get("face").map(|f| floats(f)).transpose()?;
+                    let face = match &builtin {
+                        Some(b) => b.1.clone(),
+                        None => attrs.get("face").map(|f| floats(f)).transpose()?,
+                    };
+                    let normal = match &builtin {
+                        Some(b) => b.2.clone(),
+                        None => attrs.get("normal").map(|f| floats(f)).transpose()?.unwrap_or_default(),
+                    };
                     let g = mesh_from_data(&vertex, face.clone())?;
                     ctx.mesh_sources.insert(
                         name.clone(),
@@ -853,8 +1307,9 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
                                 .iter()
                                 .map(|t| t.map(|i| i as u32))
                                 .collect(),
-                            scale: [scale.x, scale.y, scale.z],
+                            scale: scale64(&attrs),
                             keep_frame: false,
+                            normals: normal.as_chunks::<3>().0.to_vec(),
                         }),
                     );
                     ctx.meshes.insert(name.clone(), Arc::new(scaled(g, scale)));
@@ -895,11 +1350,11 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
             super::MeshSource {
                 vertices,
                 faces,
-                scale: [scale.x, scale.y, scale.z],
+                scale: scale64(&attrs),
                 ..Default::default()
             }
         } else {
-            super::MeshSource::from_geometry(&raw, [scale.x, scale.y, scale.z])
+            super::MeshSource::from_geometry(&raw, scale64(&attrs))
         };
         ctx.mesh_sources.insert(name.clone(), Arc::new(source));
         ctx.meshes.insert(name, Arc::new(scaled(raw, scale)));
@@ -4613,7 +5068,10 @@ fn flex_exact(
         bodies_before: 0,
         direct,
         raw_bodies: Vec::new(),
+        raw_nodes: Vec::new(),
+        raw_node: Vec::new(),
         explicit_eq: false,
+        passive: contact.get("passive").is_some_and(|v| v == "true"),
         cellcount: {
             let c = nums(&a_map, "cellcount").unwrap_or_default();
             if c.len() == 3 && c[0] >= 0.0 {

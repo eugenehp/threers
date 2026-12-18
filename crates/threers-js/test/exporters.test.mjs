@@ -38,6 +38,7 @@ const haveThree = existsSync(join(threeDir, 'build/three.module.js'));
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const skip = (!S && `${pkgDir} has no WebSceneExporter or predates the scene-graph mirror`)
   || (!haveThree && 'web/node_modules/three missing');
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 /// The same scene twice: once from three.js's classes, once from the shim's
 /// (stand-ins over the shim's BufferGeometry and the real wasm).

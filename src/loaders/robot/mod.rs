@@ -1098,17 +1098,22 @@ pub struct RobotGeom {
 pub struct MeshSource {
     pub vertices: Vec<[f32; 3]>,
     pub faces: Vec<[u32; 3]>,
-    pub scale: [f32; 3],
+    /// The asset's `scale`, in double precision as MuJoCo reads it.
+    pub scale: [f64; 3],
     /// Keep the vertices' own frame rather than moving them to their
     /// centre of mass and principal axes (a mesh made from a distance
     /// field, whose function is in that frame).
     pub keep_frame: bool,
+    /// Normals as the file gave them (`normal`, or a built-in mesh's),
+    /// three numbers each; a tactile taxel's frame is three of them
+    /// (normal, then two tangents) when there are three per vertex.
+    pub normals: Vec<[f32; 3]>,
 }
 
 impl MeshSource {
     /// The vertices and triangles of `geometry` (indexed or not), repeated
     /// vertices merged as MuJoCo merges them when it reads a file.
-    pub fn from_geometry(geometry: &BufferGeometry, scale: [f32; 3]) -> Self {
+    pub fn from_geometry(geometry: &BufferGeometry, scale: [f64; 3]) -> Self {
         let Some(p) = geometry.get_attribute("position") else {
             return Self {
                 scale,
@@ -1142,6 +1147,7 @@ impl MeshSource {
             faces,
             scale,
             keep_frame: false,
+            normals: Vec::new(),
         }
     }
 }
@@ -1956,7 +1962,15 @@ pub struct FlexExact {
     /// vertex), existing bodies rather than ones made for it; `points` are
     /// the vertices in those bodies' frames.
     pub raw_bodies: Vec<usize>,
+    /// An interpolated raw flex's node bodies (`node`), in grid order, and
+    /// each node's offset in its body (`nodecoord`; empty when none).
+    pub raw_nodes: Vec<usize>,
+    pub raw_node: Vec<[f64; 3]>,
     /// Its edge equality comes from an `<equality>` element naming it,
     /// placed among the file's, not made with it.
     pub explicit_eq: bool,
+    /// `<contact passive>`: its contacts with other flexes and with
+    /// geometry welded to the world are springs in the implicit metric
+    /// rather than constraint rows.
+    pub passive: bool,
 }

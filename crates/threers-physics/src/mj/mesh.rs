@@ -50,6 +50,9 @@ pub struct MeshData {
     pub faces: Vec<[usize; 3]>,
     pub bvh: super::sdf_build::Bvh,
     pub octree: Option<super::sdf_build::Octree>,
+    /// The file's normals, scaled, made unit and turned into the
+    /// principal frame (`mesh_normal`), single precision.
+    pub normal: Vec<[f32; 3]>,
 }
 
 impl MeshData {
@@ -95,7 +98,7 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Option<MeshData> {
     let polyvert = make_polygons(&dvert, &graph.faces);
 
     // The asset's scale.
-    let scale = src.scale.map(f64::from);
+    let scale = src.scale;
     if scale != [1.0; 3] {
         for v in &mut dvert {
             for k in 0..3 {
@@ -204,6 +207,30 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Option<MeshData> {
             polymap[v].push(i);
         }
     }
+    // Normals: covectors under the scale, made unit in single precision,
+    // then turned with the vertices.
+    let normal: Vec<[f32; 3]> = src
+        .normals
+        .iter()
+        .map(|n0| {
+            let mut n = *n0;
+            if scale != [1.0; 3] {
+                for k in 0..3 {
+                    n[k] = (n[k] as f64 / scale[k]) as f32;
+                }
+            }
+            let len = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            if (len as f64) > MINVAL {
+                let scl = 1.0 / len.sqrt();
+                for x in &mut n {
+                    *x *= scl;
+                }
+            } else {
+                n = [0.0, 0.0, 1.0];
+            }
+            mat_vec(&rot, n.map(f64::from)).map(|x| x as f32)
+        })
+        .collect();
     let bvh = super::sdf_build::mesh_bvh(&dvert, &faces);
     let octree = needsdf.then(|| super::sdf_build::octree(&dvert, &faces, &aamm, &bvh, 6));
     let vert: Vec<[f32; 3]> = dvert.iter().map(|v| v.map(|x| x as f32)).collect();
@@ -243,6 +270,7 @@ pub fn process(src: &MeshSource, needsdf: bool) -> Option<MeshData> {
         faces,
         bvh,
         octree,
+        normal,
     })
 }
 
@@ -626,6 +654,7 @@ mod tests {
             vertices,
             faces: Vec::new(),
             scale: [1.0; 3],
+            normals: Vec::new(),
         }
     }
 

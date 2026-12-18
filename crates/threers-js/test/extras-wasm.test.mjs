@@ -25,6 +25,7 @@ if (existsSync(join(pkgDir, 'threers.js')) && existsSync(join(pkgDir, 'threers_b
 }
 const THREE = existsSync(three) ? await import(pathToFileURL(join(three, 'build/three.module.js')).href) : null;
 const skip = (!real && 'wasm build missing or without WebDracoLoader') || (!THREE && 'web/node_modules/three missing');
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 /// Google's Draco decoder as three.js ships it, evaluated as the CommonJS it is.
 async function googleDraco() {

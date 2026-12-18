@@ -1,0 +1,22 @@
+<mujoco model="flex_passive">
+  <!-- Passive flex contacts (`<contact passive="true">`): a cloth's
+       contacts with the floor, a fixed box and another cloth are springs
+       in the implicit metric, not constraint rows. Needs CG with an
+       implicit integrator. -->
+  <option solver="CG" integrator="implicitfast" tolerance="1e-10" timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom type="box" pos="0.02 0.01 0.05" size="0.04 0.05 0.05"/>
+    <flexcomp name="top" type="grid" dim="2" count="6 5 1" spacing="0.04 0.045 0.04"
+              pos="0 0 0.2" mass="0.2" radius="0.005">
+      <elasticity young="5e3" poisson="0.2" thickness="0.003" damping="0.002" elastic2d="bend"/>
+      <contact selfcollide="none" passive="true"/>
+    </flexcomp>
+    <flexcomp name="low" type="grid" dim="2" count="5 4 1" spacing="0.05 0.055 0.05"
+              pos="0.25 0.02 0.12" mass="0.15" radius="0.005">
+      <elasticity young="5e3" poisson="0.2" thickness="0.003" damping="0.002" elastic2d="bend"/>
+      <contact selfcollide="none" passive="true"/>
+      <pin id="0 3"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

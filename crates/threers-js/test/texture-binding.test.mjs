@@ -31,6 +31,7 @@ async function loadShimOver(dir) {
 
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const skip = !S && `no wasm build with WebMaterial.setPhysical in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 // The three.js constants are on the shim's default `THREE` object.
 const SRGB = S?.default?.SRGBColorSpace;
 

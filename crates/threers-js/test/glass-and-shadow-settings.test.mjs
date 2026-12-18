@@ -33,6 +33,7 @@ async function loadShimOver(dir) {
 
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const skip = !S && 'wasm build missing or older than WebLight.shadowSettings';
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 const close = (a, b) => Math.abs(a - b) < 1e-6;
 
 describe('shim settings reach the renderer', { skip }, () => {

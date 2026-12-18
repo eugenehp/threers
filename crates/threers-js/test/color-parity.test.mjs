@@ -39,6 +39,7 @@ const ready = existsSync(join(pkgDir, 'threers_bg.wasm')) && existsSync(join(thr
 const S = ready ? await loadShimOver(pkgDir) : null;
 const T = ready ? await import(pathToFileURL(join(threePath, 'build/three.module.js')).href) : null;
 const skip = !ready && `no wasm in ${pkgDir} or no three.js in ${threePath}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 const TOL = 1e-12;
 function close(a, b) {

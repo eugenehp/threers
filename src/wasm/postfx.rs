@@ -77,7 +77,7 @@ impl Pass for SharedPass {
     }
 }
 
-fn kind_name(k: ParamKind) -> &'static str {
+pub(super) fn kind_name(k: ParamKind) -> &'static str {
     match k {
         ParamKind::Float => "float",
         ParamKind::Int => "int",
@@ -120,7 +120,7 @@ fn to_js(v: ParamValue) -> JsValue {
     }
 }
 
-fn from_js(v: &JsValue) -> Option<ParamValue> {
+pub(super) fn from_js(v: &JsValue) -> Option<ParamValue> {
     if let Some(b) = v.as_bool() {
         return Some(ParamValue::Bool(b));
     }
@@ -159,8 +159,15 @@ impl WebPass {
         }
     }
 
-    fn with<R>(&self, f: impl FnOnce(&mut dyn Pass) -> R) -> R {
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut dyn Pass) -> R) -> R {
         f(&mut **self.inner.borrow_mut())
+    }
+
+    /// A pass built elsewhere (`super::shim_postfx`, from the shim's table).
+    pub(super) fn from_box(p: Box<dyn Pass>) -> WebPass {
+        WebPass {
+            inner: Rc::new(RefCell::new(p)),
+        }
     }
 
     fn downcast<T: 'static, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {

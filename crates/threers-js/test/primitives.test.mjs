@@ -31,6 +31,7 @@ async function loadShim(dir) {
 
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShim(pkgDir) : null;
 const skip = !S && `no wasm build with WebGeometry.threePrimitive in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 function fixture() {
   const text = readFileSync(join(repo, 'tests/parity/scenes/rust/primitives-upstream.txt'), 'utf8');
@@ -76,5 +77,35 @@ describe('three.js primitives in the shim', { skip }, () => {
     assert.equal(g.boundingBox.min.x, 0);
     assert.equal(g.boundingBox.max.x, 2);
     assert.equal(g.parameters.width, 2);
+  });
+
+  // three.js r165 `new ParametricGeometry(func, 2, 1)`, printed from it: the
+  // calls are made in JS, where and what is built from them in Rust.
+  it('ParametricGeometry calls func and builds as three.js does', () => {
+    const calls = [];
+    const g = new S.ParametricGeometry((u, v, t) => { calls.push([u, v]); t.set(u, v, u * v); }, 2, 1);
+    assert.deepEqual(calls.slice(0, 3), [[0, 0], [0.00001, 0], [0, 0.00001]]);
+    assert.equal(calls.length, 18);
+    assert.deepEqual(Array.from(g.index.array), [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
+    assert.deepEqual(Array.from(g.attributes.position.array), [0, 0, 0, 0.5, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 1, 0.5, 1, 1, 1]);
+    assert.deepEqual(Array.from(g.attributes.uv.array), [0, 0, 0.5, 0, 1, 0, 0, 1, 0.5, 1, 1, 1]);
+    assert.deepEqual(Array.from(g.attributes.normal.array), [0, 0, 1, 0, -0.4472135901451111, 0.8944271802902222,
+      0, -0.7071067690849304, 0.7071067690849304, -0.7071067690849304, 0, 0.7071067690849304,
+      -0.6666666865348816, -0.3333333432674408, 0.6666666865348816, -0.5773502588272095, -0.5773502588272095, 0.5773502588272095]);
+  });
+
+  // three.js r165 writes the point into one vector and both neighbours into
+  // another; a func that sets only x and y from the target's y shows which.
+  it('ParametricGeometry passes func the point and neighbour targets three.js does', () => {
+    const g = new S.ParametricGeometry((u, v, t) => { t.x = u + t.y; t.y = v; }, 2, 1);
+    assert.deepEqual(Array.from(g.attributes.position.array), [0, 0, 0, 0.5, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 1, 0, 2, 1, 0]);
+    assert.deepEqual(Array.from(g.attributes.normal.array), [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, -0, 1, 0, 0, 1, 0, 0, 1]);
+  });
+
+  it("RoundedBoxGeometry's parameters are three.js's underlying box", () => {
+    const g = new S.RoundedBoxGeometry(1, 1, 1, 2, 0.1);
+    assert.equal(g.type, 'BoxGeometry');
+    assert.equal(g.parameters.widthSegments, 5);
+    assert.ok(g.attributes.position.count > 0);
   });
 });

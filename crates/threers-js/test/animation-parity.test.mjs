@@ -43,6 +43,7 @@ const haveThree = existsSync(join(threeDir, 'build/three.module.js'));
 const S = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const THREE = haveThree ? await import(pathToFileURL(join(threeDir, 'build/three.module.js')).href) : null;
 const skip = (!S && `no wasm build with the animation bindings in ${pkgDir}`) || (!haveThree && 'three missing');
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // three.js and the shim both log what three.js logs for unbindable tracks.
 const quiet = (f) => {
@@ -188,6 +189,37 @@ describe('animation: the shim against three.js r165', { skip }, () => {
         assert.deepEqual(S.AnimationUtils.getKeyframeOrder([3, 1, 2, 1, 0.5]), THREE.AnimationUtils.getKeyframeOrder([3, 1, 2, 1, 0.5]));
         const vt = new S.NumberKeyframeTrack('x.y', [0, 2, 1], [0, 1, 2]);
         assert.equal(quiet(() => vt.validate()), false, 'out-of-order keys');
+    });
+
+    it('AnimationClip.trim / optimize / validate call a track subclass\'s own methods', () => {
+        const run = (L) => {
+            const calls = [];
+            class Logged extends L.NumberKeyframeTrack {
+                trim(a, b) { calls.push(`trim ${this.name} ${a} ${b}`); return super.trim(a, b); }
+                optimize() { calls.push(`optimize ${this.name}`); return this; }
+                validate() { calls.push(`validate ${this.name}`); return this.name !== 'b.x'; }
+            }
+            const clip = new L.AnimationClip('c', 1, [
+                new L.NumberKeyframeTrack('a.x', [0, 0.5, 1, 2], [0, 0, 0, 3]),
+                new Logged('b.x', [0, 0.5, 1, 2], [1, 1, 1, 4]),
+                new Logged('c.x', [0, 1], [0, 1]),
+            ]);
+            const trimmed = clip.trim() === clip;
+            const optimized = clip.optimize() === clip;
+            const valid = clip.validate();
+            return { calls, trimmed, optimized, valid, tracks: clip.tracks.map((t) => [Array.from(t.times), Array.from(t.values)]) };
+        };
+        const ours = run(S), theirs = run(THREE);
+        assert.deepEqual(ours.calls, theirs.calls);
+        assert.deepEqual(ours.calls, ['trim b.x 0 1', 'trim c.x 0 1', 'optimize b.x', 'optimize c.x', 'validate b.x']);
+        assert.equal(ours.valid, false);
+        assert.ok(ours.trimmed && ours.optimized);
+        assert.deepEqual(ours.tracks, theirs.tracks);
+        // Without an override the clip's tracks are still trimmed and optimised.
+        const plain = (L) => Array.from(new L.AnimationClip('p', 1, [new L.NumberKeyframeTrack('a.x', [0, 0.5, 1, 2], [0, 0, 0, 3])])
+            .trim().optimize().tracks[0].times);
+        assert.deepEqual(plain(S), plain(THREE));
+        assert.ok(plain(S).length < 4);
     });
 
     it('a custom property on a plain object (no scene graph) and a hand-made PropertyMixer', () => {

@@ -45,6 +45,7 @@ const S = ready ? await loadShimOver(pkgDir) : null;
 const THREE = ready ? await import(pathToFileURL(join(threePath, 'build/three.module.js')).href) : null;
 const TU = ready ? await import(pathToFileURL(join(threePath, 'examples/jsm/utils/BufferGeometryUtils.js')).href) : null;
 const skip = !ready && `no wasm in ${pkgDir} or no three`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // three.js logs when an interleaved attribute is cloned or serialized
 // without shared data; the shim does not.

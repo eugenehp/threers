@@ -12,6 +12,7 @@ import { existsSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ATTRIBUTE_HELPERS, shimKernels } from './shim-kernels.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const shim = readFileSync(join(repo, 'web/threejs-shim.js'), 'utf8');
@@ -60,6 +61,8 @@ class WebBufferGeometry {
   polygonCounts() { return this.polygons ?? undefined; }
   getAttributeArray(name) { return this.attrs[name]?.array; }
   getAttributeItemSize(name) { return this.attrs[name]?.itemSize; }
+  attributeNames() { return Object.keys(this.attrs); }
+  groupsArray() { return new Uint32Array(0); }
   // A canned "result": one quad, its two triangles and grouping.
   subdivide(levels, sharpBoundary) {
     wasmCalls.push(['subdivide', levels, sharpBoundary]);
@@ -86,10 +89,13 @@ class WebBufferGeometry {
 }
 const MathUtils = { generateUUID: () => 'uuid' };
 /// The shim's geometry classes over the stub wasm handles.
-const shimSrc = ['_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry']
+/// Their attribute and geometry kernels are a real wasm build's.
+const K = await shimKernels();
+if (!K) throw new Error('no wasm build for the attribute kernels (web/scripts/build-test-pkg.sh)');
+const shimSrc = [...ATTRIBUTE_HELPERS, '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry', '_fillFromWasm']
   .map((n) => extract(shim, n)).join('\n');
-const loadStubbed = (wasm) => new Function('WebBufferAttribute', 'WebBufferGeometry', 'MathUtils',
-  `${shimSrc}\nreturn { BufferAttribute, BufferGeometry };`)(wasm.WebBufferAttribute, wasm.WebBufferGeometry, MathUtils);
+const loadStubbed = (wasm) => new Function(...K.names, 'WebBufferAttribute', 'WebBufferGeometry', 'MathUtils',
+  `${shimSrc}\nreturn { BufferAttribute, BufferGeometry };`)(...K.values, wasm.WebBufferAttribute, wasm.WebBufferGeometry, MathUtils);
 const { BufferAttribute, BufferGeometry } = loadStubbed({ WebBufferAttribute, WebBufferGeometry });
 
 /// Three unit quads in a row along x, each two triangles fanned from its
@@ -195,6 +201,7 @@ async function loadShimOver(dir) {
 const real = existsSync(join(pkgDir, 'threers_bg.wasm')) ? await loadShimOver(pkgDir) : null;
 const S = real?.S;
 const skipReal = !real && `${pkgDir} missing, or predates subdivide / the scene-graph mirror`;
+if (skipReal && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skipReal}`);
 
 describe('shim Raycaster: polygonIndex', { skip: skipReal }, () => {
   const cast = (x, y, geometry) => new S.Raycaster(new S.Vector3(x, y, 1), new S.Vector3(0, 0, -1))

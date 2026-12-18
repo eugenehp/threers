@@ -1,6 +1,7 @@
-// The shim's `WebGLRenderer` sizing / viewport / clear-colour surface, tested
-// without a wasm build: the classes are lifted out of the shim source and run
-// against stubbed wasm handles, as in svg-renderer.test.mjs. What the wasm side
+// The shim's `WebGLRenderer` sizing / viewport / clear-colour surface: the
+// classes are lifted out of the shim source and run against stubbed wasm
+// handles, as in svg-renderer.test.mjs, with `Color`'s kernels from a real
+// wasm build (skipped when there is none). What the wasm side
 // then does with the calls is covered by the browser suites (tests/webgl.rs,
 // tests/webgpu.rs). The polygon-aware `WireframeGeometry` / `EdgesGeometry` are
 // Rust now, so they run over a real wasm build (`THREERS_PKG_DIR`, else
@@ -11,6 +12,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ATTRIBUTE_HELPERS, shimKernels } from './shim-kernels.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const shim = readFileSync(join(repo, 'web/threejs-shim.js'), 'utf8');
@@ -80,22 +82,32 @@ const MathUtils = { generateUUID: () => 'uuid' };
 class Object3D {}
 // `renderer.xr`: a session that never starts, which is all these tests see of it.
 class WebXRManager { constructor() { this._x = null; this.isPresenting = false; } }
+// `BufferGeometry.translate` goes through `applyMatrix4`, as in three.js; the
+// geometry here moves only by translations.
+class Matrix4 {
+  constructor() { this.isMatrix4 = true; this.elements = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }
+  makeTranslation(x, y, z) { this.elements = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]; return this; }
+}
 const src = [
   'Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
-  '_clearColorHex', '_liveRenderers', '_forEachRenderer', '_lodReadBack', 'WebGLRenderer', '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry',
+  '_clearColorHex', '_liveRenderers', '_forEachRenderer', '_lodReadBack', 'WebGLRenderer', ...ATTRIBUTE_HELPERS, '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry',
 ].map(extract).join('\n');
+// `Color` computes in Rust: the shim's kernels from a real wasm build.
+const K = await shimKernels();
+const noWasm = !K && 'no wasm build for the Color kernels';
+if (noWasm && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${noWasm}`);
 const mod = new Function(
-  'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBufferAttribute',
-  'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'MathUtils', 'Object3D', 'WebXRManager',
+  ...(K?.names ?? []), 'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBufferAttribute',
+  'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'MathUtils', 'Object3D', 'WebXRManager', 'Matrix4',
   `${src}\nreturn { WebGLRenderer, BufferGeometry, BufferAttribute, Color, Vector2, Vector4 };`,
-)(WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBufferAttribute,
-  WebBufferGeometry, _wasmReady, initThreers, _optional, MathUtils, Object3D, WebXRManager);
+)(...(K?.values ?? []), WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBufferAttribute,
+  WebBufferGeometry, _wasmReady, initThreers, _optional, MathUtils, Object3D, WebXRManager, Matrix4);
 const { WebGLRenderer, BufferGeometry, BufferAttribute, Color, Vector2, Vector4 } = mod;
 
 const canvas = () => ({ width: 300, height: 150, style: {} });
 const sawCalls = (name) => calls.filter((c) => c[0] === name);
 
-describe('shim WebGLRenderer antialias (three.js parameters)', () => {
+describe('shim WebGLRenderer antialias (three.js parameters)', { skip: noWasm }, () => {
   it('is off by default, as in three.js', async () => {
     calls = [];
     await WebGLRenderer.create(canvas());
@@ -111,7 +123,7 @@ describe('shim WebGLRenderer antialias (three.js parameters)', () => {
   });
 });
 
-describe('shim WebGLRenderer threers extras', () => {
+describe('shim WebGLRenderer threers extras', { skip: noWasm }, () => {
   it('specularAntialiasing and reflectiveTransparency start off and reach wasm', async () => {
     const r = await WebGLRenderer.create(canvas());
     calls = [];
@@ -126,7 +138,7 @@ describe('shim WebGLRenderer threers extras', () => {
   });
 });
 
-describe('shim WebGLRenderer sizing (three.js r165 semantics)', () => {
+describe('shim WebGLRenderer sizing (three.js r165 semantics)', { skip: noWasm }, () => {
   let r, c;
   beforeEach(async () => {
     c = canvas();
@@ -200,7 +212,7 @@ describe('shim WebGLRenderer sizing (three.js r165 semantics)', () => {
   });
 });
 
-describe('shim WebGLRenderer clear colour', () => {
+describe('shim WebGLRenderer clear colour', { skip: noWasm }, () => {
   let r;
   beforeEach(async () => {
     r = await WebGLRenderer.create(canvas());
@@ -347,17 +359,19 @@ if (existsSync(join(pkgDir, 'threers.js')) && existsSync(join(pkgDir, 'threers_b
   pkg.initSync({ module: readFileSync(join(pkgDir, 'threers_bg.wasm')) });
   if (typeof pkg.WebGeometry?.wireframe === 'function') real = pkg;
 }
+const skipReal = !real && `no wasm build with WebGeometry.wireframe in ${pkgDir}`;
+if (skipReal && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skipReal}`);
 /// The shim's geometry classes over `pkg`'s real wasm handles.
 function loadReal(pkg) {
-  const names = ['Vector2', 'Vector3', '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry', '_primitive', 'BoxGeometry',
+  const names = ['Vector2', 'Vector3', ...ATTRIBUTE_HELPERS, '_D_GEOMETRY', '_notifyUsers', '_DrawRange', '_attrPacked', 'BufferAttribute', 'BufferGeometry', '_primitive', 'BoxGeometry',
     '_fillFromWasm', '_wasmSourceOf', '_edgesFromWasm', 'EdgesGeometry', 'WireframeGeometry'];
-  return new Function('WebBufferAttribute', 'WebBufferGeometry', 'WebGeometry', 'WebVector2', 'WebVector3', 'MathUtils',
+  return new Function(...K.names, 'WebBufferAttribute', 'WebBufferGeometry', 'WebGeometry', 'WebVector2', 'WebVector3', 'MathUtils',
     `${names.map(extract).join('\n')}\nreturn { BufferGeometry, BufferAttribute, BoxGeometry, EdgesGeometry, WireframeGeometry };`,
-  )(pkg.WebBufferAttribute, pkg.WebBufferGeometry, pkg.WebGeometry, pkg.WebVector2, pkg.WebVector3, MathUtils);
+  )(...K.values, pkg.WebBufferAttribute, pkg.WebBufferGeometry, pkg.WebGeometry, pkg.WebVector2, pkg.WebVector3, MathUtils);
 }
 
 describe('shim WireframeGeometry / EdgesGeometry with polygons (real wasm)',
-  { skip: !real && `no wasm build with WebGeometry.wireframe in ${pkgDir}` }, () => {
+  { skip: skipReal }, () => {
   const w = real && loadReal(real);
   /// `quad()` rebuilt with the real-wasm classes.
   const rquad = (o = {}) => {
@@ -414,7 +428,7 @@ describe('shim WireframeGeometry / EdgesGeometry with polygons (real wasm)',
   });
 });
 
-describe('shim WebGLRenderer animation loop (GPU backpressure)', () => {
+describe('shim WebGLRenderer animation loop (GPU backpressure)', { skip: noWasm }, () => {
   // display frames run by hand: `requestAnimationFrame` queues, `frame(t)` runs one
   let queued = [];
   globalThis.requestAnimationFrame = (f) => { queued.push(f); return queued.length; };

@@ -43,6 +43,7 @@ const addons = ready ? {
   TextGeometry: (await import(pathToFileURL(join(threePath, 'examples/jsm/geometries/TextGeometry.js')).href)).TextGeometry,
 } : null;
 const skip = !T && `no wasm with shape bindings in ${pkgDir}`;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 /// The same shape built through either library.
 function mixed(L) {

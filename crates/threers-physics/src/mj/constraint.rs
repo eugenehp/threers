@@ -591,6 +591,22 @@ fn instantiate_contact(m: &Model, d: &mut Data) {
     }
     let nv = m.nv;
     let pyramid = m.opt.cone == Cone::Pyramidal;
+    // Passive flex contacts (`mj_nc`): flex against flex, or against
+    // geometry welded to the world, when either flex asks for it — springs
+    // in the implicit metric, not rows.
+    for c in &mut d.contacts {
+        let wants = c.flex.iter().any(|f| f.is_some_and(|f| m.flexes[f].exact.passive));
+        let mut ok = c.flex[0].is_some() && c.flex[1].is_some();
+        for s in 0..2 {
+            if !ok && c.flex[s].is_none() && c.geom[s] != usize::MAX {
+                ok = m.bodies[m.geoms[c.geom[s]].body].weldid == 0;
+            }
+        }
+        if wants && ok {
+            c.efc_address = None;
+            c.exclude = 4;
+        }
+    }
     for i in 0..d.contacts.len() {
         if d.contacts[i].exclude != 0 {
             continue;

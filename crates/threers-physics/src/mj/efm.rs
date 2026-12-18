@@ -52,7 +52,7 @@ pub fn flex_cg(m: &Model) -> bool {
         && matches!(m.opt.integrator, Integrator::Implicit | Integrator::ImplicitFast)
         && m.opt.cone != Cone::Elliptic
         && !m.opt.sleep
-        && implicit_stiffness(m)
+        && (implicit_stiffness(m) || m.flexes.iter().any(|f| !f.rigid && f.exact.passive))
 }
 
 fn implicit_stiffness(m: &Model) -> bool {
@@ -420,14 +420,24 @@ fn stretch_mul(m: &Model, d: &Data, res: &mut [f64], vec: &[f64], s1: f64, s2: f
 /// `mjd_flexStiff_assemble`: `K = (s1 + s2·damping)·(K_bend + K_stretch)`
 /// (and the interpolated flexes' negated corotated blocks, given `krot`)
 /// into dof-level CSR; `None` when no vertex takes part.
-pub fn assemble(m: &Model, d: &Data, s1: f64, s2: f64, bend: bool, stretch: bool, krot: Option<&[Vec<Vec<f64>>]>) -> Option<Csr> {
+#[allow(clippy::too_many_arguments)]
+pub fn assemble(
+    m: &Model,
+    d: &Data,
+    s1: f64,
+    s2: f64,
+    bend: bool,
+    stretch: bool,
+    contact: bool,
+    krot: Option<&[Vec<Vec<f64>>]>,
+) -> Option<Csr> {
     let nv = m.nv;
     // Slots: participating vertices (flex order), then interpolated nodes.
     let mut vslot: Vec<Vec<Option<usize>>> = m.flexes.iter().map(|f| vec![None; f.vertbody.len()]).collect();
     let mut nslot: Vec<Vec<Option<usize>>> = m.flexes.iter().map(|f| vec![None; f.nodebody.len()]).collect();
     let mut vdof: Vec<usize> = Vec::new();
     for (fi, f) in m.flexes.iter().enumerate() {
-        if !stiff_active(f, bend, stretch) {
+        if !participates(f, bend, stretch, contact) {
             continue;
         }
         for (v, &b) in f.vertbody.iter().enumerate() {
@@ -509,6 +519,24 @@ pub fn assemble(m: &Model, d: &Data, s1: f64, s2: f64, bend: bool, stretch: bool
                         }
                     }
                 }
+            }
+        }
+    }
+    // Passive contacts make their vertices mutual neighbours.
+    let passive: Vec<(Vec<usize>, usize)> = if contact {
+        d.contacts
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.exclude == 4)
+            .map(|(i, c)| (contact_slots(m, c, &vslot), i))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (cs, _) in &passive {
+        for &a in cs {
+            for &b in cs {
+                cand[a].push(b);
             }
         }
     }
@@ -707,7 +735,157 @@ pub fn assemble(m: &Model, d: &Data, s1: f64, s2: f64, bend: bool, stretch: bool
             }
         }
     }
+    // Passive contacts: `k·Jᵀ·J` over the normal row, in full.
+    let mut dof2slot = vec![usize::MAX; nv];
+    for (sl, &dof) in vdof.iter().enumerate() {
+        for k in 0..3 {
+            dof2slot[dof + k] = sl;
+        }
+    }
+    for (cs, i) in &passive {
+        if cs.is_empty() {
+            continue;
+        }
+        let c = &d.contacts[*i];
+        let k = contact_stiffness(m, d, c);
+        if k <= 0.0 {
+            continue;
+        }
+        let Some(jn) = normal_row(m, d, c) else { continue };
+        let mut w = vec![0.0; 3 * nvert];
+        for (dof, &x) in jn.iter().enumerate() {
+            let sl = dof2slot[dof];
+            if sl != usize::MAX && x != 0.0 {
+                w[3 * sl + (dof - vdof[sl])] = x;
+            }
+        }
+        for &a in cs {
+            for &b in cs {
+                let p = pos(a, b);
+                for r in 0..3 {
+                    for cc in 0..3 {
+                        val[rowadr[vdof[a] + r] + 3 * p + cc] += s1 * k * w[3 * a + r] * w[3 * b + cc];
+                    }
+                }
+            }
+        }
+    }
     Some(Csr { rownnz, rowadr, colind, val })
+}
+
+/// `flexMetric_participates`: stiffness, or passive contacts.
+fn participates(f: &super::flex::Flex, bend: bool, stretch: bool, contact: bool) -> bool {
+    stiff_active(f, bend, stretch) || (contact && f.exact.passive && !f.rigid && f.order == 0 && f.dim >= 2)
+}
+
+/// `flexPassiveContact_any`.
+fn passive_any(m: &Model) -> bool {
+    m.flexes.iter().any(|f| f.order == 0 && !f.rigid && f.dim >= 2 && f.exact.passive)
+}
+
+/// A contact side's flex vertices: the vertex, or the element's.
+fn contact_verts(m: &Model, c: &super::constraint::Contact, side: usize) -> Vec<usize> {
+    let Some(fi) = c.flex[side] else { return Vec::new() };
+    let f = &m.flexes[fi];
+    if let Some(v) = c.vert[side] {
+        vec![v]
+    } else if let Some(e) = c.elem[side] {
+        let n = f.dim + 1;
+        f.elem[n * e..n * (e + 1)].to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// `contactFlexSlots`: the metric slots a passive contact couples.
+fn contact_slots(m: &Model, c: &super::constraint::Contact, vslot: &[Vec<Option<usize>>]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for side in 0..2 {
+        let Some(fi) = c.flex[side] else { continue };
+        for v in contact_verts(m, c, side) {
+            if let Some(sl) = vslot[fi][v]
+                && !out.contains(&sl)
+                && out.len() < 8
+            {
+                out.push(sl);
+            }
+        }
+    }
+    out
+}
+
+/// `mjd_flexContactStiffness`: `ω²·m_min`, the smallest mass among the
+/// contact's three-slide vertices.
+pub fn contact_stiffness(m: &Model, d: &Data, c: &super::constraint::Contact) -> f64 {
+    let mut mmin = 0.0;
+    for side in 0..2 {
+        let Some(fi) = c.flex[side] else { continue };
+        let f = &m.flexes[fi];
+        for v in contact_verts(m, c, side) {
+            let b = f.vertbody[v];
+            if m.bodies[b].dofnum != 3 {
+                continue;
+            }
+            let da = m.bodies[b].dofadr;
+            let mv = d.m[da * m.nv + da];
+            if mv > 0.0 && (mmin == 0.0 || mv < mmin) {
+                mmin = mv;
+            }
+        }
+    }
+    5e7 * mmin
+}
+
+/// The contact's normal Jacobian row (frame row 0 times `J₂ − J₁`).
+fn normal_row(m: &Model, d: &Data, c: &super::constraint::Contact) -> Option<Vec<f64>> {
+    let nv = m.nv;
+    let (jd, _) = c.jac_dif(m, d)?;
+    Some((0..nv).map(|k| (0..3).map(|a| c.frame[a] * jd[a * nv + k]).sum()).collect())
+}
+
+/// `res += scale·Σ k·Jᵀ·J·vec` over the passive contacts (`mjd_flexContact_mul`).
+fn contact_mul(m: &Model, d: &Data, res: &mut [f64], vec: &[f64], scale: f64) {
+    for c in &d.contacts {
+        if c.exclude != 4 {
+            continue;
+        }
+        let k = contact_stiffness(m, d, c);
+        if k <= 0.0 {
+            continue;
+        }
+        let Some(jn) = normal_row(m, d, c) else { continue };
+        let mut jv = 0.0;
+        for (a, &x) in jn.iter().enumerate() {
+            jv += x * vec[a];
+        }
+        let s = scale * k * jv;
+        for (a, &x) in jn.iter().enumerate() {
+            res[a] += s * x;
+        }
+    }
+}
+
+/// `mj_contactPassive`: each passive contact a spring along its normal,
+/// `−k·dist`, into `qfrc_spring`.
+pub fn contact_passive(m: &Model, d: &mut Data) {
+    if !m.opt.contact || m.nv == 0 {
+        return;
+    }
+    for i in 0..d.contacts.len() {
+        if d.contacts[i].exclude != 4 {
+            continue;
+        }
+        d.contacts[i].efc_address = None;
+        let c = &d.contacts[i];
+        let Some(jn) = normal_row(m, d, c) else {
+            d.contacts[i].exclude = 3;
+            continue;
+        };
+        let scl = -contact_stiffness(m, d, c) * c.dist;
+        for (k, x) in jn.iter().enumerate() {
+            d.qfrc_spring[k] += x * scl;
+        }
+    }
 }
 
 /// `mjd_effBuild`: this step's metric, or none.
@@ -719,8 +897,8 @@ pub fn build(m: &Model, d: &mut Data) {
     let h = m.opt.timestep;
     let krot = cache_krot(m, d);
     let use_krot = interp_assemblable(m);
-    let csr = if stiff_any(m, use_krot) {
-        assemble(m, d, h * h, h, true, true, if use_krot { Some(&krot) } else { None })
+    let csr = if stiff_any(m, use_krot) || passive_any(m) {
+        assemble(m, d, h * h, h, true, true, true, if use_krot { Some(&krot) } else { None })
     } else {
         None
     };
@@ -883,6 +1061,7 @@ pub fn shift(m: &Model, d: &mut Data) {
     interp_mul(m, d, &mut c, &qvel, h, 0.0, &e.krot);
     bend_mul(m, d, &mut c, &qvel, -h, 0.0);
     stretch_mul(m, d, &mut c, &qvel, -h, 0.0);
+    contact_mul(m, d, &mut c, &qvel, -h);
     d.efm.as_mut().unwrap().c = c;
 }
 
@@ -907,7 +1086,7 @@ pub fn set_const(m: &mut Model, d: &Data) {
     if nbd == 0 {
         return;
     }
-    let Some(k) = assemble(m, d, h * h, h, true, false, None) else { return };
+    let Some(k) = assemble(m, d, h * h, h, true, false, false, None) else { return };
     let mut dofrow = vec![usize::MAX; m.nv];
     for (r, &dd) in dofid.iter().enumerate() {
         dofrow[dd] = r;

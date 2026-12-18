@@ -66,6 +66,7 @@ const BVH = loaded?.bvh ?? null;
 const THREE = ready ? await import(pathToFileURL(threePath).href) : null;
 const skip = !ready ? 'three@0.165 or a wasm build is missing'
   : !S ? `the wasm build in ${pkgDir} predates the scene-graph mirror (no WebDragControls)` : false;
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 // ---- scenes, built the same way in both libraries ----
 

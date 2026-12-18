@@ -51,6 +51,7 @@
     "test:video-export": "node scripts/test-video-export.mjs"
   },
   "devDependencies": {
+    "acorn": "^8.19.2",
     "puppeteer-core": "^24.43.1",
     "three": "^0.165.0",
     "typescript": "^5.8.0"

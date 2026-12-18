@@ -231,6 +231,16 @@ wasm-bindgen \
     --remove-name-section \
     --remove-producers-section
 
+# Bind the `Math.*` imports (js_sys::Math::sin etc., which the shim's math
+# kernels call) to the functions themselves instead of wasm-bindgen's
+# `function(arg0) { const ret = Math.sin(arg0); return ret; }`: V8 calls a
+# builtin imported directly about twice as fast (~8 vs ~16 ns a call), and it
+# is the same function, so every result is the same to the bit. (Rust's libm
+# can't stand in: it differs from Node 26's Math.* by an ulp on 0.1–5% of
+# inputs, for every one of these functions.)
+perl -0pi -e 's/(__wbg_(sin|cos|tan|asin|acos|atan2|exp|log|pow)_[0-9a-f]+): function\(([a-z0-9, ]*)\) \{\s*const ret = Math\.\2\(\3\);\s*return ret;\s*\}/$1: Math.$2/g' web/pkg/threers.js
+grep -q "const ret = Math\.sin(" web/pkg/threers.js && { echo "build.sh: Math.sin import still wrapped; update the rewrite for this wasm-bindgen"; exit 1; }
+
 # --- wasm-opt -------------------------------------------------------------
 #
 # Part of the toolchain rather than something that happens to be installed: it
@@ -251,6 +261,14 @@ wasm-bindgen \
 # costs more than the compile saves. It runs by default because the file and the
 # compile are the parts this project controls; set WASM_OPT=0 when serving
 # compressed and optimising for transfer above all.
+#
+# -Oz rather than -O3 holds for speed too, where the shim's math is concerned
+# (2026-12, mini, Node 26, ns per bare export call): -O3 gave nothing on the
+# Matrix4 kernels (m4Multiply 16.1 vs 15.3–17.4) and was slower on the
+# Quaternion ones that call Math.sin/cos (quatSetFromEuler 63 vs 78), for 100 KB
+# more. A whole-crate opt-level 3 build measured the same as `z` there, so the
+# shim kernels are not split into an opt-level-3 crate either: once written
+# straight-line (src/three_shim/math/ops.rs), the JS–wasm call is their cost.
 #
 # The `--enable-*` flags are not optional: wasm-bindgen's output uses features
 # wasm-opt will not assume, and without them it refuses the input with a
@@ -304,7 +322,7 @@ fi
 
 echo "==> Patching WebGPU device limits for browser compatibility..."
 MESH_BVH="${MESH_BVH:-}" BVH_CSG="${BVH_CSG:-}" NURBS="${NURBS:-}" \
-  "$WEB/post-build.sh"
+  bash "$WEB/post-build.sh"
 
 # Record which variant this pkg/ is so staging scripts can assert.
 echo "${VARIANT:-custom}" > web/pkg/variant.txt

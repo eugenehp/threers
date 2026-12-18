@@ -185,6 +185,7 @@ pub fn passive(m: &Model, d: &mut Data) {
         }
     }
     let fluid = fluid(m, d);
+    super::efm::contact_passive(m, d);
     let adhesion = constraint::adhesion_force(m, d);
     let mut plugin = vec![0.0; nv];
     cable_forces(m, d, &mut plugin);

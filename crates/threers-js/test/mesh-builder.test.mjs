@@ -29,6 +29,7 @@ async function loadShim(dir) {
 const have = existsSync(join(pkgDir, 'threers_bg.wasm'));
 const THREE = have ? await loadShim(pkgDir) : null;
 const skip = THREE ? false : 'needs a wasm build with MeshBuilder (web/build.sh, or THREERS_PKG_DIR)';
+if (skip && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${skip}`);
 
 function faceY(g, t) {
   const p = g.attributes.position.array, i = g.index.array;

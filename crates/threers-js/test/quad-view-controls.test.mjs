@@ -1,15 +1,17 @@
 // The shim's `QuadView.connect` (pointer events → the wasm `WebQuadView`
 // interaction bindings) and `renderer.shadowMap.autoUpdate / needsUpdate`,
-// tested without a wasm build: the classes are lifted out of the shim source
-// and run against stubbed wasm handles and a stubbed DOM element, as in
-// webgl-renderer.test.mjs. The logic behind the bindings is unit-tested in
-// Rust (`helpers::quad_view_controls`) and in the browser suites.
+// tested with stubbed wasm handles: the classes are lifted out of the shim
+// source and run against them and a stubbed DOM element, as in
+// webgl-renderer.test.mjs, with `Color`'s kernels from a real wasm build. The
+// logic behind the bindings is unit-tested in Rust
+// (`helpers::quad_view_controls`) and in the browser suites.
 
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shimKernels } from './shim-kernels.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 const shim = readFileSync(join(repo, 'web/threejs-shim.js'), 'utf8');
@@ -71,11 +73,15 @@ class WebXRManager { constructor() { this._x = null; this.isPresenting = false; 
 
 const src = ['Vector2', 'Vector3', 'Vector4', 'Color', '_color', '_DEFAULT_SCENE_BACKGROUND',
   '_clearColorHex', '_liveRenderers', '_forEachRenderer', 'WebGLRenderer', 'QuadView'].map(extract).join('\n');
+// `Color` computes in Rust: the shim's kernels from a real wasm build.
+const K = await shimKernels();
+const noWasm = !K && 'no wasm build for the Color kernels';
+if (noWasm && process.env.THREERS_REQUIRE_PKG) throw new Error(`THREERS_REQUIRE_PKG is set, but: ${noWasm}`);
 const mod = new Function(
-  'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBox3',
+  ...(K?.names ?? []), 'WebColor', 'WebRenderer', 'WebVector2', 'WebVector3', 'WebVector4', 'WebBox3',
   'WebBufferAttribute', 'WebBufferGeometry', '_wasmReady', 'initThreers', '_optional', 'WebXRManager',
   `${src}\nreturn { QuadView, WebGLRenderer, Vector3 };`,
-)(WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBox3, WebBufferAttribute,
+)(...(K?.values ?? []), WebColor, WebRenderer, WebVector2, WebVector3, WebVector4, WebBox3, WebBufferAttribute,
   WebBufferGeometry, _wasmReady, initThreers, _optional, WebXRManager);
 const { QuadView, WebGLRenderer, Vector3 } = mod;
 
@@ -109,7 +115,7 @@ function camera() {
 
 const ev = (o) => ({ preventDefault() { this.prevented = true; }, pointerId: 7, button: 0, ...o });
 
-describe('shim QuadView.connect', () => {
+describe('shim QuadView.connect', { skip: noWasm }, () => {
   beforeEach(() => { calls = []; });
 
   it('routes a drag to the wasm bindings in canvas coordinates and syncs the camera back', () => {
@@ -180,7 +186,7 @@ describe('shim QuadView.connect', () => {
   });
 });
 
-describe('shim renderer.shadowMap', () => {
+describe('shim renderer.shadowMap', { skip: noWasm }, () => {
   it('forwards autoUpdate and needsUpdate to wasm', async () => {
     const r = await WebGLRenderer.create({ width: 300, height: 150, style: {} });
     assert.equal(r.shadowMap.enabled, true);

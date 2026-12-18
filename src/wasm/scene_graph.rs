@@ -1252,14 +1252,36 @@ pub struct WebDragControls {
     inner: crate::controls::DragControls,
 }
 
-/// A drag outcome for JS: `{ events: [{ type, objectId }], cursor }`.
-fn outcome_to_js(o: &crate::controls::DragOutcome) -> JsValue {
+/// A drag outcome for JS: `{ events: [{ type, objectId, pose? }], cursor }`,
+/// where a `drag` event's `pose` is `{ field, value }`, what the object
+/// takes from its node afterwards (`scene`: where the node is).
+fn outcome_to_js(
+    o: &crate::controls::DragOutcome,
+    scene: Option<&crate::Scene>,
+    mode: crate::controls::DragMode,
+) -> JsValue {
     let out = js_sys::Object::new();
     let events = js_sys::Array::new();
     for e in &o.events {
         let ev = js_sys::Object::new();
         js_set(&ev, "type", &JsValue::from_str(e.kind()));
         js_set(&ev, "objectId", &object_id_to_f64(e.object()).into());
+        let node = match e {
+            crate::controls::DragEvent::Drag(id) => scene.and_then(|s| s.get(*id)),
+            _ => None,
+        };
+        if let Some(n) = node {
+            let (p, q) = (n.position, n.quaternion);
+            let (field, value) = crate::three_shim::controls::gizmo::drag_pose(
+                mode == crate::controls::DragMode::Rotate,
+                [p.x as f64, p.y as f64, p.z as f64],
+                [q.x as f64, q.y as f64, q.z as f64, q.w as f64],
+            );
+            let pose = js_sys::Object::new();
+            js_set(&pose, "field", &JsValue::from_str(field));
+            js_set(&pose, "value", &js_sys::Float64Array::from(&value[..]).into());
+            js_set(&ev, "pose", &pose.into());
+        }
         events.push(&ev.into());
     }
     js_set(&out, "events", &events.into());
@@ -1368,7 +1390,7 @@ impl WebDragControls {
             hit,
             &cam,
         );
-        outcome_to_js(&o)
+        outcome_to_js(&o, Some(&scene.inner), self.inner.mode)
     }
 
     /// `pointermove` at NDC `(x, y)`. With nothing selected and `hover`
@@ -1395,12 +1417,12 @@ impl WebDragControls {
             hover_hit,
             &cam,
         );
-        outcome_to_js(&o)
+        outcome_to_js(&o, Some(&scene.inner), self.inner.mode)
     }
 
     /// `pointerup` / `pointerleave`.
     #[wasm_bindgen(js_name = pointerCancel)]
     pub fn pointer_cancel(&mut self) -> JsValue {
-        outcome_to_js(&self.inner.pointer_cancel())
+        outcome_to_js(&self.inner.pointer_cancel(), None, self.inner.mode)
     }
 }
