@@ -1,0 +1,31 @@
+<mujoco model="actuator_groups">
+  <!-- `actuatorgroupdisable`: actuators in switched-off groups apply no
+       force and their activations hold — a filtered servo and a DC motor
+       off, a plain motor on. Implicit, so their derivatives are left out
+       too. -->
+  <option timestep="0.002" integrator="implicit" actuatorgroupdisable="1 2"/>
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="ja" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.3"/>
+    </body>
+    <body name="b" pos="0.6 0 1">
+      <joint name="jb" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.3"/>
+    </body>
+    <body name="c" pos="1.2 0 1">
+      <joint name="jc" type="hinge" axis="1 0 0"/>
+      <geom type="box" size="0.05 0.2 0.02" mass="0.3"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="on" joint="ja" group="0" gear="0.5" ctrlrange="-1 1"/>
+    <position name="off" joint="jb" group="1" kp="20" kv="1" timeconst="0.05" ctrlrange="-1 1"/>
+    <dcmotor name="dc" joint="jc" group="2" resistance="2" motorconst="0.05" ctrlrange="-12 12"/>
+  </actuator>
+  <sensor>
+    <actuatorfrc actuator="on"/>
+    <actuatorfrc actuator="off"/>
+    <actuatorfrc actuator="dc"/>
+  </sensor>
+</mujoco>

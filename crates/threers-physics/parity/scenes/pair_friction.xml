@@ -1,0 +1,25 @@
+<mujoco model="pair_friction">
+  <!-- Explicit contact pairs with their own frictional solref
+       (`solreffriction`): two boxes pushed across the floor, elliptic
+       cones, each touching it only through its pair — one with a time
+       constant, one with direct stiffness and damping. -->
+  <option timestep="0.002" cone="elliptic" impratio="5"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1" contype="0" conaffinity="0"/>
+    <body name="a" pos="-0.3 0 0.05">
+      <freejoint/>
+      <geom name="ga" type="box" size="0.05 0.05 0.05" mass="1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="b" pos="0.3 0 0.05" euler="0 0 30">
+      <freejoint/>
+      <geom name="gb" type="box" size="0.06 0.04 0.05" mass="1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <contact>
+    <pair geom1="floor" geom2="ga" condim="4" friction="0.6 0.6 0.02" solreffriction="0.05 0.5"/>
+    <pair geom1="floor" geom2="gb" condim="6" friction="0.5 0.5 0.01 0.001 0.001" solreffriction="-3000 -20"/>
+  </contact>
+  <keyframe>
+    <key qvel="1.5 0.3 0 0 0 2  -1 0.5 0 0 0 -3"/>
+  </keyframe>
+</mujoco>

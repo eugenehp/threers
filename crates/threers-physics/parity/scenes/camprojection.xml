@@ -1,0 +1,34 @@
+<mujoco model="camprojection">
+  <!-- The `camprojection` sensor and MuJoCo's camera modes: a swinging
+       target site seen by a camera fixed on a moving body, tracking ones
+       (track, trackcom), aimed ones (targetbody, targetbodycom), one with
+       a focal length and sensor size, the rest by field of view. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <camera name="aim" pos="1 -1 1.5" mode="targetbody" target="pend" resolution="640 480" fovy="50"/>
+    <camera name="aimcom" pos="-1 -1.2 1.2" mode="targetbodycom" target="base" resolution="320 240"/>
+    <body name="base" pos="0 0 1">
+      <joint name="spin" type="hinge" axis="0 0 1" damping="0.01"/>
+      <geom type="box" size="0.1 0.05 0.02" mass="0.5"/>
+      <camera name="onbody" pos="0.3 -0.6 0.2" xyaxes="1 0.3 0 0 0.2 1" resolution="800 600"
+              focal="0.01 0.012" sensorsize="0.02 0.015"/>
+      <camera name="track" pos="0 -1 0.3" xyaxes="1 0 0 0 0.3 1" mode="track" resolution="400 400"/>
+      <body name="pend" pos="0.15 0 0">
+        <joint name="swing" type="hinge" axis="1 0 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.3" size="0.02" mass="0.2"/>
+        <site name="target" pos="0 0.01 -0.3"/>
+        <camera name="trackcom" pos="0 -0.8 0" mode="trackcom" resolution="300 200"/>
+      </body>
+    </body>
+  </worldbody>
+  <keyframe>
+    <key qvel="1.5 2"/>
+  </keyframe>
+  <sensor>
+    <camprojection site="target" camera="aim"/>
+    <camprojection site="target" camera="aimcom"/>
+    <camprojection site="target" camera="onbody"/>
+    <camprojection site="target" camera="track"/>
+    <camprojection site="target" camera="trackcom"/>
+  </sensor>
+</mujoco>

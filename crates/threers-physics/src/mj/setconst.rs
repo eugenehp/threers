@@ -13,6 +13,16 @@ pub fn set_const(m: &mut Model) {
     d.qpos = m.qpos0.clone();
     smooth::kinematics(m, &mut d);
     smooth::com_pos(m, &mut d);
+    smooth::camlight(m, &mut d, true);
+    // Cameras' offsets from their bodies and targets, and their frames,
+    // at the reference pose.
+    for i in 0..m.cameras.len() {
+        let (id, id1) = (m.cameras[i].body, m.cameras[i].target);
+        let c = &mut m.cameras[i];
+        c.pos0 = sub(d.cam_xpos[i], d.xpos[id]);
+        c.poscom0 = sub(d.cam_xpos[i], d.subtree_com[id1.unwrap_or(id)]);
+        c.mat0 = d.cam_xmat[i];
+    }
     // Flexes: their elements, edges and elasticity from the model's pose.
     super::flex::finish(m, &d);
     d.flexvert_xpos = m

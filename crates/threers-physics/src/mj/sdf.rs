@@ -736,6 +736,9 @@ pub fn flex_sdf(m: &Model, d: &Data, g: usize, fi: usize) -> Vec<(SdfContact, us
 /// A geom's box in its own frame, `[center, half-size]` (`geom_aabb`).
 pub fn geom_aabb(m: &Model, g: usize) -> [f64; 6] {
     let geom = &m.geoms[g];
+    if let Some(a) = geom.aabb {
+        return a;
+    }
     let s = geom.size;
     let aamm = match geom.ty {
         GeomType::Sphere => [-s[0], -s[0], -s[0], s[0], s[0], s[0]],

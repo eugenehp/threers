@@ -83,6 +83,28 @@ int main(int argc, char** argv) {
   // MuJoCo's first-party plugins (elasticity, actuators, sensors), when built.
   const char* plugins = getenv("MUJOCO_PLUGIN_DIR");
   if (plugins) mj_loadAllPluginLibraries(plugins, NULL);
+  // The scene as MuJoCo's binary model (mj_saveModel), for the MJB reader.
+  if (argc == 4 && !strcmp(argv[2], "mjb")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mj_saveModel(m, argv[3], NULL, 0);
+    mj_deleteModel(m);
+    // The plugin registry the file's slot numbers refer to: an MJB names
+    // plugins only by the slot this process registered them at.
+    char path[2000];
+    snprintf(path, sizeof(path), "%s.plugins", argv[3]);
+    FILE* fp = fopen(path, "w");
+    if (!fp) return 1;
+    for (int i = 0; i < mjp_pluginCount(); i++) {
+      fprintf(fp, "%d %s\n", i, mjp_getPluginAtSlot(i)->name);
+    }
+    fclose(fp);
+    return 0;
+  }
   if (argc == 4 && !strcmp(argv[2], "bodies")) {
     char error[1000] = "";
     mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));

@@ -1692,6 +1692,12 @@ fn narrow(m: &Model, d: &mut Data, mut g1: usize, mut g2: usize, ipair: Option<u
         }
         None => contact_param(a, b),
     };
+    // A pair's own frictional `solref`, when it sets one (under the
+    // override both are `o_solref`, as a zero here makes them).
+    let solreffriction = match ipair {
+        Some(ip) if !m.opt.override_contacts => m.pairs[ip].solreffriction,
+        _ => [0.0; 2],
+    };
     for pre in found {
         let mut frame = [0.0; 9];
         frame[..3].copy_from_slice(&pre.normal);
@@ -1709,7 +1715,7 @@ fn narrow(m: &Model, d: &mut Data, mut g1: usize, mut g2: usize, ipair: Option<u
             includemargin: margin,
             friction: friction.map(|f| f.max(1e-5)),
             solref,
-            solreffriction: [0.0; 2],
+            solreffriction,
             solimp,
             mu: 0.0,
             h: [0.0; 36],

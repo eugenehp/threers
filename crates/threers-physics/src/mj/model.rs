@@ -242,6 +242,9 @@ pub struct Geom {
     pub fluid: Option<[f64; 5]>,
     /// A height field's samples.
     pub hfield: Option<Arc<threers::loaders::robot::RobotHeightField>>,
+    /// MuJoCo's own box around the geom (`geom_aabb`: centre, half-sizes,
+    /// in its frame), when the model came compiled (an MJB file).
+    pub aabb: Option<[f64; 6]>,
 }
 
 #[derive(Debug, Clone)]
@@ -278,6 +281,10 @@ pub struct Tendon {
     pub margin: f64,
     pub stiffness: f64,
     pub damping: f64,
+    /// The spring's and damper's higher terms (`tendon_stiffnesspoly`,
+    /// `tendon_dampingpoly`).
+    pub stiffness_poly: [f64; 2],
+    pub damping_poly: [f64; 2],
     pub frictionloss: f64,
     pub armature: f64,
     /// The spring's dead band: rest when the length is between these.
@@ -291,6 +298,16 @@ pub struct Tendon {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Trn {
     Joint(usize),
+    /// A joint whose ball or free wrench is in the parent's frame
+    /// (`mjTRN_JOINTINPARENT`).
+    JointInParent(usize),
+    /// A slider-crank (`mjTRN_SLIDERCRANK`): the crank site, the slider
+    /// site (moving along its z axis), the rod's length.
+    SliderCrank {
+        crank: usize,
+        slider: usize,
+        rod: f64,
+    },
     Tendon(usize),
     Site {
         site: usize,
@@ -346,6 +363,8 @@ pub enum Bias {
 #[derive(Debug, Clone)]
 pub struct Actuator {
     pub name: String,
+    /// Its group, which `disableactuator` can switch off.
+    pub group: i32,
     pub trn: Trn,
     pub gear: [f64; 6],
     pub dynamics: Dyn,
@@ -421,6 +440,8 @@ pub struct Equality {
 
 #[derive(Debug, Clone)]
 pub struct Pair {
+    /// The frictional rows' `solref`; zeros for the normal's.
+    pub solreffriction: [f64; 2],
     pub geom1: usize,
     pub geom2: usize,
     pub condim: usize,
@@ -487,6 +508,10 @@ pub enum SensorType {
     TendonLimitVel(usize),
     TendonLimitFrc(usize),
     GeomDist(Vec<usize>, Vec<usize>, f64),
+    /// 1 when the object's position is inside the site's volume, else 0.
+    InsideSite(Obj, usize),
+    /// A site's position on a camera's image, in pixels (2).
+    CamProjection(usize, usize),
     GeomNormal(Vec<usize>, Vec<usize>, f64),
     GeomFromTo(Vec<usize>, Vec<usize>, f64),
     EnergyPotential,
@@ -574,6 +599,8 @@ pub struct Options {
     pub ccd_iterations: usize,
     pub sdf_iterations: usize,
     pub sdf_initpoints: usize,
+    /// Actuator groups switched off, one bit each (`disableactuator`).
+    pub disableactuator: u32,
     pub o_margin: f64,
     pub o_sol: Sol,
     pub o_friction: [f64; 5],
@@ -617,6 +644,39 @@ pub struct Cable {
     pub bend: f64,
 }
 
+/// A camera (`cam_*`): its body and frame there, how it moves
+/// (`cam_mode`: 0 fixed, 1 track, 2 trackcom, 3 targetbody, 4
+/// targetbodycom) and what it projects with; the reference offsets
+/// `set_const` records (`cam_pos0`, `cam_poscom0`, `cam_mat0`).
+#[derive(Debug, Clone)]
+pub struct Camera {
+    pub name: String,
+    pub body: usize,
+    pub pos: V3,
+    pub quat: Q4,
+    pub mode: u8,
+    pub target: Option<usize>,
+    pub fovy: f64,
+    pub resolution: [i32; 2],
+    pub intrinsic: [f32; 4],
+    pub sensorsize: [f32; 2],
+    pub pos0: V3,
+    pub poscom0: V3,
+    pub mat0: M3,
+}
+
+/// A keyframe as MuJoCo keeps it (`key_*`).
+#[derive(Debug, Clone, Default)]
+pub struct KeyExact {
+    pub time: f64,
+    pub qpos: Vec<f64>,
+    pub qvel: Vec<f64>,
+    pub act: Vec<f64>,
+    pub ctrl: Vec<f64>,
+    pub mpos: Vec<f64>,
+    pub mquat: Vec<f64>,
+}
+
 /// A compiled model.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -641,6 +701,7 @@ pub struct Model {
     pub dofs: Vec<Dof>,
     pub geoms: Vec<Geom>,
     pub sites: Vec<Site>,
+    pub cameras: Vec<Camera>,
     pub tendons: Vec<Tendon>,
     pub actuators: Vec<Actuator>,
     pub equalities: Vec<Equality>,
@@ -683,6 +744,9 @@ pub struct Model {
     /// Each robot-model body's index here.
     pub body_of: Vec<usize>,
     pub keyframes: Vec<threers::loaders::robot::RobotKeyframe>,
+    /// The keyframes in double precision, when the model came compiled
+    /// (an MJB file); `reset_to_keyframe` prefers them.
+    pub keyframes_exact: Vec<KeyExact>,
     /// Cable elasticity plugin instances.
     pub cables: Vec<Cable>,
     /// Flexes (deformables).
@@ -718,6 +782,12 @@ impl Model {
 
     pub fn sensor(&self, name: &str) -> Option<usize> {
         self.sensors.iter().position(|s| s.name == name)
+    }
+
+    /// Whether actuator `i`'s group is switched off (`mj_actuatorDisabled`).
+    pub fn actuator_disabled(&self, i: usize) -> bool {
+        let g = self.actuators[i].group;
+        (0..=30).contains(&g) && self.opt.disableactuator & (1 << g) != 0
     }
 
     /// Compile `model`. What MuJoCo has and this engine does not is named
@@ -1064,6 +1134,7 @@ impl Model {
                         GeomShape::HeightField { field } => Some(field.clone()),
                         _ => None,
                     },
+                    aabb: None,
                 });
                 bodies[b].contype |= c.contype;
                 bodies[b].conaffinity |= c.conaffinity;
@@ -1134,6 +1205,47 @@ impl Model {
             })
             .collect();
         let site_id = |n: &str| sites.iter().position(|s| s.name == n);
+
+        // ---- cameras
+        let cameras: Vec<Camera> = model
+            .cameras
+            .iter()
+            .map(|c| {
+                use threers::loaders::robot::CamLightMode as M;
+                let target = |n: &String| bodies.iter().position(|b| b.name == *n);
+                let (mode, target) = match &c.mode {
+                    M::Fixed => (0, None),
+                    M::Track => (1, None),
+                    M::TrackCom => (2, None),
+                    M::TargetBody(n) => (3, target(n)),
+                    M::TargetBodyCom(n) => (4, target(n)),
+                };
+                let (pos, quat) = pose64(&c.pose);
+                let (intrinsic, sensorsize) = match &c.intrinsics {
+                    Some(i) => (
+                        [i.focal[0], i.focal[1], i.principal[0], i.principal[1]],
+                        i.sensor_size,
+                    ),
+                    None => ([0.01, 0.01, 0.0, 0.0], [0.0; 2]),
+                };
+                Camera {
+                    name: c.name.clone(),
+                    body: body_of[c.body],
+                    pos,
+                    quat,
+                    mode,
+                    target,
+                    fovy: f(c.fovy),
+                    resolution: [c.resolution[0] as i32, c.resolution[1] as i32],
+                    intrinsic,
+                    sensorsize,
+                    pos0: [0.0; 3],
+                    poscom0: [0.0; 3],
+                    mat0: [0.0; 9],
+                }
+            })
+            .collect();
+        let camera_id = |n: &str| cameras.iter().position(|c| c.name == n);
         let body_id = |n: &str| bodies.iter().position(|b| b.name == n);
         let joint_id = |n: &str| joints.iter().position(|j: &Joint| j.name == n);
         let geom_id = |n: &str| geoms.iter().position(|g: &Geom| g.name == n);
@@ -1188,6 +1300,8 @@ impl Model {
                 margin: f(t.margin),
                 stiffness: f(t.stiffness),
                 damping: f(t.damping),
+                stiffness_poly: t.stiffness_poly.map(f),
+                damping_poly: t.damping_poly.map(f),
                 frictionloss: f(t.friction),
                 armature: f(t.armature),
                 lengthspring: t.spring_length.map_or([-1.0, -1.0], |l| [f(l), f(l)]),
@@ -1207,9 +1321,26 @@ impl Model {
         for a in &model.actuators {
             let mut gear = [f(a.gear), 0.0, 0.0, 0.0, 0.0, 0.0];
             let trn = match &a.target {
-                ActuatorTarget::Joint(n) => Trn::Joint(
-                    joint_id(n).ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
-                ),
+                ActuatorTarget::Joint(n) => {
+                    // A ball's or free joint's wrench gear is whole.
+                    gear = a.gear_full.map(f);
+                    Trn::Joint(
+                        joint_id(n).ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
+                    )
+                }
+                ActuatorTarget::JointInParent(n) => {
+                    gear = a.gear_full.map(f);
+                    Trn::JointInParent(
+                        joint_id(n).ok_or_else(|| format!("actuator {:?}: no joint {n:?}", a.name))?,
+                    )
+                }
+                ActuatorTarget::SliderCrank { crank, slider, rod } => Trn::SliderCrank {
+                    crank: site_id(crank)
+                        .ok_or_else(|| format!("actuator {:?}: no site {crank:?}", a.name))?,
+                    slider: site_id(slider)
+                        .ok_or_else(|| format!("actuator {:?}: no site {slider:?}", a.name))?,
+                    rod: f(*rod),
+                },
                 ActuatorTarget::Tendon(n) => Trn::Tendon(
                     tendon_id(n)
                         .ok_or_else(|| format!("actuator {:?}: no tendon {n:?}", a.name))?,
@@ -1399,7 +1530,7 @@ impl Model {
             // Muscles take their length range from what they pull when the
             // file does not give it: a limited joint's or tendon's range.
             let lengthrange = lengthrange.unwrap_or_else(|| match trn {
-                Trn::Joint(j) if joints[j].limited => {
+                Trn::Joint(j) | Trn::JointInParent(j) if joints[j].limited => {
                     let r = joints[j].range;
                     let (a, b) = (r[0] * gear[0], r[1] * gear[0]);
                     [a.min(b), a.max(b)]
@@ -1419,6 +1550,7 @@ impl Model {
             }
             actuators.push(Actuator {
                 name: a.name.clone(),
+                group: a.group,
                 trn,
                 gear,
                 dynamics,
@@ -1650,6 +1782,7 @@ impl Model {
                 return Err(format!("pair {:?} names a geom there is not", p.name));
             };
             pairs.push(Pair {
+                solreffriction: p.solreffriction.map(f),
                 geom1: g1,
                 geom2: g2,
                 condim: p.condim.clamp(1, 6) as usize,
@@ -1746,7 +1879,13 @@ impl Model {
                         (T::GeomFromTo(set(from)?, set(to)?, cutoff), Pos)
                     }
                     K::EnergyPotential => (T::EnergyPotential, Pos),
-                    K::EnergyKinetic => (T::EnergyKinetic, Vel),
+                    K::CamProjection { site, camera } => {
+                        (T::CamProjection(site_id(site)?, camera_id(camera)?), Pos)
+                    }
+                    K::InsideSite { object, site } => (T::InsideSite(obj(object)?, site_id(site)?), Pos),
+                    // Read in the position stage, as MuJoCo reads it (a step late
+                    // with `energy` on).
+                    K::EnergyKinetic => (T::EnergyKinetic, Pos),
                     K::Clock => (T::Clock, Pos),
                     K::User { .. } => (T::User, Acc),
                     K::Contact(c) => {
@@ -1800,7 +1939,6 @@ impl Model {
                             Acc,
                         )
                     }
-                    _ => return None,
                 })
             })();
             // An actuator sensor reads every output (three for an SO(3) servo).
@@ -1875,6 +2013,7 @@ impl Model {
             dofs,
             geoms,
             sites,
+            cameras,
             tendons,
             actuators,
             equalities,
@@ -1900,6 +2039,7 @@ impl Model {
             tendon_trees: Vec::new(),
             body_of,
             keyframes: model.keyframes.clone(),
+            keyframes_exact: Vec::new(),
             cables: Vec::new(),
             flexes,
             warnings,
@@ -1924,75 +2064,7 @@ impl Model {
                 m.cables[k].bodies.push(m.body_of[ri]);
             }
         }
-        // Trees: a dof with no parent starts one.
-        for i in 0..m.nv {
-            if m.dofs[i].parent.is_none() {
-                m.tree_dofadr.push(i);
-                m.tree_dofnum.push(0);
-            }
-            let t = m.tree_dofadr.len() - 1;
-            m.tree_dofnum[t] += 1;
-            m.dof_treeid.push(t);
-        }
-        m.body_treeid = (0..m.bodies.len())
-            .map(|i| {
-                let w = &m.bodies[m.bodies[i].weldid];
-                (w.dofnum > 0).then(|| m.dof_treeid[w.dofadr])
-            })
-            .collect();
-        let (simple, ancestors) = mass_sparsity(&m);
-        m.body_simple = simple;
-        m.dof_ancestors = ancestors;
-        let mut drows: Vec<Vec<usize>> = (0..m.nv).map(|i| vec![i]).collect();
-        for i in 0..m.nv {
-            let mut j = m.dofs[i].parent;
-            while let Some(k) = j {
-                drows[i].push(k);
-                drows[k].push(i);
-                j = m.dofs[k].parent;
-            }
-        }
-        for r in &mut drows {
-            r.sort_unstable();
-        }
-        m.dof_d_rows = drows;
-        sleep_policy(&mut m, model);
-        // Delays' history buffers: actuators', then sensors'.
-        let mut adr = 0;
-        for a in &mut m.actuators {
-            if a.nsample > 0 {
-                a.historyadr = Some(adr);
-                adr += 2 + 2 * a.nsample;
-            }
-        }
-        for s in &mut m.sensors {
-            if s.nsample > 0 {
-                s.historyadr = Some(adr);
-                adr += 2 + s.nsample + s.nsample * s.dim;
-            }
-        }
-        m.nhistory = adr;
-        fold_actuator_passive(&mut m, model);
-        m.body_bvh = (0..m.bodies.len())
-            .map(|b| {
-                let geoms: Vec<_> = (0..m.geoms.len())
-                    .filter(|&g| {
-                        let geom = &m.geoms[g];
-                        geom.body == b && (geom.contype != 0 || geom.conaffinity != 0)
-                    })
-                    .map(|g| {
-                        (
-                            g,
-                            m.geoms[g].pos,
-                            m.geoms[g].quat,
-                            super::sdf::geom_aabb(&m, g),
-                        )
-                    })
-                    .collect();
-                let body = &m.bodies[b];
-                super::sdf_build::body_bvh(body.ipos, body.iquat, &geoms)
-            })
-            .collect();
+        finish(&mut m, Some(model));
         super::setconst::set_const(&mut m);
         if let Some(e) = m.flexes.iter().find_map(|f| f.error.clone()) {
             return Err(e);
@@ -2001,25 +2073,118 @@ impl Model {
     }
 }
 
+/// What every model works out from its compiled parts, however it was
+/// compiled: its trees, the mass matrix's sparsity, delay buffers and the
+/// bodies' geom hierarchies. `robot` is the file it came from, for the
+/// sleep policies and the actuators' armature and damping; an MJB model
+/// carries those already.
+pub(crate) fn finish(m: &mut Model, robot: Option<&RobotModel>) {
+    // Trees: a dof with no parent starts one.
+    for i in 0..m.nv {
+        if m.dofs[i].parent.is_none() {
+            m.tree_dofadr.push(i);
+            m.tree_dofnum.push(0);
+        }
+        let t = m.tree_dofadr.len() - 1;
+        m.tree_dofnum[t] += 1;
+        m.dof_treeid.push(t);
+    }
+    m.body_treeid = (0..m.bodies.len())
+        .map(|i| {
+            let w = &m.bodies[m.bodies[i].weldid];
+            (w.dofnum > 0).then(|| m.dof_treeid[w.dofadr])
+        })
+        .collect();
+    let (simple, ancestors) = mass_sparsity(m);
+    m.body_simple = simple;
+    m.dof_ancestors = ancestors;
+    let mut drows: Vec<Vec<usize>> = (0..m.nv).map(|i| vec![i]).collect();
+    for i in 0..m.nv {
+        let mut j = m.dofs[i].parent;
+        while let Some(k) = j {
+            drows[i].push(k);
+            drows[k].push(i);
+            j = m.dofs[k].parent;
+        }
+    }
+    for r in &mut drows {
+        r.sort_unstable();
+    }
+    m.dof_d_rows = drows;
+    match robot {
+        Some(model) => sleep_policy(m, model),
+        None => {}
+    }
+    // Delays' history buffers: actuators', then sensors'.
+    let mut adr = 0;
+    for a in &mut m.actuators {
+        if a.nsample > 0 {
+            a.historyadr = Some(adr);
+            adr += 2 + 2 * a.nsample;
+        }
+    }
+    for s in &mut m.sensors {
+        if s.nsample > 0 {
+            s.historyadr = Some(adr);
+            adr += 2 + s.nsample + s.nsample * s.dim;
+        }
+    }
+    m.nhistory = adr;
+    if let Some(model) = robot {
+        fold_actuator_passive(m, model);
+    }
+    m.body_bvh = (0..m.bodies.len())
+        .map(|b| {
+            let geoms: Vec<_> = (0..m.geoms.len())
+                .filter(|&g| {
+                    let geom = &m.geoms[g];
+                    geom.body == b && (geom.contype != 0 || geom.conaffinity != 0)
+                })
+                .map(|g| {
+                    (
+                        g,
+                        m.geoms[g].pos,
+                        m.geoms[g].quat,
+                        super::sdf::geom_aabb(m, g),
+                    )
+                })
+                .collect();
+            let body = &m.bodies[b];
+            super::sdf_build::body_bvh(body.ipos, body.iquat, &geoms)
+        })
+        .collect();
+}
+
 /// An inertial as MuJoCo keeps it: centre, principal frame, mass, moments.
 /// Actuators' `armature` and `damping` on what they drive, scaled by the
 /// gear squared, added to the joint's or tendon's own as MuJoCo adds them
 /// each step (`mj_actuatorArmature`, `mj_actuatorDamping`).
 fn fold_actuator_passive(m: &mut Model, robot: &RobotModel) {
+    let each: Vec<(f64, [f64; 3])> = robot
+        .actuators
+        .iter()
+        .map(|ra| (f(ra.armature), ra.damping.map(f)))
+        .collect();
+    fold_actuator_passive_with(m, &each);
+}
+
+/// The fold itself, from each actuator's armature and damping (constant,
+/// then the polynomial's two terms).
+pub(crate) fn fold_actuator_passive_with(m: &mut Model, each: &[(f64, [f64; 3])]) {
     let n = m.actuators.len();
     let mut armature = vec![None::<f64>; m.joints.len()];
     let mut damping = vec![None::<(f64, [f64; 2])>; m.joints.len()];
     let mut ten_arm = vec![None::<f64>; m.tendons.len()];
-    let mut ten_damp = vec![None::<f64>; m.tendons.len()];
+    let mut ten_damp = vec![None::<(f64, [f64; 2])>; m.tendons.len()];
     for k in 0..n {
-        let ra = &robot.actuators[k];
+        let (ra_arm, ra_damp) = each[k];
         let a = &m.actuators[k];
         let g2 = a.gear[0] * a.gear[0];
-        let arm = f(ra.armature) * g2;
-        let damp = f(ra.damping[0]) * g2;
-        let poly = [f(ra.damping[1]) * g2, f(ra.damping[2]) * g2];
+        let arm = ra_arm * g2;
+        let damp = ra_damp[0] * g2;
+        let poly = [ra_damp[1] * g2, ra_damp[2] * g2];
         match a.trn {
-            Trn::Joint(j) => {
+            Trn::Joint(j) | Trn::JointInParent(j) => {
                 armature[j] = Some(armature[j].map_or(arm, |x| x + arm));
                 damping[j] = Some(match damping[j] {
                     None => (damp, poly),
@@ -2028,7 +2193,10 @@ fn fold_actuator_passive(m: &mut Model, robot: &RobotModel) {
             }
             Trn::Tendon(t) => {
                 ten_arm[t] = Some(ten_arm[t].map_or(arm, |x| x + arm));
-                ten_damp[t] = Some(ten_damp[t].map_or(damp, |x| x + damp));
+                ten_damp[t] = Some(match ten_damp[t] {
+                    None => (damp, poly),
+                    Some((d0, p)) => (d0 + damp, [p[0] + poly[0], p[1] + poly[1]]),
+                });
             }
             _ => {}
         }
@@ -2050,8 +2218,10 @@ fn fold_actuator_passive(m: &mut Model, robot: &RobotModel) {
         if let Some(x) = ten_arm[t] {
             ten.armature += x;
         }
-        if let Some(x) = ten_damp[t] {
+        if let Some((x, p)) = ten_damp[t] {
             ten.damping += x;
+            ten.damping_poly[0] += p[0];
+            ten.damping_poly[1] += p[1];
         }
     }
 }
@@ -2123,7 +2293,13 @@ fn sleep_policy(m: &mut Model, robot: &RobotModel) {
     };
     for a in &m.actuators {
         match a.trn {
-            Trn::Joint(j) => never(&mut policy, m.body_treeid[m.joints[j].body]),
+            Trn::Joint(j) | Trn::JointInParent(j) => {
+                never(&mut policy, m.body_treeid[m.joints[j].body])
+            }
+            Trn::SliderCrank { crank, slider, .. } => {
+                never(&mut policy, m.body_treeid[m.sites[crank].body]);
+                never(&mut policy, m.body_treeid[m.sites[slider].body]);
+            }
             Trn::Site { site, .. } => never(&mut policy, m.body_treeid[m.sites[site].body]),
             Trn::Body(b) => never(&mut policy, m.body_treeid[b]),
             Trn::So3Joint(j) => never(&mut policy, m.body_treeid[m.joints[j].body]),
@@ -2142,7 +2318,12 @@ fn sleep_policy(m: &mut Model, robot: &RobotModel) {
             .iter()
             .any(|a| matches!(a.trn, Trn::Tendon(k) if k == i));
         if trees.len() < 2
-            || (trees.len() == 2 && t.stiffness == 0.0 && t.damping == 0.0 && !actuated)
+            || (trees.len() == 2
+                && t.stiffness == 0.0
+                && t.stiffness_poly == [0.0; 2]
+                && t.damping == 0.0
+                && t.damping_poly == [0.0; 2]
+                && !actuated)
         {
             continue;
         }
@@ -2314,6 +2495,7 @@ fn options(model: &RobotModel) -> Options {
         ccd_iterations: o.ccd_iterations,
         sdf_iterations: o.sdf_iterations,
         sdf_initpoints: o.sdf_initpoints,
+        disableactuator: o.disableactuator,
         o_margin: f(o.o_margin),
         o_sol: o.o_softness.into(),
         o_friction: o.o_friction.map(f),

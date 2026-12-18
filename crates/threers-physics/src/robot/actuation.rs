@@ -271,6 +271,7 @@ impl SpawnedRobot {
                 let (q, qd) = joint_state(world, self.drives.get(j)?)?;
                 Some((spec.gear * q, spec.gear * qd))
             }
+            ActuatorTarget::JointInParent(_) | ActuatorTarget::SliderCrank { .. } => None,
             ActuatorTarget::Tendon(t) => {
                 let (l, v) = self.tendon_state(world, t)?;
                 Some((spec.gear * l, spec.gear * v))
@@ -450,6 +451,7 @@ impl SpawnedRobot {
                     }
                 }
                 ActuatorTarget::Body(name) => self.adhere(world, name, force),
+                ActuatorTarget::JointInParent(_) | ActuatorTarget::SliderCrank { .. } => {}
             }
         }
     }

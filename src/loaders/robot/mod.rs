@@ -450,6 +450,14 @@ pub enum ActuatorTarget {
     },
     /// Adhesion: pulls the body onto what it touches.
     Body(String),
+    /// A joint whose ball or free wrench is in its parent's frame rather
+    /// than the joint's own (MJCF `jointinparent`; a hinge or slide is as
+    /// `Joint`).
+    JointInParent(String),
+    /// A slider-crank: a rod of length `rod` from the crank site to a
+    /// slider moving along `slider`'s z axis; the length is the slider's
+    /// travel (MJCF `cranksite`, `slidersite`, `cranklength`).
+    SliderCrank { crank: String, slider: String, rod: f32 },
 }
 
 /// An actuator driving a joint or a tendon.
@@ -462,6 +470,11 @@ pub struct RobotActuator {
     /// Joint coordinates per unit of actuator length (MJCF `gear`'s first
     /// component).
     pub gear: f32,
+    /// MJCF `gear` whole: a ball joint's 3D and a free joint's 6D wrench
+    /// gear (the first component is `gear`).
+    pub gear_full: [f32; 6],
+    /// Its group (MJCF `group`), which `actuatorgroupdisable` can switch off.
+    pub group: i32,
     /// What `ctrl` is clamped to, when limited.
     pub ctrl_range: Option<(f32, f32)>,
     /// What the actuator's force is clamped to, when limited.
@@ -646,6 +659,10 @@ pub struct RobotTendon {
     /// the model's pose, when `None`).
     pub stiffness: f32,
     pub damping: f32,
+    /// The spring's and damper's higher terms, after the linear one
+    /// (`stiffness` and `damping`'s second and third numbers).
+    pub stiffness_poly: [f32; 2],
+    pub damping_poly: [f32; 2],
     pub spring_length: Option<f32>,
     /// Dry friction along the length (MJCF `frictionloss`).
     pub friction: f32,
@@ -1706,6 +1723,8 @@ pub struct ModelOptions {
     pub o_margin: f32,
     pub o_softness: Softness,
     pub o_friction: [f32; 5],
+    /// Actuator groups switched off (`actuatorgroupdisable`), one bit each.
+    pub disableactuator: u32,
 }
 
 /// MuJoCo's constraint solvers.
@@ -1743,6 +1762,7 @@ impl Default for ModelOptions {
             ccd_iterations: 35,
             sdf_iterations: 10,
             sdf_initpoints: 40,
+            disableactuator: 0,
             o_margin: 0.0,
             o_softness: Softness::default(),
             o_friction: [1.0, 1.0, 0.005, 0.0001, 0.0001],
@@ -1854,6 +1874,9 @@ pub struct ContactPair {
     pub adhesion: f32,
     pub solref: [f32; 2],
     pub solimp: [f32; 5],
+    /// The frictional rows' own `solref` (MJCF `solreffriction`); zeros
+    /// for the normal's.
+    pub solreffriction: [f32; 2],
 }
 
 /// A signal's delay (MuJoCo's `delay`, `nsample` and `interp`): what an

@@ -72,3 +72,9 @@ flex_raw     500    5      1e-12  mj-only
 flex_passive     500    5      1e-12  mj-only
 flex_raw_interp     500    5      1e-12  mj-only
 mesh_builtin     500    5      1e-12  mj-only
+transmissions     500    5      1e-12  mj-only
+tendon_poly     500    5      1e-12  mj-only
+pair_friction     500    5      1e-12  mj-only
+actuator_groups     500    5      1e-12  mj-only
+insidesite     500    5      1e-12  mj-only
+camprojection     500    5      1e-12  mj-only

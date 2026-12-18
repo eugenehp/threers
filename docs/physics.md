@@ -458,8 +458,36 @@ speed along the frame's tangents, summed over what it touches
 supersphere, a supertorus) compile exactly but collide in an order that
 follows qhull's, which this does not reproduce.
 
-Not in the joint-space engine yet: the MJB file format; a mesh's normals
-and tangent frames are not written back by `write_mjcf`.
+MuJoCo's binary models (MJB, `mj_saveModel`) are read by `mj::mjb::load`
+straight into a compiled `Model`: the arrays as MuJoCo compiled them —
+its hull graphs, polygons, hierarchies and octrees included — so nothing
+is compiled again. The format is a memory dump tied to one MuJoCo
+version; `mj/mjb_layout.txt` is this build's (MuJoCo 3.11.1), made by
+`scripts/mjb-layout.c` against MuJoCo's headers, and a file from another
+version is refused. Flexes come with MuJoCo's own elements, edges,
+stiffness and bending (an MJB file keeps no Young's modulus to work them
+out from). A file names its plugins only by the slot the writing process
+registered them at, so `mjb::load_with_plugins` takes that registry (slot
+→ name); the cable, `mujoco.pid` and the distance-field plugins are read.
+Every parity scene, saved by MuJoCo as MJB, matches its MJCF golden
+(`mjb_with_mujoco`).
+
+Also as MuJoCo has them: the slider-crank transmission and
+`jointinparent` (a ball's or free joint's wrench gear in the parent's
+frame; actuators keep their whole 6D `gear`), polynomial tendon springs
+and dampers (`stiffness`/`damping` with three numbers, actuators' damping
+polynomials folded in, the energy from the polynomials' potential), a
+`<pair>`'s `solreffriction`, `actuatorgroupdisable`, the `insidesite`
+sensor, and cameras with their modes (fixed, track, trackcom,
+targetbody, targetbodycom) and the `camprojection` sensor. The kinetic
+energy sensor is read in the position stage, as MuJoCo reads it — a step
+late with `energy` on. `xyaxes` and `zaxis` orientations are worked out
+in double precision. Scenes `transmissions`, `tendon_poly`,
+`pair_friction`, `actuator_groups`, `insidesite`, `camprojection`.
+
+Not in the joint-space engine yet: lights and skins from MJB files (they
+are drawn, not simulated); a mesh's normals and tangent frames are not
+written back by `write_mjcf`.
 
 # Mechanisms
 

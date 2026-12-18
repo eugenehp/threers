@@ -174,6 +174,8 @@ fn read_transmission(
         target: ActuatorTarget::Joint(joint_name),
         kind: ActuatorKind::Motor { gain: 1.0 },
         gear,
+        gear_full: [gear, 0.0, 0.0, 0.0, 0.0, 0.0],
+        group: 0,
         ctrl_range: None,
         force_range: effort.map(|e| {
             let f = (e / gear).abs();

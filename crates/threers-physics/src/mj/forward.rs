@@ -9,11 +9,13 @@ use threers::loaders::robot::Integrator;
 
 /// Position-dependent stages (`mj_fwdPosition`).
 pub fn fwd_position(m: &Model, d: &mut Data) {
+    d.flg_energypos = false;
     if sleep::wake(m, d) {
         sleep::update(m, d, false);
     }
     smooth::kinematics(m, d);
     smooth::com_pos(m, d);
+    smooth::camlight(m, d, false);
     super::flex::kinematics(m, d);
     smooth::tendon(m, d);
     if sleep::wake_tendon(m, d) {
@@ -36,6 +38,7 @@ pub fn fwd_position(m: &Model, d: &mut Data) {
 
 /// Velocity-dependent stages (`mj_fwdVelocity`).
 pub fn fwd_velocity(m: &Model, d: &mut Data) {
+    d.flg_energyvel = false;
     let nv = m.nv;
     super::flex::velocity(m, d);
     for t in 0..m.tendons.len() {
@@ -149,9 +152,9 @@ pub fn passive(m: &Model, d: &mut Data) {
     }
     super::flex::passive(m, d, m.opt.spring, m.opt.damper);
     for (t, ten) in m.tendons.iter().enumerate() {
-        let k = if m.opt.spring { ten.stiffness } else { 0.0 };
-        let b = if m.opt.damper { ten.damping } else { 0.0 };
-        if k == 0.0 && b == 0.0 {
+        let (k, kp) = if m.opt.spring { (ten.stiffness, ten.stiffness_poly) } else { (0.0, [0.0; 2]) };
+        let (b, bp) = if m.opt.damper { (ten.damping, ten.damping_poly) } else { (0.0, [0.0; 2]) };
+        if k == 0.0 && kp == [0.0; 2] && b == 0.0 && bp == [0.0; 2] {
             continue;
         }
         let len = d.ten_length[t];
@@ -163,8 +166,9 @@ pub fn passive(m: &Model, d: &mut Data) {
         } else {
             0.0
         };
-        let fs = -k * x;
-        let fd = -b * d.ten_velocity[t];
+        let fs = if m.opt.spring { -x * poly_force(k, kp, x, false) } else { 0.0 };
+        let v = d.ten_velocity[t];
+        let fd = if m.opt.damper { -v * poly_force(b, bp, v, true) } else { 0.0 };
         for c in 0..nv {
             let jv = d.ten_j[t * nv + c];
             d.qfrc_spring[c] += jv * fs;
@@ -724,7 +728,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
 
     // Forces: gain times input, plus bias.
     for (i, a) in m.actuators.iter().enumerate() {
-        if a.pid.is_some() || sleeping(i) {
+        if a.pid.is_some() || sleeping(i) || m.actuator_disabled(i) {
             continue;
         }
         let (u, o) = (a.ctrladr, a.outadr);
@@ -895,6 +899,9 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
         else {
             continue;
         };
+        if m.actuator_disabled(i) {
+            continue;
+        }
         if sleeping(i) {
             continue;
         }
@@ -1006,7 +1013,7 @@ fn wrap_period(m: &Model, i: usize) -> f64 {
         } if g[0] == 0.0 && g[1] == 0.0 && g[2] == 0.0 => {
             2.0 * std::f64::consts::PI * norm([g[3], g[4], g[5]])
         }
-        Trn::Joint(j) if m.joints[j].ty == JointType::Ball => {
+        Trn::Joint(j) | Trn::JointInParent(j) if m.joints[j].ty == JointType::Ball => {
             2.0 * std::f64::consts::PI * norm([g[0], g[1], g[2]])
         }
         _ => 0.0,
@@ -1121,16 +1128,36 @@ pub fn fwd_acceleration(m: &Model, d: &mut Data) {
     d.qacc_smooth = x;
 }
 
-/// The whole forward pass (`mj_forward`).
-pub fn forward(m: &Model, d: &mut Data) {
+/// The position stage with its sensors and energy (`mj_forwardSkip`).
+fn stage_pos(m: &Model, d: &mut Data) {
     fwd_position(m, d);
     if m.opt.sensor {
         sensor::sensor_pos(m, d);
     }
+    if !d.flg_energypos {
+        if m.opt.energy {
+            sensor::energy_pos(m, d);
+        } else {
+            d.energy = [0.0; 2];
+        }
+    }
+}
+
+/// The velocity stage with its sensors and energy.
+fn stage_vel(m: &Model, d: &mut Data) {
     fwd_velocity(m, d);
     if m.opt.sensor {
         sensor::sensor_vel(m, d);
     }
+    if m.opt.energy && !d.flg_energyvel {
+        sensor::energy_vel(m, d);
+    }
+}
+
+/// The whole forward pass (`mj_forward`).
+pub fn forward(m: &Model, d: &mut Data) {
+    stage_pos(m, d);
+    stage_vel(m, d);
     fwd_actuation(m, d);
     fwd_acceleration(m, d);
     solver::fwd_constraint(m, d);
@@ -1202,15 +1229,17 @@ fn advance(m: &Model, d: &mut Data, act_dot: &[f64], qacc: &[f64], qvel: Option<
         super::history::advance(m, d);
     }
     for (i, a) in m.actuators.iter().enumerate() {
+        // A switched-off group's activations hold.
+        let rate = |k: usize| if m.actuator_disabled(i) { 0.0 } else { act_dot[k] };
         if let Some(p) = &a.pid {
             let n = (p.ki != 0.0) as usize + p.slewmax.is_some() as usize;
             for k in a.pid_adr..a.pid_adr + n {
-                d.act[k] = next_activation(m, d, i, k, act_dot[k]);
+                d.act[k] = next_activation(m, d, i, k, rate(k));
             }
         }
         if let Some(first) = a.actadr {
             for k in first..first + a.actnum {
-                d.act[k] = next_activation(m, d, i, k, act_dot[k]);
+                d.act[k] = next_activation(m, d, i, k, rate(k));
             }
         }
     }
@@ -1280,7 +1309,7 @@ fn euler(m: &Model, d: &mut Data) {
             .dofs
             .iter()
             .any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2])
-            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_))));
+            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_) | Trn::JointInParent(_))));
     let qacc = if !damped {
         d.qacc.clone()
     } else {
@@ -1659,7 +1688,10 @@ fn implicit(m: &Model, d: &mut Data) {
     let mut qderiv = vec![0.0; nv * nv];
     // Actuators (`mjd_actuator_vel`).
     if m.opt.actuation {
-        for a in &m.actuators {
+        for (ai, a) in m.actuators.iter().enumerate() {
+            if m.actuator_disabled(ai) {
+                continue;
+            }
             let o = a.outadr;
             if let Some([lo, hi]) = a.forcerange {
                 if matches!(a.gain, Gain::So3(_)) {
@@ -1733,7 +1765,7 @@ fn implicit(m: &Model, d: &mut Data) {
                 qderiv[i * nv + i] -= x_poly_force(dof.damping, dof.damping_poly, d.qvel[i], true);
             }
             for (t, ten) in m.tendons.iter().enumerate() {
-                let b = -ten.damping;
+                let b = -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true);
                 if b != 0.0 {
                     let row = d.ten_j[t * nv..(t + 1) * nv].to_vec();
                     derivative::add_jtbj_row(m, &row, b, &mut qderiv);
@@ -1876,14 +1908,8 @@ pub fn step(m: &Model, d: &mut Data) {
 /// position and velocity, so controls can be set from it before
 /// [`step2`].
 pub fn step1(m: &Model, d: &mut Data) {
-    fwd_position(m, d);
-    if m.opt.sensor {
-        sensor::sensor_pos(m, d);
-    }
-    fwd_velocity(m, d);
-    if m.opt.sensor {
-        sensor::sensor_vel(m, d);
-    }
+    stage_pos(m, d);
+    stage_vel(m, d);
 }
 
 /// The second half of a step (`mj_step2`): actuation, acceleration,
@@ -1908,14 +1934,8 @@ pub fn step2(m: &Model, d: &mut Data) {
 /// is read as the discrete-time acceleration of an Euler step.
 pub fn inverse(m: &Model, d: &mut Data) {
     let nv = m.nv;
-    fwd_position(m, d);
-    if m.opt.sensor {
-        sensor::sensor_pos(m, d);
-    }
-    fwd_velocity(m, d);
-    if m.opt.sensor {
-        sensor::sensor_vel(m, d);
-    }
+    stage_pos(m, d);
+    stage_vel(m, d);
     let saved = m.opt.invdiscrete.then(|| d.qacc.clone());
     if m.opt.invdiscrete {
         discrete_acc(m, d);
@@ -1965,7 +1985,7 @@ fn discrete_acc(m: &Model, d: &mut Data) {
             .dofs
             .iter()
             .any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2])
-            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_))));
+            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_) | Trn::JointInParent(_))));
     if !matches!(m.opt.integrator, Integrator::Euler) || !damped {
         return;
     }

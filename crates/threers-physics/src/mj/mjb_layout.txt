@@ -1,0 +1,618 @@
+HEADER 8 3011001 8
+OPT timestep 0
+OPT impratio 8
+OPT tolerance 16
+OPT ls_tolerance 24
+OPT noslip_tolerance 32
+OPT ccd_tolerance 40
+OPT sleep_tolerance 48
+OPT gravity 56
+OPT wind 80
+OPT magnetic 104
+OPT density 128
+OPT viscosity 136
+OPT o_margin 144
+OPT o_solref 152
+OPT o_solimp 168
+OPT o_friction 208
+OPT integrator 248
+OPT cone 252
+OPT jacobian 256
+OPT solver 260
+OPT iterations 264
+OPT ls_iterations 268
+OPT noslip_iterations 272
+OPT ccd_iterations 276
+OPT disableflags 280
+OPT enableflags 284
+OPT disableactuator 288
+OPT sdf_initpoints 292
+OPT sdf_iterations 296
+OPTSIZE 304
+VISSIZE 632
+STATSIZE 56
+BOOLSIZE 1
+SIZE nq
+SIZE nv
+SIZE nu
+SIZE nactuator
+SIZE nout
+SIZE na
+SIZE nbody
+SIZE nbvh
+SIZE nbvhstatic
+SIZE nbvhdynamic
+SIZE noct
+SIZE njnt
+SIZE ntree
+SIZE nM
+SIZE nB
+SIZE nC
+SIZE nD
+SIZE ngeom
+SIZE nsite
+SIZE ncam
+SIZE nlight
+SIZE nflex
+SIZE nflexnode
+SIZE nflexvert
+SIZE nflexedge
+SIZE nflexelem
+SIZE nflexelemdata
+SIZE nflexstiffness
+SIZE nflexbending
+SIZE nefm0dof
+SIZE nefm0L
+SIZE nflexelemedge
+SIZE nflexshelldata
+SIZE nflexevpair
+SIZE nflextexcoord
+SIZE nJfe
+SIZE nJfv
+SIZE nmesh
+SIZE nmeshvert
+SIZE nmeshnormal
+SIZE nmeshtexcoord
+SIZE nmeshface
+SIZE nmeshgraph
+SIZE nmeshpoly
+SIZE nmeshpolyvert
+SIZE nmeshpolymap
+SIZE nskin
+SIZE nskinvert
+SIZE nskintexvert
+SIZE nskinface
+SIZE nskinbone
+SIZE nskinbonevert
+SIZE nhfield
+SIZE nhfielddata
+SIZE ntex
+SIZE ntexdata
+SIZE nmat
+SIZE npair
+SIZE nexclude
+SIZE neq
+SIZE ntendon
+SIZE nJten
+SIZE nwrap
+SIZE nsensor
+SIZE nnumeric
+SIZE nnumericdata
+SIZE ntext
+SIZE ntextdata
+SIZE ntuple
+SIZE ntupledata
+SIZE nkey
+SIZE nmocap
+SIZE nplugin
+SIZE npluginattr
+SIZE nuser_body
+SIZE nuser_jnt
+SIZE nuser_geom
+SIZE nuser_site
+SIZE nuser_cam
+SIZE nuser_tendon
+SIZE nuser_actuator
+SIZE nuser_sensor
+SIZE nnames
+SIZE npaths
+SIZE nnames_map
+SIZE nJmom
+SIZE ngravcomp
+SIZE nemax
+SIZE njmax
+SIZE nconmax
+SIZE npolygonmax
+SIZE nmeshdegmax
+SIZE nuserdata
+SIZE nsensordata
+SIZE npluginstate
+SIZE nhistory
+SIZE narena
+SIZE nbuffer
+PTR qpos0 mjtNum 8 nq 1
+PTR qpos_spring mjtNum 8 nq 1
+PTR body_parentid int 4 nbody 1
+PTR body_rootid int 4 nbody 1
+PTR body_weldid int 4 nbody 1
+PTR body_mocapid int 4 nbody 1
+PTR body_jntnum int 4 nbody 1
+PTR body_jntadr int 4 nbody 1
+PTR body_dofnum int 4 nbody 1
+PTR body_dofadr int 4 nbody 1
+PTR body_treeid int 4 nbody 1
+PTR body_geomnum int 4 nbody 1
+PTR body_geomadr int 4 nbody 1
+PTR body_simple mjtByte 1 nbody 1
+PTR body_sameframe mjtByte 1 nbody 1
+PTR body_pos mjtNum 8 nbody 3
+PTR body_quat mjtNum 8 nbody 4
+PTR body_ipos mjtNum 8 nbody 3
+PTR body_iquat mjtNum 8 nbody 4
+PTR body_mass mjtNum 8 nbody 1
+PTR body_subtreemass mjtNum 8 nbody 1
+PTR body_inertia mjtNum 8 nbody 3
+PTR body_invweight0 mjtNum 8 nbody 2
+PTR body_gravcomp mjtNum 8 nbody 1
+PTR body_margin mjtNum 8 nbody 1
+PTR body_user mjtNum 8 nbody @MJ_M(nuser_body)
+PTR body_plugin int 4 nbody 1
+PTR body_contype int 4 nbody 1
+PTR body_conaffinity int 4 nbody 1
+PTR body_bvhadr int 4 nbody 1
+PTR body_bvhnum int 4 nbody 1
+PTR bvh_depth int 4 nbvh 1
+PTR bvh_child int 4 nbvh 2
+PTR bvh_nodeid int 4 nbvh 1
+PTR bvh_aabb mjtNum 8 nbvhstatic 6
+PTR oct_depth int 4 noct 1
+PTR oct_child int 4 noct 8
+PTR oct_aabb mjtNum 8 noct 6
+PTR oct_coeff mjtNum 8 noct 8
+PTR jnt_type int 4 njnt 1
+PTR jnt_qposadr int 4 njnt 1
+PTR jnt_dofadr int 4 njnt 1
+PTR jnt_bodyid int 4 njnt 1
+PTR jnt_actuatorid int 4 njnt 1
+PTR jnt_group int 4 njnt 1
+PTR jnt_limited mjtBool 1 njnt 1
+PTR jnt_actfrclimited mjtBool 1 njnt 1
+PTR jnt_actgravcomp mjtBool 1 njnt 1
+PTR jnt_solref mjtNum 8 njnt 2
+PTR jnt_solimp mjtNum 8 njnt 5
+PTR jnt_pos mjtNum 8 njnt 3
+PTR jnt_axis mjtNum 8 njnt 3
+PTR jnt_stiffness mjtNum 8 njnt 1
+PTR jnt_stiffnesspoly mjtNum 8 njnt 2
+PTR jnt_range mjtNum 8 njnt 2
+PTR jnt_actfrcrange mjtNum 8 njnt 2
+PTR jnt_margin mjtNum 8 njnt 1
+PTR jnt_user mjtNum 8 njnt @MJ_M(nuser_jnt)
+PTR dof_bodyid int 4 nv 1
+PTR dof_jntid int 4 nv 1
+PTR dof_parentid int 4 nv 1
+PTR dof_treeid int 4 nv 1
+PTR dof_Madr int 4 nv 1
+PTR dof_simplenum int 4 nv 1
+PTR dof_solref mjtNum 8 nv 2
+PTR dof_solimp mjtNum 8 nv 5
+PTR dof_frictionloss mjtNum 8 nv 1
+PTR dof_armature mjtNum 8 nv 1
+PTR dof_damping mjtNum 8 nv 1
+PTR dof_dampingpoly mjtNum 8 nv 2
+PTR dof_invweight0 mjtNum 8 nv 1
+PTR dof_M0 mjtNum 8 nv 1
+PTR dof_length mjtNum 8 nv 1
+PTR tree_bodyadr int 4 ntree 1
+PTR tree_bodynum int 4 ntree 1
+PTR tree_dofadr int 4 ntree 1
+PTR tree_dofnum int 4 ntree 1
+PTR tree_sleep_policy int 4 ntree 1
+PTR geom_type int 4 ngeom 1
+PTR geom_contype int 4 ngeom 1
+PTR geom_conaffinity int 4 ngeom 1
+PTR geom_condim int 4 ngeom 1
+PTR geom_bodyid int 4 ngeom 1
+PTR geom_dataid int 4 ngeom 1
+PTR geom_matid int 4 ngeom 1
+PTR geom_group int 4 ngeom 1
+PTR geom_priority int 4 ngeom 1
+PTR geom_plugin int 4 ngeom 1
+PTR geom_sameframe mjtByte 1 ngeom 1
+PTR geom_solmix mjtNum 8 ngeom 1
+PTR geom_solref mjtNum 8 ngeom 2
+PTR geom_solimp mjtNum 8 ngeom 5
+PTR geom_size mjtNum 8 ngeom 3
+PTR geom_aabb mjtNum 8 ngeom 6
+PTR geom_rbound mjtNum 8 ngeom 1
+PTR geom_pos mjtNum 8 ngeom 3
+PTR geom_quat mjtNum 8 ngeom 4
+PTR geom_friction mjtNum 8 ngeom 3
+PTR geom_margin mjtNum 8 ngeom 1
+PTR geom_gap mjtNum 8 ngeom 1
+PTR geom_surfacevel mjtNum 8 ngeom 6
+PTR geom_adhesion mjtNum 8 ngeom 1
+PTR geom_fluid mjtNum 8 ngeom 12
+PTR geom_user mjtNum 8 ngeom @MJ_M(nuser_geom)
+PTR geom_rgba float 4 ngeom 4
+PTR site_type int 4 nsite 1
+PTR site_bodyid int 4 nsite 1
+PTR site_matid int 4 nsite 1
+PTR site_group int 4 nsite 1
+PTR site_sameframe mjtByte 1 nsite 1
+PTR site_size mjtNum 8 nsite 3
+PTR site_pos mjtNum 8 nsite 3
+PTR site_quat mjtNum 8 nsite 4
+PTR site_user mjtNum 8 nsite @MJ_M(nuser_site)
+PTR site_rgba float 4 nsite 4
+PTR cam_mode int 4 ncam 1
+PTR cam_bodyid int 4 ncam 1
+PTR cam_targetbodyid int 4 ncam 1
+PTR cam_pos mjtNum 8 ncam 3
+PTR cam_quat mjtNum 8 ncam 4
+PTR cam_poscom0 mjtNum 8 ncam 3
+PTR cam_pos0 mjtNum 8 ncam 3
+PTR cam_mat0 mjtNum 8 ncam 9
+PTR cam_projection int 4 ncam 1
+PTR cam_fovy mjtNum 8 ncam 1
+PTR cam_ipd mjtNum 8 ncam 1
+PTR cam_resolution int 4 ncam 2
+PTR cam_output int 4 ncam 1
+PTR cam_sensorsize float 4 ncam 2
+PTR cam_intrinsic float 4 ncam 4
+PTR cam_user mjtNum 8 ncam @MJ_M(nuser_cam)
+PTR light_mode int 4 nlight 1
+PTR light_bodyid int 4 nlight 1
+PTR light_targetbodyid int 4 nlight 1
+PTR light_type int 4 nlight 1
+PTR light_texid int 4 nlight 1
+PTR light_castshadow mjtBool 1 nlight 1
+PTR light_bulbradius float 4 nlight 1
+PTR light_intensity float 4 nlight 1
+PTR light_range float 4 nlight 1
+PTR light_active mjtBool 1 nlight 1
+PTR light_pos mjtNum 8 nlight 3
+PTR light_dir mjtNum 8 nlight 3
+PTR light_poscom0 mjtNum 8 nlight 3
+PTR light_pos0 mjtNum 8 nlight 3
+PTR light_dir0 mjtNum 8 nlight 3
+PTR light_attenuation float 4 nlight 3
+PTR light_cutoff float 4 nlight 1
+PTR light_softness float 4 nlight 1
+PTR light_exponent float 4 nlight 1
+PTR light_ambient float 4 nlight 3
+PTR light_diffuse float 4 nlight 3
+PTR light_specular float 4 nlight 3
+PTR flex_contype int 4 nflex 1
+PTR flex_conaffinity int 4 nflex 1
+PTR flex_condim int 4 nflex 1
+PTR flex_priority int 4 nflex 1
+PTR flex_solmix mjtNum 8 nflex 1
+PTR flex_solref mjtNum 8 nflex 2
+PTR flex_solimp mjtNum 8 nflex 5
+PTR flex_friction mjtNum 8 nflex 3
+PTR flex_margin mjtNum 8 nflex 1
+PTR flex_gap mjtNum 8 nflex 1
+PTR flex_internal mjtBool 1 nflex 1
+PTR flex_selfcollide int 4 nflex 1
+PTR flex_activelayers int 4 nflex 1
+PTR flex_passive int 4 nflex 1
+PTR flex_dim int 4 nflex 1
+PTR flex_matid int 4 nflex 1
+PTR flex_group int 4 nflex 1
+PTR flex_interp int 4 nflex 1
+PTR flex_cellnum int 4 nflex 3
+PTR flex_nodeadr int 4 nflex 1
+PTR flex_nodenum int 4 nflex 1
+PTR flex_vertadr int 4 nflex 1
+PTR flex_vertnum int 4 nflex 1
+PTR flex_edgeadr int 4 nflex 1
+PTR flex_edgenum int 4 nflex 1
+PTR flex_elemadr int 4 nflex 1
+PTR flex_elemnum int 4 nflex 1
+PTR flex_elemdataadr int 4 nflex 1
+PTR flex_stiffnessadr int 4 nflex 1
+PTR flex_elemedgeadr int 4 nflex 1
+PTR flex_bendingadr int 4 nflex 1
+PTR flex_shellnum int 4 nflex 1
+PTR flex_shelldataadr int 4 nflex 1
+PTR flex_evpairadr int 4 nflex 1
+PTR flex_evpairnum int 4 nflex 1
+PTR flex_texcoordadr int 4 nflex 1
+PTR flex_nodebodyid int 4 nflexnode 1
+PTR flex_vertbodyid int 4 nflexvert 1
+PTR flex_vertedgeadr int 4 nflexvert 1
+PTR flex_vertedgenum int 4 nflexvert 1
+PTR flex_vertedge int 4 nflexedge 2
+PTR flex_edge int 4 nflexedge 2
+PTR flex_edgeflap int 4 nflexedge 2
+PTR flex_elem int 4 nflexelemdata 1
+PTR flex_elemtexcoord int 4 nflexelemdata 1
+PTR flex_elemedge int 4 nflexelemedge 1
+PTR flex_elemlayer int 4 nflexelem 1
+PTR flex_shell int 4 nflexshelldata 1
+PTR flex_evpair int 4 nflexevpair 2
+PTR flex_vert mjtNum 8 nflexvert 3
+PTR flex_vert0 mjtNum 8 nflexvert 3
+PTR flex_vertmetric mjtNum 8 nflexvert 4
+PTR flex_node mjtNum 8 nflexnode 3
+PTR flex_node0 mjtNum 8 nflexnode 3
+PTR flexedge_length0 mjtNum 8 nflexedge 1
+PTR flexedge_invweight0 mjtNum 8 nflexedge 1
+PTR flex_radius mjtNum 8 nflex 1
+PTR flex_size mjtNum 8 nflex 3
+PTR flex_stiffness mjtNum 8 nflexstiffness 1
+PTR flex_bending mjtNum 8 nflexbending 1
+PTR efm0_dofid int 4 nefm0dof 1
+PTR efm0_L_rownnz int 4 nefm0dof 1
+PTR efm0_L_rowadr int 4 nefm0dof 1
+PTR efm0_L_colind int 4 nefm0L 1
+PTR efm0_L mjtNum 8 nefm0L 1
+PTR flex_damping mjtNum 8 nflex 1
+PTR flex_edgestiffness mjtNum 8 nflex 1
+PTR flex_edgedamping mjtNum 8 nflex 1
+PTR flex_edgeequality int 4 nflex 1
+PTR flex_rigid mjtBool 1 nflex 1
+PTR flexedge_rigid mjtBool 1 nflexedge 1
+PTR flex_centered mjtBool 1 nflex 1
+PTR flex_flatskin mjtBool 1 nflex 1
+PTR flex_bvhadr int 4 nflex 1
+PTR flex_bvhnum int 4 nflex 1
+PTR flexedge_J_rownnz int 4 nflexedge 1
+PTR flexedge_J_rowadr int 4 nflexedge 1
+PTR flexedge_J_colind int 4 nJfe 1
+PTR flexvert_J_rownnz int 4 nflexvert 2
+PTR flexvert_J_rowadr int 4 nflexvert 2
+PTR flexvert_J_colind int 4 nJfv 2
+PTR flex_rgba float 4 nflex 4
+PTR flex_texcoord float 4 nflextexcoord 2
+PTR mesh_vertadr int 4 nmesh 1
+PTR mesh_vertnum int 4 nmesh 1
+PTR mesh_faceadr int 4 nmesh 1
+PTR mesh_facenum int 4 nmesh 1
+PTR mesh_bvhadr int 4 nmesh 1
+PTR mesh_bvhnum int 4 nmesh 1
+PTR mesh_octadr int 4 nmesh 1
+PTR mesh_octnum int 4 nmesh 1
+PTR mesh_normaladr int 4 nmesh 1
+PTR mesh_normalnum int 4 nmesh 1
+PTR mesh_texcoordadr int 4 nmesh 1
+PTR mesh_texcoordnum int 4 nmesh 1
+PTR mesh_graphadr int 4 nmesh 1
+PTR mesh_extrema int 4 nmesh 27
+PTR mesh_vert float 4 nmeshvert 3
+PTR mesh_normal float 4 nmeshnormal 3
+PTR mesh_texcoord float 4 nmeshtexcoord 2
+PTR mesh_face int 4 nmeshface 3
+PTR mesh_facenormal int 4 nmeshface 3
+PTR mesh_facetexcoord int 4 nmeshface 3
+PTR mesh_graph int 4 nmeshgraph 1
+PTR mesh_scale mjtNum 8 nmesh 3
+PTR mesh_pos mjtNum 8 nmesh 3
+PTR mesh_quat mjtNum 8 nmesh 4
+PTR mesh_pathadr int 4 nmesh 1
+PTR mesh_polynum int 4 nmesh 1
+PTR mesh_polyadr int 4 nmesh 1
+PTR mesh_polynormal mjtNum 8 nmeshpoly 3
+PTR mesh_polyvertadr int 4 nmeshpoly 1
+PTR mesh_polyvertnum int 4 nmeshpoly 1
+PTR mesh_polyvert int 4 nmeshpolyvert 1
+PTR mesh_polymapadr int 4 nmeshvert 1
+PTR mesh_polymapnum int 4 nmeshvert 1
+PTR mesh_polymap int 4 nmeshpolymap 1
+PTR skin_matid int 4 nskin 1
+PTR skin_group int 4 nskin 1
+PTR skin_rgba float 4 nskin 4
+PTR skin_inflate float 4 nskin 1
+PTR skin_vertadr int 4 nskin 1
+PTR skin_vertnum int 4 nskin 1
+PTR skin_texcoordadr int 4 nskin 1
+PTR skin_faceadr int 4 nskin 1
+PTR skin_facenum int 4 nskin 1
+PTR skin_boneadr int 4 nskin 1
+PTR skin_bonenum int 4 nskin 1
+PTR skin_vert float 4 nskinvert 3
+PTR skin_texcoord float 4 nskintexvert 2
+PTR skin_face int 4 nskinface 3
+PTR skin_bonevertadr int 4 nskinbone 1
+PTR skin_bonevertnum int 4 nskinbone 1
+PTR skin_bonebindpos float 4 nskinbone 3
+PTR skin_bonebindquat float 4 nskinbone 4
+PTR skin_bonebodyid int 4 nskinbone 1
+PTR skin_bonevertid int 4 nskinbonevert 1
+PTR skin_bonevertweight float 4 nskinbonevert 1
+PTR skin_pathadr int 4 nskin 1
+PTR hfield_size mjtNum 8 nhfield 4
+PTR hfield_nrow int 4 nhfield 1
+PTR hfield_ncol int 4 nhfield 1
+PTR hfield_adr int 4 nhfield 1
+PTR hfield_data float 4 nhfielddata 1
+PTR hfield_pathadr int 4 nhfield 1
+PTR tex_type int 4 ntex 1
+PTR tex_colorspace int 4 ntex 1
+PTR tex_height int 4 ntex 1
+PTR tex_width int 4 ntex 1
+PTR tex_nchannel int 4 ntex 1
+PTR tex_adr mjtSize 8 ntex 1
+PTR tex_data mjtByte 1 ntexdata 1
+PTR tex_pathadr int 4 ntex 1
+PTR mat_texid int 4 nmat 10
+PTR mat_texuniform mjtBool 1 nmat 1
+PTR mat_texrepeat float 4 nmat 2
+PTR mat_emission float 4 nmat 1
+PTR mat_specular float 4 nmat 1
+PTR mat_shininess float 4 nmat 1
+PTR mat_reflectance float 4 nmat 1
+PTR mat_metallic float 4 nmat 1
+PTR mat_roughness float 4 nmat 1
+PTR mat_rgba float 4 nmat 4
+PTR pair_dim int 4 npair 1
+PTR pair_geom1 int 4 npair 1
+PTR pair_geom2 int 4 npair 1
+PTR pair_signature int 4 npair 1
+PTR pair_solref mjtNum 8 npair 2
+PTR pair_solreffriction mjtNum 8 npair 2
+PTR pair_solimp mjtNum 8 npair 5
+PTR pair_margin mjtNum 8 npair 1
+PTR pair_gap mjtNum 8 npair 1
+PTR pair_adhesion mjtNum 8 npair 1
+PTR pair_friction mjtNum 8 npair 5
+PTR exclude_signature int 4 nexclude 1
+PTR eq_type int 4 neq 1
+PTR eq_obj1id int 4 neq 1
+PTR eq_obj2id int 4 neq 1
+PTR eq_objtype int 4 neq 1
+PTR eq_active0 mjtBool 1 neq 1
+PTR eq_solref mjtNum 8 neq 2
+PTR eq_solimp mjtNum 8 neq 5
+PTR eq_data mjtNum 8 neq 11
+PTR tendon_adr int 4 ntendon 1
+PTR tendon_num int 4 ntendon 1
+PTR tendon_matid int 4 ntendon 1
+PTR tendon_actuatorid int 4 ntendon 1
+PTR tendon_group int 4 ntendon 1
+PTR tendon_treenum int 4 ntendon 1
+PTR tendon_treeid int 4 ntendon 2
+PTR ten_J_rownnz int 4 ntendon 1
+PTR ten_J_rowadr int 4 ntendon 1
+PTR ten_J_colind int 4 nJten 1
+PTR tendon_limited mjtBool 1 ntendon 1
+PTR tendon_actfrclimited mjtBool 1 ntendon 1
+PTR tendon_width mjtNum 8 ntendon 1
+PTR tendon_solref_lim mjtNum 8 ntendon 2
+PTR tendon_solimp_lim mjtNum 8 ntendon 5
+PTR tendon_solref_fri mjtNum 8 ntendon 2
+PTR tendon_solimp_fri mjtNum 8 ntendon 5
+PTR tendon_range mjtNum 8 ntendon 2
+PTR tendon_actfrcrange mjtNum 8 ntendon 2
+PTR tendon_margin mjtNum 8 ntendon 1
+PTR tendon_stiffness mjtNum 8 ntendon 1
+PTR tendon_stiffnesspoly mjtNum 8 ntendon 2
+PTR tendon_damping mjtNum 8 ntendon 1
+PTR tendon_dampingpoly mjtNum 8 ntendon 2
+PTR tendon_armature mjtNum 8 ntendon 1
+PTR tendon_frictionloss mjtNum 8 ntendon 1
+PTR tendon_lengthspring mjtNum 8 ntendon 2
+PTR tendon_length0 mjtNum 8 ntendon 1
+PTR tendon_invweight0 mjtNum 8 ntendon 1
+PTR tendon_user mjtNum 8 ntendon @MJ_M(nuser_tendon)
+PTR tendon_rgba float 4 ntendon 4
+PTR wrap_type int 4 nwrap 1
+PTR wrap_objid int 4 nwrap 1
+PTR wrap_prm mjtNum 8 nwrap 1
+PTR actuator_trntype int 4 nactuator 1
+PTR actuator_dyntype int 4 nactuator 1
+PTR actuator_gaintype int 4 nactuator 1
+PTR actuator_biastype int 4 nactuator 1
+PTR actuator_ctrladr int 4 nactuator 1
+PTR actuator_ctrlnum int 4 nactuator 1
+PTR actuator_ctrlspec int 4 nactuator 1
+PTR actuator_outadr int 4 nactuator 1
+PTR actuator_outnum int 4 nactuator 1
+PTR actuator_actadr int 4 nactuator 1
+PTR actuator_actnum int 4 nactuator 1
+PTR actuator_trnid int 4 nactuator 2
+PTR actuator_cranklength mjtNum 8 nactuator 1
+PTR actuator_dynprm mjtNum 8 nactuator 10
+PTR actuator_gainprm mjtNum 8 nactuator 10
+PTR actuator_biasprm mjtNum 8 nactuator 10
+PTR actuator_actlimited mjtBool 1 nactuator 1
+PTR actuator_actrange mjtNum 8 nactuator 2
+PTR actuator_actearly mjtBool 1 nactuator 1
+PTR actuator_history int 4 nactuator 2
+PTR actuator_historyadr int 4 nactuator 1
+PTR actuator_delay mjtNum 8 nactuator 1
+PTR actuator_damping mjtNum 8 nactuator 1
+PTR actuator_dampingpoly mjtNum 8 nactuator 2
+PTR actuator_armature mjtNum 8 nactuator 1
+PTR actuator_group int 4 nactuator 1
+PTR actuator_user mjtNum 8 nactuator @MJ_M(nuser_actuator)
+PTR actuator_plugin int 4 nactuator 1
+PTR actuator_forcelimited mjtBool 1 nactuator 1
+PTR actuator_forcerange mjtNum 8 nactuator 2
+PTR actuator_ctrllimited mjtBool 1 nu 1
+PTR actuator_ctrlrange mjtNum 8 nu 2
+PTR actuator_gear mjtNum 8 nout 6
+PTR actuator_acc0 mjtNum 8 nout 1
+PTR actuator_length0 mjtNum 8 nout 1
+PTR actuator_lengthrange mjtNum 8 nout 2
+PTR sensor_type int 4 nsensor 1
+PTR sensor_datatype int 4 nsensor 1
+PTR sensor_needstage int 4 nsensor 1
+PTR sensor_objtype int 4 nsensor 1
+PTR sensor_objid int 4 nsensor 1
+PTR sensor_reftype int 4 nsensor 1
+PTR sensor_refid int 4 nsensor 1
+PTR sensor_intprm int 4 nsensor 3
+PTR sensor_dim int 4 nsensor 1
+PTR sensor_adr int 4 nsensor 1
+PTR sensor_cutoff mjtNum 8 nsensor 1
+PTR sensor_noise mjtNum 8 nsensor 1
+PTR sensor_history int 4 nsensor 2
+PTR sensor_historyadr int 4 nsensor 1
+PTR sensor_delay mjtNum 8 nsensor 1
+PTR sensor_interval mjtNum 8 nsensor 2
+PTR sensor_user mjtNum 8 nsensor @MJ_M(nuser_sensor)
+PTR sensor_plugin int 4 nsensor 1
+PTR plugin int 4 nplugin 1
+PTR plugin_stateadr int 4 nplugin 1
+PTR plugin_statenum int 4 nplugin 1
+PTR plugin_attr char 1 npluginattr 1
+PTR plugin_attradr int 4 nplugin 1
+PTR numeric_adr int 4 nnumeric 1
+PTR numeric_size int 4 nnumeric 1
+PTR numeric_data mjtNum 8 nnumericdata 1
+PTR text_adr int 4 ntext 1
+PTR text_size int 4 ntext 1
+PTR text_data char 1 ntextdata 1
+PTR tuple_adr int 4 ntuple 1
+PTR tuple_size int 4 ntuple 1
+PTR tuple_objtype int 4 ntupledata 1
+PTR tuple_objid int 4 ntupledata 1
+PTR tuple_objprm mjtNum 8 ntupledata 1
+PTR key_time mjtNum 8 nkey 1
+PTR key_qpos mjtNum 8 nkey @MJ_M(nq)
+PTR key_qvel mjtNum 8 nkey @MJ_M(nv)
+PTR key_act mjtNum 8 nkey @MJ_M(na)
+PTR key_mpos mjtNum 8 nkey @MJ_M(nmocap)*3
+PTR key_mquat mjtNum 8 nkey @MJ_M(nmocap)*4
+PTR key_ctrl mjtNum 8 nkey @MJ_M(nu)
+PTR name_bodyadr int 4 nbody 1
+PTR name_jntadr int 4 njnt 1
+PTR name_geomadr int 4 ngeom 1
+PTR name_siteadr int 4 nsite 1
+PTR name_camadr int 4 ncam 1
+PTR name_lightadr int 4 nlight 1
+PTR name_flexadr int 4 nflex 1
+PTR name_meshadr int 4 nmesh 1
+PTR name_skinadr int 4 nskin 1
+PTR name_hfieldadr int 4 nhfield 1
+PTR name_texadr int 4 ntex 1
+PTR name_matadr int 4 nmat 1
+PTR name_pairadr int 4 npair 1
+PTR name_excludeadr int 4 nexclude 1
+PTR name_eqadr int 4 neq 1
+PTR name_tendonadr int 4 ntendon 1
+PTR name_actuatoradr int 4 nactuator 1
+PTR name_sensoradr int 4 nsensor 1
+PTR name_numericadr int 4 nnumeric 1
+PTR name_textadr int 4 ntext 1
+PTR name_tupleadr int 4 ntuple 1
+PTR name_keyadr int 4 nkey 1
+PTR name_pluginadr int 4 nplugin 1
+PTR names char 1 nnames 1
+PTR names_map int 4 nnames_map 1
+PTR paths char 1 npaths 1
+PTR B_rownnz int 4 nbody 1
+PTR B_rowadr int 4 nbody 1
+PTR B_colind int 4 nB 1
+PTR M_rownnz int 4 nv 1
+PTR M_rowadr int 4 nv 1
+PTR M_colind int 4 nC 1
+PTR mapM2M int 4 nC 1
+PTR D_rownnz int 4 nv 1
+PTR D_rowadr int 4 nv 1
+PTR D_diag int 4 nv 1
+PTR D_colind int 4 nD 1
+PTR mapM2D int 4 nD 1
+PTR mapD2M int 4 nC 1

@@ -83,6 +83,9 @@ pub struct Flex {
     /// What MuJoCo's compiler would reject the flex for, found while
     /// finishing it (reported by `Model::compile`).
     pub error: Option<String>,
+    /// It came compiled (an MJB file): its elements, edges, stiffness and
+    /// hierarchy are MuJoCo's own, not worked out again.
+    pub compiled: bool,
 }
 
 impl Flex {
@@ -638,6 +641,7 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             shell: p.shell,
             shell_bending: Vec::new(),
             error: None,
+            compiled: false,
         });
     }
     out
@@ -1969,6 +1973,9 @@ fn mul322(a: &[f64; 6], b: &[f64; 4]) -> [f64; 6] {
 /// stiffness and bending (`mjCFlex::Compile`).
 fn finish_shape(m: &mut Model, d: &Data) {
     for fi in 0..m.flexes.len() {
+        if m.flexes[fi].compiled {
+            continue;
+        }
         let pos = vert_xpos(m, d, fi);
         let nodexpos = if m.flexes[fi].order > 0 {
             node_xpos(m, d, fi)

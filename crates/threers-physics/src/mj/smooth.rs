@@ -96,6 +96,48 @@ pub fn kinematics(m: &Model, d: &mut Data) {
     }
 }
 
+/// Cameras' frames (`mj_camlight`): on their bodies, then tracking or
+/// aimed by their mode; `fixed` leaves every one on its body (as
+/// `mj_setConst` does).
+pub fn camlight(m: &Model, d: &mut Data, fixed: bool) {
+    let filter = super::sleep::filtering(m, d);
+    for (i, c) in m.cameras.iter().enumerate() {
+        let (id, id1) = (c.body, c.target);
+        if filter
+            && d.body_awake[id] != super::sleep::State::Awake
+            && id1.is_none_or(|t| d.body_awake[t] != super::sleep::State::Awake)
+        {
+            continue;
+        }
+        let (p, r) = local_to_global(d, id, c.pos, c.quat);
+        d.cam_xpos[i] = p;
+        d.cam_xmat[i] = r;
+        match if fixed { 0 } else { c.mode } {
+            1 | 2 => {
+                d.cam_xmat[i] = c.mat0;
+                d.cam_xpos[i] = if c.mode == 1 {
+                    add(d.xpos[id], c.pos0)
+                } else {
+                    add(d.subtree_com[id], c.poscom0)
+                };
+            }
+            3 | 4 => {
+                let Some(t) = id1 else { continue };
+                let pos = if c.mode == 3 { d.xpos[t] } else { d.subtree_com[t] };
+                let mut z = sub(d.cam_xpos[i], pos);
+                normalize(&mut z);
+                let mut x = cross([0.0, 0.0, 1.0], z);
+                normalize(&mut x);
+                let mut y = cross(z, x);
+                normalize(&mut y);
+                // Rows x, y, z of the transpose: columns of the frame.
+                d.cam_xmat[i] = [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A frame on a body (`mj_local2Global`); the product is not
 /// renormalized, as MuJoCo leaves it.
 fn local_to_global(d: &Data, body: usize, pos: V3, quat: Q4) -> (V3, M3) {
@@ -909,8 +951,9 @@ pub fn transmission(m: &Model, d: &mut Data) {
         let mut row = vec![0.0; nv];
         let mut length = 0.0;
         match a.trn {
-            Trn::Joint(j) => {
+            Trn::Joint(j) | Trn::JointInParent(j) => {
                 let jt = &m.joints[j];
+                let in_parent = matches!(a.trn, Trn::JointInParent(_));
                 match jt.ty {
                     JointType::Slide | JointType::Hinge => {
                         length = d.qpos[jt.qposadr] * gear[0];
@@ -921,12 +964,26 @@ pub fn transmission(m: &Model, d: &mut Data) {
                         q.copy_from_slice(&d.qpos[jt.qposadr..jt.qposadr + 4]);
                         quat_normalize(&mut q);
                         let axis = quat_to_vel(q, 1.0);
-                        let g = [gear[0], gear[1], gear[2]];
+                        // In the parent's frame: turned by the joint's
+                        // inverse rotation.
+                        let g = if in_parent {
+                            rot_vec_quat([gear[0], gear[1], gear[2]], quat_neg(q))
+                        } else {
+                            [gear[0], gear[1], gear[2]]
+                        };
                         length = dot(axis, g);
                         row[jt.dofadr..jt.dofadr + 3].copy_from_slice(&g);
                     }
                     JointType::Free => {
-                        row[jt.dofadr..jt.dofadr + 6].copy_from_slice(&gear);
+                        let mut g = gear;
+                        if in_parent {
+                            let a = jt.qposadr + 3;
+                            let mut q = [d.qpos[a], d.qpos[a + 1], d.qpos[a + 2], d.qpos[a + 3]];
+                            quat_normalize(&mut q);
+                            let r = rot_vec_quat([gear[3], gear[4], gear[5]], quat_neg(q));
+                            g[3..].copy_from_slice(&r);
+                        }
+                        row[jt.dofadr..jt.dofadr + 6].copy_from_slice(&g);
                     }
                 }
             }
@@ -937,6 +994,49 @@ pub fn transmission(m: &Model, d: &mut Data) {
                 }
             }
             Trn::So3Joint(_) | Trn::So3Site { .. } => unreachable!(),
+            Trn::SliderCrank { crank, slider, rod } => {
+                // length = a·v − √((a·v)² + r² − v·v), the slider's axis `a`,
+                // `v` from the slider to the crank.
+                let sm = &d.site_xmat[slider];
+                let axis = [sm[2], sm[5], sm[8]];
+                let vec = sub(d.site_xpos[crank], d.site_xpos[slider]);
+                let av = dot(vec, axis);
+                let det = av * av + rod * rod - dot(vec, vec);
+                let (ok, sdet) = if det <= 0.0 { (false, 0.0) } else { (true, det.sqrt()) };
+                length = if ok { av - sdet } else { av };
+                let (dlda, dldv) = if ok {
+                    let mut dldv = scl(axis, 1.0 - av / sdet);
+                    let t = scl(vec, 1.0 / sdet);
+                    for k in 0..3 {
+                        dldv[k] += t[k];
+                    }
+                    (scl(vec, 1.0 - av / sdet), dldv)
+                } else {
+                    (vec, axis)
+                };
+                // The axis's Jacobian (`mj_jacPointAxis`) and the crank's
+                // relative to the slider's.
+                let sb = m.sites[slider].body;
+                let (js, jr) = jac(m, d, d.site_xpos[slider], sb);
+                let mut ja = vec![0.0; 3 * nv];
+                for i in 0..nv {
+                    ja[i] = jr[nv + i] * axis[2] - jr[2 * nv + i] * axis[1];
+                    ja[nv + i] = jr[2 * nv + i] * axis[0] - jr[i] * axis[2];
+                    ja[2 * nv + i] = jr[i] * axis[1] - jr[nv + i] * axis[0];
+                }
+                let (mut jc, _) = jac(m, d, d.site_xpos[crank], m.sites[crank].body);
+                for k in 0..3 * nv {
+                    jc[k] -= js[k];
+                }
+                for j in 0..nv {
+                    let mut r = 0.0;
+                    for k in 0..3 {
+                        r += dlda[k] * ja[k * nv + j] + dldv[k] * jc[k * nv + j];
+                    }
+                    row[j] = r * gear[0];
+                }
+                length *= gear[0];
+            }
             Trn::Site { site, refsite } => {
                 let (jp, jr) = jac(m, d, d.site_xpos[site], m.sites[site].body);
                 match refsite {

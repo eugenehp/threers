@@ -486,26 +486,45 @@ fn run_world(scene: &Scene) -> Outcome {
 /// The scene on the joint-space engine, [`threers_physics::mj`].
 fn run_mj(scene: &Scene) -> Outcome {
     let robot = load(scene);
-    let golden = golden(&scene.name);
-    let model = match Model::compile(&robot) {
-        Ok(m) => m,
+    match Model::compile(&robot) {
+        Ok(model) => simulate(scene, &model, "joint-space"),
         Err(e) => {
             let mut out = Outcome::new(scene, "joint-space", 0.0, (0.0, String::new()));
             out.note = e;
             out.qpos = f64::INFINITY;
-            return out;
+            out
         }
-    };
+    }
+}
+
+/// The quaternions' places in `qpos`: free joints' and ball joints'.
+fn model_quaternion_slots(model: &Model) -> Vec<usize> {
+    use threers_physics::mj::model::JointType;
+    model
+        .joints
+        .iter()
+        .filter_map(|j| match j.ty {
+            JointType::Free => Some(j.qposadr + 3),
+            JointType::Ball => Some(j.qposadr),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Step `model` as `mjref` steps the scene and hold it to the golden.
+fn simulate(scene: &Scene, model: &Model, engine: &'static str) -> Outcome {
+    let model = model.clone();
+    let golden = golden(&scene.name);
     let mut data = Data::new(&model);
     if !model.keyframes.is_empty() {
         data.reset_to_keyframe(&model, 0);
     }
-    let quats = quaternion_slots(&robot);
+    let quats = model_quaternion_slots(&model);
     let (nq, nv) = (golden.nq, golden.nv);
     let dt = model.opt.timestep;
     let mut out = Outcome::new(
         scene,
-        "joint-space",
+        engine,
         scene.steps as f64 * dt,
         engine_body_error(&model, &scene.name),
     );
@@ -659,6 +678,65 @@ fn parity_with_mujoco() {
             .map(|o| format!("{}: {:.3e} > {:.0e}", o.name, o.qpos, o.bound.unwrap())),
     );
     assert!(failed.is_empty(), "past their bounds: {failed:?}");
+}
+
+/// MuJoCo's binary models: each scene MuJoCo saved as MJB
+/// (`parity/mjb/<scene>.mjb`, by `scripts/parity-reference.sh`), read by
+/// `mj::mjb::load` and held to the same golden as the scene's MJCF.
+#[test]
+fn mjb_with_mujoco() {
+    let only = std::env::var("PARITY_ONLY").ok();
+    let mut failed = Vec::new();
+    let mut ran = 0;
+    for scene in manifest() {
+        if only
+            .as_ref()
+            .is_some_and(|o| !o.split(',').any(|n| n == scene.name))
+        {
+            continue;
+        }
+        let path = parity_dir().join("mjb").join(format!("{}.mjb", scene.name));
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        // The writing process's plugin registry, which the file's plugin
+        // slots refer to.
+        let slots: std::collections::HashMap<i32, String> =
+            std::fs::read_to_string(path.with_extension("mjb.plugins"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| {
+                    let (k, v) = l.split_once(' ')?;
+                    Some((k.parse().ok()?, v.to_string()))
+                })
+                .collect();
+        let model = match threers_physics::mj::mjb::load_with_plugins(&bytes, &slots) {
+            Ok(m) => m,
+            // What MJB reading leaves out is named, not failed.
+            Err(e) if e.contains("not read") || e.contains("not modelled") => {
+                println!("| {} | mjb | skipped: {e} |", scene.name);
+                continue;
+            }
+            Err(e) => {
+                failed.push(format!("{}: {e}", scene.name));
+                continue;
+            }
+        };
+        ran += 1;
+        let o = simulate(&scene, &model, "mjb");
+        println!(
+            "| {} | mjb | masses {:.0e} | qpos {:.2e} | qvel {:.2e} | sensor {:.2e} |",
+            o.name, o.bodies.0, o.qpos, o.qvel, o.sensors
+        );
+        if !(o.bodies.0 <= 1e-4) {
+            failed.push(format!("{} masses: {:.3e} in {}", o.name, o.bodies.0, o.bodies.1));
+        }
+        if o.bound.is_some_and(|b| !(o.qpos <= b)) {
+            failed.push(format!("{}: {:.3e} > {:.0e}", o.name, o.qpos, o.bound.unwrap()));
+        }
+    }
+    println!("{ran} MJB models run");
+    assert!(failed.is_empty(), "MJB past their bounds: {failed:?}");
 }
 
 /// For debugging collisions: `PARITY_CONTACTS=scene:steps cargo test

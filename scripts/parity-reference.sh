@@ -7,7 +7,9 @@
 # /tmp/mujoco-parity-build), builds parity/mjref.c against it, and runs every
 # scene in parity/manifest.txt, writing parity/golden/<scene>.txt (the
 # trajectory), <scene>.bodies.txt (the compiled masses) and <scene>.floor.txt
-# (MuJoCo again, every qpos nudged by up to 1e-9: the scene's noise floor).
+# (MuJoCo again, every qpos nudged by up to 1e-9: the scene's noise floor),
+# and parity/mjb/<scene>.mjb (the scene saved as MuJoCo's binary model, for
+# the MJB reader's test; version-locked, so not kept in the repository).
 #
 # MuJoCo is built with -ffp-contract=off: left to itself the compiler fuses
 # `a*b + c` into one rounding where the target has fused multiply-add
@@ -38,6 +40,8 @@ grep -v '^#' "$parity/manifest.txt" | while read -r scene steps every _; do
   "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$parity/golden/$scene.txt"
   "$build/mjref" "$parity/scenes/$scene.xml" bodies "$parity/golden/$scene.bodies.txt"
   "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$parity/golden/$scene.floor.txt" 1e-9
+  mkdir -p "$parity/mjb"
+  "$build/mjref" "$parity/scenes/$scene.xml" mjb "$parity/mjb/$scene.mjb"
   echo "$scene: $(($(wc -l < "$parity/golden/$scene.txt") - 1)) frames"
 done
 

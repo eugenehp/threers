@@ -494,7 +494,15 @@ pub fn row_asleep(m: &Model, d: &Data, ty: EfcType, id: usize) -> bool {
 /// An actuator's (`mj_actuatorSleepState`): its transmission's.
 pub fn actuator(m: &Model, d: &Data, i: usize) -> State {
     match m.actuators[i].trn {
-        Trn::Joint(j) => body(d, m.joints[j].body),
+        Trn::Joint(j) | Trn::JointInParent(j) => body(d, m.joints[j].body),
+        Trn::SliderCrank { crank, slider, .. } => {
+            let (s1, s2) = (body(d, m.sites[crank].body), body(d, m.sites[slider].body));
+            if s1 == State::Awake || s2 == State::Awake {
+                State::Awake
+            } else {
+                State::Asleep
+            }
+        }
         Trn::Tendon(t) => tendon(m, d, t),
         Trn::Site { site, .. } => body(d, m.sites[site].body),
         Trn::Body(b) => body(d, b),

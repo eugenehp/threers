@@ -1,0 +1,39 @@
+<mujoco model="transmissions">
+  <!-- MuJoCo's remaining transmissions: a slider-crank (a piston on a
+       slide whose rod turns a wheel), and `jointinparent` on a ball and a
+       free joint, their wrench gears in the parent's frame — beside a
+       plain `joint` motor on another ball for contrast. -->
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <site name="slider" pos="0 0 0.6" zaxis="1 0 0"/>
+    <body name="wheel" pos="0.4 0 0.6">
+      <joint name="axle" type="hinge" axis="0 1 0" damping="0.02"/>
+      <geom type="cylinder" size="0.1 0.02" euler="90 0 0" mass="0.5"/>
+      <site name="crank" pos="0.08 0 0"/>
+    </body>
+    <body name="ballp" pos="0 0.6 0.8">
+      <joint name="ballj" type="ball" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.2 0.05 -0.2" size="0.03" mass="0.3"/>
+    </body>
+    <body name="ballq" pos="0.6 0.6 0.8" euler="20 10 0">
+      <joint name="ballk" type="ball" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.15 -0.05 -0.2" size="0.03" mass="0.3"/>
+    </body>
+    <body name="puck" pos="-0.5 -0.4 0.3" euler="30 40 10">
+      <freejoint name="free"/>
+      <geom type="box" size="0.08 0.05 0.03" mass="0.4"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="piston" cranksite="crank" slidersite="slider" cranklength="0.35" gear="2" ctrlrange="-1 1"/>
+    <motor name="inparent" jointinparent="ballj" gear="0.1 0.3 0.2" ctrlrange="-1 1"/>
+    <motor name="injoint" joint="ballk" gear="0.1 0.3 0.2" ctrlrange="-1 1"/>
+    <motor name="push" jointinparent="free" gear="0.5 0.2 0.3 0.05 0.1 0.2" ctrlrange="-1 1"/>
+  </actuator>
+  <sensor>
+    <actuatorpos actuator="piston"/>
+    <actuatorpos actuator="inparent"/>
+    <actuatorfrc actuator="push"/>
+  </sensor>
+</mujoco>

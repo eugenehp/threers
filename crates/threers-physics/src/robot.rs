@@ -1081,6 +1081,8 @@ pub fn spawn_robot(
                         .is_none_or(|r| out.frames.site(r).is_some())
             }
             ActuatorTarget::Body(b) => out.frames.body_named(b).is_some(),
+            // The joint-space engine's (`mj`): left out here.
+            ActuatorTarget::JointInParent(_) | ActuatorTarget::SliderCrank { .. } => false,
         };
         if usable {
             out.actuators.push(Actuator {

@@ -1,0 +1,25 @@
+<mujoco model="insidesite">
+  <!-- The `insidesite` sensor: a ball dropped through a column of site
+       volumes (sphere, capsule, ellipsoid, cylinder, box, turned), read by
+       its body, inertial frame, geom and own site; 1 inside, 0 outside. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <site name="sph" type="sphere" pos="0 0 0.9" size="0.1"/>
+    <site name="cap" type="capsule" pos="0.02 0 0.7" size="0.05 0.08" euler="20 0 0"/>
+    <site name="ell" type="ellipsoid" pos="-0.01 0.02 0.5" size="0.08 0.12 0.06" euler="0 30 10"/>
+    <site name="cyl" type="cylinder" pos="0 -0.01 0.3" size="0.07 0.05" euler="10 20 0"/>
+    <site name="box" type="box" pos="0.01 0 0.1" size="0.06 0.05 0.04" euler="0 0 40"/>
+    <body name="ball" pos="0.01 0.005 1.1">
+      <freejoint/>
+      <geom name="g" type="sphere" size="0.02" mass="0.1" pos="0.003 0 0"/>
+      <site name="probe" pos="-0.004 0.002 0"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <insidesite objtype="body" objname="ball" site="sph"/>
+    <insidesite objtype="xbody" objname="ball" site="cap"/>
+    <insidesite objtype="geom" objname="g" site="ell"/>
+    <insidesite objtype="site" objname="probe" site="cyl"/>
+    <insidesite objtype="body" objname="ball" site="box"/>
+  </sensor>
+</mujoco>

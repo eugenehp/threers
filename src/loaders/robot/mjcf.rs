@@ -273,6 +273,7 @@ pub(super) fn from_element(
             let f = fill("friction", &[1.0, 1.0, 0.005, 0.0001, 0.0001])?;
             let sr = fill("solref", &[0.02, 1.0])?;
             let si = fill("solimp", &[0.9, 0.95, 0.001, 0.5, 2.0])?;
+            let srf = fill("solreffriction", &[0.0, 0.0])?;
             let (Some(g1), Some(g2)) = (a.get("geom1"), a.get("geom2")) else {
                 return Err(RobotLoadError::Invalid(
                     "<pair> needs geom1 and geom2".into(),
@@ -289,6 +290,7 @@ pub(super) fn from_element(
                 adhesion: one("adhesion", 0.0)?,
                 solref: [sr[0], sr[1]],
                 solimp: [si[0], si[1], si[2], si[3], si[4]],
+                solreffriction: [srf[0], srf[1]],
             });
         }
     }
@@ -831,9 +833,87 @@ impl Ctx<'_> {
                 };
             }
             unit(q)
-        } else if a.contains_key("xyaxes") || a.contains_key("zaxis") {
-            // Rarely written; the f32 frame stands.
-            return None;
+        } else if let Some(t) = a.get("xyaxes") {
+            // The x axis made unit, y made orthogonal to it and unit, z
+            // their cross product (`mjuu_frame2quat`).
+            let v = parse(t)?;
+            if v.len() < 6 {
+                return None;
+            }
+            let mut x = [v[0], v[1], v[2]];
+            if normvec(&mut x) < 1e-14 {
+                return None;
+            }
+            let mut y = [v[3], v[4], v[5]];
+            let d = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+            for k in 0..3 {
+                y[k] -= x[k] * d;
+            }
+            if normvec(&mut y) < 1e-14 {
+                return None;
+            }
+            let mut z = [
+                x[1] * y[2] - x[2] * y[1],
+                x[2] * y[0] - x[0] * y[2],
+                x[0] * y[1] - x[1] * y[0],
+            ];
+            if normvec(&mut z) < 1e-14 {
+                return None;
+            }
+            let m = [x, y, z];
+            let mut q = [0.0; 4];
+            if m[0][0] + m[1][1] + m[2][2] > 0.0 {
+                q[0] = 0.5 * (1.0 + m[0][0] + m[1][1] + m[2][2]).sqrt();
+                q[1] = 0.25 * (m[1][2] - m[2][1]) / q[0];
+                q[2] = 0.25 * (m[2][0] - m[0][2]) / q[0];
+                q[3] = 0.25 * (m[0][1] - m[1][0]) / q[0];
+            } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+                q[1] = 0.5 * (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt();
+                q[0] = 0.25 * (m[1][2] - m[2][1]) / q[1];
+                q[2] = 0.25 * (m[1][0] + m[0][1]) / q[1];
+                q[3] = 0.25 * (m[2][0] + m[0][2]) / q[1];
+            } else if m[1][1] > m[2][2] {
+                q[2] = 0.5 * (1.0 - m[0][0] + m[1][1] - m[2][2]).sqrt();
+                q[0] = 0.25 * (m[2][0] - m[0][2]) / q[2];
+                q[1] = 0.25 * (m[1][0] + m[0][1]) / q[2];
+                q[3] = 0.25 * (m[2][1] + m[1][2]) / q[2];
+            } else {
+                q[3] = 0.5 * (1.0 - m[0][0] - m[1][1] + m[2][2]).sqrt();
+                q[0] = 0.25 * (m[0][1] - m[1][0]) / q[3];
+                q[1] = 0.25 * (m[2][0] + m[0][2]) / q[3];
+                q[2] = 0.25 * (m[2][1] + m[1][2]) / q[3];
+            }
+            normvec(&mut q);
+            unit(q)
+        } else if let Some(t) = a.get("zaxis") {
+            // The shortest turn from +z (`mjuu_z2quat`).
+            let v = parse(t)?;
+            if v.len() < 3 {
+                return None;
+            }
+            let mut zv = [v[0], v[1], v[2]];
+            if normvec(&mut zv) < 1e-14 {
+                return None;
+            }
+            // `mjuu_crossvec((0, 0, 1), zaxis)`, term for term.
+            let mut q = [
+                0.0,
+                0.0 * zv[2] - 1.0 * zv[1],
+                1.0 * zv[0] - 0.0 * zv[2],
+                0.0 * zv[1] - 0.0 * zv[0],
+            ];
+            let s = normvec(&mut q[1..]);
+            if s < 1e-10 {
+                q[1] = 1.0;
+                q[2] = 0.0;
+                q[3] = 0.0;
+            }
+            let ang = s.atan2(zv[2]);
+            q[0] = (ang / 2.0).cos();
+            for k in 1..4 {
+                q[k] *= (ang / 2.0).sin();
+            }
+            unit(q)
         } else {
             [1.0, 0.0, 0.0, 0.0]
         };
@@ -2569,6 +2649,9 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
             attrs.get("site"),
             attrs.get("body"),
         ) {
+            (Some(j), ..) if attrs.contains_key("jointinparent") && !attrs.contains_key("joint") => {
+                ActuatorTarget::JointInParent(j.clone())
+            }
             (Some(j), ..) => ActuatorTarget::Joint(j.clone()),
             (None, Some(t), ..) => ActuatorTarget::Tendon(t.clone()),
             (None, None, Some(site), _) => ActuatorTarget::Site {
@@ -2577,10 +2660,28 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
                 gear: gear6,
             },
             (None, None, None, Some(b)) => ActuatorTarget::Body(b.clone()),
-            _ => {
-                model.warn_once("MJCF: slider-crank actuators are not modelled".into());
-                continue;
-            }
+            _ => match (attrs.get("cranksite"), attrs.get("slidersite")) {
+                (Some(c), Some(s)) => {
+                    let rod = attrs
+                        .get("cranklength")
+                        .and_then(|v| v.trim().parse::<f32>().ok())
+                        .unwrap_or(0.0);
+                    if rod <= 0.0 {
+                        return Err(RobotLoadError::Invalid(format!(
+                            "actuator {name:?}: slider-crank needs a positive cranklength"
+                        )));
+                    }
+                    ActuatorTarget::SliderCrank {
+                        crank: c.clone(),
+                        slider: s.clone(),
+                        rod,
+                    }
+                }
+                _ => {
+                    model.warn_once(format!("MJCF: actuator {name:?} drives nothing; left out"));
+                    continue;
+                }
+            },
         };
         let gear = if matches!(target, ActuatorTarget::Site { .. }) {
             1.0
@@ -2625,6 +2726,8 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
             target,
             kind,
             gear,
+            gear_full: gear6,
+            group: attrs.get("group").and_then(|v| v.trim().parse().ok()).unwrap_or(0),
             ctrl_range,
             force_range,
             delay: read_delay(&attrs)?,
@@ -3093,12 +3196,18 @@ fn read_tendons(t: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), Ro
         // `springlength` "-1" (MuJoCo's default) means the model's length.
         let spring_length = num("springlength").filter(|l| *l >= 0.0);
         let friction = num("frictionloss").unwrap_or(0.0);
+        let poly = |k: &str| -> Result<[f32; 2], RobotLoadError> {
+            let v = a.get(k).map(|v| floats(v)).transpose()?.unwrap_or_default();
+            Ok([v.get(1).copied().unwrap_or(0.0), v.get(2).copied().unwrap_or(0.0)])
+        };
         model.tendons.push(RobotTendon {
             name,
             path,
             range,
             stiffness: num("stiffness").unwrap_or(0.0),
             damping: num("damping").unwrap_or(0.0),
+            stiffness_poly: poly("stiffness")?,
+            damping_poly: poly("damping")?,
             spring_length,
             friction,
             armature: num("armature").unwrap_or(0.0),
@@ -3633,6 +3742,16 @@ fn read_options(o: &Element, opt: &mut ModelOptions) -> Result<(), RobotLoadErro
     count("ccd_iterations", &mut opt.ccd_iterations)?;
     count("sdf_iterations", &mut opt.sdf_iterations)?;
     count("sdf_initpoints", &mut opt.sdf_initpoints)?;
+    if let Some(v) = a.get("actuatorgroupdisable") {
+        for g in floats(v)? {
+            if !(0.0..=30.0).contains(&g) {
+                return Err(RobotLoadError::Invalid(
+                    "disabled actuator group value must be in 0..=30".into(),
+                ));
+            }
+            opt.disableactuator |= 1 << (g as u32);
+        }
+    }
     for (k, into) in [
         ("ccd_tolerance", &mut opt.ccd_tolerance),
         ("sleep_tolerance", &mut opt.sleep_tolerance),

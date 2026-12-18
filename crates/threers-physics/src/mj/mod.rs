@@ -29,6 +29,7 @@ pub mod collision;
 pub mod constraint;
 pub mod derivative;
 pub mod efm;
+pub mod mjb;
 pub mod flex;
 pub mod forward;
 pub mod gjk;
@@ -105,6 +106,12 @@ pub struct Data {
     /// Equalities, dofs and joints whose rows sleep this step.
     pub(crate) sleep_skip: [Vec<bool>; 3],
     pub sensordata: Vec<f64>,
+    /// Potential and kinetic energy (`energy`), and whether each is this
+    /// step's (`flg_energypos`, `flg_energyvel`): worked out lazily, as
+    /// MuJoCo does, so a sensor read before its stage sees the last.
+    pub energy: [f64; 2],
+    pub flg_energypos: bool,
+    pub flg_energyvel: bool,
 
     pub xpos: Vec<V3>,
     pub xquat: Vec<Q4>,
@@ -117,6 +124,9 @@ pub struct Data {
     pub geom_xmat: Vec<M3>,
     pub site_xpos: Vec<V3>,
     pub site_xmat: Vec<M3>,
+    /// Cameras' frames (`cam_xpos`, `cam_xmat`).
+    pub cam_xpos: Vec<V3>,
+    pub cam_xmat: Vec<M3>,
     pub subtree_com: Vec<V3>,
     pub cinert: Vec<[f64; 10]>,
     pub crb: Vec<[f64; 10]>,
@@ -246,6 +256,9 @@ impl Data {
             islands: None,
             sleep_skip: Default::default(),
             sensordata: vec![0.0; m.nsensordata],
+            energy: [0.0; 2],
+            flg_energypos: false,
+            flg_energyvel: false,
             xpos: vec![[0.0; 3]; nb],
             xquat: vec![[1.0, 0.0, 0.0, 0.0]; nb],
             xmat: vec![ident; nb],
@@ -257,6 +270,8 @@ impl Data {
             geom_xmat: vec![ident; ng],
             site_xpos: vec![[0.0; 3]; ns],
             site_xmat: vec![ident; ns],
+            cam_xpos: vec![[0.0; 3]; m.cameras.len()],
+            cam_xmat: vec![ident; m.cameras.len()],
             subtree_com: vec![[0.0; 3]; nb],
             cinert: vec![[0.0; 10]; nb],
             crb: vec![[0.0; 10]; nb],
@@ -331,6 +346,23 @@ impl Data {
     /// To a keyframe by its index (`mj_resetDataKeyframe`); `false` if
     /// there is none.
     pub fn reset_to_keyframe(&mut self, m: &Model, k: usize) -> bool {
+        // A compiled model's keyframe, as MuJoCo copies it
+        // (`mj_resetDataKeyframe`).
+        if let Some(key) = m.keyframes_exact.get(k) {
+            self.reset(m);
+            self.time = key.time;
+            self.qpos[..m.nq].copy_from_slice(&key.qpos[..m.nq]);
+            self.qvel[..m.nv].copy_from_slice(&key.qvel[..m.nv]);
+            self.act[..m.na].copy_from_slice(&key.act[..m.na]);
+            let nu = self.ctrl.len().min(key.ctrl.len());
+            self.ctrl[..nu].copy_from_slice(&key.ctrl[..nu]);
+            for i in 0..m.nmocap {
+                self.mocap_pos[i] = [key.mpos[3 * i], key.mpos[3 * i + 1], key.mpos[3 * i + 2]];
+                self.mocap_quat[i] =
+                    [key.mquat[4 * i], key.mquat[4 * i + 1], key.mquat[4 * i + 2], key.mquat[4 * i + 3]];
+            }
+            return true;
+        }
         let Some(key) = m.keyframes.get(k) else {
             return false;
         };

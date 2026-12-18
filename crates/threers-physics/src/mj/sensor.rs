@@ -242,6 +242,19 @@ fn subtree_vel(m: &Model, d: &mut Data) {
     d.subtree_angmom = ang;
 }
 
+/// `mj_energyPos`: the potential energy, marked this step's.
+pub fn energy_pos(m: &Model, d: &mut Data) {
+    d.energy[0] = energy(m, d)[0];
+    d.flg_energypos = true;
+}
+
+/// `mj_energyVel`: the kinetic energy, marked this step's.
+pub fn energy_vel(m: &Model, d: &mut Data) {
+    let mv = super::smooth::mul_m(m, d, &d.qvel);
+    d.energy[1] = 0.5 * mj_dot(&mv, &d.qvel, m.nv);
+    d.flg_energyvel = true;
+}
+
 /// Potential and kinetic energy (`mj_energyPos`, `mj_energyVel`).
 pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
     let mut pot = 0.0;
@@ -251,8 +264,19 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
         }
     }
     if m.opt.spring {
+        // `mju_polyPotential`: the integral of the spring's polynomial.
+        let potential = |k: f64, poly: [f64; 2], x: f64| -> f64 {
+            let mut res = 0.5 * k * (x * x);
+            let mut xpow = x;
+            for (i, c) in poly.iter().enumerate() {
+                xpow *= x;
+                res += c / (i + 3) as f64 * (xpow * x);
+            }
+            res
+        };
         for j in &m.joints {
-            if j.stiffness == 0.0 {
+            let (k, poly) = (j.stiffness, j.stiffness_poly);
+            if k == 0.0 && poly == [0.0; 2] {
                 continue;
             }
             let mut p = j.qposadr;
@@ -263,7 +287,7 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
                             [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2]],
                             [m.qpos_spring[p], m.qpos_spring[p + 1], m.qpos_spring[p + 2]],
                         );
-                        pot += 0.5 * j.stiffness * dot(dif, dif);
+                        pot += potential(k, poly, norm(dif));
                         p += 3;
                     }
                     let q = [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2], d.qpos[p + 3]];
@@ -273,19 +297,15 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
                         m.qpos_spring[p + 2],
                         m.qpos_spring[p + 3],
                     ];
-                    let dif = sub_quat(q, s);
-                    pot += 0.5 * j.stiffness * dot(dif, dif);
+                    pot += potential(k, poly, norm(sub_quat(q, s)));
                 }
                 _ => {
                     let x = d.qpos[p] - m.qpos_spring[p];
-                    pot += 0.5 * j.stiffness * x * x;
+                    pot += potential(k, poly, x);
                 }
             }
         }
         for (t, ten) in m.tendons.iter().enumerate() {
-            if ten.stiffness == 0.0 {
-                continue;
-            }
             let len = d.ten_length[t];
             let [lo, hi] = ten.lengthspring;
             let x = if len > hi {
@@ -295,11 +315,11 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
             } else {
                 0.0
             };
-            pot += 0.5 * ten.stiffness * x * x;
+            pot += potential(ten.stiffness, ten.stiffness_poly, x);
         }
     }
     let mv = super::smooth::mul_m(m, d, &d.qvel);
-    let kin = 0.5 * (0..m.nv).map(|k| d.qvel[k] * mv[k]).sum::<f64>();
+    let kin = 0.5 * mj_dot(&mv, &d.qvel, m.nv);
     [pot, kin]
 }
 
@@ -615,7 +635,63 @@ pub fn sensor_pos(m: &Model, d: &mut Data) {
                     _ => fromto.to_vec(),
                 }
             }
-            SensorType::EnergyPotential => vec![energy(m, d)[0]],
+            SensorType::CamProjection(site, cam) => {
+                // `cam_project`: the focal length in pixels (in single
+                // precision from a sensor size, as MuJoCo's floats give it).
+                let c = &m.cameras[*cam];
+                let res = c.resolution;
+                let (fx, fy) = if c.sensorsize[0] != 0.0 && c.sensorsize[1] != 0.0 {
+                    (
+                        (c.intrinsic[0] / c.sensorsize[0] * res[0] as f32) as f64,
+                        (c.intrinsic[1] / c.sensorsize[1] * res[1] as f32) as f64,
+                    )
+                } else {
+                    let f = 0.5 / (c.fovy * std::f64::consts::PI / 360.0).tan() * res[1] as f64;
+                    (f, f)
+                };
+                let rel = sub(d.site_xpos[*site], d.cam_xpos[*cam]);
+                let p = mat_t_vec(&d.cam_xmat[*cam], rel);
+                let mut denom = p[2];
+                if denom.abs() < MINVAL {
+                    denom = if denom < 0.0 { denom.min(-MINVAL) } else { denom.max(MINVAL) };
+                }
+                vec![
+                    -fx * (p[0] / denom) + 0.5 * res[0] as f64,
+                    fy * (p[1] / denom) + 0.5 * res[1] as f64,
+                ]
+            }
+            SensorType::InsideSite(o, site) => {
+                let p = match *o {
+                    // A massless body that carries mass below (a flex's
+                    // parent) is at its subtree's centre.
+                    Obj::Body(b)
+                        if b > 0
+                            && m.bodies[b].mass < MINVAL
+                            && m.bodies[b].subtreemass >= MINVAL =>
+                    {
+                        d.subtree_com[b]
+                    }
+                    Obj::Body(b) => d.xipos[b],
+                    Obj::XBody(b) => d.xpos[b],
+                    Obj::Geom(g) => d.geom_xpos[g],
+                    Obj::Site(s) => d.site_xpos[s],
+                };
+                vec![if inside_site(m, d, *site, p) { 1.0 } else { 0.0 }]
+            }
+            SensorType::EnergyPotential => {
+                if !d.flg_energypos {
+                    energy_pos(m, d);
+                }
+                vec![d.energy[0]]
+            }
+            // MuJoCo reads it in the position stage too: before the
+            // velocity stage, the last one worked out.
+            SensorType::EnergyKinetic => {
+                if !d.flg_energyvel {
+                    energy_vel(m, d);
+                }
+                vec![d.energy[1]]
+            }
             SensorType::Clock => vec![d.time],
             _ => continue,
         };
@@ -689,7 +765,12 @@ pub fn sensor_vel(m: &Model, d: &mut Data) {
             }
             SensorType::SubtreeLinVel(b) => d.subtree_linvel[*b].to_vec(),
             SensorType::SubtreeAngMom(b) => d.subtree_angmom[*b].to_vec(),
-            SensorType::EnergyKinetic => vec![energy(m, d)[1]],
+            SensorType::EnergyKinetic => {
+                if !d.flg_energyvel {
+                    energy_vel(m, d);
+                }
+                vec![d.energy[1]]
+            }
             _ => continue,
         };
         write(m, d, s, &v);

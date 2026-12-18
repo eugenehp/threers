@@ -658,7 +658,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("margin", p.margin)
                 .attr("gap", p.gap)
                 .attr("solref", nums(&p.solref))
-                .attr("solimp", nums(&p.solimp)),
+                .attr("solimp", nums(&p.solimp))
+                .attr("solreffriction", nums(&p.solreffriction)),
         );
     }
     if !contact_tag.children.is_empty() {
@@ -892,7 +893,15 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         };
         t.attrs.insert(0, ("name".into(), a.name.clone()));
         t = match &a.target {
-            ActuatorTarget::Joint(j) => t.attr("joint", j).attr("gear", a.gear),
+            ActuatorTarget::Joint(j) => t.attr("joint", j).attr("gear", nums(&a.gear_full)),
+            ActuatorTarget::JointInParent(j) => {
+                t.attr("jointinparent", j).attr("gear", nums(&a.gear_full))
+            }
+            ActuatorTarget::SliderCrank { crank, slider, rod } => t
+                .attr("cranksite", crank)
+                .attr("slidersite", slider)
+                .attr("cranklength", *rod)
+                .attr("gear", a.gear),
             ActuatorTarget::Tendon(n) => t.attr("tendon", n).attr("gear", a.gear),
             ActuatorTarget::Site {
                 site,
