@@ -1,0 +1,14 @@
+[package]
+name = "threers-nav"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-nav"
+readme = "README.md"
+description = "Navigation meshes for threers: built from level geometry, with path queries, string pulling and crowd steering"
+
+[dependencies]
+threers-math = { path = "../threers-math", version = "0.1.4" }

@@ -438,6 +438,9 @@ pub fn v4_axis_angle_from_quat(q: Quat) -> Vec4 {
     }
 }
 /// `setAxisAngleFromRotationMatrix` (upper 3×3, unscaled).
+// 0.707106781 is three.js's literal, not 1/√2 to full precision: the results
+// have to match its bit for bit.
+#[allow(clippy::approx_constant)]
 pub fn v4_axis_angle_from_m4(te: &Mat4) -> Vec4 {
     let (epsilon, epsilon2) = (0.01, 0.1);
     let (m11, m12, m13) = (te[0], te[4], te[8]);

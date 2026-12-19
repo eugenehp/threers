@@ -962,6 +962,7 @@ impl Default for PostFxCamera {
 /// Tone mapping lives in [`crate::math`], so the renderers without a GPU have it too.
 pub use crate::math::tone_mapping::ToneMapping;
 
+mod clusters;
 mod construct;
 mod cookies;
 mod frame;
@@ -1409,6 +1410,14 @@ pub struct Renderer {
     /// — this is the only way to see that it is working, and the only way a
     /// test can tell a correct frustum from one that never rejects anything.
     cull_stats: (usize, usize),
+    /// Draw identical opaque meshes as instances: see `set_auto_instancing`.
+    auto_instancing: bool,
+    /// Batches and the meshes in them, last render.
+    batch_stats: (usize, usize),
+    /// Instance buffers of automatic batches by their content, with the
+    /// `instance_frame` each was last used in. Never rewritten: a recorded
+    /// frame may still hold one.
+    batch_buffers: HashMap<u64, (wgpu::Buffer, u64)>,
     /// [`set_gpu_timing`](Self::set_gpu_timing): whether `timer` and
     /// `shadow_timer` are wanted. Off by default.
     gpu_timing: bool,
@@ -1584,6 +1593,20 @@ pub struct Renderer {
     /// The frame group with the stand-in capture, for the capture passes.
     frame_bind_group_dummy: wgpu::BindGroup,
     frame_buffer_for_bg: wgpu::Buffer,
+    /// The stand-in capture itself, for making the frame groups again
+    /// (`rebuild_frame_bind_groups`).
+    transmission_dummy_view: wgpu::TextureView,
+    /// The clustered light list (frame group binding 5), where the device
+    /// has a storage buffer for it; `None` keeps the frame uniform's eight
+    /// point and eight spot lights. See `clusters.rs`.
+    light_clusters: Option<clusters::LightClusterGpu>,
+    /// What the last render did with its point and spot lights.
+    light_stats: super::light_clusters::LightStats,
+    /// The frame's point and spot lights in traversal order, kept between
+    /// frames for their allocation. The frame uniform takes the first eight
+    /// of each; the light list takes them all.
+    light_points: Vec<PointLightGpu>,
+    light_spots: Vec<SpotLightGpu>,
     /// `Scene::probe_volume`'s uniform (frame group binding 4), and the
     /// volume it holds now — re-uploaded when the scene's is another.
     probe_buffer: wgpu::Buffer,
@@ -2999,6 +3022,35 @@ impl Renderer {
         self.frustum_culling
     }
 
+    /// Draw opaque meshes that share a geometry and a material as one
+    /// instanced draw, as if they had been an
+    /// [`InstancedMesh`](crate::core::InstancedMesh). Off by default.
+    ///
+    /// Sharing means the same `Arc` ([`Mesh::from_arc`](crate::Mesh::from_arc)),
+    /// and the same `render_order`, shadow flags and clipping plane. Transparent,
+    /// transmissive, morphed, skinned and displaced meshes, custom shaders and
+    /// materials with a depth state of their own are drawn as before.
+    ///
+    /// The picture is the same but for two things: normals go through the
+    /// instance matrix rather than a precomputed normal matrix, which can round
+    /// differently, and where two opaque surfaces coincide exactly the winner
+    /// may change, since a batch draws where its first mesh stood in the scene.
+    /// Shadow passes draw every mesh of a batch, where single meshes outside a
+    /// light's frustum are skipped.
+    pub fn set_auto_instancing(&mut self, on: bool) {
+        self.auto_instancing = on;
+    }
+
+    /// Whether [`set_auto_instancing`](Self::set_auto_instancing) is on.
+    pub fn auto_instancing(&self) -> bool {
+        self.auto_instancing
+    }
+
+    /// `(batches, meshes in them)` for the most recent `render` call.
+    pub fn auto_instancing_stats(&self) -> (usize, usize) {
+        self.batch_stats
+    }
+
     /// What the `ShaderMaterial` path has created and uploaded so far. An
     /// unchanged material drawn again creates nothing and uploads nothing; a
     /// changed uniform uploads 256 bytes.
@@ -3681,7 +3733,10 @@ fn create_depth_view(
     (tex, view)
 }
 
-/// A frame bind group: the frame uniforms and a transmission capture view.
+/// A frame bind group: the frame uniforms, a transmission capture view, the
+/// probe volume and — where the layout has it (`light_clusters` on the
+/// renderer) — the clustered light list.
+#[allow(clippy::too_many_arguments)]
 fn frame_bg(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -3689,29 +3744,37 @@ fn frame_bg(
     probes: &wgpu::Buffer,
     capture: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
+    clusters: Option<&wgpu::Buffer>,
     label: &str,
 ) -> wgpu::BindGroup {
+    let mut entries = vec![
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: wgpu::BindingResource::TextureView(capture),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::Sampler(sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 4,
+            resource: probes.as_entire_binding(),
+        },
+    ];
+    if let Some(clusters) = clusters {
+        entries.push(wgpu::BindGroupEntry {
+            binding: 5,
+            resource: clusters.as_entire_binding(),
+        });
+    }
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(capture),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: probes.as_entire_binding(),
-            },
-        ],
+        entries: &entries,
     })
 }
 

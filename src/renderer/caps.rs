@@ -25,12 +25,33 @@ pub fn limits_support_compute(limits: &wgpu::Limits) -> bool {
 
 /// Whether shaders on a device with these limits can bind storage buffers.
 ///
-/// Skinning puts its bone matrices in one, and a [`ShaderMaterial`] may bind up
-/// to three of its own.
+/// A [`ShaderMaterial`] may bind up to three of its own, and the clustered
+/// light list is one more ([`limits_support_clustered_lights`]).
 ///
 /// [`ShaderMaterial`]: crate::materials::ShaderMaterial
 pub fn limits_support_storage_buffers(limits: &wgpu::Limits) -> bool {
     limits.max_storage_buffers_per_shader_stage > 0
+}
+
+/// Storage buffers a fragment stage binds when a [`ShaderMaterial`] draws
+/// with the clustered light list in the frame group: the material's three
+/// and the list. wgpu counts a stage's storage buffers over the whole
+/// pipeline layout, used by the shader or not, so the frame group may only
+/// carry the list where there is room for all four — and four is exactly
+/// what `Limits::downlevel_defaults`, the limits native devices are opened
+/// with, allows. The list is therefore one buffer, bound to the fragment
+/// stage alone.
+///
+/// [`ShaderMaterial`]: crate::materials::ShaderMaterial
+pub const CLUSTERED_LAYOUT_STORAGE_BUFFERS: u32 = 4;
+
+/// Whether a device with these limits has room for the clustered light list
+/// (`renderer::light_clusters`): [`CLUSTERED_LAYOUT_STORAGE_BUFFERS`] storage
+/// buffers a stage, and a megabyte of one bound — the default list is about
+/// 350 kB.
+pub fn limits_support_clustered_lights(limits: &wgpu::Limits) -> bool {
+    limits.max_storage_buffers_per_shader_stage >= CLUSTERED_LAYOUT_STORAGE_BUFFERS
+        && limits.max_storage_buffer_binding_size >= 1 << 20
 }
 
 /// Whether a texture may declare alternative view formats.
@@ -87,6 +108,20 @@ pub fn supports_compute(device: &wgpu::Device) -> bool {
 /// Whether this device can bind storage buffers in a shader.
 pub fn supports_storage_buffers(device: &wgpu::Device) -> bool {
     limits_support_storage_buffers(&device.limits())
+}
+
+/// Whether the renderer clusters point and spot lights on this device:
+/// [`limits_support_clustered_lights`], and not a browser build.
+///
+/// Not in a browser yet, whatever its limits. The clustered shader's light
+/// loops are bounded per fragment, and a browser's WGSL compiler enforces a
+/// rule naga does not (no implicit derivative in non-uniform control flow).
+/// The loops hold none, but that has only been read, not compiled by a
+/// browser — and a module a browser rejects fails asynchronously, as a black
+/// canvas for every scene rather than an error. Until the clustered sources
+/// have been through one, a browser keeps the frame uniform's eight lights.
+pub fn supports_clustered_lights(device: &wgpu::Device) -> bool {
+    !cfg!(target_arch = "wasm32") && limits_support_clustered_lights(&device.limits())
 }
 
 /// Sampled textures the custom (`ShaderMaterial`) pipeline layout binds, the
@@ -246,6 +281,42 @@ mod tests {
                 "{name} declares a storage buffer, which a GLSL backend cannot \
                  compile — see the note on this test"
             );
+        }
+    }
+
+    /// The clustered light list needs what WebGL2 lacks and the native floor
+    /// has exactly: four storage buffers a stage. A limit of three — a
+    /// `ShaderMaterial`'s own — is not enough, and saying yes there would
+    /// make every custom pipeline layout fail at creation.
+    #[test]
+    fn clustered_lights_need_the_fourth_storage_buffer() {
+        assert!(!limits_support_clustered_lights(&wgpu::Limits::downlevel_webgl2_defaults()));
+        assert!(limits_support_clustered_lights(&wgpu::Limits::downlevel_defaults()));
+        assert!(limits_support_clustered_lights(&wgpu::Limits::default()));
+        let mut three = wgpu::Limits::downlevel_defaults();
+        three.max_storage_buffers_per_shader_stage = CLUSTERED_LAYOUT_STORAGE_BUFFERS - 1;
+        assert!(!limits_support_clustered_lights(&three));
+        let mut small = wgpu::Limits::default();
+        small.max_storage_buffer_binding_size = (1 << 20) - 1;
+        assert!(!limits_support_clustered_lights(&small));
+        // The default configuration fits the size asked for.
+        assert!(crate::renderer::light_clusters::LightClusterConfig::default().buffer_bytes() <= 1 << 20);
+    }
+
+    /// The module custom shaders and WebGL2 compile declares no storage
+    /// buffer; the clustered one declares exactly one, the light list, and
+    /// is otherwise the same text.
+    #[test]
+    fn only_the_clustered_module_declares_the_light_list() {
+        use crate::renderer::shader;
+        let (plain, clustered) = (shader::legacy_shader_source(), shader::clustered_shader_source());
+        assert_eq!(plain.matches("var<storage").count(), 0);
+        assert_eq!(clustered.matches("var<storage").count(), 1);
+        assert!(clustered.contains("@group(0) @binding(5) var<storage, read> light_clusters"));
+        assert!(!plain.contains("light_clusters"));
+        for source in [plain, clustered] {
+            assert_eq!(source.matches("fn cl_lights_at(").count(), 1);
+            assert!(!source.contains("@@"), "a splice marker was left in");
         }
     }
 

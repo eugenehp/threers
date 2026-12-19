@@ -136,6 +136,7 @@ impl Renderer {
                 &self.probe_buffer,
                 &cap.copy_view,
                 &self.transmission_sampler,
+                self.light_clusters.as_ref().map(|lc| &lc.buffer),
                 "threers frame bg (back faces)",
             );
             let clear = std::mem::replace(&mut self.viewport_state.settings.auto_clear, false);
@@ -155,6 +156,7 @@ impl Renderer {
             &self.probe_buffer,
             &cap.view,
             &self.transmission_sampler,
+            self.light_clusters.as_ref().map(|lc| &lc.buffer),
             "threers frame bg",
         );
     }

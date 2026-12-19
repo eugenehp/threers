@@ -39,6 +39,13 @@ members = [
     "crates/threers-ios",
     "crates/threers-geometry-nodes-ios",
     "crates/threers-foam",
+    "crates/threers-meshlet",
+    "crates/threers-nav",
+    "crates/threers-net",
+    "crates/threers-cull",
+    "crates/threers-vfx",
+    "crates/threers-cook",
+    "crates/threers-animgraph",
 ]
 # vendor/: local copies of upstream crates, patched in below
 exclude = ["vendor"]
@@ -64,9 +71,10 @@ version = "0.1.4"
 name = "threers"
 version.workspace = true
 edition = "2024"
-# wgpu 30 requires 1.87, and this crate uses `is_multiple_of`, stabilised in the
-# same release. Declared so cargo says so up front rather than letting the build
-# fail somewhere inside a dependency.
+# Edition 2024 with let-chains and `as_chunks`; wgpu 30 alone would need only
+# 1.87. Every crate in the workspace declares the same (docs/releasing.md has
+# the check). Declared so cargo says so up front rather than letting the build
+# fail somewhere inside the source.
 rust-version = "1.99"
 authors = ["Eugene Hauptmann"]
 description = "Drop-in three.js replacement for Rust and WebAssembly (wgpu) — THREE.* API, scene graph, PBR, post-fx, mesh BVH, CSG, an OpenSCAD front end with a watertight exact-CSG kernel, headless render, and native media codecs"
@@ -97,11 +105,10 @@ exclude = [
     # Example render output and local tooling.
     "out/**",
     "scripts/**",
-    # Two render artifacts that were committed by accident and have been shipping
-    # ever since: a path-trace viewport capture and a test video. Together they
-    # are 16.9 MB — over half of what went into the 0.0.5 tarball — and no
-    # dependent reads either. They are still *tracked*, so this only keeps them
-    # out of the package; removing them from history is a separate decision.
+    # Two render artifacts the examples write into the repo root: a path-trace
+    # viewport capture and a test video. They were once committed by accident
+    # and shipped — 16.9 MB, over half of the 0.0.5 tarball. Neither is tracked
+    # any more; this keeps a local copy out of the package all the same.
     "viewport_path_trace.rtfc",
     "cube.mp4",
 ]

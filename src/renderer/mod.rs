@@ -13,6 +13,9 @@
 //! offscreen RGBA readback without managing a window surface.
 
 pub mod caps;
+// Point and spot lights binned into a grid of the view (no GPU types).
+pub mod light_clusters;
+pub use light_clusters::{LightClusterConfig, LightClusterError, LightClustering, LightStats};
 // No outer doc comments on these three: each carries `//!` docs of its own,
 // and an outer `///` here makes the intra-doc links inside them resolve in
 // *this* scope instead of the module's. The warning for that names no file.

@@ -108,6 +108,8 @@ pub fn m3_normal_matrix(m: &Mat4) -> Mat3 {
 }
 
 #[cfg(test)]
+// three.js's own outputs, to the digit: some land on π and 1/√2.
+#[allow(clippy::approx_constant, clippy::excessive_precision)]
 mod fixtures;
 #[cfg(test)]
 mod tests;

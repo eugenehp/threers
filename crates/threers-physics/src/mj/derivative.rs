@@ -273,6 +273,126 @@ pub fn add_jtbj_row(m: &Model, j: &[f64], b: f64, qderiv: &mut [f64]) {
     }
 }
 
+/// Whether the sorted dofs `colind` all lie on one chain of ancestors
+/// (`isSingleChain`): walking up from the last, each earlier one is met.
+pub fn is_single_chain(m: &Model, colind: &[usize]) -> bool {
+    let Some(&last) = colind.last() else {
+        return true;
+    };
+    let mut dof = last as isize;
+    for &ck in colind[..colind.len() - 1].iter().rev() {
+        let ck = ck as isize;
+        while dof > ck {
+            dof = m.dofs[dof as usize].parent.map_or(-1, |p| p as isize);
+        }
+        if dof < ck {
+            return false;
+        }
+    }
+    true
+}
+
+/// A tendon's Jacobian sparsity (`makeTendonSparse`, `ten_J_colind`),
+/// sorted: a fixed tendon's joints' dofs; a spatial tendon's, the dofs of
+/// its wrap objects' bodies up to (not including) their lowest common
+/// ancestor.
+pub fn tendon_j_colind(m: &Model, t: usize) -> Vec<usize> {
+    let ten = &m.tendons[t];
+    let mut colind: Vec<usize> = Vec::new();
+    if !ten.spatial {
+        for w in &ten.wraps {
+            if let Wrap::Joint { dof, .. } = w {
+                colind.push(*dof);
+            }
+        }
+    } else {
+        let wrap_body = |w: &Wrap| match w {
+            Wrap::Site(s) => Some(m.sites[*s].body),
+            Wrap::Geom { geom, .. } => Some(m.geoms[*geom].body),
+            _ => None,
+        };
+        let mut lca: Option<usize> = None;
+        for b in ten.wraps.iter().filter_map(wrap_body) {
+            lca = Some(match lca {
+                None => b,
+                Some(mut a) => {
+                    let mut b = b;
+                    while a != b {
+                        if a > b {
+                            a = m.bodies[a].parent;
+                        } else {
+                            b = m.bodies[b].parent;
+                        }
+                    }
+                    a
+                }
+            });
+        }
+        let lca = lca.unwrap_or(0);
+        for b in ten.wraps.iter().filter_map(wrap_body) {
+            let mut bid = b;
+            while bid > lca {
+                let body = &m.bodies[bid];
+                for dof in body.dofadr..body.dofadr + body.dofnum {
+                    if !colind.contains(&dof) {
+                        colind.push(dof);
+                    }
+                }
+                bid = body.parent;
+            }
+        }
+    }
+    colind.sort_unstable();
+    colind
+}
+
+/// Whether two bodies, by the bodies they are welded to, are on one
+/// kinematic chain (`isSameBodyChain`): one's last dof an ancestor of the
+/// other's, or either with none.
+fn is_same_body_chain(m: &Model, b0: usize, b1: usize) -> bool {
+    let last = |b: usize| {
+        let w = &m.bodies[m.bodies[b].weldid];
+        (w.dofnum > 0).then(|| (w.dofadr + w.dofnum - 1) as isize)
+    };
+    let (Some(mut d0), Some(mut d1)) = (last(b0), last(b1)) else {
+        return true;
+    };
+    if d0 < d1 {
+        std::mem::swap(&mut d0, &mut d1);
+    }
+    while d0 > d1 {
+        d0 = m.dofs[d0 as usize].parent.map_or(-1, |p| p as isize);
+    }
+    d0 == d1
+}
+
+/// Whether an actuator acts along one chain of ancestors alone
+/// (`actuatorIsSingleChain`), so that its velocity derivative fits
+/// `qDeriv`'s sparsity. One that spans branches is left out of `qDeriv`
+/// and integrated explicitly.
+pub fn actuator_is_single_chain(m: &Model, d: &Data, ai: usize) -> bool {
+    let a = &m.actuators[ai];
+    match a.trn {
+        Trn::Joint(_) | Trn::JointInParent(_) | Trn::So3Joint(_) => true,
+        Trn::Tendon(t) => is_single_chain(m, &tendon_j_colind(m, t)),
+        Trn::SliderCrank { crank, slider, .. } => {
+            is_same_body_chain(m, m.sites[crank].body, m.sites[slider].body)
+        }
+        Trn::Site { site, refsite } => refsite
+            .is_none_or(|r| is_same_body_chain(m, m.sites[site].body, m.sites[r].body)),
+        Trn::So3Site { site, refsite } => {
+            is_same_body_chain(m, m.sites[site].body, m.sites[refsite].body)
+        }
+        // The moment's nonzeros: the dofs of the body's contacts.
+        Trn::Body(_) => {
+            let nv = m.nv;
+            let row = &d.actuator_moment[a.outadr * nv..(a.outadr + 1) * nv];
+            let colind: Vec<usize> = (0..nv).filter(|&k| row[k] != 0.0).collect();
+            is_single_chain(m, &colind)
+        }
+    }
+}
+
 /// MuJoCo's free-body test (`mj_isFreeBody`): one free joint, alone in
 /// its tree.
 pub fn is_free_body(m: &Model, b: usize) -> bool {

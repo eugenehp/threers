@@ -65,11 +65,19 @@ impl Renderer {
         };
         let pipeline_source =
             super::super::pipeline_state::PipelineSource::new(options.lazy, options.pipeline_cache);
+        // Point and spot lights through the clustered light list, where the
+        // device has the storage buffer for it: the module that reads it and
+        // the frame group's binding 5 go together.
+        let clustered_lights = super::super::caps::supports_clustered_lights(&device);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("threers shader"),
             source: wgpu::ShaderSource::Wgsl({
                 let src = super::super::shader::for_msaa_samples(
-                    super::super::shader::legacy_shader_source(),
+                    if clustered_lights {
+                        super::super::shader::clustered_shader_source()
+                    } else {
+                        super::super::shader::legacy_shader_source()
+                    },
                     msaa_samples,
                 );
                 if options.sample_shading && !cfg!(target_arch = "wasm32") {
@@ -93,38 +101,54 @@ impl Renderer {
 
         // 1–2: the transmission capture and its trilinear sampler. 4: the
         // probe volume (`Scene::probe_volume`), a uniform because the layout
-        // has no texture unit to spare on WebGL2.
+        // has no texture unit to spare on WebGL2. 5: the clustered light list
+        // (`clusters.rs`), fragment-only — a `ShaderMaterial`'s layout binds
+        // three storage buffers of its own beside this group, and four a
+        // stage is all a device opened at the downlevel limits has.
+        let mut frame_entries = vec![
+            uniform_entry(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        if clustered_lights {
+            frame_entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(super::super::light_clusters::MIN_BINDING_BYTES),
+                },
+                count: None,
+            });
+        }
         let frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("threers frame bgl"),
-            entries: &[
-                uniform_entry(0),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &frame_entries,
         });
 
         let mesh_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1136,7 +1160,12 @@ impl Renderer {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("threers shader (glass with cookies)"),
                 source: wgpu::ShaderSource::Wgsl(
-                    super::super::shader::glass_cookie_shader_source().into(),
+                    if clustered_lights {
+                        super::super::shader::clustered_glass_cookie_shader_source()
+                    } else {
+                        super::super::shader::glass_cookie_shader_source()
+                    }
+                    .into(),
                 ),
             })
         });
@@ -3280,6 +3309,18 @@ impl Renderer {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         };
+        // Made once, at the default settings' size; only
+        // `set_light_cluster_config` makes another. New, it is zeros, which
+        // the shader reads as "the frame uniform's lights".
+        let light_clusters = clustered_lights.then(|| {
+            clusters::LightClusterGpu::new(
+                &device,
+                super::super::light_clusters::LightClusterConfig {
+                    mode: clusters::initial_light_clustering(),
+                    ..Default::default()
+                },
+            )
+        });
         let frame_bind_group = frame_bg(
             &device,
             &frame_bgl,
@@ -3287,6 +3328,7 @@ impl Renderer {
             &probe_buffer,
             &transmission_dummy.1,
             &transmission_sampler,
+            light_clusters.as_ref().map(|lc| &lc.buffer),
             "threers frame bg",
         );
         let frame_bind_group_dummy = frame_bg(
@@ -3296,6 +3338,7 @@ impl Renderer {
             &probe_buffer,
             &transmission_dummy.1,
             &transmission_sampler,
+            light_clusters.as_ref().map(|lc| &lc.buffer),
             "threers frame bg (capture)",
         );
 
@@ -3824,6 +3867,9 @@ impl Renderer {
             geom_cache: IdentityKeyed::default(),
             frustum_culling: true,
             cull_stats: (0, 0),
+            auto_instancing: false,
+            batch_stats: (0, 0),
+            batch_buffers: HashMap::new(),
             gpu_timing: false,
             timer: None,
             shadow_timer: None,
@@ -3900,6 +3946,11 @@ impl Renderer {
             frame_bind_group,
             frame_bind_group_dummy,
             frame_buffer_for_bg,
+            transmission_dummy_view: transmission_dummy.1,
+            light_clusters,
+            light_stats: Default::default(),
+            light_points: Vec::new(),
+            light_spots: Vec::new(),
             probe_buffer,
             probes_uploaded: None,
             transmission_sampler,

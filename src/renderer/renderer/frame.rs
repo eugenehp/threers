@@ -514,8 +514,6 @@ impl Renderer {
 
         let mut ambient = [0.0_f32; 3];
         let mut n_dir = 0usize;
-        let mut n_point = 0usize;
-        let mut n_spot = 0usize;
         let mut n_hemi = 0usize;
         let mut n_rect = 0usize;
         let oit_available = !self.pipeline_oit.is_empty();
@@ -524,8 +522,25 @@ impl Renderer {
         // Every shadow-casting light, in the order its record takes. A light
         // names its record in its own `color[3]`.
         let mut casters: Vec<Caster> = Vec::new();
-        // Each spot light's `map`, by its index in `spot_lights`.
+        // Each spot light's `map`, by its index in `spots`.
         let mut spot_cookies: Vec<(usize, Arc<Texture>)> = Vec::new();
+        // The point and spot lights, in traversal order: as many as the
+        // light list is sized for where the frame may cluster them, the frame
+        // uniform's eight where it may not. Lights with no `distance` have a
+        // limit of their own within that — none can be culled, so each one
+        // costs every fragment.
+        let (max_point, max_spot, max_unbounded) = self.light_caps();
+        let mut points = std::mem::take(&mut self.light_points);
+        let mut spots = std::mem::take(&mut self.light_spots);
+        points.clear();
+        spots.clear();
+        let mut unbounded = [0usize; 2];
+        let mut light_stats = super::super::light_clusters::LightStats::default();
+        // Casting lights past the first eight of their kind: `(is a spot,
+        // its index, its caster)`. They take what shadow records are left
+        // once the traversal is done, so the lights a frame had before it
+        // could hold more than eight keep the records they always got.
+        let mut late_casters: Vec<(bool, usize, Caster)> = Vec::new();
 
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum Topology {
@@ -662,6 +677,17 @@ impl Renderer {
             /// Z in view space, used to back-to-front sort transparent draws.
             view_z: f32,
             render_order: i32,
+            /// The material this was made from, by address: two draws with the
+            /// same one have the same material fields. Null where nothing may
+            /// assume that.
+            material: *const Material,
+            /// How many of `instance_count` the colour passes draw. An
+            /// automatic batch puts the instances in view first; the shadow
+            /// passes draw them all. Equal to the count for everything else.
+            visible_instances: u32,
+            /// How many objects an automatic batch stands for; 0 for a draw
+            /// that is not one.
+            batched: u32,
             /// False when the camera frustum cannot see this. It still has to
             /// be drawn into the shadow maps — a caster behind the camera can
             /// throw a shadow across the whole view — so culled draws stay in
@@ -980,6 +1006,9 @@ impl Renderer {
             DrawMesh {
                 key,
                 topology,
+                material: mat as *const Material,
+                visible_instances: 1,
+                batched: 0,
                 view_z,
                 render_order: obj.render_order,
                 clip_plane: clip_plane_of(obj),
@@ -1075,6 +1104,8 @@ impl Renderer {
         // more than once.
         let now = self.instance_frame;
         self.instance_cache.retain(|_, c| now - c.frame < 64);
+        // A moving batch makes a new buffer each frame, so these go sooner.
+        self.batch_buffers.retain(|_, (_, used)| now - *used < 8);
         self.evict_unused_textures(now);
         self.evict_unused_geometry(now);
         scene.arena.traverse_visible(root, &mut |obj_id, obj| {
@@ -1107,26 +1138,35 @@ impl Renderer {
                             direction: [dir.x, dir.y, dir.z, 0.0],
                             color: [c.r * l.intensity, c.g * l.intensity, c.b * l.intensity, 0.0],
                         };
-                        if l.cast_shadow && casters.len() < MAX_SHADOW_RECORDS {
-                            casters.push(Caster::Dir {
-                                dir,
-                                settings: l.shadow,
-                            });
-                            frame_u.dir_lights[n_dir].color[3] = casters.len() as f32;
+                        if l.cast_shadow {
+                            if casters.len() < MAX_SHADOW_RECORDS {
+                                casters.push(Caster::Dir {
+                                    dir,
+                                    settings: l.shadow,
+                                });
+                                frame_u.dir_lights[n_dir].color[3] = casters.len() as f32;
+                            } else {
+                                light_stats.unshadowed += 1;
+                            }
                         }
                         n_dir += 1;
                     }
                     Light::Point(l) => {
-                        if n_point >= MAX_POINT_LIGHTS {
+                        // As the shader decides it: a range is `distance > 0`.
+                        let ranged = l.distance > 0.0;
+                        if points.len() >= max_point || (!ranged && unbounded[0] >= max_unbounded) {
+                            light_stats.left_out += 1;
                             return;
                         }
+                        unbounded[0] += usize::from(!ranged);
                         let p = obj.world_position();
                         let c = l.color;
-                        frame_u.point_lights[n_point] = PointLightGpu {
+                        let index = points.len();
+                        points.push(PointLightGpu {
                             position: [p.x, p.y, p.z, 0.0],
                             color: [c.r * l.intensity, c.g * l.intensity, c.b * l.intensity, 0.0],
                             params: [l.distance, l.decay, 0.0, 0.0],
-                        };
+                        });
                         if l.cast_shadow {
                             // three.js `PointLightShadow`: `light.distance ||
                             // camera.far`.
@@ -1135,27 +1175,35 @@ impl Renderer {
                             } else {
                                 l.shadow.camera_far
                             };
-                            if casters.len() < MAX_SHADOW_RECORDS {
-                                casters.push(Caster::Point {
-                                    pos: p,
-                                    radius,
-                                    settings: l.shadow,
-                                });
-                                frame_u.point_lights[n_point].color[3] = casters.len() as f32;
+                            let caster = Caster::Point {
+                                pos: p,
+                                radius,
+                                settings: l.shadow,
+                            };
+                            if index >= MAX_POINT_LIGHTS {
+                                late_casters.push((false, index, caster));
+                            } else if casters.len() < MAX_SHADOW_RECORDS {
+                                casters.push(caster);
+                                points[index].color[3] = casters.len() as f32;
+                            } else {
+                                light_stats.unshadowed += 1;
                             }
                         }
-                        n_point += 1;
                     }
                     Light::Spot(l) => {
-                        if n_spot >= MAX_SPOT_LIGHTS {
+                        let ranged = l.distance > 0.0;
+                        if spots.len() >= max_spot || (!ranged && unbounded[1] >= max_unbounded) {
+                            light_stats.left_out += 1;
                             return;
                         }
+                        unbounded[1] += usize::from(!ranged);
                         let p = obj.world_position();
                         let dir = transform_direction(&obj.matrix_world, l.direction).normalize();
                         let c = l.color;
                         let cos_outer = l.angle.cos();
                         let cos_inner = (l.angle * (1.0 - l.penumbra)).cos();
-                        frame_u.spot_lights[n_spot] = SpotLightGpu {
+                        let index = spots.len();
+                        spots.push(SpotLightGpu {
                             position: [p.x, p.y, p.z, 0.0],
                             direction: [dir.x, dir.y, dir.z, 0.0],
                             color: [c.r * l.intensity, c.g * l.intensity, c.b * l.intensity, 0.0],
@@ -1163,20 +1211,35 @@ impl Renderer {
                             // Through the shadow camera, built the same way
                             // below (`Caster::Spot`).
                             cookie: crate::renderer::cookie_layers::cookie_projection(p, dir, l.angle),
-                        };
+                        });
                         if let Some(map) = &l.map {
-                            spot_cookies.push((n_spot, map.clone()));
+                            // A cookie is a layer of the texture array the
+                            // area-light tables are in, up to 1024² half
+                            // floats with its mips: the first eight spot
+                            // lights may have one, as before, and not every
+                            // light of a frame that now holds hundreds.
+                            if index < MAX_SPOT_LIGHTS {
+                                spot_cookies.push((index, map.clone()));
+                            } else {
+                                light_stats.cookies_dropped += 1;
+                            }
                         }
-                        if l.cast_shadow && casters.len() < MAX_SHADOW_RECORDS {
-                            casters.push(Caster::Spot {
+                        if l.cast_shadow {
+                            let caster = Caster::Spot {
                                 pos: p,
                                 dir,
                                 angle: l.angle,
                                 settings: l.shadow,
-                            });
-                            frame_u.spot_lights[n_spot].color[3] = casters.len() as f32;
+                            };
+                            if index >= MAX_SPOT_LIGHTS {
+                                late_casters.push((true, index, caster));
+                            } else if casters.len() < MAX_SHADOW_RECORDS {
+                                casters.push(caster);
+                                spots[index].color[3] = casters.len() as f32;
+                            } else {
+                                light_stats.unshadowed += 1;
+                            }
                         }
-                        n_spot += 1;
                     }
                     Light::Hemisphere(l) => {
                         if n_hemi >= MAX_HEMI_LIGHTS {
@@ -1440,6 +1503,9 @@ impl Renderer {
                     draws.push(DrawMesh {
                         key: std::ptr::null::<BufferGeometry>(),
                         topology: Topology::Sprite,
+                        material: std::ptr::null(),
+                        visible_instances: 1,
+                        batched: 0,
                         view_z: svz,
                         render_order: obj.render_order,
                         clip_plane: clip_plane_of(obj),
@@ -1641,6 +1707,7 @@ impl Renderer {
                         d.instance_stamp = self.instance_stamp(obj_id, 0)
                             ^ self.instance_stamp(obj_id, 1).rotate_left(32);
                         d.instance_count = im.transforms.len() as u32;
+                        d.visible_instances = d.instance_count;
                         if let Some(((header, weights), tex)) = morph {
                             d.morph = header;
                             d.morph_weights = weights;
@@ -1785,6 +1852,115 @@ impl Renderer {
                 ObjectKind::Audio(_) => {}
             }
         });
+
+        // Automatic instancing (`set_auto_instancing`): opaque meshes that share
+        // geometry, material and everything else a draw is built from, except
+        // where they stand, become one instanced draw — the one an
+        // `InstancedMesh` with their world matrices would make. It takes the
+        // place of the first of them in scene order.
+        self.batch_stats = (0, 0);
+        if self.auto_instancing {
+            #[derive(PartialEq, Eq, Hash)]
+            struct BatchKey {
+                geometry: *const BufferGeometry,
+                material: *const Material,
+                render_order: i32,
+                clip_plane: [u32; 4],
+                shader_flags: u32,
+                cast_shadow: bool,
+                refract_capture: bool,
+                range: Option<(u32, u32)>,
+            }
+            // Only what draws the same in any order and stands where its
+            // vertices say: opaque, at the default depth state, not morphed or
+            // displaced, in a material the instanced vertex stage serves.
+            let eligible = |d: &DrawMesh| {
+                matches!(d.topology, Topology::Triangle | Topology::TriangleNoCull)
+                    && matches!(
+                        d.kind,
+                        MaterialKind::Basic
+                            | MaterialKind::Lambert
+                            | MaterialKind::Phong
+                            | MaterialKind::Standard
+                            | MaterialKind::Physical
+                            | MaterialKind::Toon
+                    )
+                    && !d.material.is_null()
+                    && !d.transmissive
+                    && !d.shadow_transmits
+                    && d.morph[0] == 0.0
+                    && d.displacement[0] == 0.0
+                    && d.displacement[1] == 0.0
+                    && d.polygon_offset.is_none()
+                    && d.state == crate::materials::RenderState::DEFAULT
+            };
+            let mut slots: HashMap<BatchKey, usize> = HashMap::new();
+            let mut batches: Vec<Vec<usize>> = Vec::new();
+            for (i, d) in draws.iter().enumerate().filter(|(_, d)| eligible(d)) {
+                let key = BatchKey {
+                    geometry: d.key,
+                    material: d.material,
+                    render_order: d.render_order,
+                    clip_plane: d.clip_plane.map(f32::to_bits),
+                    shader_flags: d.shader_flags,
+                    cast_shadow: d.cast_shadow,
+                    refract_capture: d.refract_capture,
+                    range: d.range,
+                };
+                let slot = *slots.entry(key).or_insert_with(|| {
+                    batches.push(Vec::new());
+                    batches.len() - 1
+                });
+                batches[slot].push(i);
+            }
+            batches.retain(|b| b.len() > 1);
+            // A recording has to hold what a later camera might see.
+            let cull = self.frustum_culling && !record_requested;
+            let mut merged = vec![false; draws.len()];
+            for members in &batches {
+                let sphere = self.geom_cache.get(&draws[members[0]].key).and_then(|g| g.sphere);
+                let seen = |i: usize| match sphere {
+                    Some(s) if cull => upload_frustum
+                        .intersects_sphere(&s.apply_matrix4(&Matrix4 { elements: draws[i].model })),
+                    _ => true,
+                };
+                // In view first, so the colour passes draw a prefix and the
+                // shadow passes, which need every caster, the whole buffer.
+                let (near, far): (Vec<usize>, Vec<usize>) = members.iter().partition(|&&i| seen(i));
+                let mut data: Vec<f32> = Vec::with_capacity(members.len() * 20);
+                for &i in near.iter().chain(&far) {
+                    data.extend_from_slice(&draws[i].model);
+                    data.extend_from_slice(&[1.0; 4]);
+                }
+                // The shadow fingerprint must not move with the camera, so the
+                // stamp is of the matrices in scene order.
+                let stamp = hash_words(
+                    members
+                        .iter()
+                        .flat_map(|&i| draws[i].model.iter().map(|v| v.to_bits() as u64)),
+                );
+                let buffer = self.batch_buffer(&data);
+                let d = &mut draws[members[0]];
+                d.topology = Topology::Instanced;
+                d.model = Matrix4::identity().elements;
+                d.normal_matrix = Matrix4::identity().elements;
+                d.instance_buf_idx = instance_buffers.len();
+                d.instance_stamp = stamp;
+                d.instance_count = members.len() as u32;
+                d.batched = members.len() as u32;
+                d.visible_instances = near.len() as u32;
+                d.in_frustum = !near.is_empty();
+                instance_buffers.push(buffer);
+                members[1..].iter().for_each(|&i| merged[i] = true);
+                self.batch_stats.0 += 1;
+                self.batch_stats.1 += members.len();
+            }
+            let mut i = 0;
+            draws.retain(|_| {
+                i += 1;
+                !merged[i - 1]
+            });
+        }
 
         // Sort: opaque first (stable order), then transparents back-to-front so
         // alpha blending composites correctly. Sprites are already alpha-blended
@@ -1952,13 +2128,40 @@ impl Renderer {
                 }
             }
         }
-        self.cull_stats = (
-            draws.iter().filter(|d| d.in_frustum).count(),
-            draws.iter().filter(|d| !d.in_frustum).count(),
-        );
+        // An automatic batch counts as the meshes it stands for.
+        let objects = |d: &DrawMesh| d.batched.max(1) as usize;
+        let drawn: usize = draws
+            .iter()
+            .filter(|d| d.in_frustum)
+            .map(|d| if d.batched > 0 { d.visible_instances as usize } else { 1 })
+            .sum();
+        self.cull_stats = (drawn, draws.iter().map(objects).sum::<usize>() - drawn);
+
+        // The shadow records the first eight lights of each kind left over,
+        // to the casting lights after them, in traversal order.
+        for (spot, index, caster) in late_casters {
+            if casters.len() >= MAX_SHADOW_RECORDS {
+                light_stats.unshadowed += 1;
+                continue;
+            }
+            casters.push(caster);
+            let record = casters.len() as f32;
+            if spot {
+                spots[index].color[3] = record;
+            } else {
+                points[index].color[3] = record;
+            }
+        }
 
         frame_u.ambient = [ambient[0], ambient[1], ambient[2], 0.0];
-        frame_u.light_counts = [n_dir as u32, n_point as u32, n_spot as u32, n_hemi as u32];
+        // The frame uniform's share: the first eight point and spot lights,
+        // which is all a `ShaderMaterial`, fur or particles read.
+        frame_u.light_counts = [
+            n_dir as u32,
+            points.len().min(MAX_POINT_LIGHTS) as u32,
+            spots.len().min(MAX_SPOT_LIGHTS) as u32,
+            n_hemi as u32,
+        ];
         // w: the bound capture's mip count — the stand-in's one while a capture
         // pass draws, the capture's after it.
         let capture_levels = match (self.capturing_transmission, &self.transmission) {
@@ -2201,12 +2404,20 @@ impl Renderer {
             let (layers, changed) = self.ltc.sync(&self.device, &self.queue, &distinct);
             for ((spot, _), d) in spot_cookies.iter().zip(which) {
                 if let Some(layer) = layers[d] {
-                    frame_u.spot_lights[*spot].position[3] = (layer + 1) as f32;
+                    spots[*spot].position[3] = (layer + 1) as f32;
                 }
             }
             if changed {
                 self.env_dirty = true;
             }
+        }
+        // Complete now — shadow records and cookie layers named — so the
+        // frame uniform takes its eight of each.
+        for (dst, src) in frame_u.point_lights.iter_mut().zip(&points) {
+            *dst = *src;
+        }
+        for (dst, src) in frame_u.spot_lights.iter_mut().zip(&spots) {
+            *dst = *src;
         }
 
         // Sync environment cubemap. Upload on first sight, rebuild bind group on change.
@@ -2588,6 +2799,22 @@ impl Renderer {
         // -- Upload uniforms + rebuild per-mesh tex bind groups. --
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
+        // The light list with it, for this render's camera: the projection
+        // before jitter and depth reversal, as this render's viewport (or
+        // its pane) has it, so the grid's tiles are this picture's.
+        let cluster_proj = match &pane_msaa {
+            Some(p) => {
+                let proj = camera.projection_matrix();
+                p.projection_fix.as_ref().map_or(proj, |fix| fix.multiply(&proj))
+            }
+            None => replay_base_proj,
+        };
+        light_stats.point = points.len() as u32;
+        light_stats.spot = spots.len() as u32;
+        self.light_stats = light_stats;
+        let lights_clustered = self.upload_light_clusters(&view_m, &cluster_proj, (cam_near, cam_far), &points, &spots);
+        self.light_points = points;
+        self.light_spots = spots;
         let same_probes = self.probes_uploaded.as_ref().is_some_and(|up| match (up, &scene.probe_volume) {
             (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -4128,7 +4355,7 @@ impl Renderer {
                         let custom = &instance_buffers[shader_data[d.shader_idx].custom_buf];
                         enc!(set_vertex_buffer(2, custom.slice(..)));
                     }
-                    d.instance_count
+                    d.visible_instances
                 } else {
                     1
                 };
@@ -4186,6 +4413,8 @@ impl Renderer {
                     msaa: self.msaa,
                     for_camera: freezing,
                     encoded: None,
+                    lights: lights_clustered.then(|| (self.light_points.clone(), self.light_spots.clone())),
+                    planes: (cam_near, cam_far),
                 });
             }
 
@@ -4433,7 +4662,7 @@ impl Renderer {
                                     &instance_buffers[shader_data[d.shader_idx].custom_buf];
                                 enc2!(set_vertex_buffer(2, custom.slice(..)));
                             }
-                            d.instance_count
+                            d.visible_instances
                         } else {
                             1
                         };
@@ -4850,7 +5079,7 @@ impl Renderer {
                     rp.set_bind_group(1, &self.per_mesh[i].1, &[]);
                     if instanced {
                         rp.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
-                        instances = 0..d.instance_count;
+                        instances = 0..d.visible_instances;
                     }
                 }
                 let pipe = variant_pipeline(
@@ -5627,7 +5856,7 @@ impl Renderer {
                     }
                     let inst = if d.topology.is_instanced() {
                         op.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
-                        d.instance_count
+                        d.visible_instances
                     } else {
                         1
                     };

@@ -1,0 +1,17 @@
+[package]
+name = "threers-cook"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-cook"
+readme = "README.md"
+description = "Cooked asset packs for threers: content-addressed chunks, a dependency graph and incremental rebuilds"
+
+[dependencies]
+
+[dev-dependencies]
+# The tests' random numbers. The library itself needs nothing.
+threers-math = { path = "../threers-math", version = "0.1.4" }

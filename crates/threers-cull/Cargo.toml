@@ -1,0 +1,18 @@
+[package]
+name = "threers-cull"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-cull"
+readme = "README.md"
+description = "Visibility for threers: a scene BVH, frustum and software occlusion culling, level-of-detail selection and automatic instancing batches"
+
+[dependencies]
+threers-math = { path = "../threers-math", version = "0.1.4" }
+
+[dev-dependencies]
+# Only to parse and validate the compute shader in a test.
+naga = { version = "30.0.0", features = ["wgsl-in"] }

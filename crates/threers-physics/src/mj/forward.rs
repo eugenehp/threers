@@ -10,6 +10,9 @@ use threers::loaders::robot::Integrator;
 /// Position-dependent stages (`mj_fwdPosition`).
 pub fn fwd_position(m: &Model, d: &mut Data) {
     d.flg_energypos = false;
+    // The kinetic energy depends on M, and its sensor is read at the
+    // position stage.
+    d.flg_energyvel = false;
     if sleep::wake(m, d) {
         sleep::update(m, d, false);
     }
@@ -1710,6 +1713,11 @@ fn implicit(m: &Model, d: &mut Data) {
                     }
                 }
             }
+            // A transmission spanning several branches is outside
+            // qDeriv's sparsity: left out, integrated explicitly.
+            if !derivative::actuator_is_single_chain(m, d, ai) {
+                continue;
+            }
             let mut bias_vel = 0.0;
             if let Bias::Affine(p) | Bias::So3(p) = a.bias {
                 bias_vel = p[2];
@@ -1765,6 +1773,11 @@ fn implicit(m: &Model, d: &mut Data) {
                 qderiv[i * nv + i] -= x_poly_force(dof.damping, dof.damping_poly, d.qvel[i], true);
             }
             for (t, ten) in m.tendons.iter().enumerate() {
+                // As for actuators: a tendon spanning several branches
+                // is left out.
+                if !derivative::is_single_chain(m, &derivative::tendon_j_colind(m, t)) {
+                    continue;
+                }
                 let b = -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true);
                 if b != 0.0 {
                     let row = d.ten_j[t * nv..(t + 1) * nv].to_vec();

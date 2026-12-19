@@ -3908,6 +3908,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "threers-animgraph"
+version = "0.1.4"
+dependencies = [
+ "threers-math",
+]
+
+[[package]]
 name = "threers-audio"
 version = "0.1.4"
 dependencies = [
@@ -3947,6 +3954,21 @@ version = "0.1.4"
 dependencies = [
  "threers",
  "threers-physics",
+]
+
+[[package]]
+name = "threers-cook"
+version = "0.1.4"
+dependencies = [
+ "threers-math",
+]
+
+[[package]]
+name = "threers-cull"
+version = "0.1.4"
+dependencies = [
+ "naga",
+ "threers-math",
 ]
 
 [[package]]
@@ -4066,10 +4088,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "threers-meshlet"
+version = "0.1.4"
+dependencies = [
+ "threers-math",
+]
+
+[[package]]
 name = "threers-metafile"
 version = "0.1.4"
 dependencies = [
  "miniz_oxide",
+]
+
+[[package]]
+name = "threers-nav"
+version = "0.1.4"
+dependencies = [
+ "threers-math",
+]
+
+[[package]]
+name = "threers-net"
+version = "0.1.4"
+dependencies = [
+ "threers-math",
 ]
 
 [[package]]
@@ -4246,6 +4289,14 @@ dependencies = [
  "threers",
  "threers-ui",
  "threers-ui-demo",
+]
+
+[[package]]
+name = "threers-vfx"
+version = "0.1.4"
+dependencies = [
+ "naga",
+ "threers-math",
 ]
 
 [[package]]

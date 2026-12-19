@@ -35,9 +35,9 @@
 //!
 //! ```toml
 //! # The core alone: scene graph, geometry and loaders, no GPU
-//! threers = { version = "0.0.12", default-features = false }
+//! threers = { version = "0.1", default-features = false }
 //! # The renderer and nothing else
-//! threers = { version = "0.0.12", default-features = false, features = ["render"] }
+//! threers = { version = "0.1", default-features = false, features = ["render"] }
 //! ```
 //!
 //! ## Leaf features
@@ -93,13 +93,13 @@
 //!
 //! ```toml
 //! # CAD stack in one flag
-//! threers = { version = "0.0.10", features = ["cad"] }
+//! threers = { version = "0.1", features = ["cad"] }
 //! # everything
-//! threers = { version = "0.0.10", features = ["full"] }
+//! threers = { version = "0.1", features = ["full"] }
 //! # browser wasm kitchen sink
-//! threers = { version = "0.0.10", features = ["wasm-full"] }
+//! threers = { version = "0.1", features = ["wasm-full"] }
 //! # nothing but the renderer
-//! threers = { version = "0.0.10", default-features = false }
+//! threers = { version = "0.1", default-features = false }
 //! ```
 //!
 //! Rigid-body physics lives in the companion crate
@@ -143,10 +143,10 @@
 // seven would hide which of them a caller is actually varying.
 #![allow(clippy::too_many_arguments)]
 
-// One gate, written once. Rust has no way to name a `cfg` predicate without a
-// build script, which this crate does not have; a macro that stamps the
-// attribute on what it wraps is the next best thing. Defined before every
-// module so all of them see it.
+// One gate, written once. `build.rs` names the predicates that depend on the
+// target as well as a feature (`metal_backend`, `metal_core`, `winit_window`);
+// a macro that stamps the attribute on what it wraps does the rest. Defined
+// before every module so all of them see it.
 
 /// Items for where the native Metal backend is: the `metal` feature on macOS,
 /// iOS, tvOS or visionOS.

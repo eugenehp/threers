@@ -10,6 +10,9 @@ pub struct SpotLight {
     pub color: Color,
     pub intensity: f32,
     pub direction: Vector3,
+    /// Cutoff distance, 0 for none. With one, a clustered light list
+    /// evaluates the light only inside its cone and range; see
+    /// [`PointLight::distance`](super::PointLight::distance).
     pub distance: f32,
     pub decay: f32,
     /// Half-angle of the cone in radians.

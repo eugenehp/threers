@@ -1,0 +1,21 @@
+[package]
+name = "threers-vfx"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-vfx"
+readme = "README.md"
+description = "Particle effects for threers as module graphs: one description simulated on the CPU or compiled to a WGSL compute kernel"
+keywords = ["particles", "vfx", "wgsl", "compute", "graphics"]
+categories = ["graphics", "game-development", "simulation"]
+
+[dependencies]
+threers-math = { path = "../threers-math", version = "0.1.4" }
+
+[dev-dependencies]
+# Parses and validates every generated shader, and gives the tests the IR
+# they interpret to hold the WGSL to the CPU's formulas.
+naga = { version = "30.0.0", features = ["wgsl-in"] }

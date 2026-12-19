@@ -9,6 +9,14 @@ pub struct PointLight {
     pub color: Color,
     pub intensity: f32,
     /// Cutoff distance. 0 means infinite range.
+    ///
+    /// A range is also what lets a scene hold hundreds of lights: where the
+    /// renderer keeps a clustered light list
+    /// (`Renderer::supports_light_clustering`),
+    /// a surface evaluates only the lights whose range reaches it. A light
+    /// with no range reaches every surface and is evaluated by all of them,
+    /// so only a few of those are affordable
+    /// (`LightClusterConfig::max_unbounded_lights`, eight unless set).
     pub distance: f32,
     pub decay: f32,
     pub cast_shadow: bool,

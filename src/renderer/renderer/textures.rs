@@ -486,7 +486,12 @@ impl Renderer {
         if self.map_variants.contains_key(&v) {
             return;
         }
-        let source = super::super::shader::shader_source_with_maps(&mm::prelude(v));
+        // Over the clustered light list where the main module is.
+        let source = if self.light_clusters.is_some() {
+            super::super::shader::clustered_shader_source_with_maps(&mm::prelude(v))
+        } else {
+            super::super::shader::shader_source_with_maps(&mm::prelude(v))
+        };
         let module = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {

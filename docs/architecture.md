@@ -6,8 +6,6 @@ Part of the [threers](../README.md) documentation.
 
 ```
 src/                 Rust library (scene graph, renderer, loaders, …)
-  codec/             Pure-Rust media codecs (`native-codec`)
-  video.rs           Frame-sequence export (`video`, native)
   gpu.rs             Device acquisition + the limits a renderer needs asked for
   renderer/          wgpu pipelines, post-fx, headless offscreen
     fullscreen.rs    Fullscreen passes: targets, ping-pong pairs, vertex stage
@@ -36,6 +34,15 @@ web/
   pkg/               wasm-pack output (threers.js, threers_bg.wasm)
   post-build.sh      Patches wasm glue for Safari; generates .d.ts
 crates/
+  threers-codec/     Pure-Rust media codecs: video encoders and decoders, audio, containers (`native-codec`, `native-decode`)
+  threers-video/     Video on meshes and frame-sequence export, over threers-codec
+  threers-meshlet/   Meshlets and a cluster LOD hierarchy (virtual geometry, CPU side)
+  threers-cull/      Scene BVH, frustum and software occlusion culling, LOD selection, instancing batches
+  threers-vfx/       Particle effects as module graphs: CPU simulation and a WGSL compute kernel
+  threers-cook/      Cooked asset packs: content-addressed chunks, dependency graph, incremental cooks
+  threers-nav/       Navigation meshes, path queries and crowd steering
+  threers-net/       Replication: channels, delta snapshots, prediction and rollback
+  threers-animgraph/ Animation state machines and blend trees
   threers-physics/   Rigid bodies, joints, queries, IK, swept CCD, vehicles, tendons
   threers-probe/     Screen-space neural GI from a G-buffer and lighting probes
   threers-continuum/ Tendon-driven continuum robots: elastic-hinge rods, cables
@@ -50,9 +57,9 @@ crates/
   threers-physics-bench/  Browser benchmark (six scenes)
   threers-robot-arm/ Pick-and-place cell + inverse-dynamics sizing
   threers-connectome/  Both fly connectomes as a browser node cloud + tree reader
-tests/               Codec / video integration tests + parity/
+tests/               Integration tests (rendering, loaders, CAD, UI, …) + parity/
 examples/            Native demos (cube, headless_video, shader_material, …)
-scripts/             Feature CI (mesh-bvh, bvh-csg)
+scripts/             CI helpers (test sharding, skip gates), release checks, smoke tests
 CHANGELOG.md         Release history
 ```
 

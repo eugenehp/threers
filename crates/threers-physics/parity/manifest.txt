@@ -34,7 +34,7 @@ implicit_fluid     1000   5      1e-12
 pgs_pyramid        1000   5      1e-12
 sensors            1000   5      1e-12
 mesh_drop          1000   5      1e-11
-cable              1000   5      1e-8
+cable              1000   5      1e-8     mj-only
 height_field       1000   5      1e-12
 contact_sensors    1000   5      1e-12
 noslip              1000   5      1e-9

@@ -433,6 +433,27 @@ impl Renderer {
         buffer
     }
 
+    /// The instance buffer of an automatic batch holding `data`: the one a
+    /// recent frame made for the same content, or a new one.
+    pub(super) fn batch_buffer(&mut self, data: &[f32]) -> wgpu::Buffer {
+        let key = hash_words(data.iter().map(|v| v.to_bits() as u64)) ^ data.len() as u64;
+        let frame = self.instance_frame;
+        let device = &self.device;
+        let (buffer, used) = self.batch_buffers.entry(key).or_insert_with(|| {
+            let buffer = wgpu::util::DeviceExt::create_buffer_init(
+                &**device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("threers batch instances"),
+                    contents: bytemuck::cast_slice(data),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            );
+            (buffer, frame)
+        });
+        *used = frame;
+        buffer.clone()
+    }
+
     /// The content stamp of `obj`'s instance slot, 0 when it has none.
     pub(super) fn instance_stamp(&self, obj: crate::core::ObjectId, slot: u8) -> u64 {
         self.instance_cache.get(&(obj, slot)).map_or(0, |c| c.stamp)

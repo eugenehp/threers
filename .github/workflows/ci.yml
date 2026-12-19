@@ -21,6 +21,35 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # Formatting, as rustfmt.toml has it (the 2021 style edition). vendor/ is
+  # outside the workspace and is left as upstream wrote it.
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  # Clippy over the main crate and its tests, examples and benches. Its
+  # deny-by-default lints fail the job; warnings are printed and do not, until
+  # the ones there are (mostly `excessive_precision` in reference data) are
+  # cleared and this can become `-D warnings`.
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p threers --all-targets
+
   # Feature combinations nothing else builds: `native-codec` without `decode`
   # broke every default build once, and wasm-only code has its own exhaustive
   # matches that a native check never sees.

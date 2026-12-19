@@ -1,0 +1,14 @@
+[package]
+name = "threers-net"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+authors = ["Eugene Hauptmann"]
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-net"
+readme = "README.md"
+description = "Replication for threers games: snapshots, delta compression, reliable and unreliable channels over any transport, prediction and rollback"
+
+[dependencies]
+threers-math = { path = "../threers-math", version = "0.1.4" }

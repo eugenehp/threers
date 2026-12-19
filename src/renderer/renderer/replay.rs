@@ -46,6 +46,13 @@ pub(crate) struct ReplayFrame {
     /// The blended-transparency pass, when the frame had one: drawn after
     /// the main pass into the target's `Unorm` view.
     pub encoded: Option<EncodedReplay>,
+    /// The frame's point and spot lights, when it read them from the
+    /// clustered light list: a replay bins them again for its own camera
+    /// (`replay_light_clusters`). `None` for a frame that read the frame
+    /// uniform's arrays.
+    pub lights: Option<(Vec<PointLightGpu>, Vec<SpotLightGpu>)>,
+    /// The recorded camera's near and far planes.
+    pub planes: (f32, f32),
 }
 
 /// The encoded-blend pass of a recorded frame (`encoded_pass` in
@@ -145,6 +152,8 @@ impl Renderer {
         frame_u.camera_position = [p.x, p.y, p.z, frame_u.camera_position[3]];
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
+        // The lights' grid is this camera's, not the recorded one's.
+        self.replay_light_clusters(&view, &unreversed, (near, far));
         // What the post passes read about the frame's camera.
         self.last_camera_planes = (near, far);
         let (m0, m5) = (unreversed.elements[0], unreversed.elements[5]);
@@ -189,8 +198,12 @@ impl Renderer {
         let mut frame_u = r.frame_u;
         frame_u.projection = proj.elements;
         frame_u.view_proj = proj.multiply(&r.view).elements;
+        let (view, base_proj, planes) = (r.view, r.base_proj, r.planes);
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_u));
+        // The same camera as the recording, and the grid does not move with
+        // the jitter — but another render may have used the buffer since.
+        self.replay_light_clusters(&view, &base_proj, planes);
         self.encode_replay(None);
         true
     }

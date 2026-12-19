@@ -876,7 +876,7 @@ pub struct Frustum {
 }
 
 /// `Sprite`'s bounding sphere radius in three.js's Frustum.intersectsSprite.
-const SPRITE_RADIUS: f64 = 0.7071067811865476;
+const SPRITE_RADIUS: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 impl Frustum {
     /// `setFromProjectionMatrix(m, coordinateSystem)`: `false` (three.js

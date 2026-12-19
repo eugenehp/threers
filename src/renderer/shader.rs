@@ -1575,6 +1575,11 @@ fn clip_fragment(world_pos : vec3<f32>) {
 @group(0) @binding(2) var transmission_sampler : sampler;
 @group(1) @binding(0) var<uniform> mesh  : MeshUniforms;
 
+// The point and spot lights a position evaluates: `cl_lights_at`, `cl_point`
+// and `cl_spot`, from the frame uniform's arrays or from the clustered light
+// buffer — see `LIGHT_LISTS_MARKER` below.
+@@LIGHT_LISTS@@
+
 // The material's maps: declarations and `sample_*` accessors, generated per
 // material feature set — see `shader_source_with_maps` below.
 @@MATERIAL_MAPS@@
@@ -3387,14 +3392,17 @@ fn apply_medium(color : vec3<f32>, world_pos : vec3<f32>, frag : vec2<f32>) -> v
             let sh = shadow_hard(light_shadow_record(l.color.w), p);
             light = light + l.color.rgb * sh * medium_phase(dot(dir, to_light));
         }
-        for (var i = 0u; i < min(frame.light_counts.y, 8u); i = i + 1u) {
-            let l = frame.point_lights[i];
+        // The lights that reach this step, not the surface's: a step is
+        // somewhere else along the ray.
+        let ll = cl_lights_at(p);
+        for (var i = 0u; i < ll.x; i = i + 1u) {
+            let l = cl_point(ll, i);
             let inc = incident_point(p, l);
             let sh = shadow_hard(light_shadow_record(l.color.w), p);
             light = light + inc.color * sh * medium_phase(dot(dir, inc.dir));
         }
-        for (var i = 0u; i < min(frame.light_counts.z, 8u); i = i + 1u) {
-            let l = frame.spot_lights[i];
+        for (var i = 0u; i < ll.y; i = i + 1u) {
+            let l = cl_spot(ll, i);
             let inc = incident_spot(p, l);
             if (dot(inc.color, inc.color) <= 0.0) { continue; }
             let sh = shadow_hard(light_shadow_record(l.color.w), p);
@@ -4224,24 +4232,26 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             let ao_texel = sample_ao_map(in.uv).r;
             indirect = indirect * ((ao_texel - 1.0) * mesh.params2.x + 1.0);
         }
-        let n_lights = min(frame.light_counts.x, MAX_LIGHTS_PER_KIND) + min(frame.light_counts.y, MAX_LIGHTS_PER_KIND) + min(frame.light_counts.z, MAX_LIGHTS_PER_KIND);
+        let ll = cl_lights_at(in.world_pos);
+        let nd = min(frame.light_counts.x, MAX_LIGHTS_PER_KIND);
+        let np = ll.x;
+        let n_lights = nd + np + ll.y;
         for (var j : u32 = 0u; j < n_lights; j = j + 1u) {
             var inc : Incident;
             var shadow = 1.0;
-            let nd = min(frame.light_counts.x, MAX_LIGHTS_PER_KIND);
-            let np = min(frame.light_counts.y, MAX_LIGHTS_PER_KIND);
             if (j < nd) {
                 let l = frame.dir_lights[j];
                 inc = Incident(-normalize(l.direction.xyz), l.color.rgb);
                 if (receive) { shadow = shadow_factor_dir(j); }
             } else if (j < nd + np) {
-                inc = incident_point(in.world_pos, frame.point_lights[j - nd]);
-                if (receive) { shadow = shadow_factor_point(j - nd); }
+                let pl = cl_point(ll, j - nd);
+                inc = incident_point(in.world_pos, pl);
+                if (receive) { shadow = light_shadow(pl.color.w); }
             } else {
-                let sl = frame.spot_lights[j - nd - np];
+                let sl = cl_spot(ll, j - nd - np);
                 inc = incident_spot(in.world_pos, sl);
                 inc.color = inc.color * spot_cookie(in.world_pos, sl);
-                if (receive) { shadow = shadow_factor_spot(j - nd - np); }
+                if (receive) { shadow = light_shadow(sl.color.w); }
             }
             let color = inc.color * shadow;
             let n_dot_l = dot(n_geom, inc.dir);
@@ -4441,18 +4451,19 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
     var sheen_lit = vec3<f32>(0.0);
 
     let receive_shadow = (mesh.flags.z & FLAG_RECEIVE_SHADOW) != 0u;
-    // Each light's shadow once, for the direct loops and the clearcoat ones.
+    // Each directional light's shadow once, for the direct loop and the
+    // clearcoat one. A point or spot light reads its own from the cache in
+    // its loop (`light_shadow`): there may be more of them than an array of
+    // eight holds.
     var sf_dir : array<f32, 8>;
-    var sf_point : array<f32, 8>;
-    var sf_spot : array<f32, 8>;
     if (receive_shadow) {
         compute_shadows(in.world_pos, normalize(in.world_normal));
     }
     for (var i = 0u; i < MAX_LIGHTS_PER_KIND; i = i + 1u) {
         sf_dir[i] = select(1.0, shadow_factor_dir(i), receive_shadow && i < frame.light_counts.x);
-        sf_point[i] = select(1.0, shadow_factor_point(i), receive_shadow && i < frame.light_counts.y);
-        sf_spot[i] = select(1.0, shadow_factor_spot(i), receive_shadow && i < frame.light_counts.z);
     }
+    // The point and spot lights that reach this fragment.
+    let ll = cl_lights_at(in.world_pos);
     let twilight_width = mesh.params10.w;
     // Computed outside the loop: `textureSample` needs uniform control flow,
     // and a call from inside a conditional branch has undefined derivatives.
@@ -4531,14 +4542,13 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             sheen_lit = sheen_lit + l.color.rgb * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough) * attenuation;
         }
     }
-    for (var i : u32 = 0u; i < frame.light_counts.y; i = i + 1u) {
-        if (i >= MAX_LIGHTS_PER_KIND) { break; }
-        let l = frame.point_lights[i];
+    for (var i : u32 = 0u; i < ll.x; i = i + 1u) {
+        let l = cl_point(ll, i);
         let to_light_vec = l.position.xyz - in.world_pos;
         let d = length(to_light_vec);
         let to_light = to_light_vec / max(d, 0.0001);
         let att = punctual_attenuation(d, l.params.x, l.params.y);
-        let sf_pt = sf_point[i];
+        let sf_pt = select(1.0, light_shadow(l.color.w), receive_shadow);
         let pt = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + l.color.rgb * (att * sf_pt * pt.diffuse * sss_keep
             + sss_diffuse(n_geom, to_light, diffuse_color, sss_curvature, att, sf_pt));
@@ -4547,9 +4557,8 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             sheen_lit = sheen_lit + l.color.rgb * att * sf_pt * brdf_sheen(n_geom, v_dir, to_light, sheen_tint, sheen_rough);
         }
     }
-    for (var i : u32 = 0u; i < frame.light_counts.z; i = i + 1u) {
-        if (i >= MAX_LIGHTS_PER_KIND) { break; }
-        let l = frame.spot_lights[i];
+    for (var i : u32 = 0u; i < ll.y; i = i + 1u) {
+        let l = cl_spot(ll, i);
         let to_light_vec = l.position.xyz - in.world_pos;
         let d = length(to_light_vec);
         let to_light = to_light_vec / max(d, 0.0001);
@@ -4560,7 +4569,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             cone = smoothstep(l.params.z, l.params.w, cos_angle);
         }
         let att = punctual_attenuation(d, l.params.x, l.params.y) * cone;
-        let sf_sp = sf_spot[i];
+        let sf_sp = select(1.0, light_shadow(l.color.w), receive_shadow);
         let lc = l.color.rgb * spot_cookie(in.world_pos, l);
         let st = pbr_direct_split(n_geom, v_dir, to_light, diffuse_color, lobe);
         lit = lit + lc * (att * sf_sp * st.diffuse * sss_keep
@@ -4637,20 +4646,18 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
             cc_lit = cc_lit + l.color.rgb * att
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
-        for (var i : u32 = 0u; i < frame.light_counts.y; i = i + 1u) {
-            if (i >= MAX_LIGHTS_PER_KIND) { break; }
-            let l = frame.point_lights[i];
+        for (var i : u32 = 0u; i < ll.x; i = i + 1u) {
+            let l = cl_point(ll, i);
             let to_light_vec = l.position.xyz - in.world_pos;
             let d = length(to_light_vec);
             let to_light = to_light_vec / max(d, 0.0001);
             let att = punctual_attenuation(d, l.params.x, l.params.y);
-            let sf_pt = sf_point[i];
+            let sf_pt = select(1.0, light_shadow(l.color.w), receive_shadow);
             cc_lit = cc_lit + l.color.rgb * att * sf_pt
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
-        for (var i : u32 = 0u; i < frame.light_counts.z; i = i + 1u) {
-            if (i >= MAX_LIGHTS_PER_KIND) { break; }
-            let l = frame.spot_lights[i];
+        for (var i : u32 = 0u; i < ll.y; i = i + 1u) {
+            let l = cl_spot(ll, i);
             let to_light_vec = l.position.xyz - in.world_pos;
             let d = length(to_light_vec);
             let to_light = to_light_vec / max(d, 0.0001);
@@ -4661,7 +4668,7 @@ fn shade_main(in : VsOut, front_facing : bool) -> vec4<f32> {
                 cone = smoothstep(l.params.z, l.params.w, cos_angle);
             }
             let att = punctual_attenuation(d, l.params.x, l.params.y) * cone;
-            let sf_sp = sf_spot[i];
+            let sf_sp = select(1.0, light_shadow(l.color.w), receive_shadow);
             cc_lit = cc_lit + l.color.rgb * spot_cookie(in.world_pos, l) * att * sf_sp
                 * clearcoat_spec(cc_n, v_dir, to_light, cc_a, fc0);
         }
@@ -5239,9 +5246,10 @@ fn fs_ss_glass(in : VsOut) -> @location(0) vec4<f32> {
     // `fs_glass_shadow`: this pass's group 3 has no room for the maps ---
     let a = roughness * roughness;
     let shadows = textureLoad(glass_shadow_tex, vec2<i32>(in.clip_pos.xy), 0);
+    let ll = cl_lights_at(in.world_pos);
     let nd = min(frame.light_counts.x, MAX_LIGHTS_PER_KIND);
-    let np = min(frame.light_counts.y, MAX_LIGHTS_PER_KIND);
-    let n_lights = nd + np + min(frame.light_counts.z, MAX_LIGHTS_PER_KIND);
+    let np = ll.x;
+    let n_lights = nd + np + ll.y;
     for (var j : u32 = 0u; j < n_lights; j = j + 1u) {
         var inc : Incident;
         var shadow = 1.0;
@@ -5250,13 +5258,15 @@ fn fs_ss_glass(in : VsOut) -> @location(0) vec4<f32> {
             inc = Incident(-normalize(l.direction.xyz), l.color.rgb);
             shadow = glass_shadow(shadows, l.color.w);
         } else if (j < nd + np) {
-            inc = incident_point(in.world_pos, frame.point_lights[j - nd]);
-            shadow = glass_shadow(shadows, frame.point_lights[j - nd].color.w);
+            let pl = cl_point(ll, j - nd);
+            inc = incident_point(in.world_pos, pl);
+            shadow = glass_shadow(shadows, pl.color.w);
         } else {
-            inc = incident_spot(in.world_pos, frame.spot_lights[j - nd - np]);
+            let sl = cl_spot(ll, j - nd - np);
+            inc = incident_spot(in.world_pos, sl);
             // `glass_cookie_shader_source` puts the cookie here; nothing else.
             @@GLASS_SPOT_COOKIE@@
-            shadow = glass_shadow(shadows, frame.spot_lights[j - nd - np].color.w);
+            shadow = glass_shadow(shadows, sl.color.w);
         }
         let n_dot_l = clamp(dot(n, inc.dir), 0.0, 1.0);
         if (n_dot_l <= 0.0 || shadow <= 0.0) { continue; }
@@ -5927,7 +5937,13 @@ pub(crate) fn shared_functions_wgsl() -> &'static str {
 
 /// [`SHADER_SOURCE`] with a material-map prelude in place.
 pub fn shader_source_with_maps(prelude: &str) -> String {
-    source_with(prelude, "")
+    source_with(prelude, "", UNIFORM_LIGHT_LISTS)
+}
+
+/// [`shader_source_with_maps`] reading point and spot lights from the
+/// clustered light buffer ([`clustered_shader_source`]).
+pub fn clustered_shader_source_with_maps(prelude: &str) -> String {
+    source_with(prelude, "", CLUSTERED_LIGHT_LISTS)
 }
 
 /// Where `fs_ss_glass` takes a spot light's cookie, when its layout can hold
@@ -5935,11 +5951,119 @@ pub fn shader_source_with_maps(prelude: &str) -> String {
 /// survive `wgsl!`.
 const GLASS_COOKIE_MARKER: &str = "@@GLASS_SPOT_COOKIE@@";
 
-fn source_with(prelude: &str, glass_cookie: &str) -> String {
+/// What `fs_ss_glass` runs at [`GLASS_COOKIE_MARKER`] where it has `ltc_tex`.
+const GLASS_COOKIE: &str = "inc.color = inc.color * spot_cookie(in.world_pos, sl);";
+
+/// Where [`SHADER_SOURCE`] takes the accessors its light loops read point and
+/// spot lights through: `cl_lights_at(world_pos)`, the lights to evaluate at
+/// a position, as `vec4<u32>` — x point lights, y spot lights, z where the
+/// position's cell starts in the index list, w 1 when they come from the
+/// clustered buffer — and `cl_point(ll, i)` / `cl_spot(ll, i)`, light `i` of
+/// those. Two texts fill it, and they are all the two shader variants differ
+/// by.
+///
+/// A `vec4` and not a struct of its own because the functions sit in the
+/// preamble custom shaders compile against, which
+/// `materials::shared_shader` also translates for Metal function by
+/// function: that knows vectors and the light structs, not a new type.
+pub const LIGHT_LISTS_MARKER: &str = "@@LIGHT_LISTS@@";
+
+/// [`LIGHT_LISTS_MARKER`] without a storage buffer: the frame uniform's
+/// eight lights of each kind. WebGL2 compiles this one — a `var<storage>`
+/// anywhere in a module stops a GLSL backend compiling it — and so do custom
+/// shaders, whose pipeline layouts leave no storage binding for the frame
+/// group to read.
+const UNIFORM_LIGHT_LISTS: &str = crate::wgsl!(
+    r#"
+fn cl_lights_at(world_pos : vec3<f32>) -> vec4<u32> {
+    return vec4<u32>(min(frame.light_counts.y, MAX_LIGHTS_PER_KIND), min(frame.light_counts.z, MAX_LIGHTS_PER_KIND), 0u, 0u);
+}
+fn cl_point(ll : vec4<u32>, i : u32) -> PointLight { return frame.point_lights[i]; }
+fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight { return frame.spot_lights[i]; }
+"#
+);
+
+/// [`LIGHT_LISTS_MARKER`] with the clustered light buffer
+/// (`renderer::light_clusters`, which builds it and documents its layout) at
+/// `@group(0) @binding(5)`.
+///
+/// A header whose `grid.w` is 0 — a new buffer, or a frame with no more
+/// lights than the frame uniform holds — sends every accessor to the frame
+/// uniform's arrays, so such a frame sums the same lights in the same order
+/// as the other text does.
+///
+/// Otherwise a position's cell comes from one matrix: `world_to_cluster`
+/// takes it, relative to `origin` (a point at the camera, so the subtraction
+/// is of nearby numbers wherever the camera is), to clip x, y and w and to
+/// view depth. x and y over w pick the tile; depth, or its logarithm, scaled
+/// and offset picks the slice. The clamp makes the outermost tiles and
+/// slices run on for ever, which the builder counts on.
+///
+/// No call that takes an implicit derivative may sit in a loop bounded by
+/// these lists (`textureSample`, `dpdx`, `dpdy`, `fwidth`): the bound differs
+/// from fragment to fragment, and a browser's WGSL compiler rejects
+/// derivatives in non-uniform control flow, where naga does not.
+const CLUSTERED_LIGHT_LISTS: &str = crate::wgsl!(
+    r#"
+struct LightClusters {
+    world_to_cluster : mat4x4<f32>,
+    origin  : vec4<f32>,
+    // x, y: tiles; z: slices; w: 1 clustered, 0 read the frame uniform.
+    grid    : vec4<u32>,
+    // x: slice scale, y: slice bias, z: 1 for slices linear in depth, 0 for log2.
+    zparams : vec4<f32>,
+    // x: point lights every fragment evaluates (the first records), y: the
+    // same for spots, z: point records, w: spot records.
+    counts  : vec4<u32>,
+    // In cells: x point records, y spot records, z cluster table, w index list.
+    offsets : vec4<u32>,
+    cells   : array<vec4<u32>>,
+};
+@group(0) @binding(5) var<storage, read> light_clusters : LightClusters;
+fn cl_cell_f(i : u32) -> vec4<f32> { return bitcast<vec4<f32>>(light_clusters.cells[i]); }
+fn cl_index(i : u32) -> u32 {
+    let cell = light_clusters.cells[light_clusters.offsets.w + (i >> 2u)];
+    return cell[i & 3u];
+}
+fn cl_lights_at(world_pos : vec3<f32>) -> vec4<u32> {
+    let g = light_clusters.grid;
+    if (g.w == 0u) {
+        return vec4<u32>(min(frame.light_counts.y, MAX_LIGHTS_PER_KIND), min(frame.light_counts.z, MAX_LIGHTS_PER_KIND), 0u, 0u);
+    }
+    let c = light_clusters.world_to_cluster * vec4<f32>(world_pos - light_clusters.origin.xyz, 1.0);
+    let zp = light_clusters.zparams;
+    let depth = select(log2(max(c.z, 1e-30)), c.z, zp.z > 0.5) * zp.x + zp.y;
+    let t = vec3<f32>((c.xy / c.w * 0.5 + vec2<f32>(0.5)) * vec2<f32>(g.xy), depth);
+    let cell = vec3<u32>(clamp(floor(t), vec3<f32>(0.0), vec3<f32>(g.xyz - vec3<u32>(1u))));
+    let id = min(cell.x + g.x * (cell.y + g.y * cell.z), g.x * g.y * g.z - 1u);
+    let rec = light_clusters.cells[light_clusters.offsets.z + id];
+    return vec4<u32>(light_clusters.counts.x + rec.y, light_clusters.counts.y + rec.z, rec.x, 1u);
+}
+fn cl_point(ll : vec4<u32>, i : u32) -> PointLight {
+    if (ll.w == 0u) { return frame.point_lights[i]; }
+    let everywhere = light_clusters.counts.x;
+    var k = i;
+    if (i >= everywhere) { k = cl_index(ll.z + (i - everywhere)); }
+    let o = light_clusters.offsets.x + k * 3u;
+    return PointLight(cl_cell_f(o), cl_cell_f(o + 1u), cl_cell_f(o + 2u));
+}
+fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight {
+    if (ll.w == 0u) { return frame.spot_lights[i]; }
+    let everywhere = light_clusters.counts.y;
+    var k = i;
+    if (i >= everywhere) { k = cl_index(ll.z + (ll.x - light_clusters.counts.x) + (i - everywhere)); }
+    let o = light_clusters.offsets.y + k * 5u;
+    return SpotLight(cl_cell_f(o), cl_cell_f(o + 1u), cl_cell_f(o + 2u), cl_cell_f(o + 3u), cl_cell_f(o + 4u));
+}
+"#
+);
+
+fn source_with(prelude: &str, glass_cookie: &str, light_lists: &str) -> String {
     SHADER_SOURCE
         .replacen(MATERIAL_MAPS_MARKER, prelude, 1)
         .replacen(SHARED_FUNCTIONS_MARKER, shared_functions_wgsl(), 1)
         .replacen(GLASS_COOKIE_MARKER, glass_cookie, 1)
+        .replacen(LIGHT_LISTS_MARKER, light_lists, 1)
 }
 
 fn legacy_prelude() -> String {
@@ -6012,7 +6136,18 @@ mod msaa_sample_tests {
 
 pub fn legacy_shader_source() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    SOURCE.get_or_init(|| source_with(&legacy_prelude(), ""))
+    SOURCE.get_or_init(|| source_with(&legacy_prelude(), "", UNIFORM_LIGHT_LISTS))
+}
+
+/// [`legacy_shader_source`] with point and spot lights read from the
+/// clustered light buffer at `@group(0) @binding(5)`
+/// (`CLUSTERED_LIGHT_LISTS`) — the built-in pipelines' module on a device
+/// with the storage buffer to spare (`caps::supports_clustered_lights`).
+/// Custom shaders keep [`legacy_shader_source`]: their preamble declares no
+/// storage buffer.
+pub fn clustered_shader_source() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| source_with(&legacy_prelude(), "", CLUSTERED_LIGHT_LISTS))
 }
 
 /// The refraction pass's shader where its layout has room for `ltc_tex`
@@ -6021,10 +6156,12 @@ pub fn legacy_shader_source() -> &'static str {
 /// WebGPU with its sixteen texture units a stage — the pass lights glass
 /// without them, from the main shader, which never reads `ltc_tex` there.
 pub fn glass_cookie_shader_source() -> String {
-    source_with(
-        &legacy_prelude(),
-        "inc.color = inc.color * spot_cookie(in.world_pos, frame.spot_lights[j - nd - np]);",
-    )
+    source_with(&legacy_prelude(), GLASS_COOKIE, UNIFORM_LIGHT_LISTS)
+}
+
+/// [`glass_cookie_shader_source`] over the clustered light buffer.
+pub fn clustered_glass_cookie_shader_source() -> String {
+    source_with(&legacy_prelude(), GLASS_COOKIE, CLUSTERED_LIGHT_LISTS)
 }
 
 /// Fullscreen "sample one texture → write" — used for the screen-space glass
