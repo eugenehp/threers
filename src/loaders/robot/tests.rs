@@ -1325,11 +1325,6 @@ fn mjcf_names_what_it_does_not_model() {
     let refused = |doc: String| parse_mjcf(&doc, &NoAssets).unwrap().unsupported;
     assert!(refused(body("", "")).is_empty());
     for (after, word) in [
-        (r#"<compiler fusestatic="true"/>"#, "fusestatic"),
-        (r#"<sensor><insidesite objtype="body" objname="b" site="s" enclosed="true"/></sensor>"#, "insidesite"),
-        (r#"<sensor><distance site1="s" geom2="h"/></sensor>"#, "distance"),
-        (r#"<actuator><general joint="j" dyntype="user"/></actuator>"#, "user"),
-        (r#"<actuator><general joint="j" gaintype="user"/></actuator>"#, "user"),
         (r#"<actuator><plugin joint="j" plugin="my.motor"/></actuator>"#, "my.motor"),
         (
             r#"<default><pid kp="1"/></default><actuator><general joint="j"/></actuator>"#,
@@ -1345,6 +1340,12 @@ fn mjcf_names_what_it_does_not_model() {
     }
     // What is at its default changes nothing.
     assert!(refused(body("", r#"<compiler fusestatic="false"/>"#)).is_empty());
+    // Actuators of the user types are read (a program may compute them).
+    assert!(refused(body("", r#"<actuator><general joint="j" dyntype="user" gaintype="user" biastype="user"/></actuator>"#)).is_empty());
+    // The enclosed `insidesite` is read.
+    assert!(refused(body("", r#"<sensor><insidesite objtype="body" objname="b" site="s" enclosed="true"/></sensor>"#)).is_empty());
+    // A site's volume is a distance sensor's side.
+    assert!(refused(body("", r#"<sensor><distance site1="s" geom2="h"/></sensor>"#)).is_empty());
 }
 
 /// An actuator of one kind under another kind's default starts from the

@@ -859,6 +859,16 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                     d.act_dot[last] = i_dot;
                 }
             }
+            // A program's (`mjcb_act_dyn`): with one activation its value is
+            // the rate, with more it writes the rates; held without one.
+            Dyn::User => {
+                if let Some(cb) = m.callbacks.dynamics.clone() {
+                    let r = cb(m, d, i);
+                    if a.actnum == 1 {
+                        d.act_dot[last] = r;
+                    }
+                }
+            }
             Dyn::None => {}
         }
     }
@@ -926,6 +936,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
             Gain::Affine(p) => p[0] + p[1] * len + p[2] * vel,
             Gain::Muscle(p) => muscle_gain(len, vel, a.lengthrange, a.acc0, &p),
             Gain::So3(_) => unreachable!(),
+            Gain::User => m.callbacks.gain.as_ref().map_or(1.0, |cb| cb(m, d, i)),
             Gain::DcMotor(g) => {
                 let Dyn::DcMotor(dynprm) = a.dynamics else {
                     unreachable!()
@@ -982,6 +993,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
             Bias::Affine(p) => p[0] + p[1] * len + p[2] * vel,
             Bias::Muscle(p) => muscle_bias(len, a.lengthrange, a.acc0, &p),
             Bias::So3(_) => unreachable!(),
+            Bias::User => m.callbacks.bias.as_ref().map_or(0.0, |cb| cb(m, d, i)),
             Bias::DcMotor(_) => {
                 let te = match a.dynamics {
                     Dyn::DcMotor(p) => p[0],

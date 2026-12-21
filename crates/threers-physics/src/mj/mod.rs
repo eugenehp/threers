@@ -53,7 +53,10 @@ pub mod sdf_build;
 pub mod sensor;
 mod setconst;
 pub mod sleep;
+mod fuse;
 mod snh;
+pub mod skin;
+mod sph;
 pub mod smooth;
 pub mod solver;
 pub mod sparse;
@@ -157,6 +160,9 @@ pub struct Data {
     pub site_xmat: Vec<M3>,
     /// Cameras' frames (`cam_xpos`, `cam_xmat`).
     pub cam_xpos: Vec<V3>,
+    /// Lights' positions and directions (`light_xpos`, `light_xdir`).
+    pub light_xpos: Vec<V3>,
+    pub light_xdir: Vec<V3>,
     pub cam_xmat: Vec<M3>,
     pub subtree_com: Vec<V3>,
     pub cinert: Vec<[f64; 10]>,
@@ -320,6 +326,8 @@ impl Data {
             site_xpos: vec![[0.0; 3]; ns],
             site_xmat: vec![ident; ns],
             cam_xpos: vec![[0.0; 3]; m.cameras.len()],
+            light_xpos: vec![[0.0; 3]; m.lights.len()],
+            light_xdir: vec![[0.0; 3]; m.lights.len()],
             cam_xmat: vec![ident; m.cameras.len()],
             subtree_com: vec![[0.0; 3]; nb],
             cinert: vec![[0.0; 10]; nb],

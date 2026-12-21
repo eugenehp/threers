@@ -1,0 +1,13 @@
+# scene            steps
+#
+# Rays against flexes (mj_rayFlex): after the steps, a fixed fan of rays at
+# each flex under each choice of its parts — vertices, edges, faces (a
+# solid's layers 0 and 1), skin — distance, nearest vertex and normal
+# compared (`mjref scene.xml rayflex`, golden/<scene>.rayflex.txt).
+flex_particles     50
+flex_basic         50
+flex_shell         50
+flex_trilinear     30
+flex_gmsh          30
+cable              50
+flex_self          50

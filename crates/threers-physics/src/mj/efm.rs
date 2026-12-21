@@ -160,6 +160,10 @@ pub struct Efm {
     /// their sum.
     pub con: Vec<Rank1>,
     con_k: ConK,
+    /// Particle flexes' SPH viscosity: each pair's coefficient and row
+    /// (`efm_visc_ind`, `efm_visc_val`), rank-one damping terms after the
+    /// twist's.
+    pub visc: Vec<(f64, Vec<usize>, Vec<f64>)>,
     /// The factor of the backbone, M with every term's diagonal (`qH`,
     /// `qHDiagInv`), laid out as `qld`.
     pub qh: Option<(Vec<f64>, Vec<f64>)>,
@@ -234,7 +238,7 @@ pub fn tendon_possible(m: &Model, t: usize) -> bool {
 pub fn actuator_possible(m: &Model, i: usize) -> bool {
     let a = &m.actuators[i];
     m.opt.actuation
-        && (!matches!(a.bias, Bias::None)
+        && (!matches!(a.bias, Bias::None | Bias::User)
             || matches!(a.gain, Gain::Affine(_) | Gain::So3(_) | Gain::Muscle(_) | Gain::DcMotor(_)))
 }
 /// Whether the discrete integrator can step this model here: MuJoCo's own
@@ -527,7 +531,17 @@ pub fn build(m: &Model, d: &mut Data) {
     if (o.spring || o.damper) && (o.viscosity > 0.0 || o.density > 0.0) {
         e.fluid = Some(vec![0.0; m.nv * m.nv]);
     }
-    if any_diag || any_damp || any_twist || !e.tendons.is_empty() || e.ca.is_some() || e.fluid.is_some() {
+    if m.opt.damper && couplings(m) {
+        e.visc = super::sph::metric_rows(m, d);
+    }
+    if any_diag
+        || any_damp
+        || any_twist
+        || !e.tendons.is_empty()
+        || e.ca.is_some()
+        || e.fluid.is_some()
+        || !e.visc.is_empty()
+    {
         e.diag = Some(vec![0.0; m.nv]);
     }
     if let Some(ec) = m.efm.as_ref().filter(|_| !m.flexes.is_empty()) {
@@ -702,6 +716,9 @@ pub fn actuation(m: &Model, d: &mut Data) {
     }
     e.ncoupling = e.rank1.len();
     e.rank1.extend(e.twist.iter().cloned());
+    if h > 0.0 {
+        e.rank1.extend(e.visc.iter().map(|(c, cols, val)| Rank1 { cols: cols.clone(), val: val.clone(), scale: h * c }));
+    }
     e.chol = OnceLock::new();
     let nk = !e.k.val.is_empty();
     if e.diag.is_some() || nk {
@@ -748,33 +765,35 @@ pub fn actuation(m: &Model, d: &mut Data) {
     d.efm = Some(e);
 }
 
+/// `mj_effCanSkipQaccSmooth`: whether the solver options and the flexes let
+/// `qacc_smooth` go unsolved — shared by [`skip_smooth`] and the IPC step's
+/// deferred post-friction solve.
+pub fn can_skip_qacc_smooth(m: &Model, d: &Data) -> bool {
+    let o = &m.opt;
+    if d.efm.is_none()
+        || !matches!(o.solver, SolverKind::Newton | SolverKind::CG)
+        || !o.warmstart
+        || o.iterations == 0
+        || (o.noslip_iterations > 0 && !o.primalnoslip)
+    {
+        return false;
+    }
+    // Conjugate gradients stall on a rod's bending without a warm smooth
+    // acceleration, which its factor makes cheap.
+    !(o.solver == SolverKind::CG
+        && (0..m.flexes.len()).any(|fi| efm_flex::rod_active(&m.flexes[fi]) && !asleep(m, d, fi)))
+}
+
 /// `mj_effSkipQaccSmooth`: how much of `qacc_smooth` would be worked out
 /// only to be left.
 pub fn skip_smooth(m: &Model, d: &Data) -> Skip {
     let Some(e) = &d.efm else { return Skip::None };
-    // (The IPC step solves many times over.)
-    if super::ipc::is_ipc(m) {
-        return Skip::None;
-    }
-    let o = &m.opt;
-    let coupled = m.flexes.iter().any(|f| !f.rigid && f.stiff_possible())
+    let coupled = m.flexes.iter().any(|f| f.possible())
         || (couplings(m)
             && ((0..m.tendons.len()).any(|t| tendon_possible(m, t))
                 || (0..m.actuators.len()).any(|i| actuator_possible(m, i))));
-    if o.solver == SolverKind::PGS
-        || !o.warmstart
-        || o.iterations == 0
-        || d.efc_pos.is_empty()
-        || (o.noslip_iterations > 0 && !o.primalnoslip)
-        || !coupled
-    {
-        return Skip::None;
-    }
-    // Conjugate gradients stall on a rod's bending without a warm smooth
-    // acceleration, which its factor makes cheap.
-    if o.solver == SolverKind::CG
-        && (0..m.flexes.len()).any(|fi| efm_flex::rod_active(&m.flexes[fi]) && !asleep(m, d, fi))
-    {
+    // (The IPC step solves many times over.)
+    if !can_skip_qacc_smooth(m, d) || super::ipc::is_ipc(m) || d.efc_pos.is_empty() || !coupled {
         return Skip::None;
     }
     let awake = awake_dofs(m, d);
@@ -1215,7 +1234,7 @@ fn solve_newton(d: &Data, b: &[f64]) -> Vec<f64> {
 fn gyro_bodies(m: &Model, d: &Data, e: &Efm) -> Vec<usize> {
     let nv = m.nv;
     let mut tied = vec![false; m.tree_dofadr.len()];
-    for f in m.flexes.iter().filter(|f| !f.rigid && f.stiff_possible()) {
+    for f in m.flexes.iter().filter(|f| f.possible()) {
         for &b in if f.order > 0 { &f.nodebody } else { &f.vertbody } {
             if let Some(t) = m.body_treeid[b] {
                 tied[t] = true;
@@ -1589,6 +1608,9 @@ pub fn restrict(e: &Efm, dofs: &[usize], local: &[usize]) -> Efm {
         twist: Vec::new(),
         con: Vec::new(),
         con_k: ConK::default(),
+        visc: (e.visc.iter().filter(|r| local[r.1[0]] != usize::MAX))
+            .map(|(c, cols, val)| (*c, cols.iter().map(|&k| local[k]).collect(), val.clone()))
+            .collect(),
         chains: (e.chains.iter().filter(|c| local[c.dofs[0]] != usize::MAX))
             .map(|c| Chain { dofs: c.dofs.iter().map(|&i| local[i]).collect(), off: c.off.clone() })
             .collect(),
@@ -1617,8 +1639,8 @@ pub fn solve(m: &Model, d: &Data, b: &[f64]) -> Vec<f64> {
     let nv = m.nv;
     let mut prec = Prec::default();
     let Some(e) = &d.efm else { return prec.apply(d, b) };
-    let flexes = (0..m.flexes.len()).any(|fi| m.flexes[fi].stiff_possible() && !asleep(m, d, fi));
-    if e.tendons.is_empty() && e.nact == 0 && !flexes && e.con.is_empty() {
+    let flexes = (0..m.flexes.len()).any(|fi| m.flexes[fi].possible() && !asleep(m, d, fi));
+    if e.tendons.is_empty() && e.nact == 0 && !flexes && e.con.is_empty() && e.visc.is_empty() {
         return prec.apply(d, b);
     }
     let mut x = vec![0.0; nv];
@@ -1634,11 +1656,16 @@ pub fn solve(m: &Model, d: &Data, b: &[f64]) -> Vec<f64> {
         for &i in &e.dofid {
             held[i..i + 3].fill(true);
         }
+        // Under IPC the factor is reserved before the friction rows join
+        // the metric, so with any it does not cover them.
         let covers = m.opt.iterations > 0
+            && !(!e.con.is_empty() && super::ipc::is_ipc(m))
             && e.cholesky
             && !e.general
             && e.dofid.iter().all(|&i| m.tree_dofnum[m.dof_treeid[i]] == 3)
             && e.rank1[..e.ncoupling].iter().all(|r| r.cols.len() <= 1)
+            // (Nor the SPH rows.)
+            && e.visc.is_empty()
             && e.con.iter().filter(|r| r.scale > 0.0).all(|r| r.cols.iter().all(|&c| held[c]));
         if !covers || chol(m, d).is_none() {
             return solve_newton(d, b);

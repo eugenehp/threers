@@ -1,0 +1,5 @@
+# scene            steps
+#
+# Skins: after each step, every skin vertex and normal in single precision
+# (`mjref scene.xml skins`, golden/<scene>.skins.txt).
+skins              200

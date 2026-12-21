@@ -1,0 +1,28 @@
+<mujoco model="actuator_user_Euler">
+  <!-- Actuators of the user types with no callback, as MuJoCo runs them:
+       user dynamics hold the activation, a user gain is 1, a user bias 0.
+       Mixed with affine parts, so the gain or bias that is not the
+       user's still acts. -->
+  <option timestep="0.002" integrator="Euler"/>
+  <worldbody>
+    <body name="a" pos="0 0 1">
+      <joint name="j1" type="hinge" axis="0 1 0" damping=".05"/>
+      <geom type="capsule" fromto="0 0 0 .3 0 0" size=".02"/>
+      <body name="b" pos=".3 0 0">
+        <joint name="j2" type="hinge" axis="0 0 1" damping=".02"/>
+        <geom type="capsule" fromto="0 0 0 .2 0 0" size=".015"/>
+        <body name="c" pos=".2 0 0">
+          <joint name="s" type="slide" axis="1 0 0" damping=".5" range="-.1 .1"/>
+          <geom type="box" size=".03 .03 .03"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <general joint="j1" gaintype="user" biastype="affine" biasprm="0 -2 -.1"/>
+    <general joint="j2" dyntype="user" gaintype="fixed" gainprm=".5"/>
+    <general joint="s" gaintype="affine" gainprm="2 0 -.3" biastype="user"/>
+    <general joint="j1" dyntype="user" gaintype="user" biastype="user" actrange="-1 1" actlimited="true"/>
+  </actuator>
+  <keyframe><key qpos=".3 -.2 .05" act=".4 -.7" ctrl=".2 .5 -.3 .1"/></keyframe>
+</mujoco>

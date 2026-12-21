@@ -330,6 +330,66 @@ impl BufferGeometry {
         self.bump_version();
     }
 
+    /// three.js `BufferGeometryUtils.mergeVertices`: an indexed copy in which
+    /// vertices whose every attribute agrees to within `tolerance` (three.js
+    /// uses `1e-4`) are one vertex. A triangle soup from a tessellator is
+    /// typically several times smaller this way — on disk, in vertex memory
+    /// and in vertex shader work — and draws the same: a crease keeps its
+    /// split vertices because their normals differ.
+    ///
+    /// The index keeps the triangle order, so groups, the draw range, polygon
+    /// counts and surface provenance all still hold. Geometry with morph
+    /// targets comes back unchanged.
+    pub fn merge_vertices(&self, tolerance: f32) -> BufferGeometry {
+        let count = self.get_attribute("position").map_or(0, |p| p.count());
+        if !self.morph_attributes.is_empty() || count == 0 {
+            return self.clone();
+        }
+        let mut names: Vec<&String> = self.attributes.keys().collect();
+        names.sort();
+        let attrs: Vec<&BufferAttribute> = names.iter().map(|n| &self.attributes[*n]).collect();
+        let scale = 1.0 / tolerance.max(f32::MIN_POSITIVE) as f64;
+        let corners: Vec<u32> = match &self.index {
+            Some(ix) => ix.clone(),
+            None => (0..count as u32).collect(),
+        };
+        let mut seen: HashMap<Vec<i64>, u32> = HashMap::with_capacity(corners.len() / 2);
+        let mut kept: Vec<u32> = Vec::with_capacity(corners.len() / 2);
+        let mut key = Vec::new();
+        let index = corners
+            .iter()
+            .map(|&v| {
+                key.clear();
+                for a in &attrs {
+                    let s = v as usize * a.item_size;
+                    key.extend(a.array[s..s + a.item_size].iter().map(|&x| (x as f64 * scale).round() as i64));
+                }
+                *seen.entry(key.clone()).or_insert_with(|| {
+                    kept.push(v);
+                    kept.len() as u32 - 1
+                })
+            })
+            .collect();
+        let mut out = self.clone();
+        for (name, a) in names.iter().zip(&attrs) {
+            let size = a.item_size;
+            let mut data = Vec::with_capacity(kept.len() * size);
+            for &v in &kept {
+                data.extend_from_slice(&a.array[v as usize * size..(v as usize + 1) * size]);
+            }
+            out.attributes.insert((*name).clone(), BufferAttribute::new(data, size));
+        }
+        // the same triangles in the same order: what is counted per triangle
+        // (polygons, surfaces) still holds
+        out.index = Some(index);
+        #[cfg(feature = "mesh-bvh")]
+        {
+            out.bounds_tree = None;
+        }
+        out.bump_version();
+        out
+    }
+
     pub fn set_index(&mut self, indices: Vec<u32>) -> &mut Self {
         self.index = Some(indices);
         self.bump_version();
@@ -942,6 +1002,37 @@ mod tests {
         g.set_attribute("position", BufferAttribute::new(p, 3));
         g.index = ix;
         g
+    }
+
+    #[test]
+    fn merge_vertices_welds_a_soup_and_keeps_creases() {
+        let (p, ix) = outward_cube();
+        let mut soup = mesh(p, Some(ix)).to_non_indexed();
+        // flat normals: each face's own, so corners split across faces
+        let pos = soup.get_attribute("position").unwrap().array.clone();
+        let mut n = Vec::new();
+        for t in pos.as_chunks::<9>().0 {
+            let v = |k: usize| Vector3::new(t[3 * k], t[3 * k + 1], t[3 * k + 2]);
+            let f = (v(1) - v(0)).cross(v(2) - v(0)).normalize();
+            for _ in 0..3 {
+                n.extend([f.x, f.y, f.z]);
+            }
+        }
+        soup.set_attribute("normal", BufferAttribute::new(n, 3));
+        soup.add_group(0, 18, 0);
+        let welded = soup.merge_vertices(1e-4);
+        // 6 faces × 4 corners, not 8 (the normals differ) nor 36
+        assert_eq!(welded.get_attribute("position").unwrap().count(), 24);
+        assert_eq!(welded.triangle_count(), 12);
+        assert_eq!(welded.groups, soup.groups);
+        for t in 0..12 {
+            let (a, b) = (soup.triangle(t), welded.triangle(t));
+            for k in 0..3 {
+                let s = &soup.get_attribute("position").unwrap().array[a[k] as usize * 3..][..3];
+                let w = &welded.get_attribute("position").unwrap().array[b[k] as usize * 3..][..3];
+                assert_eq!(s, w);
+            }
+        }
     }
 
     #[test]

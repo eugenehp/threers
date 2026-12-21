@@ -139,7 +139,7 @@ fn wake_non_metric_flex(m: &Model, d: &mut Data, wake: bool) -> usize {
         return 0;
     }
     for (fi, f) in m.flexes.iter().enumerate() {
-        if f.edge_equality != 0 || !f.stiff_possible() {
+        if f.edge_equality != 0 || !f.possible() {
             continue;
         }
         for b in flex_bodies(m, fi) {
@@ -689,10 +689,13 @@ pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
         | SensorType::Magnetometer(k) => (Some(body(d, m.sites[*k].body)), None),
         SensorType::GeomDist(a, b, _)
         | SensorType::GeomNormal(a, b, _)
-        | SensorType::GeomFromTo(a, b, _) => (
-            a.first().map(|g| body(d, m.geoms[*g].body)),
-            b.first().map(|g| body(d, m.geoms[*g].body)),
-        ),
+        | SensorType::GeomFromTo(a, b, _) => {
+            let side = |o: &DistObj| match *o {
+                DistObj::Geom(g) => body(d, m.geoms[g].body),
+                DistObj::Site(k) => body(d, m.sites[k].body),
+            };
+            (a.first().map(side), b.first().map(side))
+        }
         SensorType::Contact { obj1, obj2, .. } => {
             if matches!(obj1, Some(ContactObj::Site(_))) || matches!(obj2, Some(ContactObj::Site(_))) {
                 return State::Awake;
@@ -700,7 +703,7 @@ pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
             (contact_obj(obj1), contact_obj(obj2))
         }
         // The body's own state stands for its subtree's when it has mass.
-        SensorType::InsideSite(o, k) => {
+        SensorType::InsideSite(o, k, _) => {
             let s = match *o {
                 Obj::XBody(b) => subtree(m, d, b),
                 Obj::Body(b)

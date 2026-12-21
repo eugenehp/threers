@@ -1,0 +1,37 @@
+<mujoco model="site_distance">
+  <!-- Distance, normal and fromto sensors with sites for sides
+       (mj_objectDistance): a site against a plane (its support point along
+       the plane's normal), against geoms by GJK, and against another site,
+       each primitive site type, on a swinging and tumbling pair of bodies. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1"/>
+    <geom name="post" type="box" size=".05 .05 .3" pos=".6 0 .3"/>
+    <site name="ws" type="ellipsoid" size=".06 .04 .03" pos="-.4 .2 .5" euler="20 10 0"/>
+    <body name="arm" pos="0 0 .8">
+      <joint name="hinge" type="hinge" axis="0 1 0" damping=".02"/>
+      <joint name="twist" type="hinge" axis="1 0 0" damping=".02"/>
+      <geom type="capsule" fromto="0 0 0 .35 0 -.2" size=".03"/>
+      <site name="tip" type="capsule" size=".04 .06" pos=".35 0 -.2" euler="0 70 15"/>
+      <site name="knob" type="box" size=".04 .03 .05" pos=".2 .05 -.1" euler="15 25 35"/>
+      <body name="free" pos="-.2 0 -.2">
+        <joint type="ball" damping=".01"/>
+        <geom name="bob" type="cylinder" size=".04 .05" pos="0 0 -.15"/>
+        <site name="cyl" type="cylinder" size=".05 .04" pos="0 .03 -.25" euler="40 0 10"/>
+        <site name="ball" type="sphere" size=".05" pos=".05 0 -.1"/>
+      </body>
+    </body>
+  </worldbody>
+  <sensor>
+    <distance site1="tip" geom2="floor" cutoff="2"/>
+    <normal site1="tip" geom2="floor" cutoff="2"/>
+    <fromto geom1="floor" site2="cyl" cutoff="2"/>
+    <distance site1="knob" geom2="post" cutoff="1"/>
+    <fromto site1="knob" geom2="post" cutoff="1"/>
+    <distance site1="cyl" site2="ws" cutoff="2"/>
+    <normal site1="ball" site2="knob" cutoff="2"/>
+    <fromto site1="ws" body2="free" cutoff="2"/>
+    <distance body1="arm" site2="ball" cutoff="2"/>
+  </sensor>
+  <keyframe><key qpos="0.7 0.4 0.9 0.2 0.3 0.1"/></keyframe>
+</mujoco>

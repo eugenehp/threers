@@ -335,6 +335,8 @@ impl Frames {
     fn colliders(&self, set: &GeomSet) -> Vec<(BodyId, usize)> {
         match set {
             GeomSet::Geom(g) => self.collider(g).into_iter().collect(),
+            // Sites are not colliders here.
+            GeomSet::Site(_) => Vec::new(),
             GeomSet::Body(b) => {
                 let Some(&i) = self.body_index.get(b) else {
                     return Vec::new();
@@ -1160,7 +1162,7 @@ impl SpawnedRobot {
                         };
                     }
                 }
-                SensorKind::InsideSite { object, site } => {
+                SensorKind::InsideSite { object, site, .. } => {
                     if let Some((id, local, com)) = self.frames.object(object)
                         && let Some(carrier) = world_pose(world, id)
                         && let Some(&(sid, slocal, zone)) = self.frames.sites.get(site)
@@ -1790,8 +1792,9 @@ impl SpawnedRobot {
                 SensorKind::TendonLimitPos(t)
                 | SensorKind::TendonLimitVel(t)
                 | SensorKind::TendonLimitFrc(t) => self.frames.tendon_limits.contains_key(t),
-                SensorKind::InsideSite { object, site } => {
-                    self.frames.object(object).is_some() && self.frames.sites.contains_key(site)
+                // (The enclosed form is the joint-space engine's alone.)
+                SensorKind::InsideSite { object, site, enclosed } => {
+                    !enclosed && self.frames.object(object).is_some() && self.frames.sites.contains_key(site)
                 }
                 SensorKind::GeomDist { from, to }
                 | SensorKind::GeomNormal { from, to }

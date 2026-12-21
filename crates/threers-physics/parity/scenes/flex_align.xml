@@ -1,0 +1,28 @@
+<mujoco model="flex_align">
+  <!-- Flexes on bodies aligned with their free joints (align="true"): the
+       body's frame moves to its inertial frame and its geoms are moved
+       back, but a flex's points stay where the body's frame now is, as
+       MuJoCo's compiler leaves them. A rigid particle flex and a rigid
+       cloth ride two tumbling bodies onto the floor. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="1 1 .1"/>
+    <body name="lump" pos="0 0 .3" euler="20 10 0">
+      <freejoint align="true"/>
+      <geom type="box" size=".05 .03 .02" pos=".03 .01 0" euler="0 0 30" mass=".3"/>
+      <geom type="sphere" size=".02" pos="-.04 0 .01" mass=".1"/>
+      <flexcomp name="beads" type="grid" dim="0" count="2 2 2" spacing=".03 .03 .03" pos=".01 0 .03"
+                radius=".008" rigid="true">
+        <contact condim="3" solref=".01 1"/>
+      </flexcomp>
+    </body>
+    <body name="board" pos=".25 .05 .35" euler="0 25 40">
+      <freejoint align="true"/>
+      <geom type="capsule" fromto="-.06 0 0 .08 .02 .01" size=".015" mass=".2"/>
+      <flexcomp name="sheet" type="grid" dim="2" count="3 3 1" spacing=".04 .04 .04" pos="0 0 -.02"
+                radius=".004" rigid="true">
+        <contact condim="3" solref=".01 1"/>
+      </flexcomp>
+    </body>
+  </worldbody>
+</mujoco>

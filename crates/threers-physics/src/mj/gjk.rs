@@ -583,6 +583,91 @@ pub struct Config {
 }
 
 /// `discreteGeom`: a shape with finitely many support points, or one
+/// `mjc_hausdorff`: a lower bound on the directed Hausdorff distance from
+/// `o1` to `o2`, two compact convex shapes — the most `o1`'s support
+/// reaches past `o2`'s over directions, climbed from `o2`'s six axes on the
+/// sphere; positive, `o1` is not inside `o2`.
+pub fn hausdorff(o1: &mut Obj, o2: &mut Obj, nitermax: usize, stepsize: f64, tolerance: f64) -> f64 {
+    let mut x = [[0.0; 3]; 6];
+    for (s, xs) in x.iter_mut().enumerate() {
+        let (axis, sgn) = (s / 2, if s % 2 == 1 { -1.0 } else { 1.0 });
+        *xs = [sgn * o2.mat[axis], sgn * o2.mat[3 + axis], sgn * o2.mat[6 + axis]];
+    }
+    let mut best_x = x;
+    let mut best_grad = [[0.0; 3]; 6];
+    let mut best_val = [-1e10; 6];
+    let mut step = [stepsize; 6];
+    let mut active = [true; 6];
+    let norm3 = |v: V3| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    for k in 0..nitermax {
+        let mut any = false;
+        for s in 0..6 {
+            if !active[s] {
+                continue;
+            }
+            let (v1, v2) = (o1.support(x[s]), o2.support(x[s]));
+            let vert = [v1[0] - v2[0], v1[1] - v2[1], v1[2] - v2[2]];
+            let val = vert[0] * x[s][0] + vert[1] * x[s][1] + vert[2] * x[s][2];
+            // The gradient along the sphere.
+            let sx = [x[s][0] * val, x[s][1] * val, x[s][2] * val];
+            let grad = [vert[0] - sx[0], vert[1] - sx[1], vert[2] - sx[2]];
+            let gn = norm3(grad);
+            if k == 0 || val > best_val[s] {
+                best_val[s] = val;
+                best_x[s] = x[s];
+                if gn <= MINVAL || gn <= tolerance * val.abs() {
+                    active[s] = false;
+                    continue;
+                }
+                let inv = 1.0 / gn;
+                best_grad[s] = [grad[0] * inv, grad[1] * inv, grad[2] * inv];
+            } else {
+                // Past a ridge: half the step, the gradients averaged.
+                step[s] /= 2.0;
+                if step[s] < tolerance {
+                    active[s] = false;
+                    continue;
+                }
+                if gn > MINVAL {
+                    let inv = 1.0 / gn;
+                    for c in 0..3 {
+                        best_grad[s][c] += grad[c] * inv;
+                    }
+                }
+                let b = best_x[s];
+                let g = best_grad[s];
+                let proj = g[0] * b[0] + g[1] * b[1] + g[2] * b[2];
+                for c in 0..3 {
+                    best_grad[s][c] += b[c] * -proj;
+                }
+                let an = norm3(best_grad[s]);
+                if an <= tolerance {
+                    active[s] = false;
+                    continue;
+                }
+                let inv = 1.0 / an;
+                best_grad[s] = best_grad[s].map(|c| c * inv);
+            }
+            x[s] = best_x[s];
+            for c in 0..3 {
+                x[s][c] += best_grad[s][c] * step[s];
+            }
+            normalize(&mut x[s]);
+            any = true;
+        }
+        if !any {
+            break;
+        }
+    }
+    let mut max = best_val[0];
+    for v in &best_val[1..] {
+        if *v > max {
+            max = *v;
+        }
+    }
+    max
+}
+
 /// shrunk to a point or a segment, with no margin.
 fn discrete_geom(o: &Obj) -> bool {
     if o.margin != 0.0 {

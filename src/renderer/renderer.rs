@@ -893,7 +893,9 @@ struct CachedGpuMesh {
     /// of the renderer. Tracked by use rather than by holding the geometry
     /// (a `Weak`), which would make `Arc::get_mut` on it fail for its owner.
     last_frame: u64,
-    mesh: GpuMesh,
+    /// Shared with the device's other renderers that draw the same geometry
+    /// ([`SharedGeometry`]).
+    mesh: Arc<GpuMesh>,
     /// Object-space bounds, for frustum culling. `None` when the geometry has
     /// no position attribute, which is the one case that must never be culled
     /// — there is nothing to test it against.
@@ -985,9 +987,12 @@ mod geometry;
 mod occlusion;
 mod postfx;
 mod replay;
+mod shared;
 mod targets;
 mod textures;
 mod vsm;
+
+use shared::SharedGeometry;
 
 /// Everything the custom pipeline descriptor branches on. Anything left out of
 /// this is a material silently drawing with another material's pipeline.
@@ -1467,9 +1472,13 @@ pub struct Renderer {
     shadow_stats: (u64, u64),
     /// Renders that drew the shadow maps.
     shadow_updates: u64,
-    skin_attr_cache: IdentityKeyed<*const BufferGeometry, wgpu::Buffer>,
+    /// Each skinned geometry's joints and weights, at the `vertex_version`
+    /// they were read from; shared with the device's other renderers.
+    skin_attr_cache: IdentityKeyed<*const BufferGeometry, (u32, Arc<wgpu::Buffer>)>,
     /// Morph-target textures, by geometry (rebuilt on a version change).
-    morph_cache: IdentityKeyed<*const BufferGeometry, MorphTexture>,
+    /// Shared with the device's other renderers, except an `InstancedMesh`'s,
+    /// which carry its rows.
+    morph_cache: IdentityKeyed<*const BufferGeometry, Arc<MorphTexture>>,
     /// Each `InstancedMesh`'s instance buffers (matrices and tints in slot
     /// 0, custom columns in slot 1), kept across frames and rewritten only
     /// when the data changes — they used to be allocated anew every frame.
@@ -1480,7 +1489,7 @@ pub struct Renderer {
     /// Source of `InstanceBuffer::stamp`.
     instance_stamps: u64,
     /// Each geometry's [`UvSetTexture`], for those with `uv1`/`uv2`/`uv3`.
-    uv_cache: IdentityKeyed<*const BufferGeometry, UvSetTexture>,
+    uv_cache: IdentityKeyed<*const BufferGeometry, Arc<UvSetTexture>>,
     /// Bound for geometry without extra uv sets (they read zero, as an
     /// attribute a geometry lacks does in three.js).
     default_uv_sets: (wgpu::Texture, wgpu::TextureView),
@@ -1505,7 +1514,11 @@ pub struct Renderer {
     /// priority order once the scene has been walked.
     upload_queue: Vec<UploadCandidate>,
     /// Buffers of replaced geometry, for the next upload of about their size.
-    buffer_pool: super::gpu_mesh::BufferPool,
+    /// What this renderer shares of its geometry uploads with the device's
+    /// others, and their buffer pool (see [`set_share_geometry`](Self::set_share_geometry)).
+    shared: Arc<SharedGeometry>,
+    /// Whether `shared` is the device's, rather than this renderer's own.
+    share_geometry: bool,
     /// Bounding spheres of geometry waiting in the queue, so a mesh that
     /// waits several frames is not measured every one of them.
     upload_spheres: IdentityKeyed<*const BufferGeometry, Option<Sphere>>,
@@ -2188,6 +2201,9 @@ fn point_face_vp(pos: Vector3, radius: f32, face: usize) -> [f32; 16] {
 /// Mixed into a custom shader's hash when it draws an `InstancedMesh`, whose
 /// pipeline has the instanced vertex layout.
 const INSTANCED_CUSTOM_SALT: u64 = 0x9e37_79b9_7f4a_7c15;
+/// Mixed in when it draws `Points`, whose pipeline steps the mesh's buffer
+/// once a point (`custom_vertex_buffers`).
+const POINTS_CUSTOM_SALT: u64 = 0x1656_67b1_9e37_79f9;
 /// Salted into a custom pipeline's key when its material takes
 /// alpha-to-coverage: the same source, another pipeline.
 const COVERAGE_CUSTOM_SALT: u64 = 0xc2b2_ae3d_27d4_eb4f;
@@ -2525,8 +2541,13 @@ fn fit_shadow_to_view(
 /// `InstancedMesh` the instance matrix and tint in slot 1, as the built-in
 /// instanced pipeline has them, and the two custom columns in slot 2
 /// (`InstancedCustomIn`). Shared by the colour and the shadow pipelines.
+///
+/// On `Points` (`points`) the mesh's buffer steps once a point, as
+/// `vs_points`' does, and the stage makes its quad's six corners from
+/// `vertex_index`: a cloud is one record a point, not six.
 fn custom_vertex_buffers(
     instanced: bool,
+    points: bool,
     compact: bool,
 ) -> Vec<Option<wgpu::VertexBufferLayout<'static>>> {
     const fn attr(
@@ -2564,16 +2585,21 @@ fn custom_vertex_buffers(
         attr(28, 3, Unorm8x4),
         attr(32, 8, Snorm8x4),
     ];
+    let step_mode = if points {
+        wgpu::VertexStepMode::Instance
+    } else {
+        wgpu::VertexStepMode::Vertex
+    };
     let base = if compact {
         wgpu::VertexBufferLayout {
             array_stride: GpuMesh::COMPACT_STRIDE as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
+            step_mode,
             attributes: &MESH_COMPACT,
         }
     } else {
         wgpu::VertexBufferLayout {
             array_stride: GpuMesh::VERTEX_STRIDE as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
+            step_mode,
             attributes: &MESH,
         }
     };
@@ -2608,6 +2634,7 @@ fn build_custom_shadow_pipeline(
     fragment: &str,
     vertex: &str,
     instanced: bool,
+    points: bool,
     cull: Option<wgpu::Face>,
     compact: bool,
 ) -> Result<wgpu::RenderPipeline, String> {
@@ -2623,7 +2650,7 @@ fn build_custom_shadow_pipeline(
         label: Some("threers custom shadow shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let buffers = custom_vertex_buffers(instanced, compact);
+    let buffers = custom_vertex_buffers(instanced, points, compact);
     Ok(
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("threers custom shadow pipeline"),
@@ -2666,6 +2693,7 @@ fn build_custom_pipeline(
     screen_space: bool,
     side: u32,
     instanced: bool,
+    points: bool,
     samples: u32,
     alpha_to_coverage: bool,
     pipes: &mut super::pipeline_state::StatePipelines,
@@ -2691,7 +2719,7 @@ fn build_custom_pipeline(
         label: Some("threers custom shader"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
-    let vertex_buffers = custom_vertex_buffers(instanced, false);
+    let vertex_buffers = custom_vertex_buffers(instanced, points, false);
     Ok(pipes.create(
         device,
         &wgpu::RenderPipelineDescriptor {
@@ -2718,27 +2746,29 @@ fn build_custom_pipeline(
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     // Transparent: alpha-blend, no depth write (sorted back-to-front).
-                    // Opaque: replace + depth write, so the surface self-occludes.
+                    // Opaque: no blending + depth write, so the surface self-occludes.
                     // Screen-space surfaces composite over the already-blitted opaque
                     // scene, so they blend — but they still write depth, so anything
                     // drawn later sorts against the surface rather than through it.
-                    blend: Some(if transparent || screen_space {
-                        wgpu::BlendState::ALPHA_BLENDING
+                    // Opaque draws take no blend state at all: an enabled one, even
+                    // REPLACE, can cost Apple GPUs their hidden-surface removal.
+                    blend: if transparent || screen_space {
+                        Some(wgpu::BlendState::ALPHA_BLENDING)
                     } else if coverage {
                         // The alpha went to coverage; what is stored is opaque —
                         // the blend constant, set white where these draw. (Only
                         // then: blending costs a tiled GPU even when it is moot.)
-                        wgpu::BlendState {
+                        Some(wgpu::BlendState {
                             color: wgpu::BlendComponent::REPLACE,
                             alpha: wgpu::BlendComponent {
                                 src_factor: wgpu::BlendFactor::Constant,
                                 dst_factor: wgpu::BlendFactor::Zero,
                                 operation: wgpu::BlendOperation::Add,
                             },
-                        }
+                        })
                     } else {
-                        wgpu::BlendState::REPLACE
-                    }),
+                        None
+                    },
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),
@@ -3749,11 +3779,11 @@ fn build_biased_pipeline(
                 entry_point: Some("fs_main"),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(if alpha {
-                        wgpu::BlendState::ALPHA_BLENDING
+                    blend: if alpha {
+                        Some(wgpu::BlendState::ALPHA_BLENDING)
                     } else {
-                        wgpu::BlendState::REPLACE
-                    }),
+                        None
+                    },
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
                 compilation_options: Default::default(),

@@ -264,8 +264,10 @@ export class WebGLRenderer implements ThreersHandle {
     readonly deferredUploads: number;
     /** What is on the GPU now. */
     readonly info: { memory: { geometries: number; geometryBytes: number; textures: number; bufferPool: { bytes: number; reused: number } }; render: { frame: number; /** GPU ms of the main pass, on the GPU's clock, a few frames old; null on WebGL2 or before the first lands. */ gpuMs: number | null; /** The same for the shadow passes (null when none drew). */ shadowGpuMs: number | null }; programs: null; autoReset: boolean; reset(): void };
-    /** Bytes of buffers from replaced or disposed geometry kept for reuse (default 64 MiB); 0 frees them outright. */
+    /** Bytes of buffers from replaced or disposed geometry kept for reuse (default 64 MiB); 0 frees them outright. The pool is the device's, shared by its renderers while \`shareGeometry\` is on. */
     bufferPoolBytes: number;
+    /** Share geometry uploads (buffers, uv sets, morph targets, skinning, the buffer pool) with the other renderers on this device, so each geometry is uploaded once for all of them (default true). */
+    shareGeometry: boolean;
     /** Build every pipeline the scene needs and upload its geometry and textures, off screen. */
     compile(scene: Scene, camera: PerspectiveCamera | OrthographicCamera): Set<unknown>;
     /** \`compile\`, plus a lazy renderer's built-in pipelines, with validation awaited. */

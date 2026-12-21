@@ -170,7 +170,12 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
     }
     // An elastic flex couples all its vertices without a row saying so:
     // its trees join (a star about the first).
-    for fi in (0..m.flexes.len()).filter(|&fi| m.flexes[fi].stiff_possible()) {
+    // (A viscous particle flex only under the metric: otherwise its
+    // viscosity is explicit, and its particles stay apart.)
+    let metric = super::efm::is_metric(m);
+    for fi in (0..m.flexes.len())
+        .filter(|&fi| m.flexes[fi].stiff_possible() || (metric && m.flexes[fi].visc_possible()))
+    {
         let mut t1: Option<usize> = None;
         for b in super::sleep::flex_bodies(m, fi) {
             let Some(t2) = m.body_treeid[b] else { continue };

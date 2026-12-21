@@ -601,6 +601,12 @@ pub struct GltfParser {
     pub doc: Document,
     pub options: GltfOptions,
     pub warnings: Vec<String>,
+    /// Hand plain opaque PNGs (8-bit grey or RGB, no transparency key) back
+    /// to the caller from [`set_image_bytes`](Self::set_image_bytes) rather
+    /// than decoding them: a browser decodes them exactly, natively and off
+    /// the main thread, where wasm takes ten times as long on it. Images with
+    /// alpha stay here (a canvas read-back premultiplies). Off by default.
+    pub caller_decodes_opaque_png: bool,
     known_extensions: HashSet<String>,
     images: Vec<ImageSlot>,
 
@@ -775,6 +781,7 @@ impl GltfParser {
             parsed: false,
             object_ids: HashMap::new(),
             known_extensions: known,
+            caller_decodes_opaque_png: false,
             doc,
             options,
             warnings,
@@ -1019,7 +1026,9 @@ impl GltfParser {
     /// Supply an image's encoded bytes. PNG and KTX2 are decoded here;
     /// anything else (JPEG, WebP, AVIF, a PNG this decoder refuses) returns
     /// `false` for the caller to decode and pass to
-    /// [`set_image_rgba`](Self::set_image_rgba).
+    /// [`set_image_rgba`](Self::set_image_rgba). With
+    /// [`caller_decodes_opaque_png`](Self::caller_decodes_opaque_png), so is a
+    /// plain opaque PNG.
     pub fn set_image_bytes(&mut self, i: usize, bytes: &[u8]) -> bool {
         if i >= self.images.len() {
             return true;
@@ -1033,6 +1042,9 @@ impl GltfParser {
                 Err(e) => ImageSlot::Failed(e.to_string()),
             };
             return true;
+        }
+        if self.caller_decodes_opaque_png && crate::utils::png::is_plain_opaque(bytes) {
+            return false;
         }
         if bytes.starts_with(&[0x89, b'P', b'N', b'G'])
             && let Ok(png) = crate::utils::png::decode_png(bytes)

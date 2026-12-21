@@ -1,0 +1,58 @@
+<mujoco model="frame_scale_links">
+  <!-- Scaled frames and what links their elements (mjCGauge): a tendon by
+       the lowest frame around its path (a joint's coefficient by the ratio
+       of the length's factor to the joint's), equalities by their bodies'
+       or joints' factors, a contact pair by the mean of its geoms'. One
+       fixed tendon crosses from a scaled frame to the world. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1"/>
+    <frame pos="0 0 .6" scale="1.4">
+      <body name="cart">
+        <joint name="x" type="slide" axis="1 0 0" damping=".3" stiffness="2" range="-.2 .2"/>
+        <geom name="cartgeom" type="box" size=".05 .04 .03"/>
+        <site name="s1" pos=".05 0 0" size=".01"/>
+        <body name="pole" pos="0 0 .03">
+          <joint name="th" type="hinge" axis="0 1 0" damping=".02"/>
+          <geom name="polegeom" type="capsule" fromto="0 0 0 0 0 .2" size=".015"/>
+          <site name="s2" pos="0 0 .2" size=".01"/>
+        </body>
+      </body>
+      <body name="slider" pos=".3 0 0">
+        <joint name="y" type="slide" axis="0 1 0" damping=".4"/>
+        <geom type="sphere" size=".03"/>
+      </body>
+    </frame>
+    <body name="free" pos="-.4 0 .2">
+      <joint name="z" type="slide" axis="0 0 1" damping=".5"/>
+      <geom name="freegeom" type="sphere" size=".04"/>
+    </body>
+  </worldbody>
+  <contact>
+    <pair geom1="freegeom" geom2="floor" margin=".01" solimp=".9 .95 .002 .5 2" friction="1 1 .01 .001 .001"/>
+  </contact>
+  <tendon>
+    <spatial name="cord" stiffness="20" damping=".5" range=".1 .4" limited="true" width=".005">
+      <site site="s1"/>
+      <site site="s2"/>
+    </spatial>
+    <fixed name="mix" stiffness="5" springlength=".02">
+      <joint joint="x" coef="1"/>
+      <joint joint="th" coef=".1"/>
+    </fixed>
+    <fixed name="cross" damping="1">
+      <joint joint="y" coef="1"/>
+      <joint joint="z" coef="-.5"/>
+    </fixed>
+  </tendon>
+  <equality>
+    <joint joint1="y" joint2="x" polycoef=".01 .5 .2 0 0"/>
+    <connect body1="slider" body2="cart" anchor=".02 0 .01" solimp=".9 .95 .002 .5 2"/>
+  </equality>
+  <sensor>
+    <tendonpos tendon="cord" cutoff=".3"/>
+    <tendonvel tendon="mix" cutoff="1"/>
+    <jointpos joint="y" cutoff=".1"/>
+  </sensor>
+  <keyframe><key qpos=".05 .3 .02 .1"/></keyframe>
+</mujoco>

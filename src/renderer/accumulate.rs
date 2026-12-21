@@ -192,7 +192,7 @@ impl Accumulator {
             "fs_resolve",
             &resolve_layout,
             out_format,
-            Some(wgpu::BlendState::REPLACE),
+            None,
         );
         let weight_buf = |label| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

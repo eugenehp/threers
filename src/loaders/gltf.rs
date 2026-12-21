@@ -196,7 +196,8 @@ impl GltfLoader {
 }
 
 /// Supply every image a parser asks for: `images` first, then whatever the
-/// file embeds (PNG and KTX2 decode here); anything else fails, leaving its
+/// file embeds (PNG and KTX2 decode here, JPEG too with the `jpeg` feature);
+/// anything else fails, leaving its
 /// textures `null` as three.js would.
 pub fn supply_images(parser: &mut GltfParser, images: &GltfImages) -> Result<(), GltfError> {
     loop {
@@ -208,6 +209,16 @@ pub fn supply_images(parser: &mut GltfParser, images: &GltfImages) -> Result<(),
             if let Some((w, h, data)) = images.get(&req.index) {
                 parser.set_image_rgba(req.index, *w, *h, data.clone());
             } else if let Some(bytes) = &req.source.bytes {
+                // JPEG is the caller's to decode (a browser does it off the
+                // main thread); natively, here, with the `jpeg` feature.
+                #[cfg(feature = "jpeg")]
+                if crate::utils::jpeg::is_jpeg(bytes) {
+                    match crate::utils::jpeg::decode_jpeg(bytes) {
+                        Ok(j) => parser.set_image_rgba(req.index, j.width, j.height, j.rgba),
+                        Err(e) => parser.set_image_failed(req.index, e),
+                    }
+                    continue;
+                }
                 if !parser.set_image_bytes(req.index, bytes) {
                     parser.set_image_failed(
                         req.index,

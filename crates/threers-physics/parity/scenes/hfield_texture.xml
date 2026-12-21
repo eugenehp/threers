@@ -1,0 +1,66 @@
+<mujoco model="hfield_texture">
+  <!-- Height fields whose heights are a builtin procedural texture
+       (mjCHField::Compile, FillBuiltin2DFace): each of MuJoCo's 2D builtins,
+       with domain warping and the shaping of clip, power, levels, softness
+       and invert, evaluated at the field's samples or the texture's own
+       size, bottom row first; balls dropped on some of them. -->
+  <option timestep="0.002"/>
+  <asset>
+    <texture name="t0" type="2d" builtin="perlin" width="20" height="15" frequency="3 2" params="5 .5 2" warp=".3" seed="7"/>
+    <texture name="t1" type="2d" builtin="waves" width="21" height="16" frequency="2 3" params=".4 1"/>
+    <texture name="t2" type="2d" builtin="pyramid" width="22" height="17" frequency="2 2"/>
+    <texture name="t3" type="2d" builtin="ramp" width="23" height="18" frequency="1 0" params=".5"/>
+    <texture name="t4" type="2d" builtin="dome" width="24" height="19" frequency="1 1" params=".3"/>
+    <texture name="t5" type="2d" builtin="voronoi" width="25" height="20" frequency="4 4" seed="3"/>
+    <texture name="t6" type="2d" builtin="voronoiedge" width="26" height="21" frequency="3 5" params=".8 .2"/>
+    <texture name="t7" type="2d" builtin="voronoicell" width="27" height="22" frequency="5 5" params=".9 .1" seed="11"/>
+    <texture name="t8" type="2d" builtin="dunes" width="28" height="23" frequency="3 0" params=".4 .6"/>
+    <texture name="t9" type="2d" builtin="brick" width="29" height="24" frequency="4 6" params=".08 .3" seed="5"/>
+    <texture name="t10" type="2d" builtin="craters" width="30" height="25" frequency="2 2" params="3 .7" seed="9"/>
+    <texture name="t11" type="2d" builtin="uniform" width="31" height="26" frequency="6 6" seed="2"/>
+    <texture name="t12" type="2d" builtin="gradient" width="32" height="27" warp=".2"/>
+    <texture name="t13" type="2d" builtin="checker" width="33" height="28" frequency="2 2" warp=".1"/>
+    <texture name="t14" type="2d" builtin="flat" width="34" height="29" invert="true"/>
+    <texture name="t15" type="2d" builtin="perlin" width="35" height="30" frequency="2 2" clip=".2 .8" power="1.5" levels="5" softness=".4" invert="true"/>
+    <hfield name="h0" texture="t0" size=".2 .2 .05 .02" nrow="13" ncol="17"/>
+    <hfield name="h1" texture="t1" size=".2 .2 .05 .02"/>
+    <hfield name="h2" texture="t2" size=".2 .2 .05 .02" nrow="17" ncol="19"/>
+    <hfield name="h3" texture="t3" size=".2 .2 .05 .02"/>
+    <hfield name="h4" texture="t4" size=".2 .2 .05 .02" nrow="21" ncol="21"/>
+    <hfield name="h5" texture="t5" size=".2 .2 .05 .02"/>
+    <hfield name="h6" texture="t6" size=".2 .2 .05 .02" nrow="25" ncol="23"/>
+    <hfield name="h7" texture="t7" size=".2 .2 .05 .02"/>
+    <hfield name="h8" texture="t8" size=".2 .2 .05 .02" nrow="29" ncol="25"/>
+    <hfield name="h9" texture="t9" size=".2 .2 .05 .02"/>
+    <hfield name="h10" texture="t10" size=".2 .2 .05 .02" nrow="33" ncol="27"/>
+    <hfield name="h11" texture="t11" size=".2 .2 .05 .02"/>
+    <hfield name="h12" texture="t12" size=".2 .2 .05 .02" nrow="37" ncol="29"/>
+    <hfield name="h13" texture="t13" size=".2 .2 .05 .02"/>
+    <hfield name="h14" texture="t14" size=".2 .2 .05 .02" nrow="41" ncol="31"/>
+    <hfield name="h15" texture="t15" size=".2 .2 .05 .02"/>
+  </asset>
+  <worldbody>
+    <geom type="hfield" hfield="h0" pos="-0.75 -0.75 0"/>
+    <geom type="hfield" hfield="h1" pos="-0.25 -0.75 0"/>
+    <geom type="hfield" hfield="h2" pos="0.25 -0.75 0"/>
+    <geom type="hfield" hfield="h3" pos="0.75 -0.75 0"/>
+    <geom type="hfield" hfield="h4" pos="-0.75 -0.25 0"/>
+    <geom type="hfield" hfield="h5" pos="-0.25 -0.25 0"/>
+    <geom type="hfield" hfield="h6" pos="0.25 -0.25 0"/>
+    <geom type="hfield" hfield="h7" pos="0.75 -0.25 0"/>
+    <geom type="hfield" hfield="h8" pos="-0.75 0.25 0"/>
+    <geom type="hfield" hfield="h9" pos="-0.25 0.25 0"/>
+    <geom type="hfield" hfield="h10" pos="0.25 0.25 0"/>
+    <geom type="hfield" hfield="h11" pos="0.75 0.25 0"/>
+    <geom type="hfield" hfield="h12" pos="-0.75 0.75 0"/>
+    <geom type="hfield" hfield="h13" pos="-0.25 0.75 0"/>
+    <geom type="hfield" hfield="h14" pos="0.25 0.75 0"/>
+    <geom type="hfield" hfield="h15" pos="0.75 0.75 0"/>
+    <body name="ball1" pos="-0.72 -0.77 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+    <body name="ball2" pos="0.78 -0.77 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+    <body name="ball3" pos="0.28 -0.27 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+    <body name="ball4" pos="-0.22 0.23 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+    <body name="ball5" pos="-0.72 0.73 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+    <body name="ball6" pos="0.78 0.73 .15"><freejoint/><geom type="sphere" size=".03"/></body>
+  </worldbody>
+</mujoco>

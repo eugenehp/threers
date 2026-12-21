@@ -129,6 +129,14 @@ impl WebGltfParser {
         self.parser.set_image_support(webp, avif);
     }
 
+    /// Leave plain opaque PNGs to the caller (`setImageBytes` then returns
+    /// false for them): a browser's `createImageBitmap` reads them to the
+    /// same pixels, off the main thread, many times faster than wasm.
+    #[wasm_bindgen(js_name = setCallerDecodesOpaquePng)]
+    pub fn set_caller_decodes_opaque_png(&mut self, on: bool) {
+        self.parser.caller_decodes_opaque_png = on;
+    }
+
     /// `[[index, uri], …]`: the buffers to fetch (relative to the resource
     /// path). `data:` URIs and a GLB body are already in.
     #[wasm_bindgen(js_name = externalBuffers)]

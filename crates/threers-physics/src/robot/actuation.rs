@@ -375,11 +375,14 @@ impl SpawnedRobot {
                     ActuatorGain::Muscle(p) => {
                         muscle_gain(len, vel, info.length_range, info.acc0, &p)
                     }
+                    // A program's; 1 without one, as in MuJoCo.
+                    ActuatorGain::User => 1.0,
                 };
                 let bias = match g.bias {
                     ActuatorBias::None => 0.0,
                     ActuatorBias::Affine([b0, b1, b2]) => b0 + b1 * len + b2 * vel,
                     ActuatorBias::Muscle(p) => muscle_bias(len, info.length_range, info.acc0, &p),
+                    ActuatorBias::User => 0.0,
                 };
                 gain * input + bias
             }
@@ -511,7 +514,7 @@ impl SpawnedRobot {
             };
             let (ctrl, act) = (self.actuators[k].ctrl, self.act[k]);
             let next = match g.dynamics {
-                ActuatorDynamics::None => continue,
+                ActuatorDynamics::None | ActuatorDynamics::User => continue,
                 ActuatorDynamics::Integrator => act + ctrl * dt,
                 ActuatorDynamics::Filter { tau } => {
                     act + (ctrl - act) / tau.max(f32::MIN_POSITIVE) * dt

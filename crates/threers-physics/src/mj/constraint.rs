@@ -1458,11 +1458,26 @@ pub fn reference(m: &Model, d: &mut Data) {
         }
         d.efc_aref[i] = -b * d.efc_vel[i] - k * imp * pos;
     }
-    jdotv(m, d);
     if metric {
-        for i in 0..n {
+        // Equality rows: `J̇·v` apart, then added with the chord's midpoint
+        // factor `(1 + 1/f)/2` after the division (`mj_referenceConstraint`).
+        let ne = d.ne;
+        let mut jdv = vec![0.0; ne];
+        jdotv(m, d, &mut jdv);
+        for i in 0..ne {
+            let f = implicit_factor(d.efc_kbip[i], h);
+            d.efc_aref[i] /= f;
+            if jdv[i] != 0.0 {
+                d.efc_aref[i] += jdv[i] * (1.0 + 1.0 / f) / 2.0;
+            }
+        }
+        for i in ne..n {
             d.efc_aref[i] /= implicit_factor(d.efc_kbip[i], h);
         }
+    } else {
+        let mut aref = std::mem::take(&mut d.efc_aref);
+        jdotv(m, d, &mut aref);
+        d.efc_aref = aref;
     }
     adhesion_ref(m, d);
 }
@@ -1518,7 +1533,7 @@ pub fn adhesion_force(m: &Model, d: &Data) -> Option<Vec<f64>> {
     Some(out)
 }
 
-fn jdotv(m: &Model, d: &mut Data) {
+fn jdotv(m: &Model, d: &Data, out: &mut [f64]) {
     let nv = m.nv;
     let mut row = 0;
     while row < d.ne {
@@ -1550,7 +1565,7 @@ fn jdotv(m: &Model, d: &mut Data) {
         };
         let (jdv1, jdv2) = (mv(&jd1p), mv(&jd2p));
         for a in 0..3 {
-            d.efc_aref[row + a] -= jdv1[a] - jdv2[a];
+            out[row + a] -= jdv1[a] - jdv2[a];
         }
         row += 3;
         if weld {
@@ -1580,7 +1595,7 @@ fn jdotv(m: &Model, d: &mut Data) {
             let t2 = quat_mul(quat_mul_axis(negq1, djrdv), q0r);
             let t3 = quat_mul(quat_mul_axis(negq1, domega), qdot0r);
             for a in 0..3 {
-                d.efc_aref[row + a] -= 0.5 * (t1[1 + a] + t2[1 + a] + t3[1 + a]) * torquescale;
+                out[row + a] -= 0.5 * (t1[1 + a] + t2[1 + a] + t3[1 + a]) * torquescale;
             }
             row += 3;
         }

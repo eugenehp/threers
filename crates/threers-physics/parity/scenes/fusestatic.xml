@@ -1,0 +1,55 @@
+<mujoco model="fusestatic">
+  <!-- <compiler fusestatic="true">: bodies with no joints that nothing
+       names become frames in their parents, holding their geoms, sites
+       and children. Both inferring their inertia from geoms, the parent
+       infers it again from all; otherwise the inertias are joined and the
+       parent's given (mjCBody::AccumulateInertia). Under the world the
+       mass is dropped. A body a sensor names is kept. -->
+  <compiler fusestatic="true"/>
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="plinth" pos=".3 0 .05" euler="0 0 20">
+      <geom type="box" size=".08 .06 .05"/>
+      <body name="cap" pos="0 0 .07">
+        <geom type="cylinder" size=".04 .02"/>
+      </body>
+    </body>
+    <body name="arm" pos="0 0 .8">
+      <joint name="shoulder" type="hinge" axis="0 1 0" damping=".02"/>
+      <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02"/>
+      <body name="bracket" pos=".2 0 0" euler="10 20 30">
+        <geom type="box" size=".03 .02 .01" pos=".01 0 0"/>
+        <site name="tag" pos=".02 .01 0" size=".01"/>
+        <body name="clamp" pos=".03 0 .01" euler="0 15 0">
+          <geom type="sphere" size=".015" pos="0 .01 0"/>
+          <body name="forearm" pos=".02 0 0">
+            <joint name="elbow" type="hinge" axis="0 0 1" damping=".01"/>
+            <geom type="capsule" fromto="0 0 0 .15 0 0" size=".015"/>
+            <body name="weight" pos=".15 0 0">
+              <inertial pos=".01 0 0" mass=".2" diaginertia=".001 .0008 .0006"/>
+              <geom type="sphere" size=".02" mass="0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="beam" pos="-.3 0 .9">
+      <joint type="hinge" axis="1 0 0" damping=".02"/>
+      <inertial pos="0 0 -.1" mass=".5" diaginertia=".003 .003 .001"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -.2" size=".02" mass="0"/>
+      <body name="lamp" pos="0 0 -.2" euler="30 0 0">
+        <inertial pos="0 .02 0" quat="1 .2 0 .1" mass=".1" diaginertia=".0004 .0003 .0002"/>
+        <geom type="box" size=".03 .03 .03" mass="0"/>
+      </body>
+      <body name="kept" pos="0 .05 -.1">
+        <geom type="sphere" size=".02"/>
+      </body>
+    </body>
+  </worldbody>
+  <sensor>
+    <subtreecom body="kept"/>
+    <framepos objtype="site" objname="tag"/>
+  </sensor>
+  <keyframe><key qpos="0.7 0.5 0.8"/></keyframe>
+</mujoco>

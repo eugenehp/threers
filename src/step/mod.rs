@@ -48,5 +48,5 @@ pub mod import;
 pub mod part21;
 
 pub use export::{export, ExportReport, Unsupported};
-pub use import::{import, ImportError, ImportReport};
+pub use import::{import, import_assembly, ImportError, ImportReport, Shape};
 pub use part21::{parse, Entity, ParseError, StepFile, Value};

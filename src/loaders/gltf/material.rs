@@ -284,6 +284,13 @@ impl GltfTexture {
         } else {
             TextureFilter::Linear
         };
+        // and how it moves between mip levels: none for plain NEAREST/LINEAR,
+        // which sample the full-size image only
+        t.mipmap_filter = match self.min_filter {
+            NEAREST_FILTER | LINEAR_FILTER => None,
+            NEAREST_MIPMAP_NEAREST_FILTER | LINEAR_MIPMAP_NEAREST_FILTER => Some(TextureFilter::Nearest),
+            _ => Some(TextureFilter::Linear),
+        };
         let wrap = |w: u32| match w {
             REPEAT_WRAPPING => TextureWrap::Repeat,
             MIRRORED_REPEAT_WRAPPING => TextureWrap::MirroredRepeat,

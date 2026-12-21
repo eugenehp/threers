@@ -1,0 +1,5 @@
+# scene            steps
+#
+# Lights placed by mj_camlight: after each step, light_xpos and light_xdir
+# compared (`mjref scene.xml lights`, golden/<scene>.lights.txt).
+lights             300

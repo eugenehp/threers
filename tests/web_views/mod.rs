@@ -924,6 +924,19 @@ async fn shadow_map_flags_round_trip() {
     renderer.set_shadow_map_needs_update(false);
 }
 
+/// `renderer.shareGeometry` reaches wasm.
+#[wasm_bindgen_test]
+async fn share_geometry_round_trips() {
+    let (shared, _canvas) = super::views_renderer().await;
+    let mut guard = shared.borrow_mut();
+    let renderer: &mut WebRenderer = &mut guard;
+    assert!(renderer.share_geometry());
+    renderer.set_share_geometry(false);
+    assert!(!renderer.share_geometry());
+    renderer.set_share_geometry(true);
+    assert!(renderer.share_geometry());
+}
+
 // ---------------------------------------------------------------------------
 // WebRaycaster: three.js-shaped hit objects out of the wasm raycaster. No
 // drawing — these run the same on either backend.

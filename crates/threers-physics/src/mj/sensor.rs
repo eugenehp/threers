@@ -795,9 +795,9 @@ pub fn sensor_pos(m: &Model, d: &mut Data) {
             | SensorType::GeomFromTo(a, b, cutoff) => {
                 let mut dist = *cutoff;
                 let mut fromto = [0.0; 6];
-                for &g1 in a {
-                    for &g2 in b {
-                        let (dd, ft) = collision::geom_distance(m, d, g1, g2, *cutoff);
+                for &o1 in a {
+                    for &o2 in b {
+                        let (dd, ft) = collision::object_distance(m, d, o1, o2, *cutoff);
                         if dd < dist {
                             dist = dd;
                             fromto = ft;
@@ -845,7 +845,8 @@ pub fn sensor_pos(m: &Model, d: &mut Data) {
                     fy * (p[1] / denom) + 0.5 * res[1] as f64,
                 ]
             }
-            SensorType::InsideSite(o, site) => {
+            SensorType::InsideSite(o, site, true) => vec![enclosed(m, d, *o, *site)],
+            SensorType::InsideSite(o, site, false) => {
                 let p = match *o {
                     // A massless body that carries mass below (a flex's
                     // parent) is at its subtree's centre.
@@ -1023,9 +1024,12 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
                         r = scl(r, -1.0);
                     }
                     // The contact counts when its ray meets the site's zone.
-                    let (ty, size) = zone(&m.sites[*site]);
+                    let (ty, size) = site_zone(&m.sites[*site]);
                     let at = (d.site_xpos[*site], &d.site_xmat[*site]);
-                    let hit = super::ray::primitive(ty, at.0, at.1, size, con.pos, r).0 >= 0.0;
+                    let hit = match &m.sites[*site].mesh {
+                        Some(_) => super::ray::site_mesh(m, d, *site, con.pos, r).0 >= 0.0,
+                        None => super::ray::primitive(ty, at.0, at.1, size, con.pos, r).0 >= 0.0,
+                    };
                     if hit {
                         total += f[0];
                     }
@@ -1089,8 +1093,13 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
 }
 
 /// A site's volume: its type and size.
-fn zone(s: &Site) -> (GeomType, V3) {
+pub(super) fn site_zone(s: &Site) -> (GeomType, V3) {
     use threers::loaders::robot::SiteZone as Z;
+    // A mesh's half-extents about its frame (`MeshHalfExtents`).
+    if let Some(mesh) = &s.mesh {
+        let a = mesh.aamm;
+        return (GeomType::Mesh, [0, 1, 2].map(|k| a[k].abs().max(a[k + 3].abs())));
+    }
     let f = |x: f32| s.exact.get(x).unwrap_or_else(|| super::model::f(x));
     let round = |r: f32, h: f32| [f(r), f(h), 0.0];
     let v = |v: threers::math::Vector3| [f(v.x), f(v.y), f(v.z)];
@@ -1103,11 +1112,63 @@ fn zone(s: &Site) -> (GeomType, V3) {
     }
 }
 
+/// The enclosed `insidesite`: how far the object's shapes reach past the
+/// site's volume, the largest of the geoms' for a body (its subtree's for
+/// an xbody).
+fn enclosed(m: &Model, d: &Data, o: Obj, site: usize) -> f64 {
+    let (niter, tol) = (m.opt.ccd_iterations, m.opt.ccd_tolerance);
+    let one = |a: &mut super::gjk::Obj| {
+        let mut b = collision::site_obj(m, d, site);
+        super::gjk::hausdorff(a, &mut b, niter, 0.5, tol)
+    };
+    let geoms = |pick: &dyn Fn(usize) -> bool| {
+        let mut best: f64 = -1e10;
+        for g in (0..m.geoms.len()).filter(|&g| pick(m.geoms[g].body)) {
+            best = best.max(one(&mut collision::ccd_obj(m, d, g, 0.0)));
+        }
+        best
+    };
+    match o {
+        Obj::Geom(g) => one(&mut collision::ccd_obj(m, d, g, 0.0)),
+        Obj::Site(s) => one(&mut collision::site_obj(m, d, s)),
+        Obj::Body(b) => geoms(&|gb| gb == b),
+        Obj::XBody(b) => geoms(&|mut gb| loop {
+            if gb == b {
+                return true;
+            }
+            if gb == 0 {
+                return false;
+            }
+            gb = m.bodies[gb].parent;
+        }),
+        Obj::Camera(_) => 0.0,
+    }
+}
+
 /// `mju_insideGeom` for a site's volume: whether `p` is strictly inside.
 fn inside_site(m: &Model, d: &Data, site: usize, p: V3) -> bool {
     let v = sub(p, d.site_xpos[site]);
     let l = mat_t_vec(&d.site_xmat[site], v);
-    let (ty, s) = zone(&m.sites[site]);
+    let (ty, s) = site_zone(&m.sites[site]);
+    // A mesh: in its frame, within its box and below every face of its
+    // convex hull.
+    if let Some(mesh) = &m.sites[site].mesh {
+        if mesh.polynormal.is_empty() {
+            return false;
+        }
+        let l = mat_t_vec(&quat_to_mat(mesh.quat), sub(l, mesh.pos));
+        if l[0].abs() > s[0] || l[1].abs() > s[1] || l[2].abs() > s[2] {
+            return false;
+        }
+        for (pn, pv) in mesh.polynormal.iter().zip(&mesh.polyvert) {
+            let v0 = mesh.vert[pv[0]].map(|x| x as f64);
+            let c = pn[0] * v0[0] + pn[1] * v0[1] + pn[2] * v0[2];
+            if pn[0] * l[0] + pn[1] * l[1] + pn[2] * l[2] - c > 0.0 {
+                return false;
+            }
+        }
+        return true;
+    }
     match ty {
         GeomType::Sphere => dot(v, v) < s[0] * s[0],
         GeomType::Capsule => {

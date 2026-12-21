@@ -1,0 +1,43 @@
+<mujoco model="mesh_sites">
+  <!-- Sites shaped by a mesh: their volume the mesh's convex hull, in the
+       mesh's frame within the site's (site_dataid). A touch sensor counts
+       the contacts whose force ray meets the hull (mj_raySiteMesh);
+       insidesite tests a point against the hull's faces (mj_insideSite) or,
+       enclosed, how far a shape reaches out of it; distance sensors take
+       the hull's support (GJK, and a plane's deepest point). -->
+  <option timestep="0.002"/>
+  <asset>
+    <mesh name="dome" vertex="-.2 -.15 0  .2 -.15 0  .2 .15 0  -.2 .15 0  -.1 -.05 .12  .12 .04 .1  0 .08 .14"/>
+    <mesh name="spike" vertex="0 0 0  .08 0 0  0 .06 0  0 0 .1  .05 .05 .05"/>
+  </asset>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1"/>
+    <body name="table" pos="0 0 .2">
+      <geom type="box" size=".25 .2 .02"/>
+      <site name="pad" type="mesh" mesh="dome" pos=".01 0 .01" euler="0 0 10"/>
+    </body>
+    <body name="block" pos=".03 .02 .4" euler="10 5 20">
+      <freejoint/>
+      <geom name="block" type="box" size=".05 .04 .03"/>
+      <site name="horn" type="mesh" mesh="spike" pos="0 0 .03" euler="20 0 30"/>
+    </body>
+    <body name="arm" pos="-.3 0 .7">
+      <joint type="hinge" axis="0 1 0" damping=".01"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -.2" size=".015"/>
+      <site name="claw" type="mesh" mesh="spike" pos="0 0 -.22" euler="0 90 0"/>
+      <geom name="tip" type="sphere" size=".02" pos="0 0 -.22"/>
+    </body>
+  </worldbody>
+  <sensor>
+    <touch site="pad"/>
+    <insidesite objtype="body" objname="block" site="pad"/>
+    <insidesite objtype="geom" objname="tip" site="pad"/>
+    <insidesite objtype="site" objname="horn" site="pad" enclosed="true"/>
+    <insidesite objtype="geom" objname="tip" site="claw" enclosed="true"/>
+    <distance site1="horn" geom2="floor" cutoff="2"/>
+    <fromto geom1="floor" site2="claw" cutoff="2"/>
+    <distance site1="claw" site2="horn" cutoff="2"/>
+    <normal site1="pad" geom2="block" cutoff="2"/>
+  </sensor>
+  <keyframe><key qpos="0.03 0.02 0.3 0.98 0.1 0.1 0.1 0.9"/></keyframe>
+</mujoco>

@@ -386,10 +386,27 @@ pub fn pair_band(pair: &Pair, radii: &[f64], band: f64) -> f64 {
     g
 }
 
-/// `pairBandUpper`.
-fn pair_band_upper(r: f64, rmax_other: f64, band: f64) -> f64 {
-    let rb = if r > 0.0 { r } else { rmax_other };
+/// `pairBandUpper`: the band of a point of radius `r` against a flex whose
+/// largest radius is `rmax_other` (`other_pos` when all its radii are
+/// positive; otherwise an all-zero target keeps `r`, as `mjc_pairBand`).
+fn pair_band_upper(r: f64, rmax_other: f64, other_pos: bool, band: f64) -> f64 {
+    let rb = if r > 0.0 {
+        if other_pos { r.min(rmax_other) } else { r }
+    } else {
+        rmax_other
+    };
     if rb > 0.0 { band.min(rb) } else { 0.0 }
+}
+
+/// `pairBandFlexMax`: an upper bound on the radius `pair_band_upper` sees
+/// for a pair of flexes.
+fn pair_band_flex_max(pos_k: bool, rmax_k: f64, pos_j: bool, rmax_j: f64) -> f64 {
+    match (pos_k, pos_j) {
+        (true, true) => rmax_k.min(rmax_j),
+        (true, false) => rmax_k,
+        (false, true) => rmax_j,
+        _ => rmax_k.max(rmax_j),
+    }
 }
 
 /// `conGapAdv`: a pair's gap with its points moved by `t·dxw`.
@@ -565,7 +582,7 @@ fn geom_box_eps(scale: f64) -> f64 {
 /// and still matter, and the slack for rounding (none when not a number).
 fn geom_box_reach(thresh: f64, rmax: f64, rk: f64, ghat: f64, sweep: f64, stale: f64, ra: &[f64; 6]) -> Option<(f64, f64)> {
     let dr = if rmax > rk { rmax - rk } else { 0.0 };
-    let pb = pair_band_upper(rmax, rmax, ghat).max(0.0);
+    let pb = pair_band_upper(rmax, rmax, false, ghat).max(0.0);
     let tg = if thresh < pb || thresh.is_nan() { thresh } else { pb };
     let box_g = tg + sweep + stale + dr;
     let scale = 1.0 + tg.abs() + sweep + stale + dr + rk + max_abs3(ra) + max_abs3(&ra[3..]);
@@ -704,6 +721,8 @@ struct Surf {
     dim3: bool,
     built: bool,
     rad_unif: bool,
+    /// Every vertex has a positive radius (`rad_pos`).
+    rad_pos: bool,
     tri: Vec<[usize; 3]>,
     edge: Vec<[usize; 2]>,
     /// Three a triangle, one a segment.
@@ -745,7 +764,7 @@ fn build_dim3(f: &super::flex::Flex) -> Surf {
         });
         triedge.push(te.collect());
     }
-    Surf { dim3: true, built: true, rad_unif: false, tri: shell.clone(), edge, triedge, tet_tri }
+    Surf { dim3: true, built: true, rad_unif: false, rad_pos: false, tri: shell.clone(), edge, triedge, tet_tri }
 }
 
 /// A static geom of the broad phase: its box, slack, and where its features
@@ -951,6 +970,9 @@ pub struct Sweep<'a> {
     pub dfrom: &'a [V3],
     pub dto: &'a [V3],
     pub ghat: f64,
+    /// Each point's adhesive reach from the midsurface (0 unbonded), when
+    /// adhesion binds any (`mjc_candTopoBindAdhReach`).
+    pub adh_reach: Option<&'a [f64]>,
     pub dynamic: &'a [bool],
     pub flist: &'a [usize],
     pub fxadr: &'a [usize],
@@ -967,6 +989,9 @@ struct Ctx<'a> {
     sweep: Vec<f64>,
     stale: Vec<f64>,
     rmax: Vec<f64>,
+    /// The adhesive reaches when any is positive, and each flex's largest.
+    adh_reach: Option<&'a [f64]>,
+    adh_rmax: Vec<f64>,
 }
 
 impl Ctx<'_> {
@@ -985,12 +1010,15 @@ impl Ctx<'_> {
 
     /// `addCandFF`.
     #[allow(clippy::too_many_arguments)]
-    fn add_ff(&self, ty: PairType, idx: [usize; 4], bo: f64, pb_hint: Option<f64>, dist2: f64, lim: f64, known: Option<f64>, out: &mut Vec<Pair>) {
+    fn add_ff(&self, ty: PairType, idx: [usize; 4], bo: f64, pb_hint: Option<f64>, dist2: f64, lim: f64, known: Option<f64>, adh: f64, out: &mut Vec<Pair>) {
         let s = self.s;
         let n1 = if ty == EdgeEdge { 2 } else { 1 };
         let con = Pair { ty, idx, g: None };
         let pb = pb_hint.unwrap_or_else(|| pair_band(&con, s.radii, s.ghat));
-        let m0 = bo + pb;
+        let mut m0 = bo + pb;
+        if adh > m0 {
+            m0 = adh;
+        }
         let m0e = m0 * (1.0 + 1e-5) + 1e-12;
         let mut bound2 = None;
         if let Some(kb) = known {
@@ -1059,10 +1087,12 @@ impl Ctx<'_> {
     }
 
     /// `addCand`: a flex's point, triangle or edge against a static geom.
-    fn add_geom(&self, con: Pair, thresh: f64, out: &mut Vec<Pair>) {
+    fn add_geom(&self, con: Pair, thresh: f64, adh: f64, out: &mut Vec<Pair>) {
         let (m, d, s) = (self.m, self.d, self.s);
         let bo = band_offset(&con, s.radii);
         let pb = pair_band(&con, s.radii, s.ghat);
+        // The static cutoff, raised to the adhesive reach.
+        let m0 = if adh > bo + pb { adh } else { bo + pb };
         let g = con.g.unwrap();
         let gty = m.geoms[g].ty;
         // The box the primitive sweeps, against the feature.
@@ -1120,7 +1150,7 @@ impl Ctx<'_> {
                 for c in 0..3 {
                     scale += x0[c].abs() + x1[c].abs() + gp[c].abs() + la[c].abs() + la[3 + c].abs();
                 }
-                let base = bo + pb;
+                let base = m0;
                 let rel = if gty == GeomType::Mesh { 1e-6 } else { 1e-9 };
                 let lim = base + rel * (base.abs() + scale) + 1e-12;
                 let mut d2 = 0.0;
@@ -1153,7 +1183,7 @@ impl Ctx<'_> {
         if con.ty == VertGeom && gty == GeomType::Sdf {
             bound *= 2.0;
         }
-        if gap < bo + pb + bound {
+        if gap < m0 + bound {
             out.push(con);
         }
     }
@@ -1177,10 +1207,22 @@ impl Ctx<'_> {
                 dlt = dl[a];
             }
         }
-        let thv = pad_eps(pb_v + dl[v] + dlt);
         let radii = self.s.radii;
         let bo = hint.map_or_else(|| radii[v] + radii[t[0]], |h| h.0);
-        let lim = bo + thv;
+        // The adhesive reach of any of the four, when it goes past the band.
+        let mut adh = 0.0;
+        if let Some(ar) = self.adh_reach {
+            for a in [v, t[0], t[1], t[2]] {
+                if ar[a] > adh {
+                    adh = ar[a];
+                }
+            }
+        }
+        let lim = if adh > bo + pb_v {
+            pad_eps(adh + dl[v] + dlt)
+        } else {
+            bo + pad_eps(pb_v + dl[v] + dlt)
+        };
         if lim <= 0.0 {
             return;
         }
@@ -1200,7 +1242,7 @@ impl Ctx<'_> {
             return;
         }
         let kb = (dl[v] == 0.0 || dlt == 0.0).then(|| dl[v] + dlt);
-        self.add_ff(VertTri, [v, t[0], t[1], t[2]], bo, hint.map(|h| h.1), dist2, lim, kb, out);
+        self.add_ff(VertTri, [v, t[0], t[1], t[2]], bo, hint.map(|h| h.1), dist2, lim, kb, adh, out);
     }
 
     /// `candEdgePair`, past its stamp.
@@ -1237,7 +1279,7 @@ impl Ctx<'_> {
             return;
         }
         let kb = (d1 == 0.0 || d2 == 0.0).then(|| d1 + d2);
-        self.add_ff(EdgeEdge, [a1, b1, a2, b2], bo, hint.map(|h| h.1), dbox, lim, kb, out);
+        self.add_ff(EdgeEdge, [a1, b1, a2, b2], bo, hint.map(|h| h.1), dbox, lim, kb, 0.0, out);
     }
 
     /// Flex points against static geoms' surfaces (`candGEOMVERT`).
@@ -1260,7 +1302,13 @@ impl Ctx<'_> {
                     let pb = pair_band2(rv, rv, s.ghat).max(0.0);
                     tv = if s.thresh < pb || s.thresh.is_nan() { s.thresh } else { pb };
                 }
-                let mv = tv + self.dl[v] + rv;
+                let mut mv = tv + self.dl[v] + rv;
+                if let Some(ar) = self.adh_reach.filter(|ar| ar[v] > 0.0) {
+                    let am = ar[v] + geom_box_eps(1.0 + ar[v] + self.dl[v]) + self.dl[v];
+                    if am > mv {
+                        mv = am;
+                    }
+                }
                 if n == 0 || mv > marg || mv.is_nan() {
                     marg = mv;
                 }
@@ -1308,27 +1356,45 @@ impl Ctx<'_> {
                         continue;
                     }
                     let (rv, dl, x) = (s.radii[v], self.dl[v], s.x[v]);
+                    let adh_v = self.adh_reach.map_or(0.0, |ar| if ar[v] > 0.0 { ar[v] } else { 0.0 });
                     let con = Pair { ty: VertGeom, idx: [v, 0, 0, 0], g: Some(sg.g) };
                     if sg.ty == GeomType::Plane {
                         let g = pn[0] * (x[0] - gp[0]) + pn[1] * (x[1] - gp[1]) + pn[2] * (x[2] - gp[2]);
                         let pb = if rv < s.ghat { rv } else { s.ghat };
-                        if g < rv + (s.thresh + dl) && g < rv + pb + dl {
+                        let hit = if adh_v > 0.0 {
+                            let base = if adh_v > rv + pb { adh_v } else { rv + pb };
+                            let tlim = if adh_v > rv + s.thresh { adh_v } else { rv + s.thresh };
+                            g < tlim + dl && g < base + dl
+                        } else {
+                            g < rv + (s.thresh + dl) && g < rv + pb + dl
+                        };
+                        if hit {
                             out.push(con);
                         }
                         continue;
                     }
                     let (reach, marg) = if sg.ty == GeomType::Sdf {
-                        (s.thresh + 2.0 * dl, s.thresh + dl + rv + sg.eps)
+                        let t_sdf = if adh_v > s.thresh { adh_v } else { s.thresh };
+                        let m_sdf = if adh_v > rv + s.thresh { adh_v } else { rv + s.thresh };
+                        (t_sdf + 2.0 * dl, m_sdf + dl + sg.eps)
                     } else {
                         let pb = pair_band2(rv, rv, s.ghat).max(0.0);
-                        let mut tv = pb + geom_box_eps(1.0 + pb + rv + dl);
-                        if s.thresh < tv || s.thresh.is_nan() {
-                            tv = s.thresh;
+                        if adh_v > 0.0 && adh_v > rv + pb {
+                            let tv = adh_v + geom_box_eps(1.0 + adh_v + dl);
+                            (tv + dl, tv + dl + sg.eps)
+                        } else {
+                            let mut tv = pb + geom_box_eps(1.0 + pb + rv + dl);
+                            if s.thresh < tv || s.thresh.is_nan() {
+                                tv = s.thresh;
+                            }
+                            if adh_v > 0.0 && rv + tv < adh_v {
+                                tv = adh_v - rv + geom_box_eps(1.0 + adh_v + dl);
+                            }
+                            (tv + dl, tv + dl + rv + sg.eps)
                         }
-                        (tv + dl, tv + dl + rv + sg.eps)
                     };
                     if aabb_hit(&sg.aabb, &x, &[marg; 3]) {
-                        self.add_geom(con, reach, out);
+                        self.add_geom(con, reach, adh_v, out);
                     }
                 }
             }
@@ -1371,9 +1437,23 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         sweep[k] = if sw2 > 0.0 { sw2.sqrt() } else { 0.0 };
         stale[k] = if st2 > 0.0 { st2.sqrt() } else { 0.0 };
         topo.surf[k].rad_unif = rlo == rm;
+        topo.surf[k].rad_pos = n > 0 && rlo > 0.0;
         rmax[k] = rm;
     }
     let has_bvh = |k: usize| !d.flex_bvh[s.flist[k]].is_empty() && !m.flexes[s.flist[k]].elem.is_empty();
+    // Each flex's largest adhesive reach, and whether any is positive.
+    let mut adh_rmax = vec![0.0; nfd];
+    if let Some(ar) = s.adh_reach {
+        for k in 0..nfd {
+            let off = s.fxadr[k];
+            for lv in 0..m.flexes[s.flist[k]].vert0.len() {
+                if ar[off + lv] > adh_rmax[k] {
+                    adh_rmax[k] = ar[off + lv];
+                }
+            }
+        }
+    }
+    let adh_reach = s.adh_reach.filter(|_| adh_rmax.iter().any(|&a| a > 0.0));
 
     // The static geoms whose boxes meet each flex's, in the geoms' order;
     // their features are worked out as they are first met.
@@ -1424,13 +1504,29 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                     let (fk, fj) = (s.flist[k], s.flist[kj]);
                     let (rk, rj) = (rmax[k], rmax[kj]);
                     let dr = |r: f64, f: usize| if r > m.flexes[f].radius { r - m.flexes[f].radius } else { 0.0 };
-                    let pad = pair_band_upper(if rk > rj { rk } else { rj }, 0.0, s.ghat)
+                    let rb = pair_band_flex_max(topo.surf[k].rad_pos, rk, topo.surf[kj].rad_pos, rj);
+                    let mut pad = pair_band_upper(rb, 0.0, false, s.ghat)
                         + sweep[k]
                         + sweep[kj]
                         + stale[k]
                         + stale[kj]
                         + dr(rk, fk)
                         + dr(rj, fj);
+                    if adh_reach.is_some() && (m.flexes[fk].dim >= 2 || m.flexes[fj].dim >= 2) {
+                        let adh_pair = adh_rmax[k].max(adh_rmax[kj]);
+                        if adh_pair > 0.0 {
+                            let rsum = m.flexes[fk].radius + m.flexes[fj].radius;
+                            let adh_pad = adh_pair - rsum
+                                + geom_box_eps(adh_pair + rsum)
+                                + sweep[k]
+                                + sweep[kj]
+                                + stale[k]
+                                + stale[kj];
+                            if adh_pad > pad {
+                                pad = adh_pad;
+                            }
+                        }
+                    }
                     ok = aabb_overlap(&d.flex_bvh[fk][0], &d.flex_bvh[fj][0], pad_eps(pad));
                 }
             }
@@ -1440,13 +1536,14 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
     }
     for k in 0..nfd {
         if !topo.surf[k].built && (!hits[k].is_empty() || fok[k * nfd..(k + 1) * nfd].contains(&true)) {
-            let unif = topo.surf[k].rad_unif;
+            let (unif, pos) = (topo.surf[k].rad_unif, topo.surf[k].rad_pos);
             topo.surf[k] = build_dim3(&m.flexes[s.flist[k]]);
             topo.surf[k].rad_unif = unif;
+            topo.surf[k].rad_pos = pos;
         }
     }
 
-    let cx = Ctx { m, d, s, t: topo, dl, sweep, stale, rmax };
+    let cx = Ctx { m, d, s, t: topo, dl, sweep, stale, rmax, adh_reach, adh_rmax };
     cx.geom_verts(&mut out);
     let mut outel = Vec::new();
     let mut stamp: Vec<usize> = vec![0; topo.surf.iter().map(|s| s.edge.len()).max().unwrap_or(0)];
@@ -1481,11 +1578,11 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                             let tris: &[usize] = if sk.dim3 { &sk.tet_tri[e] } else { &one };
                             for &t in tris {
                                 let t = at(sk.tri[t]);
-                                cx.add_geom(Pair { ty: CornerTri, idx: [c, t[0], t[1], t[2]], g: Some(sg.g) }, reach_g, &mut out);
+                                cx.add_geom(Pair { ty: CornerTri, idx: [c, t[0], t[1], t[2]], g: Some(sg.g) }, reach_g, 0.0, &mut out);
                             }
                         } else {
                             let idx = [c, off + fl.elem[2 * e], off + fl.elem[2 * e + 1], 0];
-                            cx.add_geom(Pair { ty: CornerEdge, idx, g: Some(sg.g) }, reach_g, &mut out);
+                            cx.add_geom(Pair { ty: CornerEdge, idx, g: Some(sg.g) }, reach_g, 0.0, &mut out);
                         }
                     }
                 }
@@ -1511,7 +1608,7 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                             }
                             stamp[e2] = qid;
                             let idx = [c, off + sk.edge[e2][0], off + sk.edge[e2][1], 0];
-                            cx.add_geom(Pair { ty: GeomEdge, idx, g: Some(sg.g) }, reach_g, &mut out);
+                            cx.add_geom(Pair { ty: GeomEdge, idx, g: Some(sg.g) }, reach_g, 0.0, &mut out);
                         }
                     }
                 }
@@ -1519,26 +1616,48 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
         }
         // The flex pairs: how far apart their boxes may be, and the hints
         // that uniform radii give.
-        let setup = |qt: usize, qe: usize| {
+        let setup = |qt: usize, qe: usize, vert: bool| {
             let (rk, rj) = (cx.rmax[qt], cx.rmax[qe]);
             let radius = m.flexes[s.flist[qt]].radius;
             let dr = if rk > radius { rk - radius } else { 0.0 };
             let hint = (topo.surf[qt].rad_unif && topo.surf[qe].rad_unif).then(|| (rj + rk, pair_band2(rj, rk, s.ghat)));
-            let pad = pair_band_upper(if rj > rk { rj } else { rk }, 0.0, s.ghat) + cx.sweep[qe] + cx.sweep[qt] + rj + cx.stale[qt] + dr;
+            let rb = pair_band_flex_max(topo.surf[qt].rad_pos, rk, topo.surf[qe].rad_pos, rj);
+            let mut pad = pair_band_upper(rb, 0.0, false, s.ghat) + cx.sweep[qe] + cx.sweep[qt] + rj + cx.stale[qt] + dr;
+            if vert && cx.adh_reach.is_some() {
+                let adh_pair = cx.adh_rmax[qe].max(cx.adh_rmax[qt]);
+                if adh_pair > 0.0 {
+                    let adh_pad = adh_pair - radius + geom_box_eps(adh_pair + radius) + cx.sweep[qe] + cx.sweep[qt] + cx.stale[qt];
+                    if adh_pad > pad {
+                        pad = adh_pad;
+                    }
+                }
+            }
             let ft = &m.flexes[s.flist[qt]];
             let cells = (qt == qe && topo.vcell.is_some() && ft.order > 0).then_some(ft.shell);
             (hint, pad_eps(pad), dr, cells)
         };
         if fl.dim >= 2 {
             for kv in (0..nfd).filter(|kv| fok[k * nfd + kv]) {
-                let (hint, root_pad, dr, cells) = setup(k, kv);
+                let (hint, root_pad, dr, cells) = setup(k, kv, true);
                 for v in s.fxadr[kv]..s.fxadr[kv] + m.flexes[s.flist[kv]].vert0.len() {
                     if topo.is_surf.as_ref().is_some_and(|on| !on[v]) || !aabb_hit(&d.flex_bvh[f][0], &s.x[v], &[root_pad; 3]) {
                         continue;
                     }
                     let rv = s.radii[v];
-                    let pb = pair_band_upper(rv, cx.rmax[k], s.ghat);
-                    let bv = pad_eps(pb + cx.dl[v] + cx.sweep[k] + rv + cx.stale[k] + dr);
+                    let pb = pair_band_upper(rv, cx.rmax[k], topo.surf[k].rad_pos, s.ghat);
+                    let mut bv = pb + cx.dl[v] + cx.sweep[k] + rv + cx.stale[k] + dr;
+                    if let Some(ar) = cx.adh_reach {
+                        let adh_v = if ar[v] > 0.0 { ar[v] } else { 0.0 };
+                        let adh_vk = adh_v.max(cx.adh_rmax[k]);
+                        if adh_vk > 0.0 {
+                            let rk = fl.radius;
+                            let bv_adh = adh_vk - rk + geom_box_eps(adh_vk + rk) + cx.dl[v] + cx.sweep[k] + cx.stale[k];
+                            if bv_adh > bv {
+                                bv = bv_adh;
+                            }
+                        }
+                    }
+                    let bv = pad_eps(bv);
                     bvh_box(m, d, f, &s.x[v], &[bv; 3], &mut outel);
                     for &e in &outel {
                         let one = [e];
@@ -1558,7 +1677,7 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
             }
             let ft = s.flist[qt];
             let (st, sq) = (&topo.surf[qt], &topo.surf[qe]);
-            let (hint, root_pad, dr, cells) = setup(qt, qe);
+            let (hint, root_pad, dr, cells) = setup(qt, qe, false);
             let (offt, offq) = (s.fxadr[qt], s.fxadr[qe]);
             for (e1, ed) in sq.edge.iter().enumerate() {
                 let (a1, b1) = (offq + ed[0], offq + ed[1]);
@@ -1574,7 +1693,7 @@ pub fn candidates(m: &Model, d: &Data, s: &Sweep, topo: &mut Topo) -> Vec<Pair> 
                     continue;
                 }
                 let r1 = if s.radii[a1] > s.radii[b1] { s.radii[a1] } else { s.radii[b1] };
-                let pb = pair_band_upper(r1, cx.rmax[qt], s.ghat);
+                let pb = pair_band_upper(r1, cx.rmax[qt], topo.surf[qt].rad_pos, s.ghat);
                 let d1 = if cx.dl[a1] > cx.dl[b1] { cx.dl[a1] } else { cx.dl[b1] };
                 let pad = pad_eps(pb + d1 + cx.sweep[qt] + r1 + cx.stale[qt] + dr);
                 bvh_box(m, d, ft, &qc, &qh.map(|h| h + pad), &mut outel);

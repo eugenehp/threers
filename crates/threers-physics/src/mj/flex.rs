@@ -42,6 +42,9 @@ pub struct Flex {
     pub edge_stiffness: f64,
     pub edge_damping: f64,
     pub damping: f64,
+    /// A particle flex's SPH fluid viscosity (`flex_viscosity`; from the
+    /// spec or an MJB file, MJCF having no attribute for it).
+    pub viscosity: f64,
     /// 0 none, 1 an equality on every edge.
     pub edge_equality: u8,
     /// Cloth elasticity: 0 none, 1 bending, 2 stretch, 3 both.
@@ -110,6 +113,16 @@ impl Flex {
     /// cubic coefficient.
     pub fn neo_hookean(&self) -> bool {
         self.dim == 3 && self.order == 0 && self.cage.is_none() && self.stiffness.get(21).is_some_and(|k| *k != 0.0)
+    }
+
+    /// `mj_effFlexViscPossible`: a particle flex with SPH viscosity.
+    pub fn visc_possible(&self) -> bool {
+        !self.rigid && self.dim == 0 && self.viscosity > 0.0
+    }
+
+    /// `mj_effFlexPossible`: the flex has terms in the metric.
+    pub fn possible(&self) -> bool {
+        self.stiff_possible() || self.visc_possible()
     }
 
     /// `mj_effFlexStiffPossible`: the flex is a rod that bends, carries
@@ -745,6 +758,7 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             edge_stiffness: ex.edge_stiffness,
             edge_damping: ex.edge_damping,
             damping: ex.damping,
+            viscosity: ex.viscosity,
             edge_equality: ex.edge_equality,
             elastic2d: f.elastic2d,
             exact: ex.clone(),
@@ -808,6 +822,15 @@ fn refusal(f: &Flex) -> Option<String> {
     let interpolated = f.order > 0;
     if !ex.adhesion.is_finite() || ex.adhesion < 0.0 {
         return Some(format!("flex {name:?}: flex adhesion must be finite and non-negative"));
+    }
+    if !f.viscosity.is_finite() || f.viscosity < 0.0 {
+        return Some(format!("flex {name:?}: fluid viscosity must be finite and non-negative"));
+    }
+    if f.viscosity > 0.0 && f.dim != 0 {
+        return Some(format!("flex {name:?}: fluid viscosity is only supported for dim=0 flex"));
+    }
+    if f.viscosity > 0.0 && f.rigid {
+        return Some(format!("flex {name:?}: fluid viscosity is not supported for rigid flex"));
     }
     if ex.stressyield[0] < 0.0 || ex.stressyield[1] < 0.0 {
         return Some(format!("flex {name:?}: yield cannot be negative"));
@@ -3608,8 +3631,21 @@ fn passive_interp(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool
 /// Passive forces (`mj_springdamper`'s flex parts): bending and stretch
 /// for elastic elements, then edge springs and dampers.
 pub fn passive(m: &Model, d: &mut Data, spring: bool, damper: bool) {
+    let metric_visc = m.opt.damper && super::efm::couplings(m) && d.efm.is_some();
     for fi in 0..m.flexes.len() {
         let f = &m.flexes[fi];
+        // Particles' SPH viscosity, explicit unless the metric takes it.
+        if f.dim == 0 {
+            if damper
+                && f.viscosity > 0.0
+                && !f.rigid
+                && !metric_visc
+                && !(super::sleep::filtering(m, d) && super::sleep::flex(m, d, fi) != super::sleep::State::Awake)
+            {
+                super::sph::passive(m, d, fi, !super::efm::is_metric(m));
+            }
+            continue;
+        }
         // A rod's bending and twist (`mj_flexPassiveBend1D`).
         if f.dim == 1 && !f.rigid && f.order == 0 {
             super::rod::passive(m, d, fi, spring, damper);
@@ -3624,6 +3660,14 @@ pub fn passive(m: &Model, d: &mut Data, spring: bool, damper: bool) {
         // A cloth, a solid or a shell's cage: bending, then stretch.
         passive_bend(m, d, fi, spring, damper);
         passive_stretch(m, d, fi, spring, damper);
+    }
+    // The metric's SPH rows, unclipped: `−D·qvel`.
+    if damper && metric_visc {
+        let e = d.efm.take();
+        if let Some(e) = &e {
+            super::sph::metric_passive(&e.visc, &d.qvel, &mut d.qfrc_damper);
+        }
+        d.efm = e;
     }
     // Edge springs and dampers.
     let nv = m.nv;

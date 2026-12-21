@@ -118,6 +118,27 @@ fn kinematics2(m: &Model, d: &mut Data) {
     }
 }
 
+/// A site's orientation as a quaternion (`site_xquat`, as
+/// `local2GlobalQuat` writes it beside `site_xmat`).
+pub fn site_xquat(m: &Model, d: &Data, s: usize) -> Q4 {
+    use super::setconst::{
+        SAMEFRAME_BODY, SAMEFRAME_BODYROT, SAMEFRAME_INERTIA, SAMEFRAME_INERTIAROT,
+    };
+    let site = &m.sites[s];
+    let b = site.body;
+    // The body's inertial frame's (`xiquat`).
+    let xiquat = || match m.body_sameframe[b] {
+        SAMEFRAME_BODY | SAMEFRAME_BODYROT => d.xquat[b],
+        _ if b == 0 => [1.0, 0.0, 0.0, 0.0],
+        _ => quat_mul(d.xquat[b], m.bodies[b].iquat),
+    };
+    match m.site_sameframe[s] {
+        SAMEFRAME_BODY | SAMEFRAME_BODYROT => d.xquat[b],
+        SAMEFRAME_INERTIA | SAMEFRAME_INERTIAROT => xiquat(),
+        _ => quat_mul(d.xquat[b], site.quat),
+    }
+}
+
 /// A frame on a body by its `mjtSameFrame` class (`local2GlobalQuat`):
 /// one that coincides with the body's frame or its inertial frame is
 /// copied from it, position, orientation or both.
@@ -184,6 +205,43 @@ pub fn camlight(m: &Model, d: &mut Data, fixed: bool) {
             }
             _ => {}
         }
+    }
+    lights(m, d, fixed);
+}
+
+/// Lights' places (`mj_camlight`'s second half): on their bodies, then
+/// tracking or aimed by their mode.
+fn lights(m: &Model, d: &mut Data, fixed: bool) {
+    for (i, l) in m.lights.iter().enumerate() {
+        let (id, id1) = (l.body, l.target);
+        if m.opt.sleep && d.body_awake[id] != super::sleep::State::Awake {
+            use super::sleep::State;
+            let skip = match l.mode {
+                2 => d.body_awake[id] == State::Asleep,
+                3 => id1.is_none_or(|t| d.body_awake[t] != State::Awake),
+                4 => id1.is_none_or(|t| d.body_awake[t] == State::Asleep),
+                _ => true,
+            };
+            if skip {
+                continue;
+            }
+        }
+        d.light_xpos[i] = add(mat_vec(&d.xmat[id], l.pos), d.xpos[id]);
+        d.light_xdir[i] = rot_vec_quat(l.dir, d.xquat[id]);
+        match if fixed { 0 } else { l.mode } {
+            1 | 2 => {
+                d.light_xdir[i] = l.dir0;
+                d.light_xpos[i] = if l.mode == 1 { add(d.xpos[id], l.pos0) } else { add(d.subtree_com[id], l.poscom0) };
+            }
+            3 | 4 => {
+                if let Some(t) = id1 {
+                    let at = if l.mode == 3 { d.xpos[t] } else { d.subtree_com[t] };
+                    d.light_xdir[i] = sub(at, d.light_xpos[i]);
+                }
+            }
+            _ => {}
+        }
+        normalize(&mut d.light_xdir[i]);
     }
 }
 

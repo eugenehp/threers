@@ -607,6 +607,15 @@ pub fn primitive(ty: GeomType, pos: V3, mat: &M3, size: V3, p: V3, v: V3) -> Hit
     }
 }
 
+/// `mj_raySiteMesh`: a ray against a mesh site, the site's frame composed
+/// with the mesh's.
+pub fn site_mesh(m: &Model, d: &Data, s: usize, p: V3, v: V3) -> Hit {
+    let Some(x) = m.sites[s].mesh.as_deref() else { return MISS };
+    let mat = mat_mul(&d.site_xmat[s], &quat_to_mat(x.quat));
+    let pos = add(mat_vec(&d.site_xmat[s], x.pos), d.site_xpos[s]);
+    mesh(x, pos, &mat, p, v)
+}
+
 /// A ray against geom `g` (`ray_geom`).
 pub fn geom(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
     let x = &m.geoms[g];
@@ -616,6 +625,107 @@ pub fn geom(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Hit {
         GeomType::Sdf => sdf(m, d, g, p, v),
         ty => primitive(ty, d.geom_xpos[g], &d.geom_xmat[g], x.size, p, v),
     }
+}
+
+/// What of a flex a ray may hit (`mj_rayFlex`'s flags): its vertices,
+/// edges and faces as drawn, or its skin; and which layer of a solid's
+/// faces.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FlexParts {
+    pub vert: bool,
+    pub edge: bool,
+    pub face: bool,
+    pub skin: bool,
+    pub layer: usize,
+}
+
+/// `mj_rayFlex`: a ray from `p` along `v` against flex `fi` — vertices as
+/// spheres and edges as capsules of the flex's radius, faces as triangles —
+/// the distance, the normal there and the nearest vertex.
+pub fn flex(m: &Model, d: &Data, fi: usize, parts: FlexParts, p: V3, v: V3) -> (f64, V3, Option<usize>) {
+    let f = &m.flexes[fi];
+    let dim = f.dim;
+    let x = &d.flexvert_xpos[fi];
+    let miss = (-1.0, [0.0; 3], None);
+    // The bounding box, grown by the radius.
+    let mut bx = [[0.0; 2]; 3];
+    for (i, pv) in x.iter().enumerate() {
+        for j in 0..3 {
+            if bx[j][0] > pv[j] || i == 0 {
+                bx[j][0] = pv[j];
+            }
+            if bx[j][1] < pv[j] || i == 0 {
+                bx[j][1] = pv[j];
+            }
+        }
+    }
+    let radius = f.radius;
+    for b in bx.iter_mut() {
+        b[0] -= radius;
+        b[1] += radius;
+    }
+    let pos = bx.map(|b| (b[0] + b[1]) / 2.0);
+    let size = bx.map(|b| (b[1] - b[0]) / 2.0);
+    const IDENT: M3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    if cuboid(pos, &IDENT, size, p, v).0 .0 < 0.0 {
+        return miss;
+    }
+    let (b0, b1) = basis(v, dot(v, v));
+    let (mut best, mut normal, mut vertid) = (-1.0, [0.0; 3], None);
+    let dist = |a: V3, b: V3| norm(sub(a, b));
+    if (parts.edge || (dim > 1 && parts.skin)) && !f.edges.is_empty() {
+        for &[a, b] in &f.edges {
+            let (v1, v2) = (x[a], x[b]);
+            let mid = scl(add(v1, v2), 0.5);
+            let mut dif = sub(v2, v1);
+            let half = normalize(&mut dif) / 2.0;
+            let mat = quat_to_mat(quat_z2vec(dif));
+            let (sol, n) = capsule(mid, &mat, [radius, half, 0.0], p, v);
+            if sol >= 0.0 && (best < 0.0 || sol < best) {
+                best = sol;
+                normal = n;
+                let at = add_scl(p, v, sol);
+                vertid = Some(if dist(v1, at) < dist(v2, at) { a } else { b });
+            }
+        }
+    } else if (parts.vert || (dim == 0 && parts.skin)) && !(dim > 1 && parts.skin) {
+        for (i, &c) in x.iter().enumerate() {
+            let (sol, n) = sphere(c, radius * radius, p, v);
+            if sol >= 0.0 && (best < 0.0 || sol < best) {
+                best = sol;
+                normal = n;
+                vertid = Some(i);
+            }
+        }
+    }
+    if dim > 1 && (parts.face || parts.skin) {
+        for e in 0..f.elem.len() / (dim + 1) {
+            let layer = f.elemlayer.get(e).copied().unwrap_or(0);
+            if dim == 3 && ((parts.skin && layer > 0) || (!parts.skin && layer != parts.layer)) {
+                continue;
+            }
+            let ed = &f.elem[e * (dim + 1)..(e + 1) * (dim + 1)];
+            const VID: [[usize; 3]; 4] = [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]];
+            for vid in &VID[..if dim == 2 { 1 } else { 4 }] {
+                let tri = vid.map(|k| x[ed[k]]);
+                let (sol, n) = triangle(&tri, p, v, b0, b1);
+                if sol >= 0.0 && (best < 0.0 || sol < best) {
+                    best = sol;
+                    normal = n;
+                    let at = add_scl(p, v, sol);
+                    let dd = tri.map(|c| dist(c, at));
+                    vertid = Some(if dd[0] <= dd[1] && dd[0] <= dd[2] {
+                        ed[vid[0]]
+                    } else if dd[1] <= dd[2] {
+                        ed[vid[1]]
+                    } else {
+                        ed[vid[2]]
+                    });
+                }
+            }
+        }
+    }
+    (best, normal, vertid)
 }
 
 /// `ray_cull`: whether a geom's bounding sphere rules it out.

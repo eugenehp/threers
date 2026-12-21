@@ -106,6 +106,8 @@ mod stats;
 pub use stats::*;
 mod raycaster;
 pub use raycaster::*;
+mod navigator;
+pub use navigator::*;
 mod mesh_bvh;
 pub use mesh_bvh::*;
 #[cfg(feature = "native-codec")]
@@ -1043,6 +1045,20 @@ impl WebRenderer {
     #[wasm_bindgen(js_name = setBufferPoolBytes)]
     pub fn set_buffer_pool_bytes(&mut self, bytes: f64) {
         self.renderer.set_buffer_pool_bytes(bytes.max(0.0) as u64);
+    }
+
+    /// Share geometry uploads with the other renderers on this renderer's
+    /// device (on by default): see
+    /// [`Renderer::set_share_geometry`](crate::renderer::Renderer::set_share_geometry).
+    #[wasm_bindgen(js_name = setShareGeometry)]
+    pub fn set_share_geometry(&mut self, on: bool) {
+        self.renderer.set_share_geometry(on);
+    }
+
+    /// Whether [`setShareGeometry`](Self::set_share_geometry) is on.
+    #[wasm_bindgen(getter, js_name = shareGeometry)]
+    pub fn share_geometry(&self) -> bool {
+        self.renderer.share_geometry()
     }
 
     /// `[bytes kept, uploads served]` by the buffer pool.

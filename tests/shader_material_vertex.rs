@@ -387,3 +387,107 @@ fn a_device_with_no_storage_buffers_reads_the_data_from_a_texture() {
         );
     }
 }
+
+/// Two points, each at its own spot on screen, with nothing else to them.
+fn two_points() -> BufferGeometry {
+    let mut g = BufferGeometry::new();
+    g.set_attribute(
+        "position",
+        BufferAttribute::new(vec![-1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 3),
+    );
+    g.compute_bounding_box();
+    g.compute_bounding_sphere();
+    g
+}
+
+fn render_points(material: ShaderMaterial, msaa: u32, mesh: Option<Mesh>) -> Option<Vec<u8>> {
+    let mut r = HeadlessRenderer::builder()
+        .size(W, W)
+        .color_format(threers::wgpu::TextureFormat::Rgba8Unorm)
+        .build()
+        .ok()?;
+    r.set_msaa(msaa);
+    r.renderer().set_tone_mapping(ToneMapping::None, 1.0);
+    let mut scene = Scene::new();
+    scene.background = Color::from_hex(0x000000);
+    // Drawn first, when given.
+    if let Some(mesh) = mesh {
+        let mut o = Object3D::mesh(mesh);
+        o.render_order = -1;
+        scene.add(o);
+    }
+    scene.add(Object3D::points(threers::Points::new(
+        two_points(),
+        Material::Shader(material),
+    )));
+    let mut cam = PerspectiveCamera::new(60.0, 1.0, 0.1, 100.0);
+    cam.position = Vector3::new(0.0, 0.0, 4.0);
+    cam.look_at(Vector3::ZERO);
+    scene.update_world();
+    Some(r.render_to_rgba(&mut scene, &cam))
+}
+
+/// A `ShaderMaterial` on `Points` draws with its own vertex stage, as
+/// `vs_points` does: one instance a point, read once, and six corners each
+/// from `vertex_index`. Here every point becomes a 16-pixel quad, opaque and
+/// blended, single-sampled and under MSAA (each its own pipeline and pass).
+#[test]
+fn a_custom_vertex_stage_draws_points_as_quads() {
+    let mut material = point_quads();
+    for (transparent, msaa) in [(false, 1), (false, 4), (true, 1), (true, 4)] {
+        material.transparent = transparent;
+        let Some(px) = render_points(material.clone(), msaa, None) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        // The points land near x = 18 and 46; 5 pixels off centre is inside a
+        // 16-pixel quad and outside anything a one-pixel point would cover.
+        for (x, y) in [(13, 27), (23, 37), (41, 27), (51, 37)] {
+            assert_eq!(
+                at(&px, x, y),
+                [255, 0, 0],
+                "no quad at ({x}, {y}), transparent {transparent}, msaa {msaa}"
+            );
+        }
+        assert_eq!(at(&px, W / 2, W / 2), [0, 0, 0], "between the points");
+    }
+}
+
+/// The same source on a `Mesh` and on `Points` is two pipelines, one stepping
+/// the buffer a vertex and one a point: the points stay quads with the mesh
+/// drawn first.
+#[test]
+fn points_and_a_mesh_with_one_material_keep_their_own_pipelines() {
+    let mesh = Mesh::new(blank_quad(), Material::Shader(point_quads()));
+    let Some(px) = render_points(point_quads(), 1, Some(mesh)) else {
+        eprintln!("skipping: no GPU adapter");
+        return;
+    };
+    // Outside the mesh's quad in the middle.
+    for (x, y) in [(13, 27), (51, 37)] {
+        assert_eq!(at(&px, x, y), [255, 0, 0], "no point quad at ({x}, {y})");
+    }
+}
+
+/// A red `ShaderMaterial` whose stage makes a 16-pixel quad of each six
+/// vertices it is given.
+fn point_quads() -> ShaderMaterial {
+    ShaderMaterial::new(
+        "@fragment\n\
+         fn fs_main(in: VsOut) -> @location(0) vec4<f32> {\n\
+         return vec4<f32>(1.0, 0.0, 0.0, 1.0);\n\
+         }\n",
+    )
+    .with_vertex(
+        "@vertex\n\
+         fn vs_custom(in: VsIn, @builtin(vertex_index) vi: u32) -> VsOut {\n\
+         var out = standard_vertex(in);\n\
+         let c = vi % 6u;\n\
+         let x = select(-1.0, 1.0, c == 1u || c == 2u || c == 4u);\n\
+         let y = select(-1.0, 1.0, c == 2u || c == 4u || c == 5u);\n\
+         let px = 8.0 * 2.0 / 64.0;\n\
+         out.clip_pos = out.clip_pos + vec4<f32>(x * px, y * px, 0.0, 0.0) * out.clip_pos.w;\n\
+         return out;\n\
+         }\n",
+    )
+}

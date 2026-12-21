@@ -755,3 +755,513 @@ fn colour(target: &mut [u8], count: usize, stride: usize) -> Result<(), MeshoptE
     }
     Ok(())
 }
+
+// ---- Encoders ----
+//
+// The other direction, for the glTF writer: meshoptimizer's version-0 vertex
+// codec and version-1 triangle codec, written to what the decoders above (and
+// meshoptimizer's own) read. Both are lossless; the loss, where there is any,
+// is in [`encode_filter_exp`], which the caller asks for by name.
+
+fn zig8(v: u8) -> u8 {
+    (v << 1) ^ ((v as i8 >> 7) as u8)
+}
+
+/// What a group of 16 deltas costs at `bits` a delta, `None` if it cannot.
+fn group_cost(group: &[u8; 16], bits: u32) -> Option<usize> {
+    match bits {
+        0 => group.iter().all(|&d| d == 0).then_some(0),
+        8 => Some(16),
+        _ => {
+            let sentinel = (1u8 << bits) - 1;
+            Some(2 * bits as usize + group.iter().filter(|&&d| d >= sentinel).count())
+        }
+    }
+}
+
+fn put_group(out: &mut Vec<u8>, group: &[u8; 16], bits: u32) {
+    match bits {
+        0 => {}
+        8 => out.extend_from_slice(group),
+        _ => {
+            let sentinel = (1u8 << bits) - 1;
+            let per_byte = 8 / bits as usize;
+            for chunk in group.chunks(per_byte) {
+                let mut byte = 0u8;
+                for &d in chunk {
+                    byte = (byte << bits) | d.min(sentinel);
+                }
+                out.push(byte);
+            }
+            out.extend(group.iter().copied().filter(|&d| d >= sentinel));
+        }
+    }
+}
+
+/// `count` interleaved vertices of `stride` bytes (a multiple of 4, at most
+/// 256) as an `ATTRIBUTES` stream. Vertices that follow their neighbours
+/// closely — sorted by first use, quantized — come out a fraction of their
+/// size; noise comes out about the same.
+pub fn encode_vertex_buffer(data: &[u8], count: usize, stride: usize) -> Result<Vec<u8>, MeshoptError> {
+    if stride == 0 || stride > 256 || !stride.is_multiple_of(4) || data.len() < count * stride {
+        return Err(MeshoptError::BadParameters);
+    }
+    let mut out = vec![0xa0];
+    let max_block = ((0x2000 / stride) & !0x0f).clamp(1, 0x100);
+    let first = if count > 0 {
+        data[..stride].to_vec()
+    } else {
+        vec![0; stride]
+    };
+    let mut last = first.clone();
+    let mut base = 0;
+    while base < count {
+        let block = (count - base).min(max_block);
+        let groups = block.div_ceil(16);
+        let mut plane = vec![0u8; groups * 16];
+        for byte in 0..stride {
+            plane.fill(0);
+            let mut prev = last[byte];
+            for (v, slot) in plane[..block].iter_mut().enumerate() {
+                let now = data[(base + v) * stride + byte];
+                *slot = zig8(now.wrapping_sub(prev));
+                prev = now;
+            }
+            let header_at = out.len();
+            out.resize(header_at + groups.div_ceil(4), 0);
+            for (g, group) in plane.as_chunks::<16>().0.iter().enumerate() {
+                let (selector, bits) = [0u32, 2, 4, 8]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(s, &b)| group_cost(group, b).map(|c| (c, s, b)))
+                    .min()
+                    .map(|(_, s, b)| (s, b))
+                    .unwrap_or((3, 8));
+                out[header_at + g / 4] |= (selector as u8) << ((g % 4) * 2);
+                put_group(&mut out, group, bits);
+            }
+        }
+        last.copy_from_slice(&data[(base + block - 1) * stride..(base + block) * stride]);
+        base += block;
+    }
+    // meshoptimizer's decoder wants at least 32 bytes after the last block,
+    // so a short tail is padded in front.
+    out.resize(out.len() + 32usize.saturating_sub(stride), 0);
+    out.extend_from_slice(&first);
+    Ok(out)
+}
+
+/// Where edge `(a, b)`, `(b, c)` or `(c, a)` of a triangle sits in the edge
+/// FIFO (0 newest), and which of the three it was.
+fn find_edge(edges: &[[u32; 2]; 16], at: usize, t: [u32; 3]) -> Option<(usize, usize)> {
+    (0..16).find_map(|i| {
+        let e = edges[(at + 15 - i) & 15];
+        (0..3)
+            .find(|&r| e == [t[r], t[(r + 1) % 3]])
+            .map(|r| (i, r))
+    })
+}
+
+fn find_vertex(vertices: &[u32; 16], at: usize, v: u32) -> Option<usize> {
+    (0..16).find(|&i| vertices[(at + 15 - i) & 15] == v)
+}
+
+fn leb128(out: &mut Vec<u8>, mut v: u32) {
+    while v >= 0x80 {
+        out.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn delta(out: &mut Vec<u8>, v: u32, last: &mut u32) {
+    let d = v.wrapping_sub(*last);
+    leb128(out, (d << 1) ^ ((d as i32 >> 31) as u32));
+    *last = v;
+}
+
+/// Shapes of a new triangle's second and third vertex common enough to cost no
+/// extra byte (meshoptimizer's table, trained on real meshes).
+const CODE_AUX: [u8; 16] = [
+    0x00, 0x76, 0x87, 0x56, 0x67, 0x78, 0xa9, 0x86, 0x65, 0x89, 0x68, 0x98, 0x01, 0x69, 0, 0,
+];
+
+/// A triangle list as a `TRIANGLES` stream. Triangles may come back rotated
+/// (`b, c, a` for `a, b, c`), which keeps their winding.
+pub fn encode_index_buffer(indices: &[u32]) -> Result<Vec<u8>, MeshoptError> {
+    if !indices.len().is_multiple_of(3) {
+        return Err(MeshoptError::BadParameters);
+    }
+    let triangles = indices.len() / 3;
+    let mut codes = Vec::with_capacity(triangles);
+    let mut data = Vec::new();
+    let mut edges = [[u32::MAX; 2]; 16];
+    let mut vertices = [u32::MAX; 16];
+    let (mut edge_at, mut vertex_at) = (0usize, 0usize);
+    let (mut next, mut last) = (0u32, 0u32);
+    let push_edge = |edges: &mut [[u32; 2]; 16], at: &mut usize, a: u32, b: u32| {
+        edges[*at] = [a, b];
+        *at = (*at + 1) & 15;
+    };
+    let push_vertex = |vertices: &mut [u32; 16], at: &mut usize, v: u32| {
+        vertices[*at] = v;
+        *at = (*at + 1) & 15;
+    };
+
+    for t in indices.as_chunks::<3>().0 {
+        match find_edge(&edges, edge_at, *t) {
+            Some((fe, r)) if fe < 15 => {
+                let (a, b, c) = (t[r], t[(r + 1) % 3], t[(r + 2) % 3]);
+                let mut fec = match find_vertex(&vertices, vertex_at, c) {
+                    Some(fc) if (1..13).contains(&fc) => fc as u8,
+                    _ if c == next => {
+                        next += 1;
+                        0
+                    }
+                    _ => 15,
+                };
+                if fec == 15 && c.wrapping_add(1) == last {
+                    fec = 13;
+                    last = c;
+                } else if fec == 15 && c == last.wrapping_add(1) {
+                    fec = 14;
+                    last = c;
+                }
+                codes.push(((fe as u8) << 4) | fec);
+                if fec == 15 {
+                    delta(&mut data, c, &mut last);
+                }
+                if fec == 0 || fec >= 13 {
+                    push_vertex(&mut vertices, &mut vertex_at, c);
+                }
+                push_edge(&mut edges, &mut edge_at, c, b);
+                push_edge(&mut edges, &mut edge_at, a, c);
+            }
+            _ => {
+                // Rotate so the next fresh vertex, if any, comes first.
+                let r = if t[1] == next {
+                    1
+                } else if t[2] == next {
+                    2
+                } else {
+                    0
+                };
+                let (a, b, c) = (t[r], t[(r + 1) % 3], t[(r + 2) % 3]);
+                let fb = find_vertex(&vertices, vertex_at, b);
+                let fc = find_vertex(&vertices, vertex_at, c);
+                let fea = if a == next {
+                    next += 1;
+                    0
+                } else {
+                    15
+                };
+                let mut fresh = |v: u32, fifo: Option<usize>| match fifo {
+                    Some(f) if f < 14 => f as u8 + 1,
+                    _ if v == next => {
+                        next += 1;
+                        0
+                    }
+                    _ => 15,
+                };
+                let feb = fresh(b, fb);
+                let fec = fresh(c, fc);
+                let aux = (feb << 4) | fec;
+                match CODE_AUX[..14].iter().position(|&x| x == aux) {
+                    Some(i) if fea == 0 => codes.push(0xf0 | i as u8),
+                    _ => {
+                        codes.push(0xf0 | 14 | (fea & 1));
+                        data.push(aux);
+                    }
+                }
+                for (v, fe) in [(a, fea), (b, feb), (c, fec)] {
+                    if fe == 15 {
+                        delta(&mut data, v, &mut last);
+                    }
+                }
+                for (v, fe) in [(a, fea), (b, feb), (c, fec)] {
+                    if fe == 0 || fe == 15 {
+                        push_vertex(&mut vertices, &mut vertex_at, v);
+                    }
+                }
+                push_edge(&mut edges, &mut edge_at, b, a);
+                push_edge(&mut edges, &mut edge_at, c, b);
+                push_edge(&mut edges, &mut edge_at, a, c);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(1 + codes.len() + data.len() + 16);
+    out.push(0xe1);
+    out.extend_from_slice(&codes);
+    out.extend_from_slice(&data);
+    out.extend_from_slice(&CODE_AUX);
+    Ok(out)
+}
+
+/// Floats as the `EXPONENTIAL` filter stores them: a signed mantissa of
+/// `bits` (at most 24) under an exponent shared by each component across
+/// every vector, so a mesh lands on one grid per axis and its deltas are
+/// small integers. Returns the words to encode and the values they decode
+/// to, which is what bounds must be computed from.
+pub fn encode_filter_exp(data: &[f32], components: usize, bits: u32) -> (Vec<u8>, Vec<f32>) {
+    let bits = bits.clamp(2, 24);
+    let mut exponents = vec![0i32; components];
+    for (k, e) in exponents.iter_mut().enumerate() {
+        let max = data
+            .iter()
+            .skip(k)
+            .step_by(components.max(1))
+            .fold(0f32, |m, v| m.max(v.abs()));
+        if max > 0.0 && max.is_finite() {
+            // `max < 2^top`, so a mantissa of `bits - 1` magnitude bits fits.
+            let top = max.log2().floor() as i32 + 1;
+            *e = (top - (bits as i32 - 1)).clamp(-100, 100);
+        }
+    }
+    let limit = (1i32 << 23) - 1;
+    let mut words = Vec::with_capacity(data.len() * 4);
+    let mut decoded = Vec::with_capacity(data.len());
+    for (i, v) in data.iter().enumerate() {
+        let e = exponents[i % components.max(1)];
+        let m = ((v * (-e as f32).exp2()).round() as i32).clamp(-limit, limit);
+        words.extend_from_slice(&(((e << 24) as u32) | (m as u32 & 0x00ff_ffff)).to_le_bytes());
+        decoded.push((e as f32).exp2() * m as f32);
+    }
+    (words, decoded)
+}
+
+/// A triangle list reordered for a GPU's post-transform vertex cache
+/// (Tipsify, Sander, Nehab and Barczak 2007): fans around each vertex in turn,
+/// moving next to whichever recent vertex is still in a `cache`-entry FIFO.
+/// Triangles keep their winding; only their order changes. Indices at or past
+/// `vertex_count` leave the list as it was.
+pub fn optimize_vertex_cache(indices: &[u32], vertex_count: usize, cache: usize) -> Vec<u32> {
+    let triangles = indices.len() / 3;
+    if indices.iter().any(|&v| v as usize >= vertex_count) || triangles == 0 {
+        return indices.to_vec();
+    }
+    // Triangles around each vertex, as one list with offsets.
+    let mut live = vec![0u32; vertex_count];
+    for &v in &indices[..triangles * 3] {
+        live[v as usize] += 1;
+    }
+    let mut start = vec![0usize; vertex_count + 1];
+    for v in 0..vertex_count {
+        start[v + 1] = start[v] + live[v] as usize;
+    }
+    let mut fill = start.clone();
+    let mut around = vec![0u32; triangles * 3];
+    for (t, tri) in indices.as_chunks::<3>().0.iter().enumerate() {
+        for &v in tri {
+            around[fill[v as usize]] = t as u32;
+            fill[v as usize] += 1;
+        }
+    }
+
+    let cache = cache.max(3) as i64;
+    let mut stamp = vec![i64::MIN / 2; vertex_count];
+    let mut emitted = vec![false; triangles];
+    let mut dead_ends: Vec<u32> = Vec::new();
+    let mut out = Vec::with_capacity(triangles * 3);
+    let (mut time, mut cursor) = (cache + 1, 0usize);
+    let mut fan = Some(0usize);
+    let mut near: Vec<u32> = Vec::new();
+    while let Some(f) = fan {
+        near.clear();
+        for &t in &around[start[f]..start[f + 1]] {
+            let t = t as usize;
+            if emitted[t] {
+                continue;
+            }
+            emitted[t] = true;
+            for &v in &indices[t * 3..t * 3 + 3] {
+                out.push(v);
+                dead_ends.push(v);
+                near.push(v);
+                live[v as usize] -= 1;
+                if time - stamp[v as usize] > cache {
+                    stamp[v as usize] = time;
+                    time += 1;
+                }
+            }
+        }
+        // The next fan: a vertex with triangles left that will still be in
+        // the cache once they are emitted, the oldest such; else a dead end.
+        let mut best: Option<(i64, usize)> = None;
+        for &v in &near {
+            let v = v as usize;
+            if live[v] == 0 {
+                continue;
+            }
+            let age = time - stamp[v];
+            let priority = if age + 2 * live[v] as i64 <= cache { age } else { 0 };
+            if best.is_none_or(|(p, _)| priority > p) {
+                best = Some((priority, v));
+            }
+        }
+        fan = best.map(|(_, v)| v).or_else(|| {
+            while let Some(d) = dead_ends.pop() {
+                if live[d as usize] > 0 {
+                    return Some(d as usize);
+                }
+            }
+            while cursor < vertex_count {
+                if live[cursor] > 0 {
+                    return Some(cursor);
+                }
+                cursor += 1;
+            }
+            None
+        });
+    }
+    out.extend_from_slice(&indices[triangles * 3..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn indices_of(bytes: &[u8]) -> Vec<u32> {
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect()
+    }
+
+    #[test]
+    fn vertices_round_trip() {
+        for (count, stride) in [(0, 4), (1, 12), (17, 8), (1000, 12), (700, 32), (3000, 4)] {
+            let data: Vec<u8> = (0..count * stride)
+                .map(|i| {
+                    let (v, b) = (i / stride, i % stride);
+                    // Smooth low bytes, constant high ones, some noise.
+                    match b % 4 {
+                        0 => (v * 3 + b) as u8,
+                        1 => (v / 40) as u8,
+                        2 => if v % 7 == 0 { (v * 31) as u8 } else { 0 },
+                        _ => 0x42,
+                    }
+                })
+                .collect();
+            let encoded = encode_vertex_buffer(&data, count, stride).unwrap();
+            let decoded = decode(count, stride, &encoded, Mode::Attributes, Filter::None).unwrap();
+            assert_eq!(decoded, data, "count {count} stride {stride}");
+            if count >= 1000 {
+                assert!(encoded.len() * 2 < data.len(), "{} of {}", encoded.len(), data.len());
+            }
+        }
+    }
+
+    #[test]
+    fn triangles_round_trip() {
+        // A grid in strip order, then the same triangles shuffled and with
+        // far-flung indices, so every code path is taken.
+        let n = 40u32;
+        let mut grid = Vec::new();
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let i = y * n + x;
+                grid.extend_from_slice(&[i, i + 1, i + n, i + 1, i + n + 1, i + n]);
+            }
+        }
+        let mut scrambled: Vec<u32> = grid.clone();
+        let mut seed = 7u32;
+        for t in (1..scrambled.len() / 3).rev() {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let j = (seed >> 8) as usize % (t + 1);
+            for k in 0..3 {
+                scrambled.swap(t * 3 + k, j * 3 + k);
+            }
+        }
+        scrambled.extend_from_slice(&[0, 1, 2, 70000, 5, 1_000_000, 3, 2, 1]);
+        for list in [grid, scrambled, vec![], vec![0, 0, 0]] {
+            let encoded = encode_index_buffer(&list).unwrap();
+            let decoded = indices_of(&decode(list.len(), 4, &encoded, Mode::Triangles, Filter::None).unwrap());
+            assert_eq!(decoded.len(), list.len());
+            for (got, want) in decoded.as_chunks::<3>().0.iter().zip(list.as_chunks::<3>().0) {
+                let rotations = [*want, [want[1], want[2], want[0]], [want[2], want[0], want[1]]];
+                assert!(rotations.contains(got), "{got:?} for {want:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_strip_ordered_mesh_costs_about_a_byte_a_triangle() {
+        let n = 100u32;
+        let mut grid = Vec::new();
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let i = y * n + x;
+                grid.extend_from_slice(&[i, i + 1, i + n, i + 1, i + n + 1, i + n]);
+            }
+        }
+        let encoded = encode_index_buffer(&grid).unwrap();
+        assert!(encoded.len() < grid.len() / 3 * 2, "{} bytes for {} triangles", encoded.len(), grid.len() / 3);
+    }
+
+    #[test]
+    fn the_exponential_filter_decodes_to_what_it_reports() {
+        let data = [57.9f32, -0.001, 3.25, 0.0, 12.5, -57.0, 1e-6, 0.5, 0.0];
+        let (words, decoded) = encode_filter_exp(&data, 3, 18);
+        let encoded = encode_vertex_buffer(&words, 3, 12).unwrap();
+        let back = decode(3, 12, &encoded, Mode::Attributes, Filter::Exponential).unwrap();
+        let back: Vec<f32> = back.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        assert_eq!(back, decoded);
+        for (v, d) in data.iter().zip(&decoded) {
+            assert!((v - d).abs() <= 57.9 / (1 << 16) as f32, "{v} -> {d}");
+        }
+    }
+    fn misses(indices: &[u32], cache: usize) -> usize {
+        let mut fifo: Vec<u32> = Vec::new();
+        let mut n = 0;
+        for &v in indices {
+            if !fifo.contains(&v) {
+                n += 1;
+                fifo.push(v);
+                if fifo.len() > cache {
+                    fifo.remove(0);
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn the_cache_order_is_the_same_triangles_and_misses_less() {
+        let n = 60u32;
+        let mut grid = Vec::new();
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let i = y * n + x;
+                grid.extend_from_slice(&[i, i + 1, i + n, i + 1, i + n + 1, i + n]);
+            }
+        }
+        // Row by row is already a poor order for a 16-entry cache on a
+        // 60-wide grid; shuffled is worse.
+        let mut seed = 3u32;
+        for t in (1..grid.len() / 3).rev() {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let j = (seed >> 8) as usize % (t + 1);
+            for k in 0..3 {
+                grid.swap(t * 3 + k, j * 3 + k);
+            }
+        }
+        let tidy = optimize_vertex_cache(&grid, (n * n) as usize, 16);
+        let key = |t: &[u32; 3]| {
+            let r = (0..3).min_by_key(|&r| t[r]).unwrap();
+            [t[r], t[(r + 1) % 3], t[(r + 2) % 3]]
+        };
+        let mut a: Vec<_> = grid.as_chunks::<3>().0.iter().map(key).collect();
+        let mut b: Vec<_> = tidy.as_chunks::<3>().0.iter().map(key).collect();
+        a.sort();
+        b.sort();
+        assert_eq!(a, b, "the same triangles, the same winding");
+        let (before, after) = (misses(&grid, 16), misses(&tidy, 16));
+        let triangles = (grid.len() / 3) as f32;
+        assert!(after as f32 / triangles < 0.8, "ACMR {} -> {}", before as f32 / triangles, after as f32 / triangles);
+        // Out of range: left alone.
+        assert_eq!(optimize_vertex_cache(&[0, 1, 9], 3, 16), vec![0, 1, 9]);
+    }
+}

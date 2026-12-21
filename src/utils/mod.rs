@@ -4,6 +4,7 @@
 mod buffer_geometry_utils;
 
 pub mod png;
+pub mod jpeg_write;
 
 #[cfg(feature = "jpeg")]
 pub mod jpeg;

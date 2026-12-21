@@ -1,0 +1,20 @@
+<mujoco model="flex_cohesion">
+  <!-- Mohr-Coulomb cohesion of particle flexes (dim 0): `adhesion` (N/m^2)
+       scaled by each particle's cross-section pi r^2, between particles of
+       one flex and of two, and against geoms; their self-contacts honor
+       margin and gap, so bonds hold in the gap as normal-only rows. Two
+       damp heaps settle on a floor and a box. -->
+  <option timestep="0.002" solver="Newton"/>
+  <worldbody>
+    <geom type="plane" size="1 1 .1"/>
+    <geom type="box" size="0.05 0.06 0.02" pos="0.12 0.01 0.02" euler="0 0 20" adhesion="2"/>
+    <flexcomp name="sand" type="grid" dim="0" count="4 4 3" spacing="0.0235 0.0232 0.0234" pos="0.003 0.002 0.06"
+              radius="0.01" mass="0.15">
+      <contact selfcollide="auto" solref="0.01 1" adhesion="800" margin="0.002" gap="0.001"/>
+    </flexcomp>
+    <flexcomp name="clay" type="grid" dim="0" count="3 3 3" spacing="0.0242 0.0241 0.0244" pos="0.121 0.012 0.09"
+              radius="0.0105" mass="0.1">
+      <contact selfcollide="auto" solref="0.01 1" adhesion="1500" margin="0.001" gap="0.0015"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

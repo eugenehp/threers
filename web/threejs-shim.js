@@ -12866,12 +12866,18 @@ export class WebGLRenderer {
     get deferredUploads() { return this._w.deferredUploads ?? 0; }
     /// threers: bytes of buffers from replaced or disposed geometry kept for
     /// reuse by the next upload of about their size (default 64 MiB). 0 frees
-    /// them outright.
+    /// them outright. The pool is the device's, shared by its renderers
+    /// while `shareGeometry` is on.
     get bufferPoolBytes() { return shimBufferPoolBytes(this._bufferPoolBytes); }
     set bufferPoolBytes(bytes) {
         this._bufferPoolBytes = shimBufferPoolBytes(Number(bytes));
         this._w.setBufferPoolBytes?.(this._bufferPoolBytes);
     }
+    /// threers: share geometry uploads (buffers, uv sets, morph targets,
+    /// skinning, the buffer pool) with the other renderers on this device, so
+    /// each geometry is uploaded once for all of them (default true).
+    get shareGeometry() { return this._w.shareGeometry ?? true; }
+    set shareGeometry(on) { this._w.setShareGeometry?.(Boolean(on)); }
     /// three.js `info`, as far as threers counts: what is on the GPU now.
     get info() {
         return {
@@ -13224,11 +13230,13 @@ export class WebGLRenderer {
         const hooks = [];
         const clipped = [];
         const globalClip = this.clippingPlanes?.length > 0;
+        // This render's identity: a material shared by many meshes syncs once.
+        const pass = {};
         scene._syncColors?.();
         scene._syncEnvironmentRotation?.();
         scene.traverse?.((o) => {
             const mats = [].concat(o.material ?? []);
-            for (const m of mats) _syncMaterialForRender(m); // glue: marshal
+            for (const m of mats) _syncMaterialForRender(m, pass); // glue: marshal
             if (o.onBeforeRender && o.onBeforeRender !== Object3D.prototype.onBeforeRender) hooks.push(o);
             // anything with a plane now, or one sent before that may need clearing
             if (mats.length && (o._m?.clip || globalClip || (this.localClippingEnabled && mats[0].clippingPlanes?.length))) clipped.push(o);
@@ -13256,8 +13264,11 @@ export class WebGLRenderer {
     }
 }
 /// A material's per-frame sync before a render: colours and textures,
-/// `onBeforeCompile` on its first, and `updateUniforms` (Sky and such).
-function _syncMaterialForRender(m) {
+/// `onBeforeCompile` on its first, and `updateUniforms` (Sky and such). Once
+/// per `pass` (one render's token): the scene's other users of `m` skip it.
+function _syncMaterialForRender(m, pass) {
+    if (m._syncedIn === pass) return;
+    m._syncedIn = pass;
     _syncMaterialColors(m);
     _syncMaterialTextures(m);
     m._syncVolumes?.();
@@ -15876,6 +15887,9 @@ async function _gltfParse(loader, data, path) {
     else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     else bytes = new TextEncoder().encode(JSON.stringify(data));
     const p = new Binding(bytes);
+    // Plain opaque PNGs to the browser's decoder (exact for them, native and
+    // off the main thread); `_image` falls back to it when wasm declines.
+    if (typeof createImageBitmap === 'function') p.setCallerDecodesOpaquePng?.(true);
     const isObject = data && typeof data === 'object' && !(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data);
     const json = isObject ? data : JSON.parse(p.jsonText());
     const options = {
@@ -19145,6 +19159,39 @@ const THREE = {
 
 if (typeof window !== 'undefined') {
     window.THREE = THREE;
+}
+
+/// three.js `Material.clone()` for the wasm-backed materials, which do not
+/// extend `Material`: a new material of the same class made from this one's
+/// options, then every other property it holds set on the copy (through the
+/// setters, so the wasm side follows). Colours and vectors are copied,
+/// textures shared, as three.js does.
+function _cloneShimMaterial(src) {
+    const opts = {};
+    for (const k of Object.keys(src)) {
+        if (k.startsWith('_') || k.startsWith('is') || k === 'uuid' || k === 'id' || k === 'version' || k === 'type') continue;
+        const v = src[k];
+        if (typeof v === 'function') continue;
+        opts[k] = (v?.isColor || v?.isVector2) ? v.clone() : v;
+    }
+    const out = new src.constructor(opts);
+    for (const [k, v] of Object.entries(opts)) {
+        if (v === undefined) continue;
+        const cur = out[k];
+        try {
+            if ((cur?.isColor && v?.isColor) || (cur?.isVector2 && v?.isVector2)) cur.copy(v);
+            else if (k === 'userData' && v && typeof v === 'object') out[k] = JSON.parse(JSON.stringify(v));
+            else if (cur !== v) out[k] = v;
+        } catch { /* a read-only property */ }
+    }
+    return out;
+}
+for (const C of [MeshBasicMaterial, MeshLambertMaterial, MeshStandardMaterial, MeshPhongMaterial, MeshPhysicalMaterial,
+    MeshNormalMaterial, MeshDepthMaterial, MeshToonMaterial, LineBasicMaterial, PointsMaterial, SpriteMaterial,
+    MeshMatcapMaterial, MeshDistanceMaterial, ShadowMaterial]) {
+    if (typeof C.prototype.clone !== 'function') {
+        Object.defineProperty(C.prototype, 'clone', { value() { return _cloneShimMaterial(this); }, writable: true, configurable: true });
+    }
 }
 
 export default THREE;

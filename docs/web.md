@@ -119,6 +119,11 @@ others stream out. The pool is capped at 64 MiB by default
 `renderer.info.memory.bufferPool` shows `{ bytes, reused }`, and
 `info.memory.geometryBytes` the GPU memory the scene's geometry takes.
 
+**One upload for several renderers.** Renderers on one device share what they
+upload for a geometry (its buffers, uv sets, morph targets and skinning) and
+the buffer pool, so a scene drawn by several at once is uploaded once.
+`renderer.shareGeometry = false` makes a renderer upload for itself.
+
 **Half the vertex memory.** `geometry.compactVertices = true` uploads a
 geometry at 36 bytes a vertex instead of 64. Positions and UVs stay 32-bit
 floats. Normals become 16-bit, and vertex colours and tangents 8-bit, so an

@@ -26,7 +26,7 @@ impl Renderer {
     pub fn vertex_buffer(&self, geom: &std::sync::Arc<BufferGeometry>) -> Option<&wgpu::Buffer> {
         self.geom_cache
             .get(&geom_cache_key(geom))
-            .map(|e| &e.mesh.vertex_buffer)
+            .map(|e| &*e.mesh.vertex_buffer)
     }
 
     /// Cap the bytes of *new* geometry one render uploads. A mesh drawn for
@@ -67,18 +67,44 @@ impl Renderer {
         let key = geom_cache_key(geom);
         self.uv_cache.remove(&key);
         if let Some(old) = self.geom_cache.remove(&key) {
-            old.mesh.recycle(&mut self.buffer_pool);
+            recycle_mesh(old.mesh, &self.shared.pool);
         }
     }
 
-    /// Bytes the buffer pool may keep (default 64 MiB); 0 turns it off.
+    /// Bytes the buffer pool may keep (default 64 MiB); 0 turns it off. The
+    /// pool is the device's, shared by its renderers (unless
+    /// [`set_share_geometry`](Self::set_share_geometry) is off), so this sets
+    /// it for all of them.
     pub fn set_buffer_pool_bytes(&mut self, bytes: u64) {
-        self.buffer_pool.set_cap(bytes);
+        super::super::gpu_mesh::lock(&self.shared.pool).set_cap(bytes);
     }
 
-    /// `(bytes kept, uploads served)` by the buffer pool.
+    /// `(bytes kept, uploads served)` by the buffer pool: the device's, as
+    /// [`set_buffer_pool_bytes`](Self::set_buffer_pool_bytes) says.
     pub fn buffer_pool_stats(&self) -> (u64, u64) {
-        (self.buffer_pool.bytes(), self.buffer_pool.reused)
+        self.shared.pool_stats()
+    }
+
+    /// Share geometry uploads with the device's other renderers (on by
+    /// default): a mesh's buffers, its uv sets, morph targets and skinning
+    /// attributes, and the buffer pool. Each geometry is then uploaded once
+    /// for all of them rather than once each. Off, this renderer uploads and
+    /// pools for itself, as it would alone on the device; what it already
+    /// has stays until next drawn at a new version.
+    pub fn set_share_geometry(&mut self, on: bool) {
+        if on != self.share_geometry {
+            self.share_geometry = on;
+            self.shared = if on {
+                SharedGeometry::for_device(&self.device)
+            } else {
+                SharedGeometry::private()
+            };
+        }
+    }
+
+    /// Whether [`set_share_geometry`](Self::set_share_geometry) is on.
+    pub fn share_geometry(&self) -> bool {
+        self.share_geometry
     }
 
     /// Drop `geom`'s GPU buffers now rather than after
@@ -109,7 +135,12 @@ impl Renderer {
         frustum: &Frustum,
     ) -> bool {
         let key = geom_cache_key(geom);
-        if self.upload_budget == u64::MAX || self.geom_cache.contains_key(&key) {
+        // Not held back either when another renderer on the device has it up:
+        // nothing is sent.
+        if self.upload_budget == u64::MAX
+            || self.geom_cache.contains_key(&key)
+            || self.shared.mesh(geom).is_some()
+        {
             self.ensure_geometry(geom);
             return true;
         }
@@ -184,15 +215,41 @@ impl Renderer {
             }
             None => true,
         };
-        if stale {
+        // Another renderer on the device has this version up already.
+        let shared = if stale {
+            self.shared.mesh(geom)
+        } else {
+            None
+        };
+        if let Some(mesh) = shared {
+            let old = self.geom_cache.insert(
+                key,
+                CachedGpuMesh {
+                    version: ver,
+                    vertex_version: geom.vertex_version,
+                    last_frame: now,
+                    mesh,
+                    sphere: local_bounding_sphere(geom),
+                    bounds: local_bounding_box(geom),
+                    #[cfg(feature = "occlusion")]
+                    occlusion: None,
+                },
+            );
+            if let Some(old) = old {
+                recycle_mesh(old.mesh, &self.shared.pool);
+            }
+        } else if stale {
             // Only the index is new: the vertices on the GPU are still right.
             if let Some(e) = self.geom_cache.get_mut(&key)
                 && e.vertex_version == geom.vertex_version
                 && e.mesh.compact == (geom.compact_vertices && !geom.gpu_writable)
                 && e.mesh.index_buffer.is_some()
             {
-                e.mesh
-                    .replace_index(&self.device, &self.queue, &mut self.buffer_pool, geom);
+                // In place unless shared; a copy then, which keeps the old
+                // index out of the pool while another renderer draws with it.
+                let mesh = std::sync::Arc::make_mut(&mut e.mesh);
+                mesh.replace_index(&self.device, &self.queue, &self.shared.pool, geom);
+                e.mesh = self.shared.publish_mesh(geom, e.mesh.clone());
                 e.version = ver;
                 #[cfg(feature = "occlusion")]
                 {
@@ -202,13 +259,16 @@ impl Renderer {
             } else {
                 // A changed geometry's old buffers are the likeliest fit for its new ones.
                 if let Some(old) = self.geom_cache.remove(&key) {
-                    old.mesh.recycle(&mut self.buffer_pool);
+                    recycle_mesh(old.mesh, &self.shared.pool);
                 }
-                let mesh = GpuMesh::upload_pooled(
-                    &self.device,
-                    Some(&self.queue),
-                    &mut self.buffer_pool,
+                let mesh = self.shared.publish_mesh(
                     geom,
+                    std::sync::Arc::new(GpuMesh::upload_pooled(
+                        &self.device,
+                        Some(&self.queue),
+                        &self.shared.pool,
+                        geom,
+                    )),
                 );
                 let sphere = local_bounding_sphere(geom);
                 self.geom_cache.insert(
@@ -244,6 +304,10 @@ impl Renderer {
         let key = geom_cache_key(geom);
         let ver = geom.geometry_version;
         if self.uv_cache.get(&key).is_some_and(|u| u.version == ver) {
+            return;
+        }
+        if let Some(t) = self.shared.uv_sets(geom) {
+            self.set_uv_sets(key, t);
             return;
         }
         let sets = UV_SET_NAMES.map(|n| geom.get_attribute(n).filter(|a| a.item_size >= 2));
@@ -299,14 +363,20 @@ impl Renderer {
             },
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.uv_cache.insert(
-            key,
-            UvSetTexture {
+        let t = self.shared.publish_uv_sets(
+            geom,
+            std::sync::Arc::new(UvSetTexture {
                 version: ver,
                 _texture: texture,
                 view,
-            },
+            }),
         );
+        self.set_uv_sets(key, t);
+    }
+
+    /// Bind `t` as geometry `key`'s uv sets from now on.
+    fn set_uv_sets(&mut self, key: *const BufferGeometry, t: std::sync::Arc<UvSetTexture>) {
+        self.uv_cache.insert(key, t);
         self.tex_bg_cache.retain(|k, _| k.3 .0 != key as usize);
         self.variant_bg_cache.retain(|k, _| k.1 .0 != key as usize);
     }
@@ -329,6 +399,10 @@ impl Renderer {
         let key = geom_cache_key(geom);
         let ver = geom.geometry_version;
         if self.morph_cache.get(&key).is_some_and(|m| m.version == ver) {
+            return Some((key as usize, ver));
+        }
+        if let Some(m) = self.shared.morph(geom) {
+            self.morph_cache.insert(key, m);
             return Some((key as usize, ver));
         }
         let texels = crate::core::MorphTexels::build(geom)?;
@@ -393,15 +467,16 @@ impl Renderer {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        self.morph_cache.insert(
-            key,
-            MorphTexture {
+        let m = self.shared.publish_morph(
+            geom,
+            std::sync::Arc::new(MorphTexture {
                 version: ver,
                 _texture: texture,
                 view,
                 instance_layer: None,
-            },
+            }),
         );
+        self.morph_cache.insert(key, m);
         Some((key as usize, ver))
     }
 
@@ -633,14 +708,15 @@ impl Renderer {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
+        // Not shared: the rows are this renderer's.
         self.morph_cache.insert(
             key,
-            MorphTexture {
+            std::sync::Arc::new(MorphTexture {
                 version: ver,
                 _texture: texture,
                 view,
                 instance_layer: Some((texels.targets, width)),
-            },
+            }),
         );
         Some((owner, ver))
     }
@@ -680,7 +756,9 @@ impl Renderer {
     /// [`ensure_geometry`](Self::ensure_geometry) for a `wireframe: true`
     /// material; a re-upload drops the list, so it follows `geometry_version`.
     pub(super) fn ensure_wire_indices(&mut self, geom: &std::sync::Arc<BufferGeometry>) {
-        if let Some(e) = self.geom_cache.get_mut(&geom_cache_key(geom)) {
+        if let Some(e) = self.geom_cache.get_mut(&geom_cache_key(geom))
+        {
+            // Once for every renderer sharing the mesh.
             e.mesh.ensure_wire_indices(&self.device, geom);
         }
     }
@@ -697,7 +775,7 @@ impl Renderer {
     /// Scenes that keep their geometry alive (the usual case) never need this.
     pub fn clear_geometry_cache(&mut self) {
         self.geom_cache.clear();
-        self.buffer_pool.clear();
+        super::super::gpu_mesh::lock(&self.shared.pool).clear();
         self.skin_attr_cache.clear();
         self.morph_cache.clear();
         self.wire_span_cache.clear();
@@ -709,7 +787,10 @@ impl Renderer {
     }
 
     /// Bytes in the cached meshes' vertex and index buffers: the GPU memory
-    /// the scene's geometry takes (not counting the buffer pool).
+    /// the geometry this renderer draws takes (not counting the buffer pool).
+    /// A mesh shared with the device's other renderers counts in each of
+    /// theirs too; [`device_geometry_bytes`](Self::device_geometry_bytes)
+    /// counts it once.
     pub fn cached_geometry_bytes(&self) -> u64 {
         self.geom_cache
             .values()
@@ -717,6 +798,14 @@ impl Renderer {
                 e.mesh.vertex_buffer.size() + e.mesh.index_buffer.as_ref().map_or(0, |b| b.size())
             })
             .sum()
+    }
+
+    /// Bytes in the vertex and index buffers of every mesh the device's
+    /// renderers share, each counted once: with
+    /// [`set_share_geometry`](Self::set_share_geometry) on everywhere, the GPU
+    /// memory the device's geometry takes (not counting the buffer pool).
+    pub fn device_geometry_bytes(&self) -> u64 {
+        self.shared.geometry_bytes()
     }
 
     /// Drop the GPU meshes (and UV sets) no render has drawn for
@@ -743,5 +832,16 @@ impl Renderer {
         for k in gone {
             self.uv_cache.remove(&k);
         }
+    }
+}
+
+/// Hand a mesh dropped from the cache to `pool`, unless another renderer on the
+/// device still draws with it.
+fn recycle_mesh(
+    mesh: std::sync::Arc<GpuMesh>,
+    pool: &std::sync::Mutex<super::super::gpu_mesh::BufferPool>,
+) {
+    if let Ok(mesh) = std::sync::Arc::try_unwrap(mesh) {
+        mesh.recycle(pool);
     }
 }

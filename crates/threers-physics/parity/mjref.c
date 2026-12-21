@@ -8,6 +8,9 @@
 //     mjref scene.xml state steps out.txt
 //     mjref scene.xml light steps out.txt
 //     mjref scene.xml octree geom out.txt
+//     mjref scene.xml rayflex steps out.txt
+//     mjref scene.xml lights steps out.txt
+//     mjref scene.xml skins steps out.txt
 //
 // With `perturb`, every qpos is nudged by up to that much at the start
 // (quaternions renormalized): MuJoCo against itself, the scene's noise
@@ -26,6 +29,10 @@
 //
 // The light form is the state form's qpos and qvel alone, for models whose
 // dense inertia matrix would take minutes to write.
+//
+// The rayflex form steps the model, then casts a fixed fan of rays at each
+// flex with mj_rayFlex under each choice of parts: per ray, the flex, the
+// choice, the ray, the distance, the nearest vertex and the normal.
 //
 // The octree form writes what the compiler built for a mesh or sdf geom's
 // mesh: "N i" lines, an octree node's box, children and corner distances;
@@ -48,8 +55,45 @@
 
 #include <mujoco/mujoco.h>
 
+// Exported by the library, not declared in its header.
+void mjv_updateActiveSkin(const mjModel* m, const mjData* d, mjvScene* scn, const mjvOption* opt);
+
 // Actuator k's control at time t: a slow sine per actuator, inside its
 // control range when it has one.
+// Load a scene. What MJCF cannot say and the spec can is set from custom
+// numerics before compiling: `flex_viscosity:NAME` (a particle flex's SPH
+// viscosity, `mjsFlex.viscosity`).
+static mjModel* load(const char* path, char* error, int nerror) {
+  mjSpec* spec = mj_parseXML(path, NULL, error, nerror);
+  if (!spec) {
+    return NULL;
+  }
+  const char* prefix = "flex_viscosity:";
+  for (mjsElement* el = mjs_firstElement(spec, mjOBJ_NUMERIC); el;
+       el = mjs_nextElement(spec, el)) {
+    const char* name = mjs_getString(mjs_getName(el));
+    if (strncmp(name, prefix, strlen(prefix))) {
+      continue;
+    }
+    mjsElement* fl = mjs_findElement(spec, mjOBJ_FLEX, name + strlen(prefix));
+    const mjsNumeric* num = mjs_asNumeric(el);
+    double v[1];
+    if (!fl || mjs_getDouble(num->data, NULL) == NULL) {
+      snprintf(error, nerror, "%s: no such flex, or no value", name);
+      mj_deleteSpec(spec);
+      return NULL;
+    }
+    v[0] = mjs_getDouble(num->data, NULL)[0];
+    mjs_asFlex(fl)->viscosity = v[0];
+  }
+  mjModel* m = mj_compile(spec, NULL);
+  if (!m) {
+    snprintf(error, nerror, "%s", mjs_getError(spec));
+  }
+  mj_deleteSpec(spec);
+  return m;
+}
+
 static double parity_ctrl(const mjModel* m, int k, double t) {
   double s = sin(2.0 * mjPI * 0.5 * (k + 1) * t);
   if (m->actuator_ctrllimited[k]) {
@@ -97,7 +141,7 @@ int main(int argc, char** argv) {
   // The scene as MuJoCo's binary model (mj_saveModel), for the MJB reader.
   if (argc == 4 && !strcmp(argv[2], "mjb")) {
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -118,7 +162,7 @@ int main(int argc, char** argv) {
   }
   if (argc == 5 && !strcmp(argv[2], "octree")) {
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -162,7 +206,7 @@ int main(int argc, char** argv) {
   }
   if (argc == 4 && !strcmp(argv[2], "bodies")) {
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -171,9 +215,148 @@ int main(int argc, char** argv) {
     mj_deleteModel(m);
     return r;
   }
+  if (argc == 5 && !strcmp(argv[2], "skins")) {
+    char error[1000] = "";
+    mjModel* m = load(argv[1], error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    mjvScene scn;
+    mjv_defaultScene(&scn);
+    mjv_makeScene(m, &scn, 100);
+    mjvOption opt;
+    mjv_defaultOption(&opt);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s <= steps; s++) {
+      if (s > 0) {
+        for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+        mj_step(m, d);
+      }
+      mj_forward(m, d);
+      mjv_updateActiveSkin(m, d, &scn, &opt);
+      fprintf(f, "%d", s);
+      for (int i = 0; i < 3 * m->nskinvert; i++) fprintf(f, " %.9g", scn.skinvert[i]);
+      for (int i = 0; i < 3 * m->nskinvert; i++) fprintf(f, " %.9g", scn.skinnormal[i]);
+      fprintf(f, "\n");
+    }
+    fclose(f);
+    mjv_freeScene(&scn);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+
+  if (argc == 5 && !strcmp(argv[2], "lights")) {
+    char error[1000] = "";
+    mjModel* m = load(argv[1], error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s <= steps; s++) {
+      if (s > 0) {
+        for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+        mj_step(m, d);
+      }
+      mj_forward(m, d);
+      fprintf(f, "%d", s);
+      for (int i = 0; i < 3 * m->nlight; i++) fprintf(f, " %.17g", d->light_xpos[i]);
+      for (int i = 0; i < 3 * m->nlight; i++) fprintf(f, " %.17g", d->light_xdir[i]);
+      fprintf(f, "\n");
+    }
+    fclose(f);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+
+  if (argc == 5 && !strcmp(argv[2], "rayflex")) {
+    char error[1000] = "";
+    mjModel* m = load(argv[1], error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    mjData* d = mj_makeData(m);
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    if (m->nkey > 0) mj_resetDataKeyframe(m, d, 0);
+    int steps = atoi(argv[3]);
+    for (int s = 0; s < steps; s++) {
+      for (int k = 0; k < m->nu; k++) d->ctrl[k] = parity_ctrl(m, k, d->time);
+      mj_step(m, d);
+    }
+    mj_forward(m, d);
+    // vert, edge, face, skin, layer
+    static const int parts[7][5] = {{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0},
+                                    {0, 0, 1, 0, 1}, {0, 0, 0, 1, 0}, {1, 1, 1, 0, 0},
+                                    {1, 0, 0, 1, 0}};
+    for (int fl = 0; fl < m->nflex; fl++) {
+      const mjtNum* x = d->flexvert_xpos + 3*m->flex_vertadr[fl];
+      int n = m->flex_vertnum[fl];
+      mjtNum c[3] = {0, 0, 0}, lo[3], hi[3];
+      for (int i = 0; i < n; i++) {
+        for (int j = 0; j < 3; j++) {
+          c[j] += x[3*i+j];
+          if (i == 0 || x[3*i+j] < lo[j]) lo[j] = x[3*i+j];
+          if (i == 0 || x[3*i+j] > hi[j]) hi[j] = x[3*i+j];
+        }
+      }
+      mjtNum e = 0;
+      for (int j = 0; j < 3; j++) {
+        c[j] /= n;
+        if ((hi[j] - lo[j]) / 2 > e) e = (hi[j] - lo[j]) / 2;
+      }
+      e += m->flex_radius[fl];
+      for (int p = 0; p < 7; p++) {
+        for (int k = 0; k < 98; k++) {
+          int r = k % 49;
+          mjtNum a = (mjtNum)(r % 7 - 3) / 3 * 0.8, b = (mjtNum)(r / 7 - 3) / 3 * 0.8;
+          mjtNum pnt[3], vec[3];
+          if (k < 49) {
+            pnt[0] = c[0] + e*a; pnt[1] = c[1] + e*b; pnt[2] = c[2] + e*2;
+            vec[0] = 0.05*a; vec[1] = -0.03*b; vec[2] = -1;
+          } else {
+            pnt[0] = c[0] + e*2; pnt[1] = c[1] + e*a; pnt[2] = c[2] + e*b;
+            vec[0] = -1; vec[1] = 0.02*b; vec[2] = 0.04*a;
+          }
+          int vid;
+          mjtNum nrm[3];
+          mjtNum dist = mj_rayFlex(m, d, parts[p][4], parts[p][0], parts[p][1], parts[p][2],
+                                   parts[p][3], fl, pnt, vec, &vid, nrm);
+          fprintf(f, "%d %d %d %.17g %d %.17g %.17g %.17g\n", fl, p, k, dist, vid,
+                  nrm[0], nrm[1], nrm[2]);
+        }
+      }
+    }
+    fclose(f);
+    mj_deleteData(d);
+    mj_deleteModel(m);
+    return 0;
+  }
+
   if (argc == 5 && !strcmp(argv[2], "inverse")) {
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -205,7 +388,7 @@ int main(int argc, char** argv) {
   if (argc == 5 && (!strcmp(argv[2], "state") || !strcmp(argv[2], "light"))) {
     int light = !strcmp(argv[2], "light");
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -284,7 +467,7 @@ int main(int argc, char** argv) {
   }
   if (argc == 5 && !strcmp(argv[2], "contacts")) {
     char error[1000] = "";
-    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    mjModel* m = load(argv[1], error, sizeof(error));
     if (!m) {
       fprintf(stderr, "%s: %s\n", argv[1], error);
       return 1;
@@ -326,7 +509,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   char error[1000] = "";
-  mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+  mjModel* m = load(argv[1], error, sizeof(error));
   if (!m) {
     fprintf(stderr, "%s: %s\n", argv[1], error);
     return 1;

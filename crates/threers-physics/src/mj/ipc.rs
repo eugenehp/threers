@@ -34,7 +34,24 @@ const WS_TOL: f64 = 1e-8;
 /// A pair rests while its gap exceeds its standoff by this part of it.
 const FRIC_REST: f64 = 0.1;
 const ADH_PEAK: f64 = 0.25;
-const ADH_SIDE_COS: f64 = 0.2;
+/// One-sided adhesion's C¹ taper: no weight at or below this cosine
+/// between the face and the contact, full weight from `ADH_SIDE_COS_HI`
+/// (`IPC_ADH_SIDE_COS_LO`, `_HI`).
+const ADH_SIDE_COS_LO: f64 = 0.0;
+const ADH_SIDE_COS_HI: f64 = 0.4;
+
+/// `ipc_adhSideWeight`: the smoothstep between the two.
+fn adh_side_weight(cos_align: f64) -> f64 {
+    let (lo, hi) = (ADH_SIDE_COS_LO, ADH_SIDE_COS_HI);
+    if cos_align <= lo {
+        return 0.0;
+    }
+    if cos_align >= hi {
+        return 1.0;
+    }
+    let t = (cos_align - lo) / (hi - lo);
+    t * t * (3.0 - 2.0 * t)
+}
 const ADH_SELF_COS: f64 = 0.5;
 const ADH_OUTER_CAP: usize = 64;
 const ELASTIC_MU_SCALE: f64 = 20.0;
@@ -1412,10 +1429,23 @@ impl Ctx<'_> {
         let mut mda = smooth::mul_sym(&d.m, &d.m_rows, &da);
         efm::mul_add(d, &mut mda, &da);
         let gauss = h * h * mj_dot(&da, &mda, nv) / 2.0;
+        gauss + self.non_gauss(d, x, &qacc, xfree, aset, adh)
+    }
+
+    /// `ipc_tangentQacc`: the acceleration a tangent velocity means, the
+    /// smooth one on the dofs the step does not own.
+    fn tangent_qacc(&self, d: &Data, w: &[f64]) -> Vec<f64> {
+        (0..self.m.nv).map(|i| if self.l.own[i] { (w[i] - d.qvel[i]) / self.h } else { d.qacc_smooth[i] }).collect()
+    }
+
+    /// `ipc_nonGaussMerit`: the merit's native-constraint, contact and
+    /// adhesion terms at `(x, qacc)`.
+    fn non_gauss(&self, d: &mut Data, x: &[V3], qacc: &[f64], xfree: &[V3], aset: &[Con], adh: Option<&Pull>) -> f64 {
+        let (h, nv) = (self.h, self.m.nv);
         let native = if d.efc_pos.is_empty() {
             0.0
         } else {
-            let ja = constraint::mul_jac(d, nv, &qacc);
+            let ja = constraint::mul_jac(d, nv, qacc);
             let jar: Vec<f64> = ja.iter().zip(&d.efc_aref).map(|(a, b)| a - b).collect();
             h * h * constraint::update(d, &jar)
         };
@@ -1438,7 +1468,7 @@ impl Ctx<'_> {
                 }
             }
         }
-        gauss + native + contact + pull
+        native + contact + pull
     }
 
     /// `ipc_seedLambda`: the vertices' load of the last step shared among
@@ -1558,45 +1588,71 @@ impl Ctx<'_> {
 
     /// `ipc_adhUpdateReach`: how far the broad phase looks for what is
     /// stuck: the radii, the band and the two thresholds.
-    fn reach(&self, adh: Option<&Adh>, pal: &[f64]) -> (Vec<f64>, f64, f64, f64) {
-        let l = self.l;
-        let mut crad = self.rad.clone();
-        let Some(adh) = adh else { return (crad, GHAT, 3.0 * GHAT, GHAT) };
-        let mut most = 0.0;
+    fn reach(&self, adh: Option<&Adh>, pal: &[f64]) -> Option<Vec<f64>> {
+        let (l, m) = (self.l, self.m);
+        let adh = adh?;
+        let mut out = vec![0.0; self.rad.len()];
+        let any1d = l.flist.iter().any(|&f| m.flexes[f].dim == 1);
         for (k, &fi) in l.flist.iter().enumerate() {
-            let f = &self.m.flexes[fi];
+            let f = &m.flexes[fi];
             let off = l.fxadr[k];
+            let (dim_i, ri) = (f.dim, f.radius);
             let da_f = adh.da_flex[k];
-            let da_v = if da_f > adh.da_geom_max { da_f } else { adh.da_geom_max };
+            let da_g = adh.da_geom_max;
+            let da_v = if da_f > da_g { da_f } else { da_g };
+            // The standoff from the midsurface: against geoms, and against
+            // the other flexes it can touch.
+            let st_g = if dim_i == 1 { ri } else { ccd::standoff(ri, DELTACAP) };
+            let mut st_f = st_g;
+            if da_f > 0.0 && ((dim_i >= 2 && ri <= 0.0) || any1d) {
+                for (j, &fj) in l.flist.iter().enumerate() {
+                    if j == k {
+                        continue;
+                    }
+                    let g = &m.flexes[fj];
+                    if f.contype & g.conaffinity == 0 && g.contype & f.conaffinity == 0 {
+                        continue;
+                    }
+                    let (dim_j, rj) = (g.dim, g.radius);
+                    let cand = if dim_i >= 2 && dim_j >= 2 && ri <= 0.0 && rj > 0.0 {
+                        ccd::standoff(rj.min(GHAT), DELTACAP)
+                    } else if dim_i == 1 && dim_j >= 2 {
+                        ri + ccd::standoff(rj, DELTACAP)
+                    } else if dim_i >= 2 && dim_j == 1 {
+                        st_g + rj
+                    } else {
+                        0.0
+                    };
+                    if cand > st_f {
+                        st_f = cand;
+                    }
+                }
+            }
+            let reach_g = if da_g > 0.0 { st_g + da_g } else { 0.0 };
+            let reach_f = if da_f > 0.0 { st_f + da_f } else { 0.0 };
+            let reach_v = if reach_f > reach_g { reach_f } else { reach_g };
             let load = |v: usize| pal[l.pt2vg[off + v]];
             let mut any = false;
             for lv in 0..f.vert0.len() {
                 let bonded = da_v > 0.0 && load(lv) != 0.0;
-                crad[off + lv] = self.rad[off + lv] + if bonded { da_v } else { 0.0 };
+                out[off + lv] = if bonded { reach_v } else { 0.0 };
                 any |= bonded;
             }
-            if !any {
-                continue;
-            }
-            if da_f > 0.0 {
+            // A bonded sticky triangle's corners all reach, so the pairs
+            // that could come between are gathered.
+            if any && da_f > 0.0 {
                 for t in surface(f) {
                     if t.iter().any(|&v| load(v) != 0.0) {
                         for v in t {
-                            let r = self.rad[off + v] + da_f;
-                            if r > crad[off + v] {
-                                crad[off + v] = r;
+                            if reach_f > out[off + v] {
+                                out[off + v] = reach_f;
                             }
                         }
                     }
                 }
             }
-            let st = if f.dim == 1 { f.radius } else { ccd::standoff(f.radius, DELTACAP) };
-            if st + da_v > most {
-                most = st + da_v;
-            }
         }
-        let far = |x: f64| if most > x { most } else { x };
-        (crad, far(GHAT), far(3.0 * GHAT), far(GHAT))
+        Some(out)
     }
 
     /// `ipc_adhPairBonded`.
@@ -1676,9 +1732,13 @@ impl Ctx<'_> {
                 let mut f_flex = 0.0;
                 if pf >= pg && sigma.is_finite() && sigma > 0.0 && da_f > MINVAL && adh.varea[v] > 0.0 {
                     let s = f.exact.adhesionside;
-                    let faces = s == 0 || f.dim != 2 || side(s) * -dot(con.ln, vnrm[v]) > ADH_SIDE_COS;
-                    if faces {
-                        f_flex = sigma * adh.varea[v];
+                    let side_w = if s != 0 && f.dim == 2 {
+                        adh_side_weight(side(s) * -dot(con.ln, vnrm[v]))
+                    } else {
+                        1.0
+                    };
+                    if side_w > 0.0 {
+                        f_flex = sigma * adh.varea[v] * side_w;
                     }
                 }
                 let (mut f_geom, mut da_g) = (0.0, 0.0);
@@ -1755,19 +1815,11 @@ impl Ctx<'_> {
                 {
                     continue;
                 }
-                if s1 > 0.0
-                    && f1.exact.adhesionside != 0
-                    && f1.dim == 2
-                    && side(f1.exact.adhesionside) * -dot(con.ln, vnrm[v]) <= ADH_SIDE_COS
-                {
-                    s1 = 0.0;
+                if s1 > 0.0 && f1.exact.adhesionside != 0 && f1.dim == 2 {
+                    s1 *= adh_side_weight(side(f1.exact.adhesionside) * -dot(con.ln, vnrm[v]));
                 }
-                if s2 > 0.0
-                    && f2.exact.adhesionside != 0
-                    && f2.dim == 2
-                    && side(f2.exact.adhesionside) * dot(con.ln, nt) <= ADH_SIDE_COS
-                {
-                    s2 = 0.0;
+                if s2 > 0.0 && f2.exact.adhesionside != 0 && f2.dim == 2 {
+                    s2 *= adh_side_weight(side(f2.exact.adhesionside) * dot(con.ln, nt));
                 }
                 let (sigma, da) = if s1 > s2 || (s1 == s2 && adh.da_flex[k1] >= adh.da_flex[k2]) {
                     (s1, adh.da_flex[k1])
@@ -2150,18 +2202,20 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
     let (adh, min_adh_da) = cx.adhesion();
     let adh = adh.as_ref();
     let mut topo = Topo::new(m, d, npt, &l.dynamic, &l.flist, &l.fxadr);
-    let (mut radii, mut ghat, mut thresh, thresh_geom) = cx.reach(adh, pal);
+    let mut adh_reach = cx.reach(adh, pal);
+    let (thresh, thresh_geom) = (3.0 * GHAT, GHAT);
     let cand = ccd::candidates(
         m,
         d,
         &Sweep {
             x: &x,
-            radii: &radii,
+            radii: &cx.rad,
             thresh,
             thresh_geom,
             dfrom: &cx.xold,
             dto: &xtil,
-            ghat,
+            ghat: GHAT,
+            adh_reach: adh_reach.as_deref(),
             dynamic: &l.dynamic,
             flist: &l.flist,
             fxadr: &l.fxadr,
@@ -2180,6 +2234,15 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
     // Friction, lagged, for the length of the step.
     let mut saved: Option<(Vec<f64>, Vec<f64>)> = None;
     let mut pull0 = None;
+    // `qacc_smooth` may go unsolved after the friction joins the metric and
+    // the softening adhesion the force, when the primal solver starts from
+    // the warm start and the step owns every dof (`can_skip_smooth`).
+    let nown = l.own.iter().filter(|&&o| o).count();
+    let can_skip_smooth = d.efm.is_some()
+        && efm::can_skip_qacc_smooth(m, d)
+        && nown == nv
+        && !super::sleep::filtering(m, d);
+    let mut fric_skipped = false;
     if !aset.is_empty() {
         cx.init_pairs(&mut aset);
         cx.linearize(d, &topo, &xfree, &mut aset);
@@ -2188,10 +2251,14 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         let before = d.efm.as_ref().map(|e| (e.c.clone(), d.qacc_smooth.clone()));
         if cx.friction(d, &aset, pull0.as_ref()) {
             saved = before;
-            smooth_again(m, d);
-            wtil = free_flight(d);
-            xtil = cx.points(d, &wtil);
-            x = if l.npa == 0 { cx.xold.clone() } else { cx.points(d, &w) };
+            if can_skip_smooth {
+                fric_skipped = true;
+            } else {
+                smooth_again(m, d);
+                wtil = free_flight(d);
+                xtil = cx.points(d, &wtil);
+                x = if l.npa == 0 { cx.xold.clone() } else { cx.points(d, &w) };
+            }
         }
     }
     let restore = |d: &mut Data| {
@@ -2204,7 +2271,7 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         }
     };
     // What the softening adhesion's force is added to for each solve.
-    let base = adh.map(|_| (d.efm.as_ref().map(|e| e.c.clone()), d.qfrc_smooth.clone(), d.qacc_smooth.clone()));
+    let mut base = adh.map(|_| (d.efm.as_ref().map(|e| e.c.clone()), d.qfrc_smooth.clone(), d.qacc_smooth.clone()));
 
     let mut beta = 0.0;
     let (mut stall, mut hold) = (0, 0);
@@ -2221,6 +2288,7 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         });
         let pull = pull.as_ref();
         let mut soft: Option<Vec<f64>> = None;
+        let mut soft_skipped = false;
         if let Some(a) = pull {
             for (c, con) in aset.iter().enumerate() {
                 if a.fmax[c] <= 0.0 || a.da[c] <= MINVAL {
@@ -2238,12 +2306,17 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
                 }
             }
             if let Some(s) = &soft {
+                let metric = d.efm.is_some();
                 let f = match &mut d.efm {
                     Some(e) => &mut e.c,
                     None => &mut d.qfrc_smooth,
                 };
                 f.iter_mut().zip(s).for_each(|(f, s)| *f += s);
-                smooth_again(m, d);
+                if metric && can_skip_smooth {
+                    soft_skipped = true;
+                } else {
+                    smooth_again(m, d);
+                }
             }
         }
         // The working set: the pairs that can push, or pull, at free flight
@@ -2286,7 +2359,30 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             let n = d.efc_pos.len();
             let native = (d.efc_force.clone(), d.efc_state.clone(), d.efc_b.clone());
             publish(d, nv, &rows);
+            // A skipped smooth solve is made now if there are no rows to
+            // start from the warm start for (`mj_fwdConstraintSkip`).
+            let mut smooth_skipped = if soft.is_some() { soft_skipped } else { fric_skipped };
+            if smooth_skipped && d.efc_pos.is_empty() {
+                smooth_again(m, d);
+                if soft.is_none() {
+                    if let Some(b) = &mut base {
+                        b.2.clone_from(&d.qacc_smooth);
+                    }
+                    fric_skipped = false;
+                } else {
+                    soft_skipped = false;
+                }
+                smooth_skipped = false;
+            }
+            let skip = smooth_skipped && !d.efc_pos.is_empty();
+            let prior = d.efm.as_ref().map(|e| e.skip);
+            if skip && let Some(e) = &mut d.efm {
+                e.skip = efm::Skip::All;
+            }
             solver::fwd_constraint_whole(m, d, isl.as_ref());
+            if let (Some(e), Some(p)) = (&mut d.efm, prior) {
+                e.skip = p;
+            }
             qfrc_rows = unpublish(d, nv, n, native);
             if let Some(s) = &soft {
                 qfrc_rows.iter_mut().zip(s).for_each(|(f, s)| *f += s);
@@ -2368,7 +2464,22 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
             x = xprop;
             ls_alpha = 1.0;
         } else {
-            let e0 = cx.merit(d, &x, &w, &xfree, &aset, pull);
+            // With the smooth solve deferred there is no `a*`: the Gauss
+            // term's change is exact from its gradient and curvature at `w`.
+            let mut g0 = Vec::new();
+            let (mut qacc0, mut lin, mut quad) = (Vec::new(), 0.0, 0.0);
+            let e0 = if fric_skipped {
+                qacc0 = cx.tangent_qacc(d, &w);
+                g0 = smooth::mul_sym(&d.m, &d.m_rows, &qacc0);
+                efm::mul_add(d, &mut g0, &qacc0);
+                let e = d.efm.as_ref().unwrap();
+                for i in 0..nv {
+                    g0[i] -= d.qfrc_smooth[i] + e.c[i] + e.ca.as_ref().map_or(0.0, |ca| ca[i]);
+                }
+                cx.non_gauss(d, &x, &qacc0, &xfree, &aset, pull)
+            } else {
+                cx.merit(d, &x, &w, &xfree, &aset, pull)
+            };
             let mut alpha = 1.0;
             let (mut wn, mut xn) = (wprop, xprop);
             for ls in 0..8 {
@@ -2376,7 +2487,24 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
                     wn = (0..nv).map(|i| if l.own[i] { w[i] + alpha * ddw[i] } else { 0.0 }).collect();
                     xn = cx.points(d, &wn);
                 }
-                if cx.merit(d, &xn, &wn, &xfree, &aset, pull) <= e0 + 1e-12 {
+                let de = if fric_skipped {
+                    let qacc_tr = cx.tangent_qacc(d, &wn);
+                    if ls == 0 {
+                        // `wn = w + alpha·ddw` on every dof, so the change scales
+                        // with alpha and the halvings reuse these.
+                        let da: Vec<f64> = (0..nv).map(|i| qacc_tr[i] - qacc0[i]).collect();
+                        let mut mda = smooth::mul_sym(&d.m, &d.m_rows, &da);
+                        efm::mul_add(d, &mut mda, &da);
+                        lin = mj_dot(&da, &g0, nv);
+                        quad = mj_dot(&da, &mda, nv) / 2.0;
+                    }
+                    let deg = h * h * alpha * (lin + alpha * quad);
+                    let etr = cx.non_gauss(d, &xn, &qacc_tr, &xfree, &aset, pull);
+                    deg + (etr - e0)
+                } else {
+                    cx.merit(d, &xn, &wn, &xfree, &aset, pull) - e0
+                };
+                if de <= 1e-12 {
                     break;
                 }
                 alpha /= 2.0;
@@ -2400,19 +2528,20 @@ fn advance(m: &Model, d: &mut Data, l: &Layout, pal: &mut [f64], age: &mut [i32]
         age_step(age, &aset, &l.pt2vg);
         let dxp: Vec<V3> = (0..npt).map(|v| if l.dynamic[v] { sub(x[v], xfree[v]) } else { [0.0; 3] }).collect();
         if adh.is_some() {
-            (radii, ghat, thresh, _) = cx.reach(adh, pal);
+            adh_reach = cx.reach(adh, pal);
         }
         let cand = ccd::candidates(
             m,
             d,
             &Sweep {
                 x: &xfree,
-                radii: &radii,
+                radii: &cx.rad,
                 thresh,
-                thresh_geom: thresh,
+                thresh_geom,
                 dfrom: &xfree,
                 dto: &x,
-                ghat,
+                ghat: GHAT,
+                adh_reach: adh_reach.as_deref(),
                 dynamic: &l.dynamic,
                 flist: &l.flist,
                 fxadr: &l.fxadr,

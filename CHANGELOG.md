@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Renderers on one device share their geometry uploads: a mesh's vertex and index buffers, its uv sets, morph targets and skinning attributes, and the buffer pool, so a scene drawn by several renderers (a bloom's, a pipeline warm-up) uploads each mesh once (#8). `Renderer::set_share_geometry` / `renderer.shareGeometry` turns it off for one renderer; `Renderer::device_geometry_bytes` counts the shared meshes once. `set_buffer_pool_bytes` and `buffer_pool_stats` now apply to the device's pool.
+- A `ShaderMaterial` with a vertex stage of its own draws `Points` with it: one record a point and six corners each from `vertex_index`, as the built-in point shader does (#7).
+- Opaque pipelines draw with no blend state rather than `BlendState::REPLACE`. On Apple GPUs an enabled blend state cost a lit, shadowed scene its hidden-surface removal: about 10× the main pass's GPU time in a 190-layer test on an M4 Pro (#5).
 - Every device the crate creates (headless, window, browser) asks for the
   compression families, 16-bit unorm and float filtering the adapter has
   (`gpu::TEXTURE_FEATURES`). Windows and the browser asked for none, so BC
@@ -91,6 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A skinned geometry's joints and weights were never re-read after its vertices changed.
 - The path tracer kept a stale scene when only a light's colour (point, spot and hemisphere lights; the green or blue of the others), direction, distance or decay changed.
 - MJCF height fields given by `elevation` are read top row first, as MuJoCo reads them (they were upside down).
 - MJCF: the `multiccd` and `island` flags are MuJoCo disable flags, on unless the file turns them off (they were read as off).

@@ -1,0 +1,29 @@
+<mujoco model="flex_viscosity_euler">
+  <!-- SPH viscosity of particle flexes (dim 0, Monaghan's central Laplacian
+       over a cubic spline reaching four radii), under Euler: explicit, each pair clipped by the Gershgorin bound where a step would be unstable (the honey).
+       MJCF has no attribute for it: the custom numerics set mjsFlex.viscosity
+       (mjref through the spec, the parity test through FlexExact). Two
+       blobs fall into a tilted tray and slosh. -->
+  <option timestep="0.002"/>
+  <custom>
+    <numeric name="flex_viscosity:water" data="0.004"/>
+    <numeric name="flex_viscosity:honey" data="3"/>
+  </custom>
+  <worldbody>
+    <body name="tray" euler="6 4 0">
+      <geom type="box" size=".2 .15 .01"/>
+      <geom type="box" size=".01 .15 .05" pos=".21 0 .04"/>
+      <geom type="box" size=".01 .15 .05" pos="-.21 0 .04"/>
+      <geom type="box" size=".2 .01 .05" pos="0 .16 .04"/>
+      <geom type="box" size=".2 .01 .05" pos="0 -.16 .04"/>
+    </body>
+    <flexcomp name="water" type="grid" dim="0" count="4 4 3" spacing="0.0232 0.0231 0.0233" pos="-0.08 0.01 0.09"
+              radius="0.01" mass="0.05">
+      <contact selfcollide="auto" solref="0.01 1"/>
+    </flexcomp>
+    <flexcomp name="honey" type="grid" dim="0" count="3 3 3" spacing="0.0234 0.0232 0.0233" pos="0.09 -0.02 0.12"
+              radius="0.0101" mass="0.03">
+      <contact selfcollide="auto" solref="0.01 1"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

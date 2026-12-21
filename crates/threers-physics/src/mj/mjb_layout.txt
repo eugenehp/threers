@@ -360,6 +360,7 @@ PTR flex_stiffness mjtNum 8 nflexstiffness 1
 PTR flex_bending mjtNum 8 nflexbending 1
 PTR efmC_perm int 4 nefmCvert 1
 PTR flex_damping mjtNum 8 nflex 1
+PTR flex_viscosity mjtNum 8 nflex 1
 PTR flex_yield mjtNum 8 nflex 2
 PTR flex_edgestiffness mjtNum 8 nflex 1
 PTR flex_edgedamping mjtNum 8 nflex 1
@@ -447,6 +448,7 @@ PTR tex_height int 4 ntex 1
 PTR tex_width int 4 ntex 1
 PTR tex_nchannel int 4 ntex 1
 PTR tex_adr mjtSize 8 ntex 1
+PTR tex_datanum mjtSize 8 ntex 1
 PTR tex_data mjtByte 1 ntexdata 1
 PTR tex_pathadr int 4 ntex 1
 PTR tex_contenttypeadr int 4 ntex 1

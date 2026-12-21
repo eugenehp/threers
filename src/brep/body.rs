@@ -837,9 +837,16 @@ impl Body {
     /// not watertight where it is split; keep [`Self::tessellate`] for
     /// printing and booleans.
     pub fn tessellate_shaded(&self, tolerance: f64, crease_angle: f64) -> (BufferGeometry, BodyReport) {
+        let (g, report, _) = self.tessellate_shaded_faces(tolerance, crease_angle);
+        (g, report)
+    }
+
+    /// As [`Self::tessellate_shaded`], with the face each triangle came from
+    /// (an index into [`Body::faces`]), so a caller can colour or pick by face.
+    pub fn tessellate_shaded_faces(&self, tolerance: f64, crease_angle: f64) -> (BufferGeometry, BodyReport, Vec<u32>) {
         let (g, report, triangle_face) = self.tessellate_faces(tolerance);
         let (Some(pos), Some(index)) = (g.get_attribute("position"), g.index.as_ref()) else {
-            return (g, report);
+            return (g, report, triangle_face);
         };
         let p = |i: u32| [pos.array[i as usize * 3] as f64, pos.array[i as usize * 3 + 1] as f64, pos.array[i as usize * 3 + 2] as f64];
         // Each triangle corner's normal from its own face's surface, falling
@@ -906,7 +913,7 @@ impl Body {
         out.set_attribute("position", BufferAttribute::new(out_pos, 3));
         out.set_attribute("normal", BufferAttribute::new(normals, 3));
         out.set_index(out_index);
-        (out, report)
+        (out, report, triangle_face)
     }
 
     fn tessellate_faces(&self, tolerance: f64) -> (BufferGeometry, BodyReport, Vec<u32>) {
@@ -1145,6 +1152,58 @@ impl Body {
 
         // One simple polygon covering the face, holes spliced in.
         let hole_uv: Vec<Vec<[f64; 2]>> = holes.iter().map(|h| undoubled(&h.uv)).collect();
+
+        // A big planar face (a circuit board with its holes, thousands of
+        // points) by mapbox earcut, O(n log n): the bridging clip below walks
+        // the ring per ear and takes minutes there. A plane needs none of the
+        // clip's care about chords along curved rims.
+        let total = outer.uv.len() + hole_uv.iter().map(|h| h.len()).sum::<usize>();
+        if matches!(surface, Surface::Plane { .. }) && (total > 300 || hole_uv.len() > 3) {
+            let mut data: Vec<f64> = Vec::with_capacity(total * 2);
+            let mut starts: Vec<usize> = Vec::new();
+            let mut ids: Vec<u32> = Vec::with_capacity(total);
+            let mut name = |uv: [f64; 2], v: Option<usize>, data: &mut Vec<f64>, ids: &mut Vec<u32>| {
+                data.extend_from_slice(&uv);
+                ids.push(match v.filter(|vi| *vi < emitted.len()) {
+                    Some(vi) => emitted[vi],
+                    None => {
+                        let p = surface.point(uv[0], uv[1]);
+                        let mut n = surface.normal(uv[0], uv[1]).unwrap_or([0.0, 0.0, 1.0]);
+                        if face.flipped {
+                            n = v3::scale(n, -1.0);
+                        }
+                        positions.extend_from_slice(&[p[0] as f32, p[1] as f32, p[2] as f32]);
+                        normals.extend_from_slice(&[n[0] as f32, n[1] as f32, n[2] as f32]);
+                        (positions.len() / 3 - 1) as u32
+                    }
+                });
+            };
+            for (k, &uv) in outer.uv.iter().enumerate() {
+                name(uv, outer.vertices.get(k).copied(), &mut data, &mut ids);
+            }
+            for (h, uv) in holes.iter().zip(&hole_uv) {
+                starts.push(ids.len());
+                for (k, &p) in uv.iter().enumerate() {
+                    name(p, h.vertices.get(k).copied(), &mut data, &mut ids);
+                }
+            }
+            let tris = crate::curves::shapes::earcut::triangulate(&data, &starts, 2);
+            for t in tris.chunks(3) {
+                let q = |i: u32| [data[i as usize * 2], data[i as usize * 2 + 1]];
+                let (a, b, c) = (q(t[0]), q(t[1]), q(t[2]));
+                let ccw = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]) >= 0.0;
+                let (i, j, k) = (ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize]);
+                if i == j || j == k || k == i {
+                    continue;
+                }
+                if ccw != face.flipped {
+                    indices.extend_from_slice(&[i, j, k]);
+                } else {
+                    indices.extend_from_slice(&[i, k, j]);
+                }
+            }
+            return true;
+        }
         // Where no bridge can be found, the loops as they are, for the
         // triangulation below that needs none.
         let bridged = bridge_holes(&outer.uv, &hole_uv);
@@ -1604,6 +1663,12 @@ fn refine_on_surface(
     positions: &mut Vec<f32>,
     normals: &mut Vec<f32>,
 ) -> Vec<[u32; 3]> {
+    // A plane is flat between any three of its points: nothing to refine, and
+    // the boundary tests below, a walk of the ring per triangle edge, are
+    // quadratic in it: minutes on a circuit board's face with its holes.
+    if matches!(surface, Surface::Plane { .. }) {
+        return tris.iter().map(|t| [ring[t[0]], ring[t[1]], ring[t[2]]]).collect();
+    }
     let mut uv: Vec<[f64; 2]> = ring_uv.to_vec();
     let mut id: Vec<u32> = ring.to_vec();
     let mut faces: Vec<[usize; 3]> = tris.to_vec();

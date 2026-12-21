@@ -2884,8 +2884,9 @@ fn pgs(m: &Model, d: &mut Data, whole: Option<(&[usize], usize)>) {
                 .map(|i| (force[i] - momentum[i]) * (momentum[i] - prev[i]))
                 .sum::<f64>()
                 < 0.0;
+        // One plain sweep (beta 0) after a restart before extrapolating again.
         if restart {
-            nest_k = 0;
+            nest_k = 1;
         } else {
             nest_k += 1;
         }

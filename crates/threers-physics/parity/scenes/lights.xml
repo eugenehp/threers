@@ -1,0 +1,32 @@
+<mujoco model="lights">
+  <!-- Lights placed by mj_camlight: fixed to a swinging body, tracking it
+       or its subtree's centre of mass, aimed at a body or a subtree's
+       centre, in frames, a scaled frame and a fused static body. -->
+  <compiler fusestatic="true"/>
+  <option timestep="0.002"/>
+  <worldbody>
+    <light name="sun" directional="true" pos="0 0 3" dir="1 .2 -1"/>
+    <frame pos=".1 0 0" euler="0 0 30">
+      <light name="framed" pos=".2 .1 2" dir="0 .3 -1" mode="targetbody" target="tip"/>
+    </frame>
+    <body name="arm" pos="0 0 1">
+      <joint name="h" type="hinge" axis="0 1 0" damping=".02"/>
+      <geom type="capsule" fromto="0 0 0 .3 0 0" size=".02"/>
+      <light name="lamp" pos=".1 0 .05" dir="0 0 -1"/>
+      <light name="follow" pos=".1 .2 .3" dir="1 0 -1" mode="track"/>
+      <light name="follow_com" pos="0 .2 .3" mode="trackcom"/>
+      <body name="tip" pos=".3 0 0">
+        <joint name="t" type="hinge" axis="0 0 1" damping=".01"/>
+        <geom type="sphere" size=".04"/>
+        <body name="cap" pos=".05 0 0" euler="20 0 0">
+          <geom type="box" size=".01 .01 .01"/>
+          <light name="fused" pos="0 0 .02" dir="0 1 -1"/>
+        </body>
+      </body>
+    </body>
+    <frame pos="0 .5 1.5" scale="2">
+      <light name="scaled" pos=".1 0 .1" dir="0 0 -1" mode="targetbodycom" target="arm" attenuation="1 .1 .05" range="4"/>
+    </frame>
+  </worldbody>
+  <keyframe><key qpos=".5 .3"/></keyframe>
+</mujoco>

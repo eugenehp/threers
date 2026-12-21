@@ -658,11 +658,6 @@ impl Renderer {
                         | Topology::SkinnedAlpha
                 )
             }
-            /// One instance per point, a quad each, read from the geometry's
-            /// own vertex buffer.
-            fn is_points(self) -> bool {
-                matches!(self, Topology::Point | Topology::PointAlpha)
-            }
             /// One instance per line segment, read two vertices at a time.
             fn is_wide_lines(self) -> bool {
                 matches!(self, Topology::WideLine | Topology::WideLineAlpha)
@@ -775,6 +770,9 @@ impl Renderer {
             skin_idx: usize,
             /// Index into `shader_data` for Topology::Custom.
             shader_idx: usize,
+            /// Drawn a quad a point, six corners an instance: `Points`, under
+            /// the built-in point pipeline or a `ShaderMaterial`'s own stage.
+            point_quads: bool,
             /// The part of the index (vertices, unindexed) this draw covers —
             /// a group and/or the draw range, three.js's `renderBufferDirect`
             /// clipping. `None` is the whole geometry.
@@ -818,6 +816,9 @@ impl Renderer {
             /// the custom columns at `custom_buf` in slot 2.
             instanced: bool,
             custom_buf: usize,
+            /// Drawn from `Points`: the mesh's buffer a record a point, six
+            /// corners each (`custom_vertex_buffers`).
+            points: bool,
         }
         impl ShaderDrawData {
             fn sm(&self) -> &crate::materials::ShaderMaterial {
@@ -1034,6 +1035,7 @@ impl Renderer {
             DrawMesh {
                 key,
                 topology,
+                point_quads: false,
                 material: if displacement[1] != 0.0 || slots.displacement_map.is_some() {
                     std::ptr::null()
                 } else {
@@ -1396,6 +1398,7 @@ impl Renderer {
                                 material: Arc::clone(material),
                                 instanced: false,
                                 custom_buf: 0,
+                                points: false,
                             });
                         }
                         // Route transparent PhysicalMaterials to single-layer glass
@@ -1467,7 +1470,8 @@ impl Renderer {
                     let blended = ls.material.transparent();
                     if width > 1.0 || (blended && width > 0.0 && width < 1.0) {
                         let key = geom_cache_key(&ls.geometry);
-                        if let Some(e) = self.geom_cache.get_mut(&key) {
+                        if let Some(e) = self.geom_cache.get(&key) {
+                            // Once for every renderer sharing the mesh.
                             e.mesh.ensure_segments(&self.device, &ls.geometry);
                         }
                         let topology = if blended {
@@ -1510,6 +1514,31 @@ impl Renderer {
                     d.shininess_or_near = p.material.point_size() * self.pixel_ratio();
                     d.metalness = p.material.point_size_attenuation() as u32 as f32;
                     d.cast_shadow = false;
+                    d.point_quads = true;
+                    // A `ShaderMaterial` with a vertex stage of its own draws
+                    // with it: one record a point, six corners each, as
+                    // `vs_points` reads them. Without one, the built-in point
+                    // shader draws it, as before.
+                    if let Material::Shader(sm) = &*p.material
+                        && sm.vertex.is_some()
+                    {
+                        let hash = self.custom_cache.shader_hash(sm)
+                            ^ POINTS_CUSTOM_SALT
+                            ^ if sm.alpha_to_coverage {
+                                COVERAGE_CUSTOM_SALT
+                            } else {
+                                0
+                            };
+                        let transparent = sm.transparent || sm.opacity < 1.0;
+                        d.topology = Topology::Custom(hash, transparent, sm.screen_space, sm.side);
+                        d.shader_idx = shader_data.len();
+                        shader_data.push(ShaderDrawData {
+                            material: Arc::clone(&p.material),
+                            instanced: false,
+                            custom_buf: 0,
+                            points: true,
+                        });
+                    }
                     draws.push(d);
                 }
                 ObjectKind::Sprite(sprite) => {
@@ -1538,6 +1567,7 @@ impl Renderer {
                     draws.push(DrawMesh {
                         key: std::ptr::null::<BufferGeometry>(),
                         topology: Topology::Sprite,
+                        point_quads: false,
                         material: std::ptr::null(),
                         visible_instances: 1,
                         batched: 0,
@@ -1771,6 +1801,7 @@ impl Renderer {
                                 material: Arc::clone(material),
                                 instanced: true,
                                 custom_buf,
+                                points: false,
                             });
                         }
                         draws.push(d);
@@ -1811,8 +1842,16 @@ impl Renderer {
                         d
                     };
                     let key = geom_cache_key(&sm.geometry);
-                    // Upload joints+weights to slot-1 vertex buffer (cached per-geometry).
-                    if !self.skin_attr_cache.contains_key(&key) {
+                    // Upload joints+weights to slot-1 vertex buffer (cached
+                    // per vertex version, and shared with the device's other
+                    // renderers).
+                    let ver = sm.geometry.vertex_version;
+                    if !self.skin_attr_cache.get(&key).is_some_and(|(v, _)| *v == ver)
+                        && let Some(b) = self.shared.skin_attrs(&sm.geometry)
+                    {
+                        self.skin_attr_cache.insert(key, (ver, b));
+                    }
+                    if !self.skin_attr_cache.get(&key).is_some_and(|(v, _)| *v == ver) {
                         let joints = sm.geometry.get_attribute("joint");
                         let weights = sm.geometry.get_attribute("weight");
                         let (Some(j), Some(w)) = (joints, weights) else {
@@ -1840,7 +1879,8 @@ impl Renderer {
                                 usage: wgpu::BufferUsages::VERTEX,
                             },
                         );
-                        self.skin_attr_cache.insert(key, buf);
+                        let buf = self.shared.publish_skin_attrs(&sm.geometry, Arc::new(buf));
+                        self.skin_attr_cache.insert(key, (ver, buf));
                     }
                     // Upload bone matrices (per-frame, per-skinned-mesh).
                     //
@@ -3692,6 +3732,7 @@ impl Renderer {
                         &sm.fragment,
                         vertex,
                         sd.instanced,
+                        sd.points,
                         shadow_cull(d.shadow_side),
                         compact,
                     )
@@ -3853,7 +3894,7 @@ impl Renderer {
                         // the bones and the joint/weight buffer.
                         let (Some(bg), Some(attrs)) = (
                             skin_data.get(d.skin_idx).and_then(|s| s.bg.as_ref()),
-                            self.skin_attr_cache.get(&d.key),
+                            self.skin_attr_cache.get(&d.key).map(|(_, b)| &**b),
                         ) else {
                             continue;
                         };
@@ -4047,6 +4088,7 @@ impl Renderer {
                         screen_space,
                         side,
                         sd.instanced,
+                        sd.points,
                         1,
                         sm.alpha_to_coverage,
                         &mut self.state_pipelines,
@@ -4081,6 +4123,7 @@ impl Renderer {
                         screen_space,
                         side,
                         sd.instanced,
+                        sd.points,
                         1,
                         sm.alpha_to_coverage,
                         &mut self.state_pipelines,
@@ -4110,6 +4153,7 @@ impl Renderer {
                         screen_space,
                         side,
                         sd.instanced,
+                        sd.points,
                         self.msaa_samples,
                         sm.alpha_to_coverage,
                         &mut self.state_pipelines,
@@ -4777,7 +4821,7 @@ impl Renderer {
                         enc!(set_bind_group(1, bg, &[]));
                     }
                     enc!(set_bind_group(2, &*self.per_mesh[i].2, &[]));
-                    if let Some(skin_attrs) = self.skin_attr_cache.get(&d.key) {
+                    if let Some(skin_attrs) = self.skin_attr_cache.get(&d.key).map(|(_, b)| &**b) {
                         enc!(set_vertex_buffer(1, skin_attrs.slice(..)));
                     }
                 } else if let Topology::Custom(..) = d.topology {
@@ -4805,10 +4849,10 @@ impl Renderer {
                 // an index span, or a vertex span, two to a segment — the segment's
                 // start through slot 0 and its end a vertex further through slot 1.
                 if d.topology.is_wide_lines() {
-                    let Some(buf) = &gm.segment_buffer else {
+                    let Some((buf, segment_vertices)) = gm.segments() else {
                         continue;
                     };
-                    let span = draw_span(d.range, gm.segment_vertices);
+                    let span = draw_span(d.range, segment_vertices);
                     let segs = span.start / 2..span.end / 2;
                     if segs.is_empty() {
                         continue;
@@ -4820,7 +4864,7 @@ impl Renderer {
                 }
                 enc!(set_vertex_buffer(0, gm.vertex_buffer.slice(..)));
                 // Points: a quad's six corners for each point in the range.
-                if d.topology.is_points() {
+                if d.point_quads {
                     enc!(draw(0..6, draw_span(d.range, gm.vertex_count)));
                     continue;
                 }
@@ -4856,10 +4900,13 @@ impl Renderer {
                                 None => (None, 0..0),
                             }
                         }
-                        None => (gm.wire_index_buffer.as_ref(), 0..gm.wire_index_count),
+                        None => match gm.wire_indices() {
+                            Some((buf, n)) => (Some(buf), 0..n),
+                            None => (None, 0..0),
+                        },
                     }
                 } else {
-                    (gm.index_buffer.as_ref(), draw_span(d.range, gm.index_count))
+                    (gm.index_buffer.as_deref(), draw_span(d.range, gm.index_count))
                 };
                 if let Some(ib) = ib_opt {
                     enc!(set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32));
@@ -5096,7 +5143,7 @@ impl Renderer {
                             else {
                                 continue;
                             };
-                            let Some(skin_attrs) = self.skin_attr_cache.get(&d.key) else {
+                            let Some((_, skin_attrs)) = self.skin_attr_cache.get(&d.key) else {
                                 continue;
                             };
                             enc2!(set_bind_group(1, bg, &[]));
@@ -5120,10 +5167,10 @@ impl Renderer {
                         // an index span, or a vertex span, two to a segment — the segment's
                         // start through slot 0 and its end a vertex further through slot 1.
                         if d.topology.is_wide_lines() {
-                            let Some(buf) = &gm.segment_buffer else {
+                            let Some((buf, segment_vertices)) = gm.segments() else {
                                 continue;
                             };
-                            let span = draw_span(d.range, gm.segment_vertices);
+                            let span = draw_span(d.range, segment_vertices);
                             let segs = span.start / 2..span.end / 2;
                             if segs.is_empty() {
                                 continue;
@@ -5134,7 +5181,7 @@ impl Renderer {
                             continue;
                         }
                         enc2!(set_vertex_buffer(0, gm.vertex_buffer.slice(..)));
-                        if d.topology.is_points() {
+                        if d.point_quads {
                             enc2!(draw(0..6, draw_span(d.range, gm.vertex_count)));
                             continue;
                         }
@@ -5562,7 +5609,7 @@ impl Renderer {
                 if skinned {
                     let (Some(bg), Some(attrs)) = (
                         skin_data.get(d.skin_idx).and_then(|s| s.bg.as_ref()),
-                        self.skin_attr_cache.get(&d.key),
+                        self.skin_attr_cache.get(&d.key).map(|(_, b)| &**b),
                     ) else {
                         continue;
                     };
@@ -6175,6 +6222,10 @@ impl Renderer {
                     let gm = &self.geom_cache[&d.key].mesh;
                     gp.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
                     let sdd = &shader_data[d.shader_idx];
+                    if sdd.points {
+                        gp.draw(0..6, draw_span(d.range, gm.vertex_count));
+                        continue;
+                    }
                     let instances = if sdd.instanced {
                         gp.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
                         gp.set_vertex_buffer(2, instance_buffers[sdd.custom_buf].slice(..));
@@ -6329,10 +6380,10 @@ impl Renderer {
                     // an index span, or a vertex span, two to a segment — the segment's
                     // start through slot 0 and its end a vertex further through slot 1.
                     if d.topology.is_wide_lines() {
-                        let Some(buf) = &gm.segment_buffer else {
+                        let Some((buf, segment_vertices)) = gm.segments() else {
                             continue;
                         };
-                        let span = draw_span(d.range, gm.segment_vertices);
+                        let span = draw_span(d.range, segment_vertices);
                         let segs = span.start / 2..span.end / 2;
                         if segs.is_empty() {
                             continue;
@@ -6343,7 +6394,7 @@ impl Renderer {
                         continue;
                     }
                     op.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
-                    if d.topology.is_points() {
+                    if d.point_quads {
                         op.draw(0..6, draw_span(d.range, gm.vertex_count));
                         continue;
                     }

@@ -318,7 +318,10 @@ marching cubes for its mass and hull; primitive- and mesh-vs-SDF as
 actuators (the built-in `<pid>` with several inputs, `<dcmotor>` with
 its controller, inductance, cogging, thermal and LuGre states, the `<orientation>` SO(3) servo on a
 ball joint or a site pair, `dampratio`, `inheritrange`, `actearly`, actuator
-`armature` and `damping`), polynomial joint springs and dampers, delays
+`armature` and `damping`, and the `user` dynamics, gain and bias, which a
+program computes through `Model::callbacks` and which, as in MuJoCo, hold
+the activation, give 1 and give 0 without one), polynomial joint springs
+and dampers, delays
 (`delay`, `nsample`, `interp` on actuators and sensors, sensor `interval`s, from MuJoCo's history
 buffers), the state API, Jacobians of named frames, `mjd_transitionFD` and
 `mjd_inverseFD` (`mj::api`), and `mj_step`'s reset on a bad state,
@@ -382,7 +385,12 @@ and MuJoCo's humanoid — has MuJoCo's trajectory beside it (`parity/golden`,
 written by `scripts/parity-reference.sh /path/to/mujoco`). MuJoCo is built
 for it with `-ffp-contract=off`: left to itself the compiler fuses
 multiply-adds on arm64, and the goldens would hold one compiler's rounding
-rather than MuJoCo's source arithmetic. `parity/inverse.txt` adds inverse
+rather than MuJoCo's source arithmetic. The reference is MuJoCo's upstream
+`main` (4.2.1) built on Linux with GCC: the port reproduces libstdc++'s
+hash-table order (mesh polygons), `std::hash` and `nth_element`, and
+glibc's libm, so the goldens are written and the test run on Linux (from a
+Mac, in a container); on macOS a few scenes part in the last bits.
+`parity/inverse.txt` adds inverse
 dynamics on four scenes. The test prints, per scene, the largest qpos,
 qvel and sensor differences, when they first exceed 1e-3 and 1e-2, the
 compiled masses' difference, and MuJoCo's own noise floor (MuJoCo against
@@ -546,20 +554,17 @@ go through libccd's MPR (`mj/libccd.rs`) as in MuJoCo, one contact at a time
 What MuJoCo runs and this engine does not is refused when the model is
 read or compiled, with an error that names it, never run differently:
 
-- `<compiler fusestatic="true">`;
-- `touch` and `insidesite` sensors on a site shaped by a mesh,
-  `insidesite` with `enclosed="true"`, and `distance`, `normal` and
-  `fromto` sensors that name a site;
 - `<general>` or `<plugin>` under a class whose defaults set a `<pid>`,
   `<orientation>` or `<dcmotor>`, and `<muscle>`, `<pid>`,
   `<orientation>` or `<dcmotor>` under a `<general>` default of the same
   gain type;
-- actuator types left to user callbacks, actuator plugins other than
-  `mujoco.pid`, and sensor plugins other than the touch grid;
-- a flex on a body turned to its own inertia by its free joint's
-  `align`;
-- `<frame scale>` and `<frame massscale>`, and an `<hfield>` whose heights
-  are a `texture`;
+- actuator plugins other than `mujoco.pid`, and sensor plugins other than
+  the touch grid;
+- `<frame scale>` with three different factors, a scaled frame that holds
+  a flexcomp, and a scaled `<dcmotor>` (uniform scales, `massscale` and
+  both `scaling` policies are read, with everything that names a scaled
+  element: `frame_scale`, `frame_scale_links`, `frame_scale_actuators`,
+  `frame_scale_assets`);
 - an attached file whose `<compiler>` reads numbers another way (`angle`,
   `eulerseq`, `autolimits`, `inertiafromgeom`, `inertiagrouprange`,
   `boundmass`, `boundinertia`, the asset directories), whose keyframes give
@@ -568,9 +573,12 @@ read or compiled, with an error that names it, never run differently:
   precision.
 
 A file that is missing is not an error here as it is in MuJoCo: what used it
-is left out, and `RobotModel::warnings` says so. Lights and skins are not
-read from MJB files (they are drawn, not simulated), and a mesh's normals
-and tangent frames are not written back by `write_mjcf`.
+is left out, and `RobotModel::warnings` says so. Lights and skins, drawn and
+not simulated, are in the compiled model from MJCF and MJB alike: lights
+placed by `mj_camlight` (`light_xpos`, `light_xdir`; `lights`), skins' vertices
+and normals as `mjv_updateActiveSkin` makes them (`mj::skin::vertices`;
+`skins`). A mesh's normals and tangent frames are not written back by
+`write_mjcf`.
 
 # Mechanisms
 

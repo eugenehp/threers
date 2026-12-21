@@ -932,7 +932,27 @@ pub struct PngImage16 {
 
 /// Decode a PNG into 8-bit RGBA; 16-bit samples keep their high byte.
 pub fn decode_png(bytes: &[u8]) -> Result<PngImage, String> {
-    let img = decode_png16(bytes)?;
+    let c = chunks(bytes)?;
+    // The common case — 8-bit RGB or RGBA, not interlaced, no colour key —
+    // straight to bytes, without a 16-bit image in between.
+    let simple = c.depth == 8 && c.interlace == 0 && (c.colour == 6 || (c.colour == 2 && c.trns.is_empty()));
+    if simple && c.idat.len() >= 2 && c.w > 0 && c.h > 0 {
+        let (w, h) = (c.w as usize, c.h as usize);
+        let channels = if c.colour == 6 { 4 } else { 3 };
+        let raw = inflate(&c.idat[2..])?; // skip the 2-byte zlib header
+        let lines = unfilter(&raw, w * channels, h, channels)?;
+        let rgba = if channels == 4 {
+            lines
+        } else {
+            let mut out = Vec::with_capacity(w * h * 4);
+            for p in lines.as_chunks::<3>().0 {
+                out.extend_from_slice(&[p[0], p[1], p[2], 255]);
+            }
+            out
+        };
+        return Ok(PngImage { width: c.w, height: c.h, rgba });
+    }
+    let img = decode_chunks16(c.w, c.h, c.depth, c.colour, c.interlace, c.idat, c.palette, c.trns)?;
     Ok(PngImage { width: img.width, height: img.height, rgba: img.rgba.iter().map(|&v| (v >> 8) as u8).collect() })
 }
 
@@ -942,6 +962,45 @@ pub fn decode_png(bytes: &[u8]) -> Result<PngImage, String> {
 /// (Adam7) or not, with `tRNS` transparency for palettes and for the one
 /// grey or RGB value it names.
 pub fn decode_png16(bytes: &[u8]) -> Result<PngImage16, String> {
+    let Chunks { w, h, depth, colour, interlace, idat, palette, trns } = chunks(bytes)?;
+    decode_chunks16(w, h, depth, colour, interlace, idat, palette, trns)
+}
+
+/// Whether `bytes` are a PNG every decoder reads to the same opaque pixels:
+/// 8-bit grey or RGB with no `tRNS` key, so no alpha to premultiply and no
+/// depth to round. Only the chunks before the image data are read.
+pub fn is_plain_opaque(bytes: &[u8]) -> bool {
+    if bytes.len() < 33 || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] || &bytes[12..16] != b"IHDR" {
+        return false;
+    }
+    if bytes[24] != 8 || !matches!(bytes[25], 0 | 2) {
+        return false;
+    }
+    let mut p = 8usize;
+    while p + 8 <= bytes.len() {
+        let len = u32::from_be_bytes([bytes[p], bytes[p + 1], bytes[p + 2], bytes[p + 3]]) as usize;
+        match &bytes[p + 4..p + 8] {
+            b"tRNS" => return false,
+            b"IDAT" => return true,
+            _ => p += 12 + len,
+        }
+    }
+    false
+}
+
+/// A PNG's header fields and the chunks a decode needs.
+struct Chunks {
+    w: u32,
+    h: u32,
+    depth: u8,
+    colour: u8,
+    interlace: u8,
+    idat: Vec<u8>,
+    palette: Vec<[u8; 3]>,
+    trns: Vec<u8>,
+}
+
+fn chunks(bytes: &[u8]) -> Result<Chunks, String> {
     if bytes.len() < 8 || bytes[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
         return Err("not a PNG".into());
     }
@@ -973,6 +1032,20 @@ pub fn decode_png16(bytes: &[u8]) -> Result<PngImage16, String> {
         }
         p += 12 + len;
     }
+    Ok(Chunks { w, h, depth, colour, interlace, idat, palette, trns })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_chunks16(
+    w: u32,
+    h: u32,
+    depth: u8,
+    colour: u8,
+    interlace: u8,
+    idat: Vec<u8>,
+    palette: Vec<[u8; 3]>,
+    trns: Vec<u8>,
+) -> Result<PngImage16, String> {
     let channels = match colour {
         0 => 1, // grey
         2 => 3, // rgb
@@ -1097,22 +1170,51 @@ pub fn decode_png16(bytes: &[u8]) -> Result<PngImage16, String> {
 /// `rows` scanlines of `stride` bytes, each after its filter type byte,
 /// with the filters undone.
 fn unfilter(src: &[u8], stride: usize, rows: usize, bpp: usize) -> Result<Vec<u8>, String> {
+    if src.len() < rows * (stride + 1) {
+        return Err("PNG: image data ends early".into());
+    }
     let mut lines: Vec<u8> = vec![0; stride * rows];
+    // The row above the first is zeros, as the specification has it.
+    let zeros = vec![0u8; stride];
+    // One filter a row, so the choice is made per row and each loop below is
+    // a straight pass over slices (the per-byte form was most of a decode).
     for y in 0..rows {
         let ft = src[y * (stride + 1)];
         let row = &src[y * (stride + 1) + 1..y * (stride + 1) + 1 + stride];
-        for x in 0..stride {
-            let a = if x >= bpp { lines[y * stride + x - bpp] } else { 0 };
-            let b = if y > 0 { lines[(y - 1) * stride + x] } else { 0 };
-            let c = if x >= bpp && y > 0 { lines[(y - 1) * stride + x - bpp] } else { 0 };
-            lines[y * stride + x] = match ft {
-                0 => row[x],
-                1 => row[x].wrapping_add(a),
-                2 => row[x].wrapping_add(b),
-                3 => row[x].wrapping_add(((a as u16 + b as u16) / 2) as u8),
-                4 => row[x].wrapping_add(paeth(a, b, c)),
-                _ => return Err(format!("PNG: bad filter type {ft}")),
-            };
+        let (done, rest) = lines.split_at_mut(y * stride);
+        let up: &[u8] = if y > 0 { &done[(y - 1) * stride..] } else { &zeros };
+        let cur = &mut rest[..stride];
+        let lead = bpp.min(stride);
+        match ft {
+            0 => cur.copy_from_slice(row),
+            1 => {
+                cur[..lead].copy_from_slice(&row[..lead]);
+                for x in lead..stride {
+                    cur[x] = row[x].wrapping_add(cur[x - bpp]);
+                }
+            }
+            2 => {
+                for ((o, &r), &b) in cur.iter_mut().zip(row).zip(up) {
+                    *o = r.wrapping_add(b);
+                }
+            }
+            3 => {
+                for x in 0..lead {
+                    cur[x] = row[x].wrapping_add(up[x] / 2);
+                }
+                for x in lead..stride {
+                    cur[x] = row[x].wrapping_add(((cur[x - bpp] as u16 + up[x] as u16) / 2) as u8);
+                }
+            }
+            4 => {
+                for x in 0..lead {
+                    cur[x] = row[x].wrapping_add(up[x]); // paeth(0, b, 0) is b
+                }
+                for x in lead..stride {
+                    cur[x] = row[x].wrapping_add(paeth(cur[x - bpp], up[x], up[x - bpp]));
+                }
+            }
+            _ => return Err(format!("PNG: bad filter type {ft}")),
         }
     }
     Ok(lines)
@@ -1120,6 +1222,73 @@ fn unfilter(src: &[u8], stride: usize, rows: usize, bpp: usize) -> Result<Vec<u8
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The filters undone byte by byte, as the specification states them.
+    fn unfilter_reference(src: &[u8], stride: usize, rows: usize, bpp: usize) -> Vec<u8> {
+        let mut lines = vec![0u8; stride * rows];
+        for y in 0..rows {
+            let ft = src[y * (stride + 1)];
+            for x in 0..stride {
+                let r = src[y * (stride + 1) + 1 + x];
+                let a = if x >= bpp { lines[y * stride + x - bpp] } else { 0 };
+                let b = if y > 0 { lines[(y - 1) * stride + x] } else { 0 };
+                let c = if x >= bpp && y > 0 { lines[(y - 1) * stride + x - bpp] } else { 0 };
+                lines[y * stride + x] = match ft {
+                    0 => r,
+                    1 => r.wrapping_add(a),
+                    2 => r.wrapping_add(b),
+                    3 => r.wrapping_add(((a as u16 + b as u16) / 2) as u8),
+                    _ => r.wrapping_add(paeth(a, b, c)),
+                };
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn unfiltering_by_rows_matches_the_specification() {
+        let mut seed = 12345u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        for (stride, rows, bpp) in [(1, 1, 1), (3, 5, 3), (40, 9, 4), (37, 6, 1), (64, 7, 8), (2, 3, 4)] {
+            let mut src = Vec::new();
+            for y in 0..rows {
+                src.push((y % 5) as u8); // every filter type in turn
+                src.extend((0..stride).map(|_| next()));
+            }
+            assert_eq!(unfilter(&src, stride, rows, bpp).unwrap(), unfilter_reference(&src, stride, rows, bpp), "{stride}×{rows} bpp {bpp}");
+        }
+        assert!(unfilter(&[0, 1, 2], 4, 1, 1).is_err(), "short data is an error, not a panic");
+    }
+
+    #[test]
+    fn plain_opaque_pngs_are_told_apart() {
+        let rgb = encode_png(4, 4, &[10, 20, 30, 255].repeat(16));
+        let rgba = encode_png(4, 4, &[10, 20, 30, 128].repeat(16));
+        let many: Vec<u8> = (0..64u32).flat_map(|i| [(i * 4) as u8, (i * 3) as u8, (i * 7) as u8, 255]).collect();
+        assert!(is_plain_opaque(&rgb));
+        assert!(is_plain_opaque(&encode_png(8, 8, &many)));
+        assert!(!is_plain_opaque(&rgba));
+        assert!(!is_plain_opaque(b"not a png at all, not at all"));
+        assert!(!is_plain_opaque(&rgb[..20]));
+    }
+
+    #[test]
+    fn eight_bit_files_decode_the_same_by_either_path() {
+        for (w, h, opaque) in [(37u32, 23u32, true), (16, 16, false), (1, 1, true)] {
+            let px: Vec<u8> = (0..w * h * 4)
+                .map(|i| if opaque && i % 4 == 3 { 255 } else { ((i * 37) ^ (i / 7)) as u8 })
+                .collect();
+            let png = encode_png(w, h, &px);
+            let fast = decode_png(&png).unwrap();
+            let wide = decode_png16(&png).unwrap();
+            assert_eq!(fast.rgba, px);
+            assert_eq!(fast.rgba, wide.rgba.iter().map(|&v| (v >> 8) as u8).collect::<Vec<_>>());
+        }
+    }
 
     // 9x7 Adam7-interlaced PNGs and ImageMagick 7's own decode of each, as
     // RGBA: `magick -size 9x7 gradient:red-blue -swirl 120 -strip
@@ -1265,8 +1434,6 @@ mod tests {
         let back = decode_png(&png).unwrap();
         assert_eq!((back.width, back.height, &back.rgba[..4]), (2, 1, &[255, 0, 0, 255][..]));
     }
-
-    use super::*;
 
     /// A palette image packed `depth` bits a pixel, as OpenStreetMap serves
     /// its sea tiles: each row a filter byte and the packed indices.

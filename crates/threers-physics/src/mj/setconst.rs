@@ -155,6 +155,13 @@ pub fn set_const(m: &mut Model) {
         c.poscom0 = sub(d.cam_xpos[i], d.subtree_com[id1.unwrap_or(id)]);
         c.mat0 = d.cam_xmat[i];
     }
+    for i in 0..m.lights.len() {
+        let (id, id1) = (m.lights[i].body, m.lights[i].target);
+        let l = &mut m.lights[i];
+        l.pos0 = sub(d.light_xpos[i], d.xpos[id]);
+        l.poscom0 = sub(d.light_xpos[i], d.subtree_com[id1.unwrap_or(id)]);
+        l.dir0 = d.light_xdir[i];
+    }
     // Flexes: their elements, edges and elasticity from the model's pose.
     super::flex::finish(m, &d);
     d.flexvert_xpos = m

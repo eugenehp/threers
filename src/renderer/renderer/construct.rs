@@ -985,11 +985,11 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(if alpha {
-                            wgpu::BlendState::ALPHA_BLENDING
+                        blend: if alpha {
+                            Some(wgpu::BlendState::ALPHA_BLENDING)
                         } else {
-                            wgpu::BlendState::REPLACE
-                        }),
+                            None
+                        },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -1190,7 +1190,7 @@ impl Renderer {
                     entry_point: Some("fs_ss_glass"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -1294,7 +1294,7 @@ impl Renderer {
                         entry_point: Some("fs_main"),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: fmt,
-                            blend: Some(wgpu::BlendState::REPLACE),
+                            blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                         compilation_options: Default::default(),
@@ -1433,7 +1433,7 @@ impl Renderer {
                         entry_point: Some("fs_main"),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: fmt,
-                            blend: Some(wgpu::BlendState::REPLACE),
+                            blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                         compilation_options: Default::default(),
@@ -1833,7 +1833,7 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -1882,11 +1882,11 @@ impl Renderer {
                         entry_point: Some("fs_main"),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: fmt,
-                            blend: Some(if blend {
-                                wgpu::BlendState::ALPHA_BLENDING
+                            blend: if blend {
+                                Some(wgpu::BlendState::ALPHA_BLENDING)
                             } else {
-                                wgpu::BlendState::REPLACE
-                            }),
+                                None
+                            },
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                         compilation_options: Default::default(),
@@ -1931,11 +1931,11 @@ impl Renderer {
                         entry_point: Some(fragment),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: fmt,
-                            blend: Some(if blend {
-                                wgpu::BlendState::ALPHA_BLENDING
+                            blend: if blend {
+                                Some(wgpu::BlendState::ALPHA_BLENDING)
                             } else {
-                                wgpu::BlendState::REPLACE
-                            }),
+                                None
+                            },
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
                         compilation_options: Default::default(),
@@ -1978,11 +1978,11 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(if alpha {
-                            wgpu::BlendState::ALPHA_BLENDING
+                        blend: if alpha {
+                            Some(wgpu::BlendState::ALPHA_BLENDING)
                         } else {
-                            wgpu::BlendState::REPLACE
-                        }),
+                            None
+                        },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -2012,7 +2012,7 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -2258,7 +2258,7 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: fmt,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -2969,7 +2969,7 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: color_format,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -3186,7 +3186,7 @@ impl Renderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: postfx_f16_format,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: Default::default(),
@@ -3678,6 +3678,7 @@ impl Renderer {
             (std::mem::size_of::<MeshUniforms>() as u64).div_ceil(align) * align
         };
 
+        let shared = SharedGeometry::for_device(&device);
         let mut renderer = Self {
             device,
             queue,
@@ -3900,9 +3901,8 @@ impl Renderer {
             cache_retention: DEFAULT_CACHE_RETENTION,
             upload_budget: u64::MAX,
             upload_queue: Vec::new(),
-            buffer_pool: super::super::gpu_mesh::BufferPool::new(
-                super::super::gpu_mesh::BufferPool::DEFAULT_CAP,
-            ),
+            shared,
+            share_geometry: true,
             upload_spheres: IdentityKeyed::default(),
             uploads_deferred: 0,
             tex_pinned: std::collections::HashSet::new(),

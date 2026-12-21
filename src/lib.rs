@@ -567,6 +567,7 @@ pub use textures::{
     TextureFilter, TextureFormat, TextureWrap,
 };
 pub use utils::png::{decode_png, encode_png, encode_png_with_dpi, PngImage};
+pub use utils::jpeg_write::encode_jpeg;
 #[cfg(feature = "render")]
 pub use volume::Data3DTexture;
 

@@ -13,6 +13,14 @@
 # A scene this MuJoCo cannot load or run keeps its old references and makes
 # the script exit 1 once the others are written.
 #
+# Run it on Linux (GCC, libstdc++, glibc): the port follows MuJoCo as that
+# toolchain builds it — libstdc++'s unordered_map order (mesh polygons),
+# std::hash and nth_element, and glibc's libm, which Rust's f64 functions
+# call on Linux. On macOS (libc++, Apple's libm) the references differ in
+# the last bits and in hash order, so some scenes fail spuriously. From a
+# Mac, run it in an Ubuntu container with gcc, cmake, ninja and rustup, and
+# run the parity test there too.
+#
 # MuJoCo is built with -ffp-contract=off: left to itself the compiler fuses
 # `a*b + c` into one rounding where the target has fused multiply-add
 # (arm64 does), Rust never does, and the port is held to MuJoCo's source
@@ -80,6 +88,23 @@ while read -r scene steps _; do
     failed+=("$scene (inverse)")
   fi
 done < <(grep -v '^#' "$parity/inverse.txt")
+
+# Rays against flexes, lights and skins (parity/rayflex.txt, lights.txt,
+# skins.txt), each in its own mjref form; lights and skins also as MJB.
+for kind in rayflex lights skins; do
+  while read -r scene steps _; do
+    [ -n "$scene" ] || continue
+    if "$build/mjref" "$parity/scenes/$scene.xml" "$kind" "$steps" "$new/$scene.$kind.txt" </dev/null \
+      && { [ "$kind" = rayflex ] || "$build/mjref" "$parity/scenes/$scene.xml" mjb "$new/$scene.mjb" </dev/null; }; then
+      mv "$new/$scene.$kind.txt" "$parity/golden/"
+      [ "$kind" = rayflex ] || mv "$new/$scene.mjb" "$parity/mjb/"
+      echo "$scene: $kind"
+    else
+      echo "$scene: $kind FAILED" >&2
+      failed+=("$scene ($kind)")
+    fi
+  done < <(grep -v '^#' "$parity/$kind.txt")
+done
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo "parity-reference: ${#failed[@]} failed: ${failed[*]}" >&2

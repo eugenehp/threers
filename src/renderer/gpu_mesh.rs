@@ -1,5 +1,5 @@
 use crate::core::BufferGeometry;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
 /// Vertex and index buffers given back by geometry that was replaced, kept for
@@ -10,6 +10,10 @@ use wgpu::util::DeviceExt;
 /// Capped in bytes; past the cap the oldest go. A buffer is taken when it is at
 /// least the size needed and at most a quarter larger (plus a little), so
 /// reuse never wastes much.
+///
+/// One per device, shared by its renderers like the meshes themselves
+/// (`SharedGeometry`): whichever renderer lets a mesh go last gives its
+/// buffers back where the next upload, by any of them, looks.
 #[derive(Default)]
 pub struct BufferPool {
     free: Vec<(wgpu::Buffer, wgpu::BufferUsages)>,
@@ -82,8 +86,9 @@ impl BufferPool {
     }
 
     /// `contents` in a buffer of `usage`: a pooled one written over, or a new one.
+    /// The pool is locked only to take the buffer.
     fn buffer(
-        &mut self,
+        pool: &Mutex<Self>,
         device: &wgpu::Device,
         queue: Option<&wgpu::Queue>,
         label: &str,
@@ -94,7 +99,7 @@ impl BufferPool {
         // indices always are.
         if let Some(queue) = queue
             && contents.len().is_multiple_of(4)
-            && let Some(b) = self.take(contents.len() as u64, usage)
+            && let Some(b) = lock(pool).take(contents.len() as u64, usage)
         {
             queue.write_buffer(&b, 0, contents);
             return b;
@@ -107,34 +112,45 @@ impl BufferPool {
     }
 }
 
+/// The pool, whoever panicked holding it: it holds nothing a panic leaves half
+/// done.
+pub(crate) fn lock(pool: &Mutex<BufferPool>) -> std::sync::MutexGuard<'_, BufferPool> {
+    pool.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// GPU-side buffers for a single geometry, cached by `Arc<BufferGeometry>` pointer identity.
+///
+/// Shared by every renderer on the device that draws the geometry
+/// (`SharedGeometry`). `Clone` for an index swap on a shared mesh, which a
+/// renderer makes on a copy: the copy keeps the vertex buffer, and a buffer
+/// goes back to a pool only from the last mesh holding it (the `Arc`s).
+#[derive(Clone)]
 pub struct GpuMesh {
-    pub vertex_buffer: wgpu::Buffer,
+    pub vertex_buffer: Arc<wgpu::Buffer>,
     /// In the compact layout ([`COMPACT_STRIDE`](Self::COMPACT_STRIDE)),
     /// drawn with the compact variant of each pipeline.
     pub compact: bool,
     /// What the vertex buffer was made for, to pool it with its kind.
     vertex_usage: wgpu::BufferUsages,
-    pub index_buffer: Option<wgpu::Buffer>,
+    pub index_buffer: Option<Arc<wgpu::Buffer>>,
     pub vertex_count: u32,
     pub index_count: u32,
-    /// Line-list index buffer for `wireframe: true` materials. Matches three.js
-    /// WebGLGeometries: each triangle emits (a,b,b,c,c,a) without deduping —
-    /// unless the geometry carries polygons; see
-    /// [`BufferGeometry::wireframe_indices`]. Built on first wireframe use by
-    /// [`ensure_wire_indices`](Self::ensure_wire_indices), not by `upload`.
-    pub wire_index_buffer: Option<wgpu::Buffer>,
-    pub wire_index_count: u32,
+    /// Line-list index buffer for `wireframe: true` materials, and its index
+    /// count. Matches three.js WebGLGeometries: each triangle emits
+    /// (a,b,b,c,c,a) without deduping — unless the geometry carries polygons;
+    /// see [`BufferGeometry::wireframe_indices`]. Built on first wireframe use
+    /// by [`ensure_wire_indices`](Self::ensure_wire_indices), not by `upload`;
+    /// once, for every renderer sharing the mesh (`None` inside: no lines).
+    wire_indices: OnceLock<Option<(wgpu::Buffer, u32)>>,
     /// Line segments' ends, each segment's two as their own vertices in
     /// order (an index followed), and one spare vertex after, for lines drawn
     /// wider than a pixel (`LineBasicMaterial::line_width`): `vs_wide_lines`
     /// reads a segment as two consecutive vertices of an instance, its end
     /// through a binding a vertex further on — which a fetch of a whole
-    /// stride would take past the last vertex without the spare. Built on
-    /// first use by [`ensure_segments`](Self::ensure_segments).
-    pub segment_buffer: Option<wgpu::Buffer>,
-    /// The segment buffer's vertices, the spare left out.
-    pub segment_vertices: u32,
+    /// stride would take past the last vertex without the spare. With the
+    /// vertices, the spare left out. Built on first use by
+    /// [`ensure_segments`](Self::ensure_segments), once, as `wire_indices`.
+    segments: OnceLock<Option<(wgpu::Buffer, u32)>>,
     #[allow(dead_code)]
     pub has_vertex_colors: bool,
 }
@@ -259,12 +275,15 @@ impl GpuMesh {
         interleaved
     }
 
-    /// Give this mesh's vertex and index buffers to `pool`.
-    pub fn recycle(self, pool: &mut BufferPool) {
+    /// Give this mesh's vertex and index buffers to `pool`, each unless a
+    /// copy of the mesh still draws with it.
+    pub fn recycle(self, pool: &Mutex<BufferPool>) {
         let usage = self.vertex_usage;
-        pool.put(self.vertex_buffer, usage);
-        if let Some(i) = self.index_buffer {
-            pool.put(i, Self::INDEX_USAGE);
+        if let Ok(v) = Arc::try_unwrap(self.vertex_buffer) {
+            lock(pool).put(v, usage);
+        }
+        if let Some(Ok(i)) = self.index_buffer.map(Arc::try_unwrap) {
+            lock(pool).put(i, Self::INDEX_USAGE);
         }
     }
 
@@ -272,7 +291,7 @@ impl GpuMesh {
         wgpu::BufferUsages::INDEX.union(wgpu::BufferUsages::COPY_DST);
 
     pub fn upload(device: &wgpu::Device, geom: &BufferGeometry) -> Self {
-        Self::upload_pooled(device, None, &mut BufferPool::default(), geom)
+        Self::upload_pooled(device, None, &Mutex::default(), geom)
     }
 
     /// [`upload`](Self::upload), into buffers from `pool` where one fits
@@ -280,7 +299,7 @@ impl GpuMesh {
     pub fn upload_pooled(
         device: &wgpu::Device,
         queue: Option<&wgpu::Queue>,
-        pool: &mut BufferPool,
+        pool: &Mutex<BufferPool>,
         geom: &BufferGeometry,
     ) -> Self {
         let compact = geom.compact_vertices && !geom.gpu_writable;
@@ -302,7 +321,8 @@ impl GpuMesh {
             // `BufferGeometry::gpu_writable`.
             vertex_usage |= wgpu::BufferUsages::STORAGE;
         }
-        let vertex_buffer = pool.buffer(
+        let vertex_buffer = BufferPool::buffer(
+            pool,
             device,
             queue,
             "threers vertex buffer",
@@ -311,29 +331,28 @@ impl GpuMesh {
         );
 
         let (index_buffer, index_count) = if let Some(idx) = &geom.index {
-            let buf = pool.buffer(
+            let buf = BufferPool::buffer(
+                pool,
                 device,
                 queue,
                 "threers index buffer",
                 bytemuck::cast_slice(idx),
                 Self::INDEX_USAGE,
             );
-            (Some(buf), idx.len() as u32)
+            (Some(Arc::new(buf)), idx.len() as u32)
         } else {
             (None, 0)
         };
 
         Self {
             vertex_usage,
-            vertex_buffer,
+            vertex_buffer: Arc::new(vertex_buffer),
             compact,
             index_buffer,
             vertex_count: vert_count as u32,
             index_count,
-            wire_index_buffer: None,
-            wire_index_count: 0,
-            segment_buffer: None,
-            segment_vertices: 0,
+            wire_indices: OnceLock::new(),
+            segments: OnceLock::new(),
             has_vertex_colors: colors,
         }
     }
@@ -344,28 +363,40 @@ impl GpuMesh {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pool: &mut BufferPool,
+        pool: &Mutex<BufferPool>,
         geom: &BufferGeometry,
     ) {
-        if let Some(old) = self.index_buffer.take() {
-            pool.put(old, Self::INDEX_USAGE);
+        // Pooled unless a copy of this mesh still draws with it.
+        if let Some(Ok(old)) = self.index_buffer.take().map(Arc::try_unwrap) {
+            lock(pool).put(old, Self::INDEX_USAGE);
         }
         self.index_count = 0;
         if let Some(index) = &geom.index {
-            self.index_buffer = Some(pool.buffer(
+            self.index_buffer = Some(Arc::new(BufferPool::buffer(
+                pool,
                 device,
                 Some(queue),
                 "threers index buffer",
                 bytemuck::cast_slice(index),
                 Self::INDEX_USAGE,
-            ));
+            )));
             self.index_count = index.len() as u32;
         }
         // Both were made from the old index.
-        self.wire_index_buffer = None;
-        self.wire_index_count = 0;
-        self.segment_buffer = None;
-        self.segment_vertices = 0;
+        self.wire_indices = OnceLock::new();
+        self.segments = OnceLock::new();
+    }
+
+    /// The wireframe line list and its index count, once
+    /// [`ensure_wire_indices`](Self::ensure_wire_indices) has built one.
+    pub fn wire_indices(&self) -> Option<(&wgpu::Buffer, u32)> {
+        self.wire_indices.get()?.as_ref().map(|(b, n)| (b, *n))
+    }
+
+    /// The wide-line segment buffer and its vertices, once
+    /// [`ensure_segments`](Self::ensure_segments) has built one.
+    pub fn segments(&self) -> Option<(&wgpu::Buffer, u32)> {
+        self.segments.get()?.as_ref().map(|(b, n)| (b, *n))
     }
 
     /// Build the wireframe index buffer from `geom` — the geometry this mesh
@@ -375,32 +406,30 @@ impl GpuMesh {
     /// wireframes, and with a polygon table the line list costs a hash lookup
     /// per triangle edge. A deforming mesh re-uploads on every position write,
     /// so building it in `upload` would pay that every frame for nothing.
-    pub fn ensure_wire_indices(&mut self, device: &wgpu::Device, geom: &BufferGeometry) {
-        if self.wire_index_buffer.is_some() {
-            return;
-        }
-        let flat = geom.wireframe_indices();
-        if flat.is_empty() {
-            return;
-        }
-        self.wire_index_buffer = Some(device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("threers wireframe index buffer"),
-                contents: bytemuck::cast_slice(&flat),
-                usage: wgpu::BufferUsages::INDEX,
-            },
-        ));
-        self.wire_index_count = flat.len() as u32;
+    pub fn ensure_wire_indices(&self, device: &wgpu::Device, geom: &BufferGeometry) {
+        self.wire_indices.get_or_init(|| {
+            let flat = geom.wireframe_indices();
+            (!flat.is_empty()).then(|| {
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("threers wireframe index buffer"),
+                    contents: bytemuck::cast_slice(&flat),
+                    usage: wgpu::BufferUsages::INDEX,
+                });
+                (buffer, flat.len() as u32)
+            })
+        });
     }
 }
 
 impl GpuMesh {
-    /// Build [`segment_buffer`](Self::segment_buffer) from `geom` (the
-    /// geometry this mesh was uploaded from) if it is not built yet.
-    pub fn ensure_segments(&mut self, device: &wgpu::Device, geom: &BufferGeometry) {
-        if self.segment_buffer.is_some() {
-            return;
-        }
+    /// Build the [`segments`](Self::segments) from `geom` (the geometry this
+    /// mesh was uploaded from) if they are not built yet.
+    pub fn ensure_segments(&self, device: &wgpu::Device, geom: &BufferGeometry) {
+        self.segments
+            .get_or_init(|| Self::build_segments(device, geom));
+    }
+
+    fn build_segments(device: &wgpu::Device, geom: &BufferGeometry) -> Option<(wgpu::Buffer, u32)> {
         let all = Self::build_interleaved(geom);
         let k = Self::VERTEX_STRIDE as usize / 4;
         let mut out = match &geom.index {
@@ -418,17 +447,16 @@ impl GpuMesh {
             None => all,
         };
         if out.is_empty() {
-            return;
+            return None;
         }
-        self.segment_vertices = (out.len() / k) as u32;
+        let vertices = (out.len() / k) as u32;
         out.extend(std::iter::repeat_n(0.0, k));
-        self.segment_buffer = Some(
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("threers wide line segments"),
-                contents: bytemuck::cast_slice(&out),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-        );
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("threers wide line segments"),
+            contents: bytemuck::cast_slice(&out),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Some((buffer, vertices))
     }
 }
 

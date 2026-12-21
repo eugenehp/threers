@@ -62,6 +62,22 @@ struct Ctx<'a> {
     flex_place: std::cell::RefCell<Vec<Option<usize>>>,
     /// Sites that are meshes.
     mesh_sites: std::cell::RefCell<Vec<String>>,
+    /// The gauges of named elements in scaled frames, by `kind:name`, and
+    /// whether each is a slide joint.
+    gauged: std::cell::RefCell<HashMap<String, (super::gauge::Gauge, bool)>>,
+    /// The scaled frames around each named element, by `kind:name`.
+    chains: std::cell::RefCell<HashMap<String, Vec<(usize, super::gauge::Gauge)>>>,
+    /// Identities for scaled frames.
+    frame_ids: std::cell::Cell<usize>,
+    /// The names of slide joints, and of free joints.
+    slides: std::cell::RefCell<std::collections::HashSet<String>>,
+    frees: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// The scales of keyframe controls and activations, by actuator
+    /// (`ctrlscales_`, `actscale_`): each actuator's control count and
+    /// factors, and its activation count and factor.
+    actscales: std::cell::RefCell<Vec<(Vec<f64>, usize, f64)>>,
+    /// The frames scaled bodies stand in, by name, for their keyframes.
+    body_frames: std::cell::RefCell<HashMap<String, [f64; 7]>>,
     assets: &'a dyn AssetResolver,
 }
 
@@ -95,6 +111,7 @@ pub(super) fn from_expanded(
     };
 
     warn_unmodelled(root, &mut model);
+    body_references(root, &mut model.fuse_referenced);
 
     let mut compiler = Compiler {
         degrees: true,
@@ -154,6 +171,7 @@ pub(super) fn from_expanded(
             ("alignfree", &mut compiler.alignfree),
             ("fitaabb", &mut compiler.fitaabb),
             ("discardvisual", &mut model.discardvisual),
+            ("fusestatic", &mut model.fusestatic),
         ] {
             if let Some(v) = c.attributes.get(key) {
                 *to = v == "true";
@@ -174,6 +192,13 @@ pub(super) fn from_expanded(
         flex_order: Vec::new(),
         flex_place: Default::default(),
         mesh_sites: Default::default(),
+        gauged: Default::default(),
+        chains: Default::default(),
+        frame_ids: Default::default(),
+        slides: Default::default(),
+        frees: Default::default(),
+        actscales: Default::default(),
+        body_frames: Default::default(),
         assets,
     };
     for d in root.find_children("default") {
@@ -337,7 +362,8 @@ pub(super) fn from_expanded(
             }
         }
         for p in c.find_children("pair") {
-            let a = ctx.resolve(p, "pair", "main");
+            let mut a = ctx.resolve(p, "pair", "main");
+            gauge_pair(&mut a, &ctx);
             let one = |k: &str, d: f32| -> Result<f32, RobotLoadError> {
                 Ok(a.get(k)
                     .map(|v| floats(v))
@@ -380,6 +406,16 @@ pub(super) fn from_expanded(
         }
     }
     for a in root.find_children("actuator") {
+        // The tendons' gauges, which the actuators on them take.
+        for t in root.find_children("tendon") {
+            for (k, e) in t.children.iter().enumerate() {
+                let (g, linear) = tendon_gauge(e, &ctx);
+                if !g.is_identity() {
+                    let name = e.attributes.get("name").cloned().unwrap_or_else(|| format!("tendon{k}"));
+                    ctx.gauged.borrow_mut().insert(format!("tendon:{name}"), (g, linear));
+                }
+            }
+        }
         read_actuators(a, &ctx, &mut model)?;
     }
     for t in root.find_children("tendon") {
@@ -440,7 +476,7 @@ pub(super) fn from_expanded(
         }
     }
     for s in root.find_children("sensor") {
-        read_sensors(s, &ctx.plugin_instances, &ctx.mesh_sources, &mut model);
+        read_sensors(s, &ctx.plugin_instances, &ctx.mesh_sources, &ctx.gauged.borrow(), &mut model);
     }
     for t in root.find_children("custom").into_iter().flat_map(|c| c.find_children("tuple")) {
         for e in t.find_children("element") {
@@ -451,10 +487,16 @@ pub(super) fn from_expanded(
     }
     // A zone a mesh makes.
     for s in &model.sensors {
-        if let SensorKind::Touch(n) | SensorKind::InsideSite { site: n, .. } = &s.kind
-            && ctx.mesh_sites.borrow().contains(n)
-        {
-            let line = format!("MJCF: sensors on a mesh site are not modelled: {:?}", s.name);
+        let dist_site = |g: &GeomSet| matches!(g, GeomSet::Site(n) if ctx.mesh_sites.borrow().contains(n));
+        let on_mesh = match &s.kind {
+            SensorKind::Touch(n) | SensorKind::InsideSite { site: n, .. } => ctx.mesh_sites.borrow().contains(n),
+            SensorKind::GeomDist { from, to }
+            | SensorKind::GeomNormal { from, to }
+            | SensorKind::GeomFromTo { from, to } => dist_site(from) || dist_site(to),
+            _ => false,
+        };
+        if on_mesh {
+            let line = format!("MJCF: sensor {:?} is on a mesh site whose mesh is not available", s.name);
             model.refuse(line);
             break;
         }
@@ -508,6 +550,109 @@ pub(super) fn from_expanded(
             ex.edge_equality = *kind;
             ex.explicit_eq = true;
             f.edge_equality = *kind == 1;
+        }
+    }
+    // Keyframes in the units of the compiled model (`ScaleKeyframe`): a
+    // slide's coordinate by its stretch, a free body posed in the world by
+    // its frame's gauge about the frame.
+    {
+        use super::gauge::Gauge;
+        let gauged = ctx.gauged.borrow();
+        let frames = ctx.body_frames.borrow();
+        if !gauged.is_empty() {
+            let (mut q, mut v) = (0, 0);
+            let mut fix: Vec<(usize, usize, Option<f64>, Option<([f64; 7], Gauge)>)> = Vec::new();
+            for b in &model.bodies {
+                for j in &b.joints {
+                    let (nq, nv) = match j.kind {
+                        RobotJointKind::Free => (7, 6),
+                        RobotJointKind::Ball => (4, 3),
+                        _ => (1, 1),
+                    };
+                    match j.kind {
+                        RobotJointKind::Slide => {
+                            if let Some((g, true)) = gauged.get(&format!("joint:{}", j.name)) {
+                                fix.push((q, v, Some(g.shape), None));
+                            }
+                        }
+                        RobotJointKind::Free => {
+                            if let (Some((g, _)), Some(fr)) = (gauged.get(&format!("body:{}", b.name)), frames.get(&b.name)) {
+                                fix.push((q, v, None, Some((*fr, *g))));
+                            }
+                        }
+                        _ => {}
+                    }
+                    q += nq;
+                    v += nv;
+                }
+            }
+            let scale_vec = |x: &mut [f64], fr: &[f64; 7], g: &Gauge, point: bool| {
+                let quat = [fr[3], fr[4], fr[5], fr[6]];
+                let neg = [quat[0], -quat[1], -quat[2], -quat[3]];
+                let local = [0, 1, 2].map(|i| x[i] - if point { fr[i] } else { 0.0 });
+                let mut r = rot_vec_quat(local, neg);
+                for c in &mut r {
+                    *c *= g.shape;
+                }
+                let back = rot_vec_quat(r, quat);
+                for i in 0..3 {
+                    x[i] = back[i] + if point { fr[i] } else { 0.0 };
+                }
+            };
+            for k in &mut model.keyframes {
+                let mut ex = k.exact.as_deref().map_or_else(
+                    || (k.qpos.iter().map(|&x| x as f64).collect::<Vec<_>>(), k.qvel.iter().map(|&x| x as f64).collect::<Vec<_>>()),
+                    |e| (e.qpos.clone(), e.qvel.clone()),
+                );
+                for (qa, va, f, free) in &fix {
+                    if let Some(f) = f {
+                        if let Some(x) = ex.0.get_mut(*qa) {
+                            *x *= f;
+                        }
+                        if let Some(x) = ex.1.get_mut(*va) {
+                            *x *= f;
+                        }
+                    }
+                    if let Some((fr, g)) = free {
+                        if ex.0.len() >= qa + 3 {
+                            scale_vec(&mut ex.0[*qa..qa + 3], fr, g, true);
+                        }
+                        if ex.1.len() >= va + 3 {
+                            scale_vec(&mut ex.1[*va..va + 3], fr, g, false);
+                        }
+                    }
+                }
+                k.qpos = ex.0.iter().map(|&x| x as f32).collect();
+                k.qvel = ex.1.iter().map(|&x| x as f32).collect();
+                // Controls and activations by their actuators' input factors.
+                let scales = ctx.actscales.borrow();
+                let (mut ctrl, mut act) = k.exact.as_deref().map_or_else(
+                    || (k.ctrl.iter().map(|&x| x as f64).collect::<Vec<_>>(), k.act.iter().map(|&x| x as f64).collect::<Vec<_>>()),
+                    |e| (e.ctrl.clone(), e.act.clone()),
+                );
+                let (mut ci, mut ai) = (0, 0);
+                for (cf, na, af) in scales.iter() {
+                    for f in cf {
+                        if let Some(x) = ctrl.get_mut(ci) {
+                            *x *= f;
+                        }
+                        ci += 1;
+                    }
+                    for _ in 0..*na {
+                        if let Some(x) = act.get_mut(ai) {
+                            *x *= af;
+                        }
+                        ai += 1;
+                    }
+                }
+                k.ctrl = ctrl.iter().map(|&x| x as f32).collect();
+                k.act = act.iter().map(|&x| x as f32).collect();
+                let e = k.exact.get_or_insert_with(Default::default);
+                e.qpos = ex.0;
+                e.qvel = ex.1;
+                e.ctrl = ctrl;
+                e.act = act;
+            }
         }
     }
     Ok(model)
@@ -1163,6 +1308,10 @@ impl Ctx<'_> {
             }
         }
         overlay(&mut out, &e.attributes);
+        // Resized by its frames (`ApplyGauge`), once its defaults are in.
+        if out.contains_key(super::gauge::GAUGE) {
+            super::gauge::apply(tag, &mut out);
+        }
         out
     }
 
@@ -2091,8 +2240,17 @@ fn read_assets(a: &Element, ctx: &mut Ctx, model: &mut RobotModel) -> Result<(),
         model.materials.retain(|old| old.name != mat.name);
         model.materials.push(mat);
     }
+    // Textures a height field may take its heights from.
+    let textures: HashMap<String, Attrs> = a
+        .find_children("texture")
+        .into_iter()
+        .filter_map(|t| {
+            let at = ctx.resolve(t, "texture", "main");
+            Some((at.get("name")?.clone(), at))
+        })
+        .collect();
     for h in a.find_children("hfield") {
-        if let Some(field) = read_hfield(&h.attributes, &ctx.compiler.meshdir, ctx.assets, model)? {
+        if let Some(field) = read_hfield(&h.attributes, &ctx.compiler.meshdir, ctx.assets, &textures, model)? {
             ctx.hfields.insert(field.name.clone(), Arc::new(field));
         }
     }
@@ -2106,7 +2264,12 @@ fn read_body(
     ctx: &Ctx,
     model: &mut RobotModel,
 ) -> Result<(), RobotLoadError> {
-    let attrs = b.attributes.clone();
+    let mut attrs = b.attributes.clone();
+    super::gauge::apply("body", &mut attrs);
+    note_gauge(ctx, "body", &attrs, false);
+    if let (Some(n), Some(fr)) = (attrs.get("name"), enclosing(&attrs)) {
+        ctx.body_frames.borrow_mut().insert(n.clone(), fr);
+    }
     let class = attrs
         .get("childclass")
         .map(String::as_str)
@@ -2165,6 +2328,17 @@ fn read_body(
             .get("name")
             .cloned()
             .unwrap_or_else(|| format!("{}_joint{}", body.name, body.joints.len()));
+        {
+            let mut named = a.clone();
+            named.insert("name".into(), name.clone());
+            note_gauge(ctx, "joint", &named, a.get("type").is_some_and(|t| t == "slide"));
+            if a.get("type").is_some_and(|t| t == "slide") {
+                ctx.slides.borrow_mut().insert(name.clone());
+            }
+            if kind == RobotJointKind::Free {
+                ctx.frees.borrow_mut().insert(name.clone());
+            }
+        }
         let mut joint = RobotJoint::new(name, kind);
         if let Some(p) = a.get("pos") {
             joint.position = vec3(p)?;
@@ -2281,7 +2455,9 @@ fn read_body(
     }
 
     if let Some(i) = b.find_child("inertial") {
-        let a = &i.attributes;
+        let mut ia = i.attributes.clone();
+        super::gauge::apply("inertial", &mut ia);
+        let a = &ia;
         let pose = ctx.pose(a)?;
         let mass = a
             .get("mass")
@@ -2350,10 +2526,13 @@ fn read_body(
         boundmass: ctx.compiler.boundmass,
         boundinertia: ctx.compiler.boundinertia,
         balanceinertia: ctx.compiler.balanceinertia,
+        infers: ctx.compiler.inertiafromgeom.unwrap_or(b.find_child("inertial").is_none()),
+        infers_always: ctx.compiler.inertiafromgeom == Some(true),
         align: align.unwrap_or(ctx.compiler.alignfree)
             && matches!(&body.joints[..], [j] if j.kind == RobotJointKind::Free)
             && b.find_child("body").is_none()
-            && b.find_child("flexcomp").is_none(),
+            // (A flexcomp makes child bodies, but a rigid one.)
+            && b.find_children("flexcomp").iter().all(|f| f.attributes.get("rigid").is_some_and(|r| r == "true")),
     };
     if let Some(i) = &mut body.inertial {
         let c = &ctx.compiler;
@@ -2386,6 +2565,8 @@ fn body_geoms(
     let mut out = Vec::new();
     for (k, g) in b.find_children("geom").into_iter().enumerate() {
         let a = ctx.resolve(g, "geom", class);
+        note_gauge(ctx, "geom", &a, false);
+
         let num = |key: &str| a.get(key).and_then(|v| floats(v).ok()?.first().copied());
         let size = match a.get("size") {
             Some(s) => floats(s)?,
@@ -2522,7 +2703,19 @@ fn body_geoms(
             "hfield" => {
                 let name = a.get("hfield").cloned().unwrap_or_default();
                 match ctx.hfields.get(&name) {
-                    Some(f) => GeomShape::HeightField { field: f.clone() },
+                    Some(f) => {
+                        // An instance at the scale of its frames.
+                        let g = super::gauge::Gauge::of_element(&a);
+                        if g.is_identity() {
+                            GeomShape::HeightField { field: f.clone() }
+                        } else {
+                            let mut h = (**f).clone();
+                            let size: Vec<f64> = h.size.iter().map(|&x| h.exact.get(x).unwrap_or_else(|| x.to_string().parse().unwrap_or(x as f64)) * g.shape).collect();
+                            h.size = [0, 1, 2, 3].map(|k| size[k] as f32);
+                            h.exact = Exact::numbers(&size);
+                            GeomShape::HeightField { field: Arc::new(h) }
+                        }
+                    }
                     None => {
                         model.warn_once(format!(
                             "MJCF: height field {name:?} is not available; its geoms are left out"
@@ -2623,7 +2816,19 @@ fn body_geoms(
             counts_for_mass,
             mesh: (ty == "mesh" || ty == "sdf" || fit.is_some())
                 .then(|| a.get("mesh").and_then(|n| ctx.mesh_sources.get(n).cloned()))
-                .flatten(),
+                .flatten()
+                .map(|m| {
+                    // An instance at the scale of its frames (`instancemap_`).
+                    let g = super::gauge::Gauge::of_element(&a);
+                    if g.is_identity() {
+                        return m;
+                    }
+                    let mut m = (*m).clone();
+                    for s in &mut m.scale {
+                        *s *= g.shape;
+                    }
+                    Arc::new(m)
+                }),
             sdf: ty == "sdf",
             sdf_plugin: (ty == "sdf")
                 .then(|| g.find_child("plugin").and_then(|p| sdf_plugin_of(p, ctx)))
@@ -2639,13 +2844,16 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
     for e in &a.children {
         let tag = e.name.as_str();
         let mut pid = None;
-        let attrs = match ctx.resolve_actuator(e) {
+        let mut attrs = match ctx.resolve_actuator(e) {
             Ok(a) => a,
             Err(why) => {
                 model.refuse(format!("MJCF: {why}"));
                 continue;
             }
         };
+        let scaled_tag = gauge_actuator(tag, &mut attrs, ctx)?;
+        let tag = scaled_tag.as_str();
+        let attrs = attrs;
         let mut exact = Exact::of(lone(&attrs));
         let num = |k: &str| attrs.get(k).and_then(|v| floats(v).ok()?.first().copied());
         let list = |k: &str| -> Result<Vec<f32>, RobotLoadError> {
@@ -2936,6 +3144,7 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
                         tau_deact: dynprm.get(1).copied().unwrap_or(0.04),
                         smoothing: dynprm.get(2).copied().unwrap_or(0.0),
                     },
+                    "user" => ActuatorDynamics::User,
                     other => {
                         model.refuse(format!(
                             "MJCF: actuator dynamics {other:?} are not modelled"
@@ -2947,6 +3156,7 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
                     "fixed" => ActuatorGain::Fixed(g(0)),
                     "affine" => ActuatorGain::Affine([g(0), g(1), g(2)]),
                     "muscle" => ActuatorGain::Muscle(MuscleParams::from_prm(&gain)),
+                    "user" => ActuatorGain::User,
                     other => {
                         model.refuse(format!("MJCF: actuator gain {other:?} is not modelled"));
                         continue;
@@ -2956,6 +3166,7 @@ fn read_actuators(a: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), 
                     "none" => ActuatorBias::None,
                     "affine" => ActuatorBias::Affine([b(0), b(1), b(2)]),
                     "muscle" => ActuatorBias::Muscle(MuscleParams::from_prm(&bias)),
+                    "user" => ActuatorBias::User,
                     other => {
                         model.refuse(format!("MJCF: actuator bias {other:?} is not modelled"));
                         continue;
@@ -3159,6 +3370,8 @@ fn read_sites(
 ) -> Result<(), RobotLoadError> {
     for (k, e) in b.find_children("site").into_iter().enumerate() {
         let a = ctx.resolve(e, "site", class);
+        note_gauge(ctx, "site", &a, false);
+
         let mut a = a;
         let given = match a.get("size") {
             Some(v) => doubles(v)?,
@@ -3211,7 +3424,19 @@ fn read_sites(
             .get("name")
             .cloned()
             .unwrap_or_else(|| format!("{}_site{k}", model.bodies[body].name));
-        if a.contains_key("mesh") {
+        let mesh = a.get("mesh").and_then(|n| ctx.mesh_sources.get(n).cloned()).map(|m| {
+            // An instance at the scale of its frames.
+            let g = super::gauge::Gauge::of_element(&a);
+            if g.is_identity() {
+                return m;
+            }
+            let mut m = (*m).clone();
+            for s in &mut m.scale {
+                *s *= g.shape;
+            }
+            Arc::new(m)
+        });
+        if a.contains_key("mesh") && mesh.is_none() {
             ctx.mesh_sites.borrow_mut().push(name.clone());
         }
         model.sites.push(RobotSite {
@@ -3220,6 +3445,7 @@ fn read_sites(
             pose: ctx.pose(&a)?,
             zone,
             exact: Exact::numbers(&size),
+            mesh,
         });
     }
     Ok(())
@@ -3530,10 +3756,13 @@ fn read_sensors(
     e: &Element,
     plugins: &HashMap<String, (String, HashMap<String, String>)>,
     meshes: &HashMap<String, Arc<super::MeshSource>>,
+    gauged: &HashMap<String, (super::gauge::Gauge, bool)>,
     model: &mut RobotModel,
 ) {
     for (k, s) in e.children.iter().enumerate() {
-        let a = &s.attributes;
+        let mut scaled = s.attributes.clone();
+        sensor_gauge(&s.name, &mut scaled, gauged);
+        let a = &scaled;
         let get = |key: &str| a.get(key).cloned().unwrap_or_default();
         let opt = |key: &str| a.get(key).cloned();
         let object_of = |ty: Option<&String>, name: String| -> Option<SensorObject> {
@@ -3550,9 +3779,10 @@ fn read_sensors(
         let frame = |f: fn(SensorObject) -> SensorKind| object().map(f);
         // Geom-distance sides: geom1 or body1, geom2 or body2.
         let side = |n: u8| -> Option<GeomSet> {
-            match (opt(&format!("geom{n}")), opt(&format!("body{n}"))) {
-                (Some(g), _) => Some(GeomSet::Geom(g)),
-                (None, Some(b)) => Some(GeomSet::Body(b)),
+            match (opt(&format!("geom{n}")), opt(&format!("body{n}")), opt(&format!("site{n}"))) {
+                (Some(g), ..) => Some(GeomSet::Geom(g)),
+                (None, Some(b), _) => Some(GeomSet::Body(b)),
+                (None, None, Some(s)) => Some(GeomSet::Site(s)),
                 _ => None,
             }
         };
@@ -3616,10 +3846,10 @@ fn read_sensors(
             }),
             "tendonpos" => Some(SensorKind::TendonPos(get("tendon"))),
             "tendonvel" => Some(SensorKind::TendonVel(get("tendon"))),
-            "insidesite" if get("enclosed") == "true" => None,
             "insidesite" => object().map(|object| SensorKind::InsideSite {
                 object,
                 site: get("site"),
+                enclosed: get("enclosed") == "true",
             }),
             "distance" | "normal" | "fromto" | "geomdist" | "geomnormal" | "geomfromto" => {
                 side(1)
@@ -3714,6 +3944,472 @@ fn read_sensors(
     }
 }
 
+/// The scaled frames around a named element.
+fn chain(ctx: &Ctx, kind: &str, name: Option<&String>) -> Vec<(usize, super::gauge::Gauge)> {
+    name.and_then(|n| ctx.chains.borrow().get(&format!("{kind}:{n}")).cloned()).unwrap_or_default()
+}
+
+/// `mjCPair::ApplyGauge`: by the mean of its geoms' gauges.
+fn gauge_pair(a: &mut Attrs, ctx: &Ctx) {
+    use super::gauge::{fold, mean, scale};
+    let g1 = fold(&chain(ctx, "geom", a.get("geom1")));
+    let g2 = fold(&chain(ctx, "geom", a.get("geom2")));
+    let g = mean(&g1, &g2);
+    if g.is_identity() {
+        return;
+    }
+    let fl = g.shape(1.0, 0.0);
+    scale(a, "margin", None, fl, None);
+    scale(a, "gap", None, fl, None);
+    scale(a, "solimp", Some(&[2]), fl, None);
+    scale(a, "friction", Some(&[2, 3, 4]), fl, None);
+    scale(a, "adhesion", None, g.force(1.0, 1.0), None);
+}
+
+/// A joint's coordinate factor: its stretch for a slide, else 1.
+fn joint_factor(ctx: &Ctx, name: Option<&String>) -> f64 {
+    let Some(n) = name else { return 1.0 };
+    match ctx.gauged.borrow().get(&format!("joint:{n}")) {
+        Some((g, true)) => g.shape,
+        _ => 1.0,
+    }
+}
+
+/// `mjCTendon::ApplyGauge`: by the gauge of the lowest frame around its
+/// path; a joint's coefficient by the ratio of the factors of the length
+/// and of the joint's coordinate. Notes the tendon's gauge.
+fn gauge_tendon(e: &Element, a: &mut Attrs, name: &str, ctx: &Ctx) -> Element {
+    use super::gauge::{lowest, scale, scale_dof_forces, DEFAULT_SOLIMP};
+    let mut e = e.clone();
+    let chains: Vec<Vec<(usize, super::gauge::Gauge)>> = e
+        .children
+        .iter()
+        .filter_map(|c| match c.name.as_str() {
+            k @ ("joint" | "site" | "geom") => Some(chain(ctx, k, c.attributes.get(k))),
+            _ => None,
+        })
+        .collect();
+    let refs: Vec<&[(usize, super::gauge::Gauge)]> = chains.iter().map(Vec::as_slice).collect();
+    let g = lowest(&refs);
+    let linear = e.name != "fixed"
+        || e.children.iter().any(|c| {
+            c.name == "joint" && c.attributes.get("joint").is_some_and(|j| ctx.slides.borrow().contains(j))
+        });
+    let fq = if linear { g.shape } else { 1.0 };
+    for c in e.children.iter_mut().filter(|c| c.name == "joint") {
+        let pf = fq / joint_factor(ctx, c.attributes.get("joint"));
+        if pf != 1.0 {
+            scale(&mut c.attributes, "coef", None, pf, Some("1"));
+        }
+    }
+    if !g.is_identity() {
+        ctx.gauged.borrow_mut().insert(format!("tendon:{name}"), (g, linear));
+        let springs_given = a.get("springlength").is_some_and(|s| s.split_whitespace().any(|x| x != "-1"));
+        if springs_given {
+            scale(a, "springlength", None, fq, None);
+        }
+        for k in ["range", "margin"] {
+            scale(a, k, None, fq, None);
+        }
+        for k in ["solimplimit", "solimpfriction"] {
+            scale(a, k, Some(&[2]), fq, Some(DEFAULT_SOLIMP));
+        }
+        scale(a, "width", None, g.shape(1.0, 0.0), Some("0.003"));
+        scale_dof_forces(a, &g, if linear { 1.0 } else { 0.0 });
+    }
+    e
+}
+
+/// A tendon's path gauge and whether its length is a length
+/// (`PathGauge`, `Linear`), before the tendons are read.
+fn tendon_gauge(e: &Element, ctx: &Ctx) -> (super::gauge::Gauge, bool) {
+    let chains: Vec<Vec<(usize, super::gauge::Gauge)>> = e
+        .children
+        .iter()
+        .filter_map(|c| match c.name.as_str() {
+            k @ ("joint" | "site" | "geom") => Some(chain(ctx, k, c.attributes.get(k))),
+            _ => None,
+        })
+        .collect();
+    let refs: Vec<&[(usize, super::gauge::Gauge)]> = chains.iter().map(Vec::as_slice).collect();
+    let linear = e.name != "fixed"
+        || e.children.iter().any(|c| {
+            c.name == "joint" && c.attributes.get("joint").is_some_and(|j| ctx.slides.borrow().contains(j))
+        });
+    (super::gauge::lowest(&refs), linear)
+}
+
+/// `mjCActuator::ApplyGauge` on a shortcut's own attributes: the gauge of
+/// its transmission's target, its coordinate `L^q` with factor `fq`; the
+/// inputs' factors kept for keyframes. A motor whose gain changes becomes
+/// the `<general>` it stands for. Returns the tag to read it as.
+fn gauge_actuator(tag: &str, a: &mut Attrs, ctx: &Ctx) -> Result<String, RobotLoadError> {
+    use super::gauge::{fold, mean, scale, Gauge};
+    let nums = |a: &Attrs, k: &str| -> Vec<f64> {
+        a.get(k).map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect()).unwrap_or_default()
+    };
+    let gear = {
+        let mut g = nums(a, "gear");
+        if g.is_empty() {
+            g.push(1.0);
+        }
+        g.resize(6, 0.0);
+        g
+    };
+    let linear6 = gear[0] != 0.0 || gear[1] != 0.0 || gear[2] != 0.0;
+    let site_g = |k: &str| fold(&chain(ctx, "site", a.get(k)));
+    let (mut g, mut linear, mut slide, mut free, mut site) = (Gauge::default(), false, false, false, false);
+    if let Some(j) = a.get("joint").or_else(|| a.get("jointinparent")) {
+        g = fold(&chain(ctx, "joint", Some(j)));
+        slide = ctx.slides.borrow().contains(j);
+        free = ctx.frees.borrow().contains(j);
+        linear = slide || (free && linear6);
+    } else if let Some(t) = a.get("tendon") {
+        if let Some((tg, l)) = ctx.gauged.borrow().get(&format!("tendon:{t}")) {
+            g = *tg;
+            linear = *l;
+        }
+    } else if a.contains_key("cranksite") {
+        g = mean(&site_g("cranksite"), &site_g("slidersite"));
+        linear = true;
+    } else if a.contains_key("site") {
+        g = site_g("site");
+        linear = linear6;
+        site = true;
+    } else if let Some(b) = a.get("body") {
+        g = fold(&chain(ctx, "body", Some(b)));
+        linear = true;
+    }
+    let (ctrln, actn) = actuator_counts(tag, a);
+    if g.is_identity() {
+        ctx.actscales.borrow_mut().push((vec![1.0; ctrln], actn, 1.0));
+        return Ok(tag.into());
+    }
+    let force_identity = g.length == 1.0 && g.mass == 1.0;
+    let user = ["gaintype", "biastype", "dyntype"].iter().any(|k| a.get(*k).is_some_and(|v| v == "user"));
+    if !force_identity && (user || tag == "plugin" || tag == "dcmotor") {
+        return Err(RobotLoadError::Invalid(
+            "the parameters of this actuator cannot be scaled; use scaling 'geometry'".into(),
+        ));
+    }
+    let q = if linear { 1.0 } else { 0.0 };
+    let fq = if !linear { 1.0 } else if slide { g.shape } else { g.shape(1.0, 0.0) };
+    let p = 2.0 - q;
+    if (site || free) && linear6 {
+        scale(a, "gear", Some(&[3, 4, 5]), g.shape(1.0, 0.0), Some("1 0 0 0 0 0"));
+    }
+    scale(a, "cranklength", None, g.shape(1.0, 0.0), None);
+    scale(a, "lengthrange", None, fq, None);
+    scale(a, "forcerange", None, g.force(p, 1.0), None);
+    if let Some(text) = a.get("damping").cloned() {
+        let v: Vec<String> = text
+            .split_whitespace()
+            .filter_map(|t| t.parse::<f64>().ok())
+            .enumerate()
+            .map(|(n, x)| (x * g.force(p - (n as f64 + 1.0) * q, 1.0)).to_string())
+            .collect();
+        a.insert("damping".into(), v.join(" "));
+    }
+    scale(a, "armature", None, g.force(p - q, 1.0), None);
+    // Affine bias: G, G/Q, and G T/Q if negative.
+    let affine_bias = |a: &mut Attrs, key: &str| {
+        let mut v = nums(a, key);
+        if v.is_empty() {
+            return;
+        }
+        v.resize(3.max(v.len()), 0.0);
+        v[0] *= g.force(p, 1.0);
+        v[1] *= g.force(p - q, 1.0);
+        if v[2] < 0.0 {
+            v[2] *= g.force(p - q, 1.0);
+        }
+        a.insert(key.into(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+    };
+    let negative_kv = |a: &mut Attrs| scale(a, "kv", None, g.force(p - q, 1.0), None);
+    let (mut ctrlf, mut actf) = (vec![1.0; ctrln.max(1)], 1.0);
+    let mut dc_range: Option<f64> = None;
+    let mut out_tag = tag.to_string();
+    match tag {
+        "motor" => {
+            let f = g.force(p, 1.0);
+            if f != 1.0 {
+                out_tag = "general".into();
+                a.insert("gaintype".into(), "fixed".into());
+                a.insert("gainprm".into(), f.to_string());
+            }
+        }
+        "position" | "intvelocity" | "velocity" => {
+            // A setpoint of the coordinate or its rate.
+            scale(a, "kp", None, g.force(p - q, 1.0), if tag == "velocity" { None } else { Some("1") });
+            if tag == "velocity" {
+                scale(a, "kv", None, g.force(p - q, 1.0), Some("1"));
+            } else {
+                negative_kv(a);
+            }
+            ctrlf[0] = fq;
+            if tag == "intvelocity" || a.contains_key("timeconst") {
+                actf = fq;
+            }
+        }
+        "damper" => scale(a, "kv", None, g.force(p - q, 1.0), Some("1")),
+        "adhesion" => scale(a, "gain", None, g.force(p, 1.0), Some("1")),
+        "cylinder" => {
+            let area = match nums(a, "diameter").first() {
+                Some(&d) if d >= 0.0 => std::f64::consts::PI / 4.0 * d * d,
+                _ => nums(a, "area").first().copied().unwrap_or(1.0),
+            };
+            a.remove("diameter");
+            a.insert("area".into(), (area * g.force(p + 1.0, 0.0)).to_string());
+            affine_bias(a, "bias");
+            ctrlf[0] = g.force(-1.0, 1.0);
+            actf = ctrlf[0];
+        }
+        "muscle" => {
+            if nums(a, "force").first().is_some_and(|f| *f > 0.0) {
+                scale(a, "force", None, g.force(p, 1.0), None);
+            }
+        }
+        "dcmotor" => {
+            // Under `geometry` alone: what is a coordinate or its rate.
+            let spec = input_spec(a.get("input"))?;
+            if spec & (1 | 2) != 0 {
+                scale(a, "controller", Some(&[3]), fq, None);
+            }
+            scale(a, "controller", Some(&[4]), fq, None);
+            if let Some(mut c) = Some(nums(a, "cogging")).filter(|c| c.len() > 1) {
+                c[1] /= fq;
+                a.insert("cogging".into(), c.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+            }
+            scale(a, "lugre", Some(&[4]), fq, None);
+            scale(a, "velrange", None, fq, None);
+            ctrlf = [(1u8, fq), (2, fq), (4, 1.0), (8, 1.0)]
+                .into_iter()
+                .filter(|(b, _)| spec & b != 0)
+                .map(|x| x.1)
+                .collect();
+            if ctrlf.is_empty() {
+                ctrlf.push(1.0);
+            }
+            // (The control range is the position input's.)
+            dc_range = (spec & 1 == 0).then_some(1.0);
+        }
+        "orientation" => {
+            scale(a, "kp", None, g.force(2.0, 1.0), Some("1"));
+            scale(a, "kv", None, g.force(2.0, 1.0), None);
+        }
+        "pid" => {
+            scale(a, "ki", None, g.force(p - q, 1.0), None);
+            scale(a, "kp", None, g.force(p - q, 1.0), None);
+            negative_kv(a);
+            scale(a, "imax", None, fq, None);
+            scale(a, "slewmax", None, fq, None);
+            scale(a, "velrange", None, fq, None);
+            scale(a, "ffrange", None, g.force(p, 1.0), None);
+            scale(a, "posrange", None, fq, None);
+            let spec = input_spec(a.get("input"))?;
+            let spec = if spec == 0 { 1 | 2 } else { spec };
+            ctrlf = [(1u8, fq), (2, fq), (4, g.force(p, 1.0))]
+                .into_iter()
+                .filter(|(b, _)| spec & b != 0)
+                .map(|x| x.1)
+                .collect();
+            actf = fq;
+        }
+        _ => {
+            // `<general>`: by its gain's type and input.
+            let gaintype = a.get("gaintype").cloned().unwrap_or_else(|| "fixed".into());
+            match gaintype.as_str() {
+                "fixed" | "affine" => {
+                    let spec = input_spec(a.get("input"))?;
+                    let (ul, um, fu) = match spec {
+                        1 | 2 => (q, 0.0, fq),
+                        32 => (-1.0, 1.0, g.force(-1.0, 1.0)),
+                        _ => (0.0, 0.0, 1.0),
+                    };
+                    let mut v = nums(a, "gainprm");
+                    if v.is_empty() {
+                        v.push(1.0);
+                    }
+                    v.resize(3.max(v.len()), 0.0);
+                    v[0] *= g.force(p - ul, 1.0 - um);
+                    if gaintype == "affine" {
+                        v[1] *= g.force(p - ul - q, 1.0 - um);
+                        v[2] *= g.force(p - ul - q, 1.0 - um);
+                    }
+                    a.insert("gainprm".into(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+                    if a.get("biastype").is_some_and(|b| b == "affine") {
+                        affine_bias(a, "biasprm");
+                    }
+                    ctrlf[0] = fu;
+                    if matches!(a.get("dyntype").map(String::as_str), Some("integrator" | "filter" | "filterexact")) {
+                        actf = fu;
+                    }
+                }
+                "muscle" => {
+                    for k in ["gainprm", "biasprm"] {
+                        if k == "biasprm" && !a.get("biastype").is_some_and(|b| b == "muscle") {
+                            continue;
+                        }
+                        let mut v = nums(a, k);
+                        if v.len() > 2 && v[2] > 0.0 {
+                            v[2] *= g.force(p, 1.0);
+                            a.insert(k.into(), v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" "));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // The control range is that of the first input.
+    scale(a, "ctrlrange", None, dc_range.unwrap_or(ctrlf[0]), None);
+    scale(a, "actrange", None, actf, None);
+    ctx.actscales.borrow_mut().push((ctrlf, actn, actf));
+    Ok(out_tag)
+}
+
+/// How many controls and activations an actuator has, as its attributes
+/// say.
+fn actuator_counts(tag: &str, a: &Attrs) -> (usize, usize) {
+    let dims = a.get("actdim").and_then(|v| v.trim().parse::<usize>().ok());
+    let pos = |k: &str| a.get(k).and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok()).is_some_and(|x| x > 0.0);
+    match tag {
+        "pid" => {
+            let spec = input_spec(a.get("input")).unwrap_or(0);
+            let spec = if spec == 0 { 3 } else { spec };
+            (spec.count_ones() as usize, pos("ki") as usize + pos("slewmax") as usize)
+        }
+        "orientation" => (if a.get("input").is_some_and(|v| v == "quat") { 4 } else { 3 }, 0),
+        "intvelocity" | "cylinder" | "muscle" => (1, 1),
+        "position" => (1, pos("timeconst") as usize),
+        "general" => {
+            let has = a.get("dyntype").is_some_and(|d| d != "none");
+            (1, dims.unwrap_or(has as usize))
+        }
+        _ => (1, 0),
+    }
+}
+
+/// `mjCEquality::ApplyGauge`.
+fn gauge_equality(tag: &str, a: &mut Attrs, ctx: &Ctx) {
+    use super::gauge::{fold, mean, scale, DEFAULT_SOLIMP};
+    let width = match tag {
+        "connect" | "weld" => {
+            let body = a.contains_key("body1");
+            let kind = if body { "body" } else { "site" };
+            let g1 = fold(&chain(ctx, kind, a.get(if body { "body1" } else { "site1" })));
+            let g2 = fold(&chain(ctx, kind, a.get(if body { "body2" } else { "site2" })));
+            if g1.is_identity() && g2.is_identity() {
+                return;
+            }
+            let m = mean(&g1, &g2);
+            let mut width = m.shape(1.0, 0.0);
+            if tag == "connect" {
+                if body {
+                    scale(a, "anchor", None, g1.shape, Some("0 0 0"));
+                    width = g1.shape(1.0, 0.0);
+                }
+            } else {
+                if body {
+                    scale(a, "anchor", None, g2.shape, Some("0 0 0"));
+                    scale(a, "relpose", Some(&[0, 1, 2]), g1.shape, None);
+                }
+                scale(a, "torquescale", None, m.shape(1.0, 0.0), Some("1"));
+            }
+            width
+        }
+        "joint" | "tendon" => {
+            let coord = |k: &str| -> f64 {
+                let Some(n) = a.get(k) else { return 1.0 };
+                if tag == "joint" {
+                    joint_factor(ctx, Some(n))
+                } else {
+                    match ctx.gauged.borrow().get(&format!("tendon:{n}")) {
+                        Some((g, true)) => g.shape(1.0, 0.0),
+                        _ => 1.0,
+                    }
+                }
+            };
+            let (q1, q2) = (coord(&format!("{tag}1")), coord(&format!("{tag}2")));
+            if q1 == 1.0 && q2 == 1.0 {
+                return;
+            }
+            let text = a.get("polycoef").cloned().unwrap_or_else(|| "0 1 0 0 0".into());
+            let v: Vec<String> = text
+                .split_whitespace()
+                .filter_map(|t| t.parse::<f64>().ok())
+                .enumerate()
+                .map(|(k, x)| (x * (q1 / q2.powf(k as f64))).to_string())
+                .collect();
+            a.insert("polycoef".into(), v.join(" "));
+            q1
+        }
+        _ => return,
+    };
+    scale(a, "solimp", Some(&[2]), width, Some(DEFAULT_SOLIMP));
+}
+
+/// Keep a named element's gauge, if it has one.
+fn note_gauge(ctx: &Ctx, kind: &str, a: &Attrs, slide: bool) {
+    let chain = super::gauge::chain_of(a);
+    if let Some(n) = a.get("name").filter(|_| !chain.is_empty()) {
+        ctx.chains.borrow_mut().insert(format!("{kind}:{n}"), chain);
+    }
+    let g = super::gauge::Gauge::of_element(a);
+    if let Some(n) = a.get("name").filter(|_| !g.is_identity()) {
+        ctx.gauged.borrow_mut().insert(format!("{kind}:{n}"), (g, slide));
+    }
+}
+
+/// A sensor's cutoff by the gauge of what it reads (`mjCSensor::ApplyGauge`).
+fn sensor_gauge(tag: &str, a: &mut Attrs, gauged: &HashMap<String, (super::gauge::Gauge, bool)>) {
+    use super::gauge::{mean, sensor_factors, Gauge};
+    if gauged.is_empty() || !a.contains_key("cutoff") {
+        return;
+    }
+    let look = |kind: &str, n: Option<&String>| n.and_then(|n| gauged.get(&format!("{kind}:{n}"))).copied();
+    let obj = |ty: Option<&String>, n: Option<&String>| -> Option<(Gauge, bool)> {
+        match ty?.as_str() {
+            "body" | "xbody" => look("body", n),
+            k @ ("geom" | "site" | "camera") => look(k, n),
+            _ => None,
+        }
+    };
+    let side = |i: u8| {
+        look("geom", a.get(&format!("geom{i}")))
+            .or_else(|| look("body", a.get(&format!("body{i}"))))
+            .or_else(|| look("site", a.get(&format!("site{i}"))))
+    };
+    let (g, slide) = match tag {
+        "jointpos" | "jointvel" | "jointlimitpos" | "jointlimitvel" | "jointlimitfrc" | "jointactuatorfrc" => {
+            look("joint", a.get("joint"))
+        }
+        "subtreecom" | "subtreelinvel" | "subtreeangmom" => look("body", a.get("body")),
+        t if t.starts_with("tendon") => look("tendon", a.get("tendon")),
+        "distance" | "normal" | "fromto" | "geomdist" | "geomnormal" | "geomfromto" => {
+            Some((mean(&side(1).unwrap_or_default().0, &side(2).unwrap_or_default().0), false))
+        }
+        "insidesite" if a.get("enclosed").is_some_and(|e| e == "true") => Some((
+            mean(&obj(a.get("objtype"), a.get("objname")).unwrap_or_default().0, &look("site", a.get("site")).unwrap_or_default().0),
+            false,
+        )),
+        t if t.starts_with("frame") || t == "insidesite" => obj(a.get("objtype"), a.get("objname")),
+        _ => look("site", a.get("site")),
+    }
+    .unwrap_or_default();
+    if g.is_identity() {
+        return;
+    }
+    let (q, fq) = if slide { (1.0, g.shape) } else { (0.0, 1.0) };
+    let kind = tag.trim_start_matches("geom");
+    let kind = if kind == "dist" { "distance" } else { kind };
+    let enclosed = a.get("enclosed").is_some_and(|e| e == "true");
+    let (fc, _) = sensor_factors(kind, &g, q, fq, enclosed);
+    if let Some(c) = a.get("cutoff").and_then(|c| c.trim().parse::<f64>().ok()) {
+        a.insert("cutoff".into(), (c * fc).to_string());
+    }
+}
+
 /// The attributes whose numbers have no double of their own in the model.
 fn lone(a: &Attrs) -> impl Iterator<Item = &String> {
     const OWN: &[&str] = &[
@@ -3738,11 +4434,13 @@ fn read_tendons(t: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), Ro
     // Each step's `capstan`.
     let friction = |c: &Element| first64(&c.attributes, "capstan").map(|v| v.unwrap_or(0.0));
     for (k, e) in t.children.iter().enumerate() {
-        let a = ctx.resolve(e, "tendon", "main");
+        let mut a = ctx.resolve(e, "tendon", "main");
         let name = a
             .get("name")
             .cloned()
             .unwrap_or_else(|| format!("tendon{k}"));
+        let scaled = gauge_tendon(e, &mut a, &name, ctx);
+        let e = &scaled;
         let mut capstan = Vec::new();
         let path = match e.name.as_str() {
             "spatial" => {
@@ -3884,7 +4582,8 @@ fn read_tendons(t: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), Ro
 /// `<equality>`: connects, welds, and joint and tendon couplings.
 fn read_equalities(e: &Element, ctx: &Ctx, model: &mut RobotModel) -> Result<(), RobotLoadError> {
     for (k, c) in e.children.iter().enumerate() {
-        let a = ctx.resolve(c, "equality", "main");
+        let mut a = ctx.resolve(c, "equality", "main");
+        gauge_equality(&c.name, &mut a, ctx);
         let get = |key: &str| a.get(key).cloned();
         let vec_or = |key: &str| -> Result<Vector3, RobotLoadError> {
             a.get(key).map_or(Ok(Vector3::ZERO), |v| vec3(v))
@@ -4008,6 +4707,7 @@ fn read_cameras_and_lights(
     };
     for (k, e) in b.find_children("camera").into_iter().enumerate() {
         let a = ctx.resolve(e, "camera", class);
+        note_gauge(ctx, "camera", &a, false);
         let asked = pair(&a, "resolution")?.unwrap_or([1.0, 1.0]);
         let resolution = asked.map(|n| n.max(1.0) as u32);
         // Intrinsics count only against a sensor size. A pixel value goes
@@ -4103,7 +4803,20 @@ fn read_cameras_and_lights(
             direction = vector(rot_vec_quat(d, [f[3], f[4], f[5], f[6]]));
         }
         let att = v3("attenuation", Vector3::new(1.0, 0.0, 0.0))?;
+        let exact = {
+            let (mut p, mut d) = (triple(&a, "pos", [0.0; 3])?, triple(&a, "dir", [0.0, 0.0, -1.0])?);
+            if let Some(f) = enclosing(&a) {
+                let q = frame_accum(f, [p[0], p[1], p[2], 1.0, 0.0, 0.0, 0.0]);
+                p = [q[0], q[1], q[2]];
+                d = rot_vec_quat(d, [f[3], f[4], f[5], f[6]]);
+            }
+            if normvec(&mut d.clone()) < 1e-14 {
+                return Err(RobotLoadError::Invalid("zero direction in light".into()));
+            }
+            [p[0], p[1], p[2], d[0], d[1], d[2]]
+        };
         model.lights.push(RobotLight {
+            exact: Some(exact),
             name: a
                 .get("name")
                 .cloned()
@@ -4140,6 +4853,7 @@ fn read_hfield(
     a: &Attrs,
     meshdir: &str,
     assets: &dyn AssetResolver,
+    textures: &HashMap<String, Attrs>,
     model: &mut RobotModel,
 ) -> Result<Option<RobotHeightField>, RobotLoadError> {
     let name = a.get("name").cloned().or_else(|| {
@@ -4245,7 +4959,51 @@ fn read_hfield(
             }
         }
     } else if data.is_empty() && a.contains_key("texture") {
-        return Err(RobotLoadError::Invalid(format!("height field {name:?} from a texture is not supported")));
+        // The heights of a builtin texture, evaluated at the field's
+        // samples, bottom row first (`mjCHField::Compile`).
+        let bad = |w: String| RobotLoadError::Invalid(format!("height field {name:?}: {w}"));
+        let tname = &a["texture"];
+        let t = textures.get(tname).ok_or_else(|| bad(format!("texture '{tname}' not found in hfield")))?;
+        if (nrow == 0) != (ncol == 0) {
+            return Err(bad("hfield with texture must specify both nrow and ncol, or neither".into()));
+        }
+        if t.get("type").map(String::as_str) != Some("2d") {
+            return Err(bad(format!("hfield texture '{tname}' must have type '2d'")));
+        }
+        let builtin = t.get("builtin").and_then(|b| super::procedural::Builtin::parse(b));
+        let builtin = match builtin {
+            Some(b) if b != super::procedural::Builtin::None && !t.contains_key("file") => b,
+            _ => return Err(bad(format!("hfield texture '{tname}' must be a builtin texture"))),
+        };
+        let d = |k: &str| t.get(k).map(|v| super::doubles(v)).transpose();
+        let mut spec = super::procedural::Spec::default();
+        if let Some(v) = d("frequency")? {
+            for (i, x) in v.into_iter().take(2).enumerate() {
+                spec.frequency[i] = x;
+            }
+        }
+        if let Some(v) = d("clip")? {
+            for (i, x) in v.into_iter().take(2).enumerate() {
+                spec.clip[i] = x;
+            }
+        }
+        let one = |k: &str, def: f64| -> Result<f64, RobotLoadError> { Ok(d(k)?.and_then(|v| v.first().copied()).unwrap_or(def)) };
+        spec.seed = one("seed", 0.0)? as i32;
+        spec.warp = one("warp", 0.0)?;
+        spec.power = one("power", 1.0)?;
+        spec.levels = one("levels", 0.0)? as i32;
+        spec.softness = one("softness", 0.0)?;
+        spec.invert = t.get("invert").is_some_and(|v| v == "true");
+        spec.params = d("params")?.unwrap_or_default();
+        if nrow == 0 {
+            nrow = one("height", 0.0)? as usize;
+            ncol = one("width", 0.0)? as usize;
+        }
+        if nrow < 2 || ncol < 2 {
+            return Err(bad("hfield dimensions must be at least 2".into()));
+        }
+        let scalars = super::procedural::scalars(builtin, &spec, ncol, nrow, true);
+        data = (0..nrow).flat_map(|r| scalars[(nrow - 1 - r) * ncol..(nrow - r) * ncol].to_vec()).collect();
     } else if data.is_empty() {
         // Only a size: flat until written, as MuJoCo starts it.
         data = vec![0.0; nrow * ncol];
@@ -4267,7 +5025,8 @@ fn read_hfield(
     }
     for v in &mut data {
         *v -= lo;
-        if hi - lo > f32::EPSILON {
+        // (`mjEPS`.)
+        if (hi - lo) as f64 > 1e-14 {
             *v /= hi - lo;
         }
     }
@@ -4345,6 +5104,42 @@ fn read_delay(a: &Attrs) -> Result<Delay, RobotLoadError> {
     })
 }
 
+/// The names of bodies something refers to (`mjCModel::IsReferenced`): such
+/// a body is not fused with its parent under `fusestatic`.
+fn body_references(e: &Element, out: &mut Vec<String>) {
+    let a = &e.attributes;
+    let mut add = |k: &str| {
+        if let Some(v) = a.get(k) {
+            out.extend(v.split_whitespace().map(String::from));
+        }
+    };
+    match e.name.as_str() {
+        "exclude" | "connect" | "weld" => {
+            add("body1");
+            add("body2");
+        }
+        "camera" | "light" => add("target"),
+        "bone" => add("body"),
+        "flex" => add("body"),
+        "pair" | "joint" | "geom" | "site" | "frame" | "inertial" | "body" | "worldbody" => {}
+        _ => {
+            // Actuators and sensors: `body`, the contact sensor's sides,
+            // and objects of the body kinds.
+            for k in ["body", "body1", "body2", "subtree1", "subtree2"] {
+                add(k);
+            }
+            for (t, n) in [("objtype", "objname"), ("reftype", "refname")] {
+                if a.get(t).is_some_and(|t| t == "body" || t == "xbody") {
+                    add(n);
+                }
+            }
+        }
+    }
+    for c in &e.children {
+        body_references(c, out);
+    }
+}
+
 /// Warn of what MuJoCo would act on and this loader does not model, in the
 /// file's elements and its default classes: each attribute once, unless it
 /// is at its default.
@@ -4352,9 +5147,8 @@ fn warn_unmodelled(e: &Element, model: &mut RobotModel) {
     const TRUE: &[&str] = &["true"];
     /// Element, attribute, and the values that change something (empty:
     /// any number but the default).
-    const TABLE: &[(&str, &str, &[&str])] = &[
-        ("compiler", "fusestatic", TRUE),
-    ];
+    const TABLE: &[(&str, &str, &[&str])] = &[];
+    let _ = TRUE;
     for &(tag, attr, values) in TABLE {
         if e.name != tag {
             continue;
@@ -4710,13 +5504,19 @@ const FRAMES: &str = "frame:chain";
 /// applies its frames, after its own defaults, is its reader's affair.
 /// Bodies' subtrees are flattened too.
 fn flatten(e: &Element, ctx: &Ctx) -> Result<Element, RobotLoadError> {
+    flatten_gauged(e, ctx, &mut Vec::new())
+}
+
+/// As [`flatten`], within frames whose gauges are `gauges` (outermost
+/// first): what it holds carries them.
+fn flatten_gauged(e: &Element, ctx: &Ctx, gauges: &mut Vec<(usize, super::gauge::Gauge)>) -> Result<Element, RobotLoadError> {
     let mut out = Element {
         name: e.name.clone(),
         attributes: e.attributes.clone(),
         children: Vec::with_capacity(e.children.len()),
         text: e.text.clone(),
     };
-    flatten_into(e, &mut Vec::new(), None, ctx, &mut out.children)?;
+    flatten_into(e, &mut Vec::new(), None, ctx, &mut out.children, gauges)?;
     Ok(out)
 }
 
@@ -4726,7 +5526,10 @@ fn flatten_into(
     class: Option<&String>,
     ctx: &Ctx,
     out: &mut Vec<Element>,
+    gauges: &mut Vec<(usize, super::gauge::Gauge)>,
 ) -> Result<(), RobotLoadError> {
+    use super::gauge::{self, Gauge, GAUGE};
+    let chain = |gauges: &Vec<(usize, Gauge)>| gauges.iter().map(|(id, g)| g.text(*id)).collect::<Vec<_>>().join(" ");
     for c in &e.children {
         let mut k = match c.name.as_str() {
             // MuJoCo 4 took the element out of the schema (a cable is a 1D
@@ -4737,27 +5540,41 @@ fn flatten_into(
                 ));
             }
             "frame" => {
-                for scaled in ["scale", "massscale"] {
-                    if c.attributes.contains_key(scaled) {
-                        return Err(RobotLoadError::Invalid(format!(
-                            "<frame {scaled}> is not supported"
-                        )));
-                    }
+                // Its position by the gauge around it; what it holds by its own too.
+                let mut fa = c.attributes.clone();
+                if !gauges.is_empty() {
+                    fa.insert(GAUGE.into(), chain(gauges));
+                    gauge::apply("frame", &mut fa);
                 }
-                let pose = ctx.exact_pose(&c.attributes).ok_or_else(|| {
+                let pose = ctx.exact_pose(&fa).ok_or_else(|| {
                     RobotLoadError::Invalid("a <frame>'s pose could not be read".into())
                 })?;
+                let own = Gauge::of_frame(&c.attributes)?;
                 frames.push(pose);
-                flatten_into(c, frames, c.attributes.get("childclass").or(class), ctx, out)?;
+                if let Some(g) = own {
+                    let id = ctx.frame_ids.get();
+                    ctx.frame_ids.set(id + 1);
+                    gauges.push((id, g));
+                }
+                flatten_into(c, frames, c.attributes.get("childclass").or(class), ctx, out, gauges)?;
+                if own.is_some() {
+                    gauges.pop();
+                }
                 frames.pop();
                 continue;
             }
-            "body" => flatten(c, ctx)?,
+            "body" => flatten_gauged(c, ctx, gauges)?,
+            "flexcomp" | "replicate" if !gauges.is_empty() => {
+                return Err(RobotLoadError::Invalid(format!("a <{}> in a scaled <frame> is not modelled", c.name)));
+            }
             _ => c.clone(),
         };
         if !frames.is_empty() {
             let chain: Vec<String> = frames.iter().flatten().map(f64::to_string).collect();
             k.attributes.insert(FRAMES.into(), chain.join(" "));
+        }
+        if !gauges.is_empty() {
+            k.attributes.insert(GAUGE.into(), chain(gauges));
         }
         if let Some(class) = class {
             let key = if k.name == "body" { "childclass" } else { "class" };
@@ -6272,6 +7089,7 @@ fn flex_exact(
         ipc: contact.get("ipc").is_some_and(|v| v == "true"),
         edge_stiffness: num(edge, "stiffness", 0.0),
         edge_damping: num(edge, "damping", 0.0),
+        viscosity: 0.0,
         edge_equality: match edge.get("equality").map(String::as_str) {
             Some("true") => 1,
             Some("vert") => 2,

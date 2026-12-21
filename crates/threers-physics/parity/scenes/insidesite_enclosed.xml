@@ -1,0 +1,40 @@
+<mujoco model="insidesite_enclosed">
+  <!-- The enclosed insidesite sensor: a lower bound on the directed
+       Hausdorff distance from an object's shapes to a site's volume
+       (mjc_hausdorff, climbing support directions from the site's axes) —
+       a geom, a mesh, a site, a body's geoms and an xbody's subtree,
+       swinging through boxes, spheres, capsules, ellipsoids and cylinders. -->
+  <option timestep="0.002"/>
+  <asset>
+    <mesh name="wedge" vertex="0 0 0  .06 0 0  0 .05 0  0 0 .04  .05 .04 .03"/>
+  </asset>
+  <worldbody>
+    <site name="cage" type="box" size=".25 .2 .3" pos="0 0 .5" euler="5 10 15"/>
+    <site name="ball" type="sphere" size=".2" pos=".1 0 .4"/>
+    <site name="pill" type="capsule" size=".12 .2" pos="0 .05 .45" euler="80 0 10"/>
+    <site name="egg" type="ellipsoid" size=".25 .15 .2" pos=".05 0 .5" euler="0 20 0"/>
+    <site name="can" type="cylinder" size=".18 .22" pos="0 0 .5" euler="0 90 30"/>
+    <body name="arm" pos="0 0 .8">
+      <joint name="hinge" type="hinge" axis="0 1 0" damping=".01"/>
+      <joint name="twist" type="hinge" axis="1 0 0" damping=".01"/>
+      <geom name="rod" type="capsule" fromto="0 0 0 0 0 -.25" size=".02"/>
+      <body name="hand" pos="0 0 -.3">
+        <joint type="ball" damping=".005"/>
+        <geom name="block" type="box" size=".04 .03 .05" euler="10 20 30"/>
+        <geom name="chip" type="mesh" mesh="wedge" pos=".05 0 0" euler="0 30 0"/>
+        <geom type="ellipsoid" size=".03 .04 .02" pos="-.05 .02 0"/>
+        <site name="probe" type="cylinder" size=".03 .02" pos="0 .04 .03" euler="20 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+  <sensor>
+    <insidesite objtype="geom" objname="block" site="cage" enclosed="true"/>
+    <insidesite objtype="geom" objname="chip" site="ball" enclosed="true"/>
+    <insidesite objtype="site" objname="probe" site="pill" enclosed="true"/>
+    <insidesite objtype="body" objname="hand" site="egg" enclosed="true"/>
+    <insidesite objtype="xbody" objname="arm" site="can" enclosed="true"/>
+    <insidesite objtype="geom" objname="rod" site="cage" enclosed="true"/>
+    <insidesite objtype="body" objname="hand" site="ball"/>
+  </sensor>
+  <keyframe><key qpos="0.6 0.3 0.95 0.1 0.2 0.15"/></keyframe>
+</mujoco>

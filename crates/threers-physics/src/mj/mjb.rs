@@ -501,6 +501,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     // ---- sites
     let (stype, sbody) = (b.i32s("site_type"), b.i32s("site_bodyid"));
     let (ssize, spos, squat) = (b.f64s("site_size"), b.f64s("site_pos"), b.f64s("site_quat"));
+    let sdata = b.i32s("site_dataid");
     let sites: Vec<Site> = (0..b.size("nsite"))
         .map(|s| {
             let z = |k: usize| ssize[3 * s + k] as f32;
@@ -517,9 +518,102 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                     _ => SiteZone::Sphere { radius: z(0) },
                 },
                 exact: Exact::numbers(&ssize[3 * s..3 * s + 3]),
+                mesh: (stype[s] == 7 && sdata[s] >= 0).then(|| meshes[sdata[s] as usize].clone()),
             }
         })
         .collect();
+
+    // ---- lights
+    let lights: Vec<super::model::Light> = {
+        let (lmode, lbody, ltarget, ltype) = (b.i32s("light_mode"), b.i32s("light_bodyid"), b.i32s("light_targetbodyid"), b.i32s("light_type"));
+        let (lshadow, lactive) = (b.bytes("light_castshadow").to_vec(), b.bytes("light_active").to_vec());
+        let (lpos, ldir, lpos0, lcom0, ldir0) =
+            (b.f64s("light_pos"), b.f64s("light_dir"), b.f64s("light_pos0"), b.f64s("light_poscom0"), b.f64s("light_dir0"));
+        let (latt, lcut, lexp) = (b.f32s("light_attenuation"), b.f32s("light_cutoff"), b.f32s("light_exponent"));
+        let (lamb, ldif, lspec) = (b.f32s("light_ambient"), b.f32s("light_diffuse"), b.f32s("light_specular"));
+        let (lint, lrange) = (b.f32s("light_intensity"), b.f32s("light_range"));
+        let f3 = |v: &[f32], i: usize| [v[3 * i], v[3 * i + 1], v[3 * i + 2]];
+        (0..b.size("nlight"))
+            .map(|i| super::model::Light {
+                name: name("name_lightadr", i),
+                body: lbody[i] as usize,
+                target: (ltarget[i] >= 0).then(|| ltarget[i] as usize),
+                mode: lmode[i] as u8,
+                directional: ltype[i] == 1,
+                castshadow: lshadow[i] != 0,
+                active: lactive[i] != 0,
+                pos: v3(&lpos, i),
+                dir: v3(&ldir, i),
+                pos0: v3(&lpos0, i),
+                poscom0: v3(&lcom0, i),
+                dir0: v3(&ldir0, i),
+                attenuation: f3(&latt, i),
+                cutoff: lcut[i],
+                exponent: lexp[i],
+                ambient: f3(&lamb, i),
+                diffuse: f3(&ldif, i),
+                specular: f3(&lspec, i),
+                intensity: lint[i],
+                range: lrange[i],
+            })
+            .collect()
+    };
+
+    // ---- skins
+    let skins: Vec<super::model::Skin> = {
+        let (vadr, vnum, tadr, fadr, fnum, badr, bnum) = (
+            b.i32s("skin_vertadr"),
+            b.i32s("skin_vertnum"),
+            b.i32s("skin_texcoordadr"),
+            b.i32s("skin_faceadr"),
+            b.i32s("skin_facenum"),
+            b.i32s("skin_boneadr"),
+            b.i32s("skin_bonenum"),
+        );
+        let (group, rgba, inflate) = (b.i32s("skin_group"), b.f32s("skin_rgba"), b.f32s("skin_inflate"));
+        let (vert, tex, face) = (b.f32s("skin_vert"), b.f32s("skin_texcoord"), b.i32s("skin_face"));
+        let (bvadr, bvnum, bpos, bquat, bbody) = (
+            b.i32s("skin_bonevertadr"),
+            b.i32s("skin_bonevertnum"),
+            b.f32s("skin_bonebindpos"),
+            b.f32s("skin_bonebindquat"),
+            b.i32s("skin_bonebodyid"),
+        );
+        let (bvid, bvw) = (b.i32s("skin_bonevertid"), b.f32s("skin_bonevertweight"));
+        (0..b.size("nskin"))
+            .map(|i| {
+                let (va, vn) = (vadr[i] as usize, vnum[i] as usize);
+                super::model::Skin {
+                    name: name("name_skinadr", i),
+                    group: group[i],
+                    rgba: [rgba[4 * i], rgba[4 * i + 1], rgba[4 * i + 2], rgba[4 * i + 3]],
+                    inflate: inflate[i],
+                    vert: (va..va + vn).map(|v| [vert[3 * v], vert[3 * v + 1], vert[3 * v + 2]]).collect(),
+                    texcoord: if tadr[i] >= 0 {
+                        let t = tadr[i] as usize;
+                        (t..t + vn).map(|v| [tex[2 * v], tex[2 * v + 1]]).collect()
+                    } else {
+                        Vec::new()
+                    },
+                    face: (fadr[i] as usize..(fadr[i] + fnum[i]) as usize)
+                        .map(|f| [face[3 * f] as usize, face[3 * f + 1] as usize, face[3 * f + 2] as usize])
+                        .collect(),
+                    bones: (badr[i] as usize..(badr[i] + bnum[i]) as usize)
+                        .map(|j| {
+                            let (a, n) = (bvadr[j] as usize, bvnum[j] as usize);
+                            super::model::SkinBone {
+                                body: bbody[j] as usize,
+                                bindpos: [bpos[3 * j], bpos[3 * j + 1], bpos[3 * j + 2]],
+                                bindquat: [bquat[4 * j], bquat[4 * j + 1], bquat[4 * j + 2], bquat[4 * j + 3]],
+                                vertid: bvid[a..a + n].iter().map(|&v| v as usize).collect(),
+                                vertweight: bvw[a..a + n].to_vec(),
+                            }
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    };
 
     // ---- cameras
     let (cmode, cbody, ctarget) = (b.i32s("cam_mode"), b.i32s("cam_bodyid"), b.i32s("cam_targetbodyid"));
@@ -691,7 +785,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             4 => Dyn::Muscle([dp[0], dp[1], dp[2]]),
             5 => Dyn::DcMotor(dp),
             6 => Dyn::Pid(dp),
-            _ => return Err("MJB: user actuator dynamics are not modelled".into()),
+            _ => Dyn::User,
         };
         let gp = p10(&agp);
         let gain = match again[a] {
@@ -701,7 +795,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             3 => Gain::DcMotor(gp),
             4 => Gain::So3(gp[0]),
             5 => Gain::Pid(gp),
-            _ => return Err("MJB: user actuator gains are not modelled".into()),
+            _ => Gain::User,
         };
         let bp = p10(&abp);
         let bias = match abias[a] {
@@ -710,7 +804,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             2 => Bias::Muscle(std::array::from_fn(|k| bp[k])),
             3 => Bias::DcMotor(bp),
             4 => Bias::So3([bp[0], bp[1], bp[2]]),
-            _ => return Err("MJB: user actuator biases are not modelled".into()),
+            _ => Bias::User,
         };
         let (cadr, cnum) = (actrladr[a] as usize, actrlnum[a] as usize);
         let ctrlranges: Vec<Option<[f64; 2]>> = (cadr..cadr + cnum)
@@ -854,10 +948,11 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     let splug = b.i32s("sensor_plugin");
     let (scut, shist, sdelay, sinter) =
         (b.f64s("sensor_cutoff"), b.i32s("sensor_history"), b.f64s("sensor_delay"), b.f64s("sensor_interval"));
-    let geom_set = |ot: i32, id: i32| -> Vec<usize> {
+    let geom_set = |ot: i32, id: i32| -> Vec<DistObj> {
         match ot {
-            1 => (0..ngeom).filter(|&g| geoms[g].body == id as usize).collect(),
-            _ => vec![id as usize],
+            1 => (0..ngeom).filter(|&g| geoms[g].body == id as usize).map(DistObj::Geom).collect(),
+            6 => vec![DistObj::Site(id as usize)],
+            _ => vec![DistObj::Geom(id as usize)],
         }
     };
     let obj = |ot: i32, id: i32| -> Option<Obj> {
@@ -914,7 +1009,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             35 => Some(T::SubtreeCom(id)),
             36 => Some(T::SubtreeLinVel(id)),
             37 => Some(T::SubtreeAngMom(id)),
-            38 if sint[3 * s] == 0 => obj(ot, oid).map(|o| T::InsideSite(o, rid as usize)),
+            38 => obj(ot, oid).map(|o| T::InsideSite(o, rid as usize, sint[3 * s] != 0)),
             39 => Some(T::GeomDist(geom_set(ot, oid), geom_set(rt, rid), cut)),
             40 => Some(T::GeomNormal(geom_set(ot, oid), geom_set(rt, rid), cut)),
             41 => Some(T::GeomFromTo(geom_set(ot, oid), geom_set(rt, rid), cut)),
@@ -1061,6 +1156,8 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         geoms,
         sites,
         cameras,
+        lights,
+        skins,
         tendons,
         actuators,
         equalities,
@@ -1093,6 +1190,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         keyframes_exact,
         flexes: (0..b.size("nflex")).map(|k| flex(b, k)).collect(),
         warnings,
+        callbacks: Default::default(),
     };
     // No body plugin is left in MuJoCo 4 (a cable is a 1D flex now).
     if let Some(i) = b.i32s("body_plugin").iter().find_map(|&p| opt_id(p)) {
@@ -1563,6 +1661,7 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         radius: f64at("flex_radius"),
         rigid: flag("flex_rigid"),
         damping: f64at("flex_damping"),
+        viscosity: f64at("flex_viscosity"),
         edge_stiffness: f64at("flex_edgestiffness"),
         edge_damping: f64at("flex_edgedamping"),
         edge_equality,
@@ -1598,6 +1697,7 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         edge_stiffness: exact.edge_stiffness,
         edge_damping: exact.edge_damping,
         damping: exact.damping,
+        viscosity: exact.viscosity,
         edge_equality,
         elastic2d: if dim == 2 || shell { (!bending.is_empty()) as u8 + 2 * stretch as u8 } else { 0 },
         bending,

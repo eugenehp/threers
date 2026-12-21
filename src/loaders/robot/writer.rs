@@ -236,6 +236,7 @@ fn geom_set(t: Tag, n: u8, s: &GeomSet) -> Tag {
     match s {
         GeomSet::Geom(g) => t.attr(&format!("geom{n}"), g),
         GeomSet::Body(b) => t.attr(&format!("body{n}"), b),
+        GeomSet::Site(s) => t.attr(&format!("site{n}"), s),
     }
 }
 
@@ -1034,6 +1035,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     } => t
                         .attr("dyntype", "muscle")
                         .attr("dynprm", prm(0, nums(&[tau_act, tau_deact, smoothing]))),
+                    ActuatorDynamics::User => t.attr("dyntype", "user"),
                 };
                 let muscle = |p: &MuscleParams| {
                     nums(&[
@@ -1049,6 +1051,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     ActuatorGain::Muscle(p) => {
                         t.attr("gaintype", "muscle").attr("gainprm", prm(1, muscle(p)))
                     }
+                    ActuatorGain::User => t.attr("gaintype", "user"),
                 };
                 t = match &g.bias {
                     ActuatorBias::None => t.attr("biastype", "none"),
@@ -1058,6 +1061,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     ActuatorBias::Muscle(p) => {
                         t.attr("biastype", "muscle").attr("biasprm", prm(2, muscle(p)))
                     }
+                    ActuatorBias::User => t.attr("biastype", "user"),
                 };
                 if let Some((lo, hi)) = g.act_range {
                     t = t
@@ -1177,12 +1181,10 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             SensorKind::TendonPos(n) => Tag::new("tendonpos").attr("tendon", n),
             SensorKind::TendonVel(n) => Tag::new("tendonvel").attr("tendon", n),
             SensorKind::User { dim } => Tag::new("user").attr("dim", dim),
-            SensorKind::InsideSite { object: o, site } => {
+            SensorKind::InsideSite { object: o, site, enclosed } => {
                 let (ty, n) = object(o);
-                Tag::new("insidesite")
-                    .attr("objtype", ty)
-                    .attr("objname", n)
-                    .attr("site", site)
+                let t = Tag::new("insidesite").attr("objtype", ty).attr("objname", n).attr("site", site);
+                if *enclosed { t.attr("enclosed", "true") } else { t }
             }
             SensorKind::GeomDist { from, to } => {
                 geom_set(geom_set(Tag::new("distance"), 1, from), 2, to)

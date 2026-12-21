@@ -18,6 +18,8 @@ mod document;
 pub mod sdf_plugin;
 pub use sdf_plugin::{SdfPlugin, SdfShape};
 mod inertia;
+mod gauge;
+mod procedural;
 mod mjcf;
 mod urdf;
 mod visual;
@@ -156,6 +158,11 @@ pub struct RobotModel {
     pub unsupported: Vec<String>,
     /// MJCF `<compiler settotalmass>`, when positive.
     pub settotalmass: f64,
+    /// `<compiler fusestatic>`: bodies with no joints fused with their
+    /// parents, but those `fuse_referenced` names (what refers to a body
+    /// by name).
+    pub fusestatic: bool,
+    pub fuse_referenced: Vec<String>,
     /// MJCF `<compiler discardvisual>`: geoms that touch nothing count for
     /// their body's mass and are then left out of the simulation.
     pub discardvisual: bool,
@@ -355,6 +362,11 @@ pub struct BodyCompile {
     /// Its one free joint is at its centre of mass, along its principal
     /// axes (`alignfree`, or the joint's `align`).
     pub align: bool,
+    /// Its inertial is inferred from its geoms (`InfersInertial`): always
+    /// under `inertiafromgeom="true"` (`always`), or with no `<inertial>`
+    /// under `"auto"`.
+    pub infers: bool,
+    pub infers_always: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -495,6 +507,9 @@ pub enum ActuatorDynamics {
         tau_deact: f32,
         smoothing: f32,
     },
+    /// Left to a program (`dyntype="user"`, MuJoCo's `mjcb_act_dyn`): the
+    /// activation holds without one.
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -504,6 +519,8 @@ pub enum ActuatorGain {
     Affine([f32; 3]),
     /// The muscle's active force-length-velocity curve.
     Muscle(MuscleParams),
+    /// Left to a program (`mjcb_act_gain`): 1 without one.
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -513,6 +530,8 @@ pub enum ActuatorBias {
     Affine([f32; 3]),
     /// The muscle's passive force.
     Muscle(MuscleParams),
+    /// Left to a program (`mjcb_act_bias`): 0 without one.
+    User,
 }
 
 /// MuJoCo's muscle parameters.
@@ -915,6 +934,9 @@ pub struct RobotSite {
     pub zone: SiteZone,
     /// Its size beyond single precision.
     pub exact: Exact,
+    /// A mesh site's mesh (`type="mesh"`), as the file gives it; its volume
+    /// is the mesh's convex hull.
+    pub mesh: Option<Arc<MeshSource>>,
 }
 
 /// A site's volume, in its own frame (capsules and cylinders along Z).
@@ -1063,10 +1085,14 @@ pub enum SensorKind {
     TendonLimitPos(String),
     TendonLimitVel(String),
     TendonLimitFrc(String),
-    /// 1 when the object's frame origin is inside the site's volume, else 0.
+    /// 1 when the object's frame origin is inside the site's volume, else 0;
+    /// `enclosed`, how far the object's shape reaches out of the volume (a
+    /// lower bound on the directed Hausdorff distance: positive, not
+    /// enclosed).
     InsideSite {
         object: SensorObject,
         site: String,
+        enclosed: bool,
     },
     /// The signed distance between two geoms (or the nearest pair of two
     /// bodies' geoms), at most `cutoff` (1).
@@ -1184,6 +1210,8 @@ impl SensorKind {
 pub enum GeomSet {
     Geom(String),
     Body(String),
+    /// A site's volume (MuJoCo's `site1`/`site2`).
+    Site(String),
 }
 
 /// How a contact sensor picks contacts and what it reports of each.
@@ -2044,6 +2072,9 @@ pub struct RobotLight {
     /// Position and direction in the body's frame.
     pub position: Vector3,
     pub direction: Vector3,
+    /// Position and direction in double precision, the direction as the
+    /// file gives it turned by its frames (the compiler normalizes it).
+    pub exact: Option<[f64; 6]>,
     pub mode: CamLightMode,
     pub kind: LightKind,
     pub cast_shadow: bool,
@@ -2537,6 +2568,9 @@ pub struct FlexExact {
     pub adhesion: f64,
     pub adhesionside: u8,
     pub ipc: bool,
+    /// A particle flex's SPH fluid viscosity (MuJoCo's `mjsFlex.viscosity`):
+    /// set by a program, MJCF having no attribute for it.
+    pub viscosity: f64,
     pub edge_stiffness: f64,
     pub edge_damping: f64,
     /// `<edge equality>`: 0 none, 1 every edge, 2 the vertex-based form.

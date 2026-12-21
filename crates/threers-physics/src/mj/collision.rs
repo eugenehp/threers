@@ -542,7 +542,9 @@ impl Side {
                 solimp: ex.solimp,
             },
             friction: ex.friction,
-            adhesion: 0.0,
+            // A particle's cohesion: its stress over its cross-section
+            // (`flexContactAdhesion`); none for other flexes.
+            adhesion: if f.dim == 0 { ex.adhesion * std::f64::consts::PI * f.radius * f.radius } else { 0.0 },
         }
     }
 }
@@ -877,7 +879,9 @@ fn collide_elems(m: &Model, d: &mut Data, f1: usize, e1: usize, f2: usize, e2: u
         assign_margin(m, fa.exact.margin + fb.exact.margin),
         fa.exact.gap + fb.exact.gap,
     );
-    if f1 == f2 {
+    // Self-collisions take no margin or gap, but particles' do (no mesh
+    // adjacency to keep apart).
+    if f1 == f2 && fa.dim > 0 {
         margin = 0.0;
         gap = 0.0;
     }
@@ -1161,17 +1165,24 @@ fn flex_sap(m: &Model, d: &mut Data, fi: usize) {
     if n < 2 {
         return;
     }
+    // Particles' boxes reach out by half their pair's margin and gap.
+    let fl = &m.flexes[fi];
+    let pad = if fl.dim == 0 {
+        ((assign_margin(m, 2.0 * fl.exact.margin) + 2.0 * fl.exact.gap) / 2.0).max(0.0)
+    } else {
+        0.0
+    };
     let aamm: Vec<[f64; 6]> = elid
         .iter()
         .map(|&e| {
             let b = d.flexelem_aabb[fi][e];
             [
-                b[0] - b[3],
-                b[1] - b[4],
-                b[2] - b[5],
-                b[0] + b[3],
-                b[1] + b[4],
-                b[2] + b[5],
+                b[0] - b[3] - pad,
+                b[1] - b[4] - pad,
+                b[2] - b[5] - pad,
+                b[0] + b[3] + pad,
+                b[1] + b[4] + pad,
+                b[2] + b[5] + pad,
             ]
         })
         .collect();
@@ -1236,10 +1247,13 @@ fn flex_tree(m: &Model, d: &mut Data, f1: usize, f2: usize) {
         return;
     }
     let (a1, a2) = (d.flex_bvh[f1].clone(), d.flex_bvh[f2].clone());
-    // (Without margin or gap in self-collisions.)
+    // (Without margin or gap in self-collisions, but for particles.)
     let (e1, e2) = (&m.flexes[f1].exact, &m.flexes[f2].exact);
-    let margin =
-        if f1 == f2 { 0.0 } else { assign_margin(m, e1.margin + e2.margin) + e1.gap + e2.gap };
+    let margin = if f1 == f2 && m.flexes[f1].dim > 0 {
+        0.0
+    } else {
+        assign_margin(m, e1.margin + e2.margin) + e1.gap + e2.gap
+    };
     let mut stack = vec![(0usize, 0usize)];
     while let Some((n1, n2)) = stack.pop() {
         let leaf1 = b1.child[n1] == [-1, -1];
@@ -1382,7 +1396,10 @@ fn flex_flex(m: &Model, d: &mut Data, found: &[(usize, usize)]) {
 /// A particle flex's self-collisions (`mj_collideFlexHashPairs`): the pairs
 /// within two radii, found through a grid of cells that size, in order.
 fn particle_pairs(m: &Model, d: &mut Data, fi: usize) {
-    let cutoff = 2.0 * m.flexes[fi].radius;
+    // Particles honour their margin and gap.
+    let f = &m.flexes[fi];
+    let margin = assign_margin(m, 2.0 * f.exact.margin) + 2.0 * f.exact.gap;
+    let cutoff = 2.0 * f.radius + margin;
     if cutoff <= 0.0 {
         return;
     }
@@ -1783,23 +1800,33 @@ fn fix_normal(m: &Model, d: &Data, con: &mut Pre, g1: Option<usize>, g2: Option<
                 processed[i] = true;
             }
             GeomType::Ellipsoid => {
-                if size[0] >= MINVAL && size[1] >= MINVAL && size[2] >= MINVAL {
-                    let dst1 = pos1[0] * pos1[0] / (size[0] * size[0])
-                        + pos1[1] * pos1[1] / (size[1] * size[1])
-                        + pos1[2] * pos1[2] / (size[2] * size[2]);
-                    processed[i] = if dst1 <= 1.0 {
-                        ellipsoid_inside(&mut nrm, pos1, size)
-                    } else {
-                        ellipsoid_outside(&mut nrm, pos1, size)
-                    };
+                // Scaled by the largest semi-axis, so the solvers are
+                // scale-invariant.
+                let maxsize = size[0].max(size[1].max(size[2]));
+                if maxsize >= MINVAL {
+                    let inv = 1.0 / maxsize;
+                    let (sz, p) = (scl(size, inv), scl(pos1, inv));
+                    if sz[0] >= MINVAL && sz[1] >= MINVAL && sz[2] >= MINVAL {
+                        let dst1 = p[0] * p[0] / (sz[0] * sz[0])
+                            + p[1] * p[1] / (sz[1] * sz[1])
+                            + p[2] * p[2] / (sz[2] * sz[2]);
+                        processed[i] = if dst1 <= 1.0 {
+                            ellipsoid_inside(&mut nrm, p, sz)
+                        } else {
+                            ellipsoid_outside(&mut nrm, p, sz)
+                        };
+                    }
                 }
             }
             _ => {
                 // Cylinder: the round wall only, well clear of the flat one.
                 if pos1[2].abs() <= 0.95 * size[1] {
+                    // At least four times closer to the round wall than to
+                    // the flat one, and off the axis.
+                    let r = (pos1[0] * pos1[0] + pos1[1] * pos1[1]).sqrt();
                     let dst1 = (size[1] - pos1[2].abs()).abs();
-                    let dst2 = (size[0] - (pos1[0] * pos1[0] + pos1[1] * pos1[1]).sqrt()).abs();
-                    if dst1 >= 0.25 * dst2 {
+                    let dst2 = (size[0] - r).abs();
+                    if r >= MINVAL && dst1 >= 4.0 * dst2 {
                         nrm = [pos1[0], pos1[1], 0.0];
                         processed[i] = true;
                     }
@@ -1866,27 +1893,24 @@ fn ellipsoid_inside(nrm: &mut V3, pos: V3, size: V3) -> bool {
 /// Newton on the Lagrange multiplier (`mjc_ellipsoidOutside`).
 fn ellipsoid_outside(nrm: &mut V3, pos: V3, size: V3) -> bool {
     let s2 = [size[0] * size[0], size[1] * size[1], size[2] * size[2]];
-    let ps2 = [
-        pos[0] * pos[0] * s2[0],
-        pos[1] * pos[1] * s2[1],
-        pos[2] * pos[2] * s2[2],
-    ];
+    let min_s2 = s2[0].min(s2[1].min(s2[2]));
+    let ps = [pos[0] * size[0], pos[1] * size[1], pos[2] * size[2]];
     let mut la = 0.0;
     for _ in 0..30 {
         let r = [1.0 / (s2[0] + la), 1.0 / (s2[1] + la), 1.0 / (s2[2] + la)];
-        let val = ps2[0] * r[0] * r[0] + ps2[1] * r[1] * r[1] + ps2[2] * r[2] * r[2] - 1.0;
+        let u = [ps[0] * r[0], ps[1] * r[1], ps[2] * r[2]];
+        let u2 = [u[0] * u[0], u[1] * u[1], u[2] * u[2]];
+        let val = u2[0] + u2[1] + u2[2] - 1.0;
         if val < 1e-6 {
             break;
         }
-        let deriv = -2.0
-            * (ps2[0] * r[0] * r[0] * r[0]
-                + ps2[1] * r[1] * r[1] * r[1]
-                + ps2[2] * r[2] * r[2] * r[2]);
+        let deriv = -2.0 * (u2[0] * r[0] + u2[1] * r[1] + u2[2] * r[2]);
         if deriv > -MINVAL {
             break;
         }
+        // Relative to the smallest denominator, so any scale exits alike.
         let delta = -val / deriv;
-        if delta < 1e-6 {
+        if delta < 1e-6 * (min_s2 + la) {
             break;
         }
         la += delta;
@@ -3906,6 +3930,65 @@ pub fn geom_distance(
         fromto = [from[0], from[1], from[2], to[0], to[1], to[2]];
     }
     (dist, fromto)
+}
+
+/// A site's volume as a convex object (`mjc_initCCDObjSite`).
+pub(super) fn site_obj<'a>(m: &'a Model, d: &Data, s: usize) -> Obj<'a> {
+    let (ty, size) = super::sensor::site_zone(&m.sites[s]);
+    match &m.sites[s].mesh {
+        // In the mesh's frame within the site's.
+        Some(mesh) => {
+            let xquat = quat_mul(super::smooth::site_xquat(m, d, s), mesh.quat);
+            let pos = add(mat_vec(&d.site_xmat[s], mesh.pos), d.site_xpos[s]);
+            Obj::new(ty, size, pos, quat_to_mat(xquat), 0.0, Some(mesh))
+        }
+        None => Obj::new(ty, size, d.site_xpos[s], d.site_xmat[s], 0.0, None),
+    }
+}
+
+/// `mj_objectDistance`: the smallest distance between two geoms or sites,
+/// and the segment between them.
+pub fn object_distance(m: &Model, d: &Data, o1: DistObj, o2: DistObj, distmax: f64) -> (f64, [f64; 6]) {
+    // A plane against a site: the site's deepest point along the plane's
+    // normal (`planeSiteDistance`).
+    let plane_site = match (o1, o2) {
+        (DistObj::Geom(a), DistObj::Geom(b)) => return geom_distance(m, d, a, b, distmax),
+        (DistObj::Geom(g), DistObj::Site(s)) if m.geoms[g].ty == GeomType::Plane => Some((g, s, false)),
+        (DistObj::Site(s), DistObj::Geom(g)) if m.geoms[g].ty == GeomType::Plane => Some((g, s, true)),
+        _ => None,
+    };
+    if let Some((g, s, flip)) = plane_site {
+        let mut site = site_obj(m, d, s);
+        let mat = d.geom_xmat[g];
+        let normal = [mat[2], mat[5], mat[8]];
+        let pt = site.support(scl(normal, -1.0));
+        let dist = dot(sub(pt, d.geom_xpos[g]), normal);
+        if dist >= distmax {
+            return (distmax, [0.0; 6]);
+        }
+        let plane = add_scl(pt, normal, -dist);
+        let (a, b) = if flip { (pt, plane) } else { (plane, pt) };
+        return (dist, [a[0], a[1], a[2], b[0], b[1], b[2]]);
+    }
+    let obj = |o: DistObj| match o {
+        DistObj::Geom(g) => ccd_obj(m, d, g, 0.0),
+        DistObj::Site(s) => site_obj(m, d, s),
+    };
+    let (mut a, mut b) = (obj(o1), obj(o2));
+    let cfg = gjk::Config {
+        max_iterations: m.opt.ccd_iterations,
+        tolerance: m.opt.ccd_tolerance,
+        max_contacts: 1,
+        dist_cutoff: distmax,
+    };
+    let mut st = gjk::Status::new();
+    let dist = gjk::ccd(&cfg, &mut st, &mut a, &mut b);
+    let mut fromto = [0.0; 6];
+    if st.nx > 0 {
+        fromto[..3].copy_from_slice(&st.x1[0]);
+        fromto[3..].copy_from_slice(&st.x2[0]);
+    }
+    (if dist < distmax { dist } else { distmax }, fromto)
 }
 
 #[cfg(test)]

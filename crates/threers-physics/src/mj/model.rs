@@ -75,7 +75,7 @@ fn v3(v: Vector3) -> V3 {
 
 /// A pose's position and quaternion: the file's own numbers when the
 /// loader kept them, else its `f32`s.
-fn pose64(p: &threers::loaders::robot::Pose) -> (V3, Q4) {
+pub(super) fn pose64(p: &threers::loaders::robot::Pose) -> (V3, Q4) {
     match p.exact {
         // Already normalized as MuJoCo normalizes it.
         Some(e) => ([e[0], e[1], e[2]], [e[3], e[4], e[5], e[6]]),
@@ -299,6 +299,9 @@ pub struct Site {
     pub zone: SiteZone,
     /// The zone's numbers beyond single precision.
     pub exact: Exact,
+    /// A mesh site's mesh (`site_dataid`): its volume the convex hull, in
+    /// the mesh's frame within the site's.
+    pub mesh: Option<Arc<super::mesh::MeshData>>,
 }
 
 #[derive(Debug, Clone)]
@@ -409,6 +412,8 @@ pub enum Dyn {
     Pid([f64; 10]),
     /// A DC motor's states (`mjDYN_DCMOTOR`; `dynprm`).
     DcMotor([f64; 10]),
+    /// A program's (`mjDYN_USER`, [`Model::callbacks`]); held without one.
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -422,6 +427,8 @@ pub enum Gain {
     DcMotor([f64; 10]),
     /// The geodesic servo's stiffness (`mjGAIN_SO3`).
     So3(f64),
+    /// A program's (`mjGAIN_USER`); 1 without one.
+    User,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -433,6 +440,8 @@ pub enum Bias {
     DcMotor([f64; 10]),
     /// The geodesic servo's constant and damping (`mjBIAS_SO3`; `biasprm[0..3]`).
     So3([f64; 3]),
+    /// A program's (`mjBIAS_USER`); 0 without one.
+    User,
 }
 
 #[derive(Debug, Clone)]
@@ -547,6 +556,14 @@ pub enum Stage {
     Acc,
 }
 
+/// One side of a distance sensor: a geom, or a site's volume
+/// (`mj_objectDistance`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DistObj {
+    Geom(usize),
+    Site(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum SensorType {
     JointPos(usize),
@@ -590,13 +607,14 @@ pub enum SensorType {
     TendonLimitPos(usize),
     TendonLimitVel(usize),
     TendonLimitFrc(usize),
-    GeomDist(Vec<usize>, Vec<usize>, f64),
+    GeomDist(Vec<DistObj>, Vec<DistObj>, f64),
     /// 1 when the object's position is inside the site's volume, else 0.
-    InsideSite(Obj, usize),
+    /// The object, the site, and whether the enclosed form (`intprm[0]`).
+    InsideSite(Obj, usize, bool),
     /// A site's position on a camera's image, in pixels (2).
     CamProjection(usize, usize),
-    GeomNormal(Vec<usize>, Vec<usize>, f64),
-    GeomFromTo(Vec<usize>, Vec<usize>, f64),
+    GeomNormal(Vec<DistObj>, Vec<DistObj>, f64),
+    GeomFromTo(Vec<DistObj>, Vec<DistObj>, f64),
     EnergyPotential,
     EnergyKinetic,
     Clock,
@@ -767,9 +785,86 @@ pub struct KeyExact {
     pub plastic: Vec<f64>,
 }
 
+/// A program's actuator dynamics, gain and bias, for actuators of the
+/// `user` types (MuJoCo's `mjcb_act_dyn`, `mjcb_act_gain`, `mjcb_act_bias`):
+/// each given the model, the data and the actuator. The dynamics' value is
+/// the activation's rate when the actuator has one activation; with more it
+/// writes `act_dot` itself. Without one, as in MuJoCo, the activation holds,
+/// the gain is 1 and the bias 0.
+#[derive(Clone, Default)]
+pub struct ActCallbacks {
+    pub dynamics: Option<Arc<dyn Fn(&Model, &mut super::Data, usize) -> f64 + Send + Sync>>,
+    pub gain: Option<Arc<dyn Fn(&Model, &super::Data, usize) -> f64 + Send + Sync>>,
+    pub bias: Option<Arc<dyn Fn(&Model, &super::Data, usize) -> f64 + Send + Sync>>,
+}
+
+impl std::fmt::Debug for ActCallbacks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ActCallbacks")
+            .field("dynamics", &self.dynamics.is_some())
+            .field("gain", &self.gain.is_some())
+            .field("bias", &self.bias.is_some())
+            .finish()
+    }
+}
+
+/// A skin (`skin_*`): vertices bound to bodies' poses, its weights
+/// normalized per vertex and its bind quaternions unit, as compiled.
+#[derive(Debug, Clone)]
+pub struct Skin {
+    pub name: String,
+    pub group: i32,
+    pub rgba: [f32; 4],
+    pub inflate: f32,
+    pub vert: Vec<[f32; 3]>,
+    pub texcoord: Vec<[f32; 2]>,
+    pub face: Vec<[usize; 3]>,
+    pub bones: Vec<SkinBone>,
+}
+
+/// A skin's bone: its body, bind pose and weighted vertices.
+#[derive(Debug, Clone)]
+pub struct SkinBone {
+    pub body: usize,
+    pub bindpos: [f32; 3],
+    pub bindquat: [f32; 4],
+    pub vertid: Vec<usize>,
+    pub vertweight: Vec<f32>,
+}
+
+/// A light on a body (`light_*`), its frame kept as a camera's is.
+#[derive(Debug, Clone)]
+pub struct Light {
+    pub name: String,
+    pub body: usize,
+    pub target: Option<usize>,
+    /// `mjtCamLight`: fixed, track, trackcom, targetbody, targetbodycom.
+    pub mode: u8,
+    pub directional: bool,
+    pub castshadow: bool,
+    pub active: bool,
+    pub pos: V3,
+    pub dir: V3,
+    /// Offsets and direction at the reference pose (`light_pos0`,
+    /// `light_poscom0`, `light_dir0`).
+    pub pos0: V3,
+    pub poscom0: V3,
+    pub dir0: V3,
+    pub attenuation: [f32; 3],
+    pub cutoff: f32,
+    pub exponent: f32,
+    pub ambient: [f32; 3],
+    pub diffuse: [f32; 3],
+    pub specular: [f32; 3],
+    pub intensity: f32,
+    pub range: f32,
+}
+
 /// A compiled model.
 #[derive(Debug, Clone)]
 pub struct Model {
+    /// What a program computes for `user` actuators.
+    pub callbacks: ActCallbacks,
     /// Each body's geoms' hierarchy (`body_bvhadr`), empty without
     /// colliding geoms.
     pub body_bvh: Vec<super::sdf_build::Bvh>,
@@ -796,6 +891,11 @@ pub struct Model {
     pub geoms: Vec<Geom>,
     pub sites: Vec<Site>,
     pub cameras: Vec<Camera>,
+    /// Lights (`light_*`): drawn, not simulated, but placed by
+    /// `mj_camlight` as MuJoCo places them.
+    pub lights: Vec<Light>,
+    /// Skins, for drawing (`skin::vertices`).
+    pub skins: Vec<Skin>,
     pub tendons: Vec<Tendon>,
     pub actuators: Vec<Actuator>,
     pub equalities: Vec<Equality>,
@@ -988,6 +1088,10 @@ impl Model {
     /// Compile `model`. What MuJoCo has and this engine does not is named
     /// in [`Model::warnings`]; what cannot be compiled at all is an error.
     pub fn compile(model: &RobotModel) -> Result<Model, String> {
+        // Static bodies fused with their parents (`fusestatic`).
+        if model.fusestatic {
+            return Model::compile(&super::fuse::fuse_static(model)?);
+        }
         // Flexcomps become vertex bodies first, as MuJoCo's compiler makes them.
         let (expanded, flex_plans) = super::flex::expand(model);
         let model = &expanded;
@@ -1511,9 +1615,6 @@ impl Model {
             }
             aligned.insert(b, back);
         }
-        if let Some(f) = model.flexes.iter().find(|f| aligned.contains_key(&body_of[f.body])) {
-            return Err(format!("flex {:?} on a body aligned with its free joint is not modelled", f.name));
-        }
         // `settotalmass`: everything in proportion (`mj_setTotalmass`).
         if model.settotalmass > 0.0 {
             let mut total = 0.0;
@@ -1542,19 +1643,139 @@ impl Model {
             Some(&back) => frame_child(back, pose),
             None => pose,
         };
-        let sites: Vec<Site> = model
-            .sites
-            .iter()
-            .map(|s| Site {
+        let mut sites: Vec<Site> = Vec::new();
+        for s in &model.sites {
+            let mesh = match &s.mesh {
+                Some(source) => {
+                    let key = Arc::as_ptr(source) as usize;
+                    let mesh = meshes
+                        .entry(key)
+                        .or_insert_with(|| super::mesh::process(source, false).map(Arc::new))
+                        .clone();
+                    Some(mesh.map_err(|why| format!("site {:?}: {why}", s.name))?)
+                }
+                None => None,
+            };
+            sites.push(Site {
                 name: s.name.clone(),
                 body: body_of[s.body],
                 pos: placed(body_of[s.body], pose64(&s.pose)).0,
                 quat: placed(body_of[s.body], pose64(&s.pose)).1,
                 zone: s.zone,
                 exact: s.exact.clone(),
+                mesh,
+            });
+        }
+        let site_id = |n: &str| sites.iter().position(|s| s.name == n);
+
+        // ---- skins: weights normalized per vertex, bind quaternions unit
+        // (`mjCSkin::Compile`)
+        let mut skins: Vec<Skin> = Vec::new();
+        for s in &model.skins {
+            let nvert = s.vertices.len();
+            let mut vw = vec![0.0f32; nvert];
+            let mut bones = Vec::new();
+            for b in &s.bones {
+                let body = model
+                    .bodies
+                    .iter()
+                    .position(|x| x.name == b.body)
+                    .map(|i| body_of[i])
+                    .ok_or_else(|| format!("skin {:?}: unknown body {:?}", s.name, b.body))?;
+                if b.vertid.len() != b.vertweight.len() || b.vertid.is_empty() {
+                    return Err(format!("skin {:?}: vertid and vertweight must have same non-zero size", s.name));
+                }
+                for (&v, &w) in b.vertid.iter().zip(&b.vertweight) {
+                    let v = v as usize;
+                    if v >= nvert {
+                        return Err(format!("skin {:?}: vertid {v} out of range", s.name));
+                    }
+                    vw[v] += w;
+                }
+                let mut q = b.bindquat.map(|x| x as f64);
+                let n2 = q.iter().map(|x| x * x).sum::<f64>();
+                if n2 >= 1e-14 {
+                    let n = n2.sqrt();
+                    if (n - 1.0).abs() > 1e-14 {
+                        q = q.map(|x| x / n);
+                    }
+                }
+                bones.push(SkinBone {
+                    body,
+                    bindpos: b.bindpos,
+                    bindquat: q.map(|x| x as f32),
+                    vertid: b.vertid.iter().map(|&v| v as usize).collect(),
+                    vertweight: b.vertweight.clone(),
+                });
+            }
+            if let Some(i) = vw.iter().position(|w| (*w as f64) <= MINVAL) {
+                return Err(format!("skin {:?}: vertex {i} must have positive total weight", s.name));
+            }
+            for b in &mut bones {
+                for (v, w) in b.vertid.iter().zip(b.vertweight.iter_mut()) {
+                    *w /= vw[*v];
+                }
+            }
+            skins.push(Skin {
+                name: s.name.clone(),
+                group: s.group,
+                rgba: s.rgba,
+                inflate: s.inflate,
+                vert: s.vertices.clone(),
+                texcoord: s.texcoord.clone(),
+                face: s.faces.iter().map(|f| f.map(|x| x as usize)).collect(),
+                bones,
+            });
+        }
+
+        // ---- lights
+        let lights: Vec<Light> = model
+            .lights
+            .iter()
+            .map(|l| {
+                use threers::loaders::robot::{CamLightMode as M, LightKind};
+                let e = l.exact.unwrap_or_else(|| {
+                    let (p, d) = (l.position, l.direction);
+                    [f(p.x), f(p.y), f(p.z), f(d.x), f(d.y), f(d.z)]
+                });
+                let body = body_of[l.body];
+                let named = |n: &String| model.bodies.iter().position(|b| &b.name == n).map(|i| body_of[i]);
+                let (mode, target) = match &l.mode {
+                    M::Fixed => (0, None),
+                    M::Track => (1, None),
+                    M::TrackCom => (2, None),
+                    M::TargetBody(n) => (3, named(n)),
+                    M::TargetBodyCom(n) => (4, named(n)),
+                };
+                Light {
+                    name: l.name.clone(),
+                    body,
+                    target,
+                    mode,
+                    directional: matches!(l.kind, LightKind::Directional),
+                    castshadow: l.cast_shadow,
+                    active: l.active,
+                    pos: [e[0], e[1], e[2]],
+                    // (`mjuu_normvec`.)
+                    dir: {
+                        let d = [e[3], e[4], e[5]];
+                        let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                        if (n - 1.0).abs() > 1e-14 { d.map(|x| x / n) } else { d }
+                    },
+                    pos0: [0.0; 3],
+                    poscom0: [0.0; 3],
+                    dir0: [0.0; 3],
+                    attenuation: l.attenuation,
+                    cutoff: l.cutoff,
+                    exponent: l.exponent,
+                    ambient: l.ambient,
+                    diffuse: l.diffuse,
+                    specular: l.specular,
+                    intensity: l.intensity,
+                    range: l.range,
+                }
             })
             .collect();
-        let site_id = |n: &str| sites.iter().position(|s| s.name == n);
 
         // ---- cameras
         let cameras: Vec<Camera> = model
@@ -1770,6 +1991,7 @@ impl Model {
                             tau_deact,
                             smoothing,
                         } => Dyn::Muscle([f(tau_act), f(tau_deact), f(smoothing)]),
+                        ActuatorDynamics::User => Dyn::User,
                     };
                     let muscle = |p: &threers::loaders::robot::MuscleParams| {
                         [
@@ -1788,11 +2010,13 @@ impl Model {
                         ActuatorGain::Fixed(x) => Gain::Fixed(f(*x)),
                         ActuatorGain::Affine(p) => Gain::Affine(p.map(f)),
                         ActuatorGain::Muscle(p) => Gain::Muscle(muscle(p)),
+                        ActuatorGain::User => Gain::User,
                     };
                     let bias = match &g.bias {
                         ActuatorBias::None => Bias::None,
                         ActuatorBias::Affine(p) => Bias::Affine(p.map(f)),
                         ActuatorBias::Muscle(p) => Bias::Muscle(muscle(p)),
+                        ActuatorBias::User => Bias::User,
                     };
                     (
                         dynamics,
@@ -2228,13 +2452,14 @@ impl Model {
                     SensorObject::Camera(n) => Obj::Camera(camera_id(n)?),
                 })
             };
-            let set = |g: &GeomSet| -> Option<Vec<usize>> {
+            let set = |g: &GeomSet| -> Option<Vec<DistObj>> {
                 match g {
-                    GeomSet::Geom(n) => Some(vec![geom_id(n)?]),
+                    GeomSet::Geom(n) => Some(vec![DistObj::Geom(geom_id(n)?)]),
                     GeomSet::Body(n) => {
                         let b = body_id(n)?;
-                        Some((0..geoms.len()).filter(|&i| geoms[i].body == b).collect())
+                        Some((0..geoms.len()).filter(|&i| geoms[i].body == b).map(DistObj::Geom).collect())
                     }
+                    GeomSet::Site(n) => Some(vec![DistObj::Site(site_id(n)?)]),
                 }
             };
             let cutoff = f(s.cutoff);
@@ -2296,7 +2521,9 @@ impl Model {
                     K::CamProjection { site, camera } => {
                         (T::CamProjection(site_id(site)?, camera_id(camera)?), Pos)
                     }
-                    K::InsideSite { object, site } => (T::InsideSite(obj(object)?, site_id(site)?), Pos),
+                    K::InsideSite { object, site, enclosed } => {
+                        (T::InsideSite(obj(object)?, site_id(site)?, *enclosed), Pos)
+                    }
                     // Read in the position stage, as MuJoCo reads it (a step late
                     // with `energy` on).
                     K::EnergyKinetic => (T::EnergyKinetic, Pos),
@@ -2387,6 +2614,46 @@ impl Model {
                 }
                 _ => s.kind.dim(),
             };
+            // The enclosed `insidesite` takes compact convex shapes alone.
+            if let Some((SensorType::InsideSite(o, _, true), _)) = &ty {
+                let compact = |g: usize| {
+                    matches!(
+                        geoms[g].ty,
+                        GeomType::Sphere | GeomType::Capsule | GeomType::Ellipsoid | GeomType::Cylinder | GeomType::Box | GeomType::Mesh
+                    )
+                };
+                let in_subtree = |mut b: usize, root: usize| loop {
+                    if b == root {
+                        break true;
+                    }
+                    if b == 0 {
+                        break false;
+                    }
+                    b = bodies[b].parent;
+                };
+                let bad = match *o {
+                    Obj::Camera(_) => Some("camera is not supported in enclosed insidesite sensor".to_string()),
+                    Obj::Geom(g) if !compact(g) => {
+                        Some(format!("geom {:?} in enclosed insidesite sensor must be a compact convex shape", geoms[g].name))
+                    }
+                    Obj::Body(b) | Obj::XBody(b) => {
+                        let mine: Vec<usize> = (0..geoms.len())
+                            .filter(|&g| if matches!(o, Obj::Body(_)) { geoms[g].body == b } else { in_subtree(geoms[g].body, b) })
+                            .collect();
+                        if let Some(&g) = mine.iter().find(|&&g| !compact(g)) {
+                            Some(format!("geom {:?} in enclosed insidesite sensor must be a compact convex shape", geoms[g].name))
+                        } else if mine.is_empty() {
+                            Some(format!("body {:?} in enclosed insidesite sensor must have at least one geom", bodies[b].name))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(why) = bad {
+                    return Err(format!("sensor {:?}: {why}", s.name));
+                }
+            }
             if let SensorKind::GeomDist { from, to }
             | SensorKind::GeomNormal { from, to }
             | SensorKind::GeomFromTo { from, to } = &s.kind
@@ -2445,6 +2712,8 @@ impl Model {
             geoms,
             sites,
             cameras,
+            lights,
+            skins,
             tendons,
             actuators,
             equalities,
@@ -2477,6 +2746,7 @@ impl Model {
             keyframes_exact: Vec::new(),
             flexes,
             warnings,
+            callbacks: ActCallbacks::default(),
         };
         finish(&mut m, Some(model));
         super::setconst::set_const(&mut m);
@@ -2877,7 +3147,7 @@ fn sleep_policy(m: &mut Model, robot: &RobotModel) {
     // A flex neither an equality nor the metric holds never sleeps on its
     // own.
     for (fi, f) in m.flexes.iter().enumerate() {
-        if f.edge_equality != 0 || f.stiff_possible() {
+        if f.edge_equality != 0 || f.possible() {
             continue;
         }
         for b in super::sleep::flex_bodies(m, fi) {
@@ -3017,7 +3287,7 @@ fn clashes(model: &RobotModel) -> Result<(), String> {
 }
 
 /// `mjuu_frameaccumChild`.
-fn frame_child(frame: (V3, Q4), child: (V3, Q4)) -> (V3, Q4) {
+pub(super) fn frame_child(frame: (V3, Q4), child: (V3, Q4)) -> (V3, Q4) {
     (
         add(frame.0, mat_vec(&user_quat_to_mat(frame.1), child.0)),
         user_mul_quat(frame.1, child.1),

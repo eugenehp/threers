@@ -1,0 +1,28 @@
+<mujoco model="frame_scale_assets">
+  <!-- Assets used in scaled frames: a height field through an instance with
+       its four sizes scaled, a mesh site through a mesh instance (its hull
+       and half-extents at the scale). A ball rolls on the field; a block
+       rests on a pad whose mesh site senses it. -->
+  <option timestep="0.002"/>
+  <asset>
+    <hfield name="bumps" nrow="5" ncol="6" size=".3 .2 .05 .02"
+            elevation="0 1 2 1 0 1  1 2 3 2 1 0  0 1 4 3 1 1  1 0 2 1 0 2  0 1 1 0 1 0"/>
+    <mesh name="dome" vertex="-.2 -.15 0  .2 -.15 0  .2 .15 0  -.2 .15 0  -.1 -.05 .12  .12 .04 .1  0 .08 .14"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1" pos="0 0 -.1"/>
+    <frame pos="0 0 0" scale="1.5">
+      <geom type="hfield" hfield="bumps"/>
+      <body name="pad" pos=".6 0 .02">
+        <geom type="box" size=".2 .15 .02"/>
+        <site name="zone" type="mesh" mesh="dome" pos="0 0 .02"/>
+      </body>
+    </frame>
+    <body name="ball" pos=".05 .02 .3"><freejoint/><geom type="sphere" size=".04"/></body>
+    <body name="block" pos=".9 0 .3"><freejoint/><geom type="box" size=".05 .04 .03"/></body>
+  </worldbody>
+  <sensor>
+    <touch site="zone"/>
+    <insidesite objtype="body" objname="block" site="zone"/>
+  </sensor>
+</mujoco>
