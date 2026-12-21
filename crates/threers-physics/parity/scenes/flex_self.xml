@@ -1,10 +1,9 @@
 <mujoco model="flex_self">
   <!-- Flexes touching flexes: a cloth dropped onto a cloth hung by its
        corners (element against element, by GJK), each cloth also against
-       itself (sweep and prune); a thick hairpin cable whose legs touch (capsules) and whose end
-       segments touch their neighbours' far vertices (internal pairs);
-       a small solid with internal contacts on the floor (its hierarchy
-       against itself, and each vertex against its opposite face). -->
+       itself (sweep and prune); a thick hairpin cable whose legs touch (capsules);
+       a small solid on the floor (its hierarchy against itself). MuJoCo 4
+       removed the internal element-vertex pairs (contact internal). -->
   <option timestep="0.001"/>
   <worldbody>
     <geom type="plane" size="3 3 .1"/>
@@ -21,12 +20,12 @@
               point="0 0 0  0.03 0 0  0.06 0 0  0.09 0 0  0.09 0.03 0  0.06 0.03 0  0.03 0.03 0  0 0.03 0"
               element="0 1  1 2  2 3  3 4  4 5  5 6  6 7">
       <edge stiffness="200" damping="0.02"/>
-      <contact selfcollide="narrow" internal="true"/>
+      <contact selfcollide="narrow"/>
     </flexcomp>
     <flexcomp name="jelly" type="grid" dim="3" count="3 3 3" spacing="0.04 0.04 0.04"
               pos="-0.8 0 0.12" euler="10 5 0" mass="0.2" radius="0.003">
       <elasticity young="5000" poisson="0.3" damping="0.002"/>
-      <contact internal="true" selfcollide="bvh"/>
+      <contact selfcollide="bvh"/>
     </flexcomp>
   </worldbody>
 </mujoco>

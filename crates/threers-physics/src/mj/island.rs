@@ -54,12 +54,40 @@ fn row_trees(m: &Model, d: &Data, i: usize) -> Vec<Option<usize>> {
     match d.efc_type[i] {
         EfcType::FrictionDof => return vec![Some(m.dof_treeid[id])],
         EfcType::LimitJoint => return vec![Some(m.dof_treeid[m.joints[id].dofadr])],
+        // All the trees awake that the tendon pulls on, so that its bends'
+        // rows share an island (`unionTendonTrees`).
+        EfcType::FrictionCapstan => {
+            let mut out = Vec::new();
+            for k in super::derivative::tendon_j_colind(m, d.cap_tendonid[id]) {
+                let t = Some(m.dof_treeid[k]);
+                if d.tree_awake[m.dof_treeid[k]] && out.last() != Some(&t) {
+                    out.push(t);
+                }
+            }
+            return out;
+        }
         EfcType::ContactFrictionless | EfcType::ContactPyramidal | EfcType::ContactElliptic => {
-            // Geom against geom only; a flex's rows are scanned.
             let c = &d.contacts[id];
             if c.flex == [None, None] {
                 let [g1, g2] = c.geom;
                 return vec![tree(m.geoms[g1].body), tree(m.geoms[g2].body)];
+            }
+            // With a flex, by the bodies on both sides where the rows are
+            // dense: a row can be zero at a body that the contact moves
+            // (`unionContactTrees`).
+            if d.efc_cols.is_empty() {
+                let mut out: Vec<Option<usize>> = Vec::new();
+                for side in 0..2 {
+                    let turning = super::rod::contact_bodies(m, c, side);
+                    for b in c.side_weights(m, d, side).into_iter().map(|(b, _)| b).chain(turning) {
+                        if let Some(t) = tree(b)
+                            && !out.contains(&Some(t))
+                        {
+                            out.push(Some(t));
+                        }
+                    }
+                }
+                return out;
             }
         }
         EfcType::Equality => {
@@ -142,26 +170,9 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
     }
     // An elastic flex couples all its vertices without a row saying so:
     // its trees join (a star about the first).
-    for f in &m.flexes {
-        if f.rigid || f.dim < 2 {
-            continue;
-        }
-        let k0 = if f.order > 0 {
-            f.cell_stiffness.first().map(|k| k[0])
-        } else {
-            f.stiffness.first().copied()
-        };
-        if f.bending.is_empty() && f.shell_bending.is_empty() && k0.is_none_or(|k| k == 0.0) {
-            continue;
-        }
-        // An interpolated flex's nodes carry its dofs.
-        let bodies = if f.order > 0 {
-            &f.nodebody
-        } else {
-            &f.vertbody
-        };
+    for fi in (0..m.flexes.len()).filter(|&fi| m.flexes[fi].stiff_possible()) {
         let mut t1: Option<usize> = None;
-        for &b in bodies {
+        for b in super::sleep::flex_bodies(m, fi) {
             let Some(t2) = m.body_treeid[b] else { continue };
             if Some(t2) == t1 || !d.tree_awake.get(t2).copied().unwrap_or(true) {
                 continue;
@@ -170,6 +181,38 @@ pub fn find(m: &Model, d: &Data) -> Option<Islands> {
                 None => t1 = Some(t2),
                 Some(_) => merge(&mut parent, t1, Some(t2)),
             }
+        }
+    }
+    // So do the trees a tendon's or an actuator's metric term couples.
+    if super::efm::couplings(m) {
+        let awake = |t: &usize| d.tree_awake.get(*t).copied().unwrap_or(true);
+        let mut star = |trees: Vec<usize>| {
+            for w in trees.windows(2).filter(|w| w[0] != w[1]) {
+                merge(&mut parent, Some(trees[0]), Some(w[1]));
+            }
+        };
+        let of_tendon = |t: usize| -> Vec<usize> {
+            let cols = super::derivative::tendon_j_colind(m, t);
+            cols.into_iter().map(|k| m.dof_treeid[k]).filter(awake).collect()
+        };
+        for t in (0..m.tendons.len()).filter(|&t| super::efm::tendon_possible(m, t)) {
+            star(of_tendon(t));
+        }
+        for (i, a) in m.actuators.iter().enumerate() {
+            if !super::efm::actuator_possible(m, i) {
+                continue;
+            }
+            let pair = |a: usize, b: usize| -> Vec<usize> {
+                let t = [a, b].map(|s| m.body_treeid[m.sites[s].body]);
+                if let [Some(a), Some(b)] = t && awake(&a) && awake(&b) { vec![a, b] } else { Vec::new() }
+            };
+            star(match a.trn {
+                Trn::Tendon(t) => of_tendon(t),
+                Trn::Site { site, refsite: Some(r) } => pair(site, r),
+                Trn::SliderCrank { crank, slider, .. } => pair(crank, slider),
+                Trn::So3Site { site, refsite } => pair(site, refsite),
+                _ => Vec::new(),
+            });
         }
     }
     // Islands numbered by their smallest tree.
@@ -243,6 +286,7 @@ pub fn restrict(d: &Data, nv: usize, dofs: &[usize], rows: &[usize]) -> Data {
         .iter()
         .flat_map(|&i| dofs.iter().map(move |&k| d.efc_j[i * nv + k]))
         .collect();
+    s.efm = d.efm.as_ref().map(|e| Box::new(super::efm::restrict(e, dofs, &local)));
     // Island dofs keep the global order, so the patterns map across.
     s.efc_cols = if d.efc_cols.is_empty() {
         Vec::new()
@@ -271,7 +315,7 @@ pub fn restrict(d: &Data, nv: usize, dofs: &[usize], rows: &[usize]) -> Data {
         .filter(|&&i| {
             matches!(
                 d.efc_type[i],
-                EfcType::FrictionDof | EfcType::FrictionTendon
+                EfcType::FrictionDof | EfcType::FrictionTendon | EfcType::FrictionCapstan
             )
         })
         .count();

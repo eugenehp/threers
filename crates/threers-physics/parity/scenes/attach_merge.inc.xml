@@ -1,0 +1,29 @@
+<mujoco model="sail">
+  <option timestep=".004" iterations="50" gravity="0 0 -5" integrator="implicitfast" o_solref=".03">
+    <flag eulerdamp="disable" energy="disable"/>
+  </option>
+  <extension>
+    <plugin plugin="mujoco.pid">
+      <instance name="pid"><config key="kp" value="4"/><config key="ki" value="1"/><config key="kd" value=".2"/></instance>
+    </plugin>
+  </extension>
+  <default><default class="cloth"><flex rgba="1 0 0 1"/></default></default>
+  <worldbody>
+    <body name="arm" pos=".1 0 0">
+      <joint name="j" axis="0 1 0" damping=".1"/>
+      <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02"/>
+      <site name="tip" pos=".2 0 0"/>
+      <body name="p1" pos=".2 .12 0"><joint name="s1" type="slide" axis="0 0 1" stiffness="40" damping=".1"/><geom size=".02"/></body>
+      <body name="p2" pos=".2 -.12 0"><joint name="s2" type="slide" axis="0 0 1" stiffness="40" damping=".1"/><geom size=".02"/></body>
+    </body>
+    <body name="left_behind"><geom size=".01"/></body>
+  </worldbody>
+  <deformable>
+    <flex name="sail" class="cloth" dim="2" body="arm p1 p2" element="0 1 2" radius=".01"/>
+    <flex name="torn" dim="1" body="arm left_behind" element="0 1" radius=".01"/>
+  </deformable>
+  <actuator>
+    <plugin joint="j" plugin="mujoco.pid" instance="pid" actdim="1" ctrlrange="-1 1"/>
+    <general joint="s1" gainprm="100" biastype="affine" biasprm="0 -100.00005 -1" ctrlrange="-.1 .1"/>
+  </actuator>
+</mujoco>

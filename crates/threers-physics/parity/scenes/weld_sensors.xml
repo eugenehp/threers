@@ -1,0 +1,53 @@
+<mujoco model="weld_sensors">
+  <!-- Force and torque read across bodies held by welds and a connect. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <body name="a" pos="0 0 1" euler="10 20 30">
+      <joint name="a" axis="0 1 0" damping=".1"/>
+      <geom type="box" size=".2 .05 .03" pos=".2 0 0"/>
+      <site name="a0"/>
+      <site name="a1" pos=".4 0 0" euler="0 30 0"/>
+    </body>
+    <body name="b" pos=".5 .1 1" euler="0 40 -20">
+      <freejoint/>
+      <geom type="box" size=".1 .04 .06"/>
+      <site name="b1" pos="-.1 0 0" euler="20 0 10"/>
+      <body name="c" pos=".1 0 0">
+        <joint type="ball" damping=".05"/>
+        <geom type="capsule" size=".02" fromto="0 0 0 .2 0 0"/>
+        <site name="c0"/>
+      </body>
+    </body>
+    <body name="e" pos=".9 .1 .9">
+      <freejoint/>
+      <geom type="sphere" size=".06"/>
+      <site name="e0"/>
+    </body>
+    <body name="g" pos=".5 .45 1">
+      <freejoint/>
+      <geom type="box" size=".05 .04 .03"/>
+    </body>
+    <body name="f" pos="-.5 0 .6">
+      <joint type="slide" axis="0 0 1" damping="1"/>
+      <geom type="box" size=".05 .05 .05"/>
+      <site name="f0" pos=".05 0 0"/>
+    </body>
+  </worldbody>
+  <equality>
+    <weld site1="a1" site2="b1" torquescale=".7"/>
+    <weld body1="c" body2="e" torquescale="1.6"/>
+    <weld body1="b" body2="g" anchor="0 .02 0" relpose="0 .3 .05 2 .2 0 .1"/>
+    <connect body1="f" body2="a" anchor=".1 0 .1"/>
+  </equality>
+  <sensor>
+    <force site="a0"/>
+    <torque site="a0"/>
+    <force site="c0"/>
+    <torque site="c0"/>
+    <torque site="e0"/>
+    <force site="f0"/>
+    <framelinacc objtype="site" objname="e0"/>
+    <frameangacc objtype="body" objname="c"/>
+  </sensor>
+</mujoco>

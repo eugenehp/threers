@@ -590,7 +590,7 @@ fn mjcf_equalities() {
         <connect name="c" body1="a" body2="b" anchor="1 2 3"/>
         <connect site1="s1" site2="s2" active="true"/>
         <weld body1="a"/>
-        <weld body1="a" relpose="0 0 0 1 0 0 0"/>
+        <weld body1="a" relpose="0 0 0 1 0 0 0" torquescale="0.5"/>
         <joint joint1="j1" joint2="j2" polycoef="0.5 2"/>
         <joint joint1="j3"/>
         <tendon tendon1="t1" tendon2="t2" polycoef="0 -1 0 0 0"/>
@@ -642,13 +642,18 @@ fn mjcf_equalities() {
     assert_eq!(m.equalities.len(), 8);
     assert!(!m.equalities[0].active, "inactive by default class");
     assert!(m.equalities[1].active);
-    for what in ["relpose"] {
-        assert!(
-            m.warnings.iter().any(|w| w.contains(what)),
-            "{what}: {:?}",
-            m.warnings
-        );
-    }
+    let poses: Vec<_> = m.equalities[2..4]
+        .iter()
+        .map(|e| (e.relpose, e.torque_scale))
+        .collect();
+    assert_eq!(
+        poses,
+        [
+            ([0.0; 7], 1.0),
+            ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 0.5)
+        ]
+    );
+    assert_eq!(m.warnings, Vec::<String>::new());
 }
 
 #[test]
@@ -681,7 +686,7 @@ fn mjcf_more_sensors() {
         (c.body1.as_deref(), c.subtree2.as_deref(), c.num),
         (Some("b"), Some("t"), 3)
     );
-    assert_eq!(c.data, [true, true, false, true, false, false, false]);
+    assert_eq!(c.data, [true, true, false, true, false, false, false, false, false]);
     assert_eq!(c.reduce, ContactReduce::MaxForce);
     assert_eq!(
         m.sensors[8].reference,
@@ -1110,6 +1115,28 @@ fn mjcf_frames_replicates_and_vertex_meshes() {
     assert_eq!(geometry.positions().unwrap().count() >= 4, true);
 }
 
+/// A `<general>`'s numbers that need double precision keep it, written out
+/// and read back too.
+#[test]
+fn general_prm_in_double() {
+    let doc = r#"<mujoco><worldbody><body><joint name="j"/><geom size=".1"/></body></worldbody><actuator>
+        <general name="a" joint="j" biastype="affine" gainprm="50" biasprm="104.71975512 0 -50"/>
+        <general name="p" joint="j" biastype="affine" gainprm="31.415926536" biasprm="0 -31.415926536"/>
+        <general name="m" joint="j" gainprm="3.1415926536"/>
+        <general name="s" joint="j" gainprm="2.5"/>
+      </actuator></mujoco>"#;
+    let a = parse_mjcf(doc, &|_: &str| None).unwrap();
+    let prm = |k: usize| a.actuators[k].prm_exact.as_deref().map(|p| (p[1].clone(), p[2].clone()));
+    assert_eq!(prm(0), Some((vec![50.0], vec![104.71975512, 0.0, -50.0])));
+    assert_eq!(prm(1), Some((vec![31.415926536], vec![0.0, -31.415926536])));
+    assert_eq!(prm(2), Some((vec![3.1415926536], vec![])));
+    assert_eq!(prm(3), None);
+    let b = parse_mjcf(&write_mjcf(&a).xml, &|_: &str| None).unwrap();
+    for (x, y) in a.actuators.iter().zip(&b.actuators) {
+        assert_eq!((&x.kind, &x.prm_exact), (&y.kind, &y.prm_exact), "{}", x.name);
+    }
+}
+
 /// Written out and read back, a model is the model it was.
 #[test]
 fn mjcf_round_trip() {
@@ -1283,4 +1310,183 @@ fn mjcf_round_trip() {
         (a.options.clone(), a.headlight, a.gravity, a.magnetic),
         (b.options.clone(), b.headlight, b.gravity, b.magnetic)
     );
+}
+
+/// What MuJoCo runs and the joint-space engine does not is named, so the
+/// engine refuses it; the rest of the file is still read.
+#[test]
+fn mjcf_names_what_it_does_not_model() {
+    let body = |inside: &str, after: &str| {
+        format!(
+            r#"<mujoco>{after}<worldbody><site name="s" type="sphere" size="1"/><geom name="g" size=".1"/>
+              <body name="b"><joint name="j"/><geom name="h" size=".1"/>{inside}</body></worldbody></mujoco>"#
+        )
+    };
+    let refused = |doc: String| parse_mjcf(&doc, &NoAssets).unwrap().unsupported;
+    assert!(refused(body("", "")).is_empty());
+    for (after, word) in [
+        (r#"<compiler fusestatic="true"/>"#, "fusestatic"),
+        (r#"<sensor><insidesite objtype="body" objname="b" site="s" enclosed="true"/></sensor>"#, "insidesite"),
+        (r#"<sensor><distance site1="s" geom2="h"/></sensor>"#, "distance"),
+        (r#"<actuator><general joint="j" dyntype="user"/></actuator>"#, "user"),
+        (r#"<actuator><general joint="j" gaintype="user"/></actuator>"#, "user"),
+        (r#"<actuator><plugin joint="j" plugin="my.motor"/></actuator>"#, "my.motor"),
+        (
+            r#"<default><pid kp="1"/></default><actuator><general joint="j"/></actuator>"#,
+            "pid",
+        ),
+        (
+            r#"<default><general gaintype="muscle"/></default><actuator><muscle joint="j"/></actuator>"#,
+            "muscle",
+        ),
+    ] {
+        let lines = refused(body("", after));
+        assert!(lines.iter().any(|l| l.contains(word)), "{after}: {lines:?}");
+    }
+    // What is at its default changes nothing.
+    assert!(refused(body("", r#"<compiler fusestatic="false"/>"#)).is_empty());
+}
+
+/// An actuator of one kind under another kind's default starts from the
+/// numbers that default sets.
+#[test]
+fn mjcf_general_under_a_shortcut_default() {
+    let doc = r#"<mujoco><default><position kp="3" kv="0.5"/></default>
+      <worldbody><body name="b"><joint name="j"/><geom size=".1"/></body></worldbody>
+      <actuator><general name="g" joint="j" biasprm="1"/></actuator></mujoco>"#;
+    let m = parse_mjcf(doc, &NoAssets).unwrap();
+    let ActuatorKind::General(g) = &m.actuators[0].kind else {
+        panic!("general")
+    };
+    assert_eq!(
+        (g.gain, g.bias),
+        (ActuatorGain::Fixed(3.0), ActuatorBias::Affine([1.0, -3.0, -0.5]))
+    );
+}
+
+/// An OBJ of lines is a chain of segments, a `.msh` its arrays.
+#[test]
+fn mesh_files_of_lines_and_msh() {
+    let (v, f) = super::obj_raw("v 0 0 0\nv 1 0 0\nv 2 0 0\nl 1 2 3\n");
+    assert_eq!(v.len(), 3);
+    assert_eq!(f, vec![[0, 1, 1], [1, 2, 2]]);
+    let mut msh: Vec<u8> = [4i32, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    msh.extend((0..12).flat_map(|k| (k as f32).to_le_bytes()));
+    msh.extend([0i32, 1, 2].iter().flat_map(|n| n.to_le_bytes()));
+    let (v, f) = super::msh_raw("a.msh", &msh).unwrap();
+    assert_eq!((v.len(), v[3], f), (4, [9.0, 10.0, 11.0], vec![[0, 1, 2]]));
+    assert!(super::msh_raw("a.msh", &msh[..msh.len() - 4]).is_err());
+}
+
+/// An attached file's flex, skin and plugin instance come with its bodies,
+/// and its settings by the policy; what rides on a body left behind does not.
+#[test]
+fn attached_deformables_plugins_and_settings() {
+    let child = r#"<mujoco><option gravity="0 0 -5" timestep=".004" o_solref=".03"><flag contact="disable"/></option>
+        <extension><plugin plugin="mujoco.pid"><instance name="pid"><config key="kp" value="4"/></instance></plugin></extension>
+        <worldbody><body name="a"><geom size=".1"/><body name="b"><joint name="j"/><geom size=".1"/></body>
+          <body name="c"><geom size=".1"/></body></body><body name="out"><geom size=".1"/></body></worldbody>
+        <deformable>
+          <flex name="f" dim="2" body="a b c" element="0 1 2"/>
+          <flex name="g" dim="1" body="a out" element="0 1"/>
+          <skin name="s" vertex="0 0 0 1 0 0 0 1 0" face="0 1 2">
+            <bone body="b" bindpos="0 0 0" bindquat="1 0 0 0" vertid="0 1 2" vertweight="1 1 1"/></skin>
+        </deformable>
+        <equality><flex flex="f"/></equality>
+        <actuator><plugin joint="j" plugin="mujoco.pid" instance="pid"/></actuator></mujoco>"#;
+    let parent = |policy: &str| {
+        format!(
+            r#"<mujoco><compiler conflict="{policy}"/><option timestep=".002" o_solimp=".8"/>
+            <asset><model name="m" file="child.xml"/></asset><worldbody>
+            <body name="h"><flexcomp name="rope" type="grid" count="3 1 1" dim="1"/>
+              <attach model="m" body="a" prefix="x_"/></body>
+            <attach model="m" body="a" prefix="y_"/></worldbody></mujoco>"#
+        )
+    };
+    let files = |p: &str| (p == "child.xml").then(|| child.as_bytes().to_vec());
+    let m = parse_mjcf(&parent("merge"), &files).unwrap();
+    let flexes: Vec<&str> = m.flexes.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(flexes, ["rope", "x_f", "y_f"]);
+    let skins: Vec<(&str, &str)> =
+        m.skins.iter().map(|s| (s.name.as_str(), s.bones[0].body.as_str())).collect();
+    assert_eq!(skins, [("x_s", "x_b"), ("y_s", "y_b")]);
+    assert!(m.actuators.iter().all(|a| a.pid.as_ref().is_some_and(|p| p.kp == 4.0)));
+    assert_eq!(m.gravity, Some(Vector3::new(0.0, 0.0, -5.0)));
+    assert!(near(m.options.timestep, 0.002));
+    assert!(near(m.options.o_softness.solref[0], 0.03) && near(m.options.o_softness.solimp[0], 0.8));
+    assert!(m.options.flags.contains(&("contact".into(), false)));
+
+    let kept = parse_mjcf(&parent("warning"), &files).unwrap();
+    assert_eq!(kept.gravity, None);
+    assert!(kept.options.flags.is_empty());
+    assert!(matches!(parse_mjcf(&parent("error"), &files), Err(RobotLoadError::Invalid(_))));
+}
+
+/// Contact sensors' fields, and what MuJoCo refuses.
+#[test]
+fn contact_sensor_fields() {
+    let read = |attrs: &str| {
+        let doc = format!(
+            r#"<mujoco><worldbody><geom name="g" size=".1"/></worldbody>
+            <sensor><contact name="c" geom1="g" {attrs}/></sensor></mujoco>"#
+        );
+        let m = parse_mjcf(&doc, &NoAssets).unwrap();
+        m.sensors.first().map(|s| match &s.kind {
+            SensorKind::Contact(c) => (c.slot_size(), c.num),
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(read(r#"data="found linvel angvel" num="2""#), Some((7, 2)));
+    assert_eq!(read(""), Some((1, 1)));
+    for bad in [
+        r#"data="angvel linvel""#,
+        r#"data="speed""#,
+        r#"num="0""#,
+        r#"data="linvel" reduce="netforce""#,
+    ] {
+        assert_eq!(read(bad), None, "{bad}");
+    }
+}
+
+/// A pixel intrinsic goes before a length, each number by itself, and
+/// neither goes without a sensor size.
+#[test]
+fn camera_intrinsics() {
+    let read = |attrs: &str| {
+        let doc = format!(r#"<mujoco><worldbody><camera name="k" {attrs}/></worldbody></mujoco>"#);
+        parse_mjcf(&doc, &NoAssets).map(|m| m.cameras[0].intrinsics.clone())
+    };
+    let i = read(
+        r#"resolution="64 48" sensorsize=".0128 .0096" focal=".01 .02" focalpixel="100 0" principal=".001 .002" principalpixel="0 5""#,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(near(i.focal[0], 0.02) && near(i.focal[1], 0.02), "{i:?}");
+    assert!(near(i.principal[0], 0.001) && near(i.principal[1], 0.001), "{i:?}");
+    assert!(read(r#"focal=".01 .02""#).is_err());
+    assert!(read(r#"resolution="0 48" sensorsize=".01 .01""#).is_err());
+}
+
+/// A servo is one to the last digit of its numbers.
+#[test]
+fn general_near_a_servo() {
+    let kind = |bias: &str| {
+        let doc = format!(
+            r#"<mujoco><worldbody><body><joint name="j"/><geom size=".1"/></body></worldbody><actuator>
+            <general joint="j" gainprm="1000" biastype="affine" biasprm="{bias}"/></actuator></mujoco>"#
+        );
+        parse_mjcf(&doc, &NoAssets).unwrap().actuators[0].kind.clone()
+    };
+    assert!(matches!(kind("0 -1000 -1"), ActuatorKind::Position { .. }));
+    assert!(!matches!(kind("0 -1000.0005 -1"), ActuatorKind::Position { .. }));
+    assert!(!matches!(kind("0 -1000.00000001 -1"), ActuatorKind::Position { .. }));
+}
+
+/// Two numbers of one element that share an `f32` are seen, also when one
+/// is a plain decimal.
+#[test]
+fn numbers_that_clash() {
+    let of = |t: &str| Exact::of([&t.to_string()]).clash().is_some();
+    assert!(of("0.1 0.100000001") && of("0.100000001 -0.1"));
+    assert!(!of("0.1 0.1 -0.1 0.2"));
 }

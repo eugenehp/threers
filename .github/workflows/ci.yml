@@ -50,6 +50,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p threers --all-targets
 
+  # The oldest compiler Cargo.toml says the crates build with.
+  msrv:
+    name: minimum Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read rust-version
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p threers -p threers-ecs
+
   # Feature combinations nothing else builds: `native-codec` without `decode`
   # broke every default build once, and wasm-only code has its own exhaustive
   # matches that a native check never sees.
@@ -88,6 +104,23 @@ jobs:
       - run: cargo check -p threers --no-default-features --features render
       - run: cargo check -p threers --target wasm32-unknown-unknown --no-default-features --features render
       - run: cargo test -p threers-math -p threers-audio -p threers-captions -p threers-ui
+      # The engine crates that need nothing but the math; their GPU tests skip
+      # themselves here, where there is no adapter. Examples are built with them.
+      - run: cargo test -p threers-nav -p threers-net -p threers-vfx -p threers-animgraph -p threers-cull -p threers-meshlet -p threers-cook -p threers-rendergraph -p threers-vt -p threers-editor
+      # Their docs have no broken links. (The main crate's have a few, to items
+      # only some features or Apple targets have.)
+      - run: cargo doc --no-deps -p threers-nav -p threers-net -p threers-vfx -p threers-animgraph -p threers-cull -p threers-meshlet -p threers-cook -p threers-rendergraph -p threers-vt
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
+      # What two of them do for the renderer.
+      - run: cargo check -p threers --features occlusion,meshlet,raytrace --test occlusion_culling --test meshlet_lod --test probe_volume
+      - run: cargo check -p threers --features graph,virtual_texture --test render_graph --test virtual_texture
+      # Its page planner needs no GPU.
+      - run: cargo test -p threers --lib virtual_shadow
+      - run: cargo check -p threers --target wasm32-unknown-unknown --features occlusion,meshlet
+      # Android: the window, the game layer and the demo app compile for a phone.
+      - run: rustup target add aarch64-linux-android
+      - run: cargo check -p threers-android-demo --target aarch64-linux-android
       - run: cargo check -p threers-ui --target wasm32-unknown-unknown --tests
       # Gesture typing is opt-in: the keyboard with it, and the crate that
       # trains and decodes for it with every feature.
@@ -239,7 +272,7 @@ jobs:
           mesa-vulkan-drivers xvfb ffmpeg
       - run: cargo test -p threers-physics --release
       - run: cargo test -p threers-physics --release --features mechanism
-      - run: xvfb-run -a scripts/test-no-skips.py -p threers-ecs --release --features physics,window,gamepad,audio,parallel,ui
+      - run: xvfb-run -a scripts/test-no-skips.py -p threers-ecs --release --features physics,window,gamepad,audio,parallel,ui,cook,nav,particles,anim-graph,script
       - name: Replays are exact
         run: cargo test -p threers-ecs --release --features physics,window,audio --test race -- recorded rewinding
 

@@ -19,3 +19,6 @@ threers-math = { path = "../threers-math", version = "0.1.4" }
 # Parses and validates every generated shader, and gives the tests the IR
 # they interpret to hold the WGSL to the CPU's formulas.
 naga = { version = "30.0.0", features = ["wgsl-in"] }
+# Runs the compute shader where there is a GPU.
+wgpu = "30"
+pollster = "1"

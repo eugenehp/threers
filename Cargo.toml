@@ -2,6 +2,7 @@
 members = [
     ".",
     "crates/threers-math",
+    "crates/threers-rendergraph",
     "crates/threers-font",
     "crates/threers-metafile",
     "crates/threers-pdf",
@@ -24,6 +25,9 @@ members = [
     "crates/threers-ocean",
     "crates/threers-animation",
     "crates/threers-ecs",
+    "crates/threers-android-demo",
+    "crates/threers-vt",
+    "crates/threers-editor",
     "crates/threers-hop",
     "crates/threers-continuum",
     "crates/threers-mechanism-tour",
@@ -205,6 +209,8 @@ render = ["dep:wgpu", "dep:bytemuck", "dep:pollster"]
 # off (`default-features = false`) for a headless renderer or when the host
 # owns its own window / winit version (`SurfaceRenderer` needs neither).
 sketch = ["render", "dep:winit", "dep:objc2"]
+# Windows on Android: winit's NativeActivity backend. See docs/android.md.
+android = ["sketch", "winit/android-native-activity"]
 # Subtitles — SRT + WebVTT, on-screen and burned in.
 captions = ["dep:threers-captions"]
 # A retained UI: CSS-subset styles, flexbox layout, painting and hit-testing
@@ -223,6 +229,17 @@ clipboard = ["ui", "dep:arboard"]
 precompiled-shaders = []
 # Accelerated raycast / shapecast.
 mesh-bvh = []
+# `Renderer::set_occlusion_culling`: meshes wholly behind large nearby ones are
+# not drawn. Off by default, as a dependency is.
+occlusion = ["render", "dep:threers-cull"]
+# `meshlet_lod::MeshletLod`: one mesh at a level of detail that varies across
+# it, to within a pixel of the original.
+meshlet = ["dep:threers-meshlet"]
+# `renderer::graph`: the renderer as one pass of a threers-rendergraph graph.
+graph = ["render", "dep:threers-rendergraph"]
+# Virtual textures: a texture far larger than GPU memory, streamed by page
+# from what the view uses (src/virtual_texture.rs, crates/threers-vt).
+virtual_texture = ["render", "dep:threers-vt"]
 # Path tracer: global illumination, area lights, refraction, DoF; CPU + wgpu-compute.
 raytrace = ["render"]
 # Constructive solid geometry (implies mesh-bvh).
@@ -399,6 +416,10 @@ threers-ui = { path = "crates/threers-ui", version = "0.1.4", optional = true }
 threers-codec = { path = "crates/threers-codec", version = "0.1.4", default-features = false, optional = true }
 # Outline fonts (`font`): no dependencies of its own, wasm-safe.
 threers-font = { path = "crates/threers-font", version = "0.1.4", optional = true }
+threers-cull = { path = "crates/threers-cull", version = "0.1.4", optional = true }
+threers-meshlet = { path = "crates/threers-meshlet", version = "0.1.4", optional = true }
+threers-rendergraph = { path = "crates/threers-rendergraph", version = "0.1.4", optional = true, default-features = false, features = ["wgpu"] }
+threers-vt = { path = "crates/threers-vt", version = "0.1.4", optional = true }
 # Soft bodies that tear and regrow (`softbody`): the solver, on its own so the
 # wasm build can optimise it for speed (see `profile.release-wasm` below).
 threers-softbody = { path = "crates/threers-softbody", version = "0.1.4", features = ["gpu"], optional = true }
@@ -1265,6 +1286,22 @@ required-features = ["raytrace"]
 [[test]]
 name = "participating_medium"
 required-features = ["raytrace"]
+
+[[test]]
+name = "render_graph"
+required-features = ["graph"]
+
+[[test]]
+name = "virtual_texture"
+required-features = ["virtual_texture"]
+
+[[test]]
+name = "occlusion_culling"
+required-features = ["occlusion"]
+
+[[test]]
+name = "meshlet_lod"
+required-features = ["meshlet"]
 
 [[test]]
 name = "probe_volume"

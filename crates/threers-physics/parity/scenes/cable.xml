@@ -1,20 +1,19 @@
 <mujoco model="cable">
-  <!-- A cable composite with the elasticity plugin, pinned at one end,
-       sagging under gravity and settling. -->
-  <extension>
-    <plugin plugin="mujoco.elasticity.cable"/>
-  </extension>
+  <!-- A cable (a 1D flexcomp with rod elasticity: bending and twist), its
+       first edge clamped to the anchor, sagging under gravity and settling.
+       MuJoCo 4 took out the cable composite and the elasticity plugin this
+       scene used to be made of; this is their replacement: the plugin's
+       bend and twist moduli are young and shear, initial="none" is the pin
+       of the first two points, the capsules' radius is the flexcomp's, and
+       the edges are kept inextensible by equalities. -->
   <worldbody>
     <body name="anchor" pos="0 0 1">
-      <composite type="cable" curve="s 0 0" count="21 1 1" size="1 0.1 2" offset="0 0 0" initial="none">
-        <plugin plugin="mujoco.elasticity.cable">
-          <config key="twist" value="1e6"/>
-          <config key="bend" value="1e6"/>
-          <config key="vmax" value="0"/>
-        </plugin>
-        <joint kind="main" damping="0.02"/>
-        <geom type="capsule" size=".005" rgba=".8 .2 .1 1" density="1000"/>
-      </composite>
+      <flexcomp name="cable" type="grid" dim="1" count="21 1 1" spacing="0.05 1 1" pos="0.5 0 0"
+                radius="0.005" rgba=".8 .2 .1 1" mass="0.089">
+        <edge equality="true"/>
+        <elasticity young="1e6" shear="1e6" damping="0.02"/>
+        <pin id="0 1"/>
+      </flexcomp>
     </body>
   </worldbody>
 </mujoco>

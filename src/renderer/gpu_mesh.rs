@@ -338,6 +338,36 @@ impl GpuMesh {
         }
     }
 
+    /// Replace the index alone, for a geometry whose vertices are still the
+    /// ones uploaded.
+    pub fn replace_index(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pool: &mut BufferPool,
+        geom: &BufferGeometry,
+    ) {
+        if let Some(old) = self.index_buffer.take() {
+            pool.put(old, Self::INDEX_USAGE);
+        }
+        self.index_count = 0;
+        if let Some(index) = &geom.index {
+            self.index_buffer = Some(pool.buffer(
+                device,
+                Some(queue),
+                "threers index buffer",
+                bytemuck::cast_slice(index),
+                Self::INDEX_USAGE,
+            ));
+            self.index_count = index.len() as u32;
+        }
+        // Both were made from the old index.
+        self.wire_index_buffer = None;
+        self.wire_index_count = 0;
+        self.segment_buffer = None;
+        self.segment_vertices = 0;
+    }
+
     /// Build the wireframe index buffer from `geom` — the geometry this mesh
     /// was uploaded from — if it is not built yet.
     ///

@@ -15,7 +15,7 @@ use super::model::*;
 use super::sdf_build::{Bvh, Octree};
 use std::collections::HashMap;
 use std::sync::Arc;
-use threers::loaders::robot::{Integrator, RobotHeightField, SiteZone, SolverKind};
+use threers::loaders::robot::{Exact, FrictionMix, Integrator, JacobianKind, RobotHeightField, SiteZone, SoftnessMix, SolverKind};
 use threers::math::Vector3;
 
 const LAYOUT: &str = include_str!("mjb_layout.txt");
@@ -42,6 +42,8 @@ struct Layout {
     vissize: usize,
     statsize: usize,
     boolsize: usize,
+    /// The flags written after the structs (`flg_gravcomp`, …).
+    nbool: usize,
     sizes: Vec<&'static str>,
     fields: Vec<Field>,
 }
@@ -54,6 +56,7 @@ fn layout() -> Layout {
         vissize: 0,
         statsize: 0,
         boolsize: 1,
+        nbool: 2,
         sizes: Vec::new(),
         fields: Vec::new(),
     };
@@ -68,6 +71,7 @@ fn layout() -> Layout {
             Some("VISSIZE") => l.vissize = w[1].parse().unwrap(),
             Some("STATSIZE") => l.statsize = w[1].parse().unwrap(),
             Some("BOOLSIZE") => l.boolsize = w[1].parse().unwrap(),
+            Some("NBOOL") => l.nbool = w[1].parse().unwrap(),
             Some("SIZE") => l.sizes.push(w[1]),
             Some("PTR") => {
                 let nc = match w[5].strip_prefix('@') {
@@ -143,7 +147,7 @@ impl Mjb {
         let opt = take(l.optsize)?.to_vec();
         take(l.vissize)?;
         take(l.statsize)?;
-        take(2 * l.boolsize)?;
+        take(l.nbool * l.boolsize)?;
         let mut arrays = HashMap::new();
         for f in &l.fields {
             let nr = *sizes.get(f.nr).ok_or_else(|| format!("MJB: unknown size {}", f.nr))?;
@@ -247,7 +251,7 @@ pub fn load(bytes: &[u8]) -> Result<Model, String> {
 /// Read an MJB file whose plugins are named by `slots`: an MJB file knows
 /// a plugin only by the slot the writing process registered it at, so the
 /// reader needs that process's registry (slot → name, e.g.
-/// `mujoco.elasticity.cable`), as MuJoCo's own loader does.
+/// `mujoco.pid`), as MuJoCo's own loader does.
 pub fn load_with_plugins(bytes: &[u8], slots: &HashMap<i32, String>) -> Result<Model, String> {
     let b = Mjb::parse(bytes)?;
     build(&b, slots)
@@ -263,9 +267,9 @@ struct Plugin {
 /// MJB file keeps their values in).
 fn plugin_attributes(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
-        "mujoco.elasticity.cable" => &["twist", "bend", "flat", "vmax"],
         "mujoco.pid" => &["kp", "ki", "kd", "imax", "slewmax"],
         "mujoco.sdf.bolt" | "mujoco.sdf.nut" => &["radius"],
+        "mujoco.sensor.touch_grid" => &["nchannel", "size", "fov", "gamma"],
         "mujoco.sdf.bowl" => &["height", "radius", "thickness"],
         "mujoco.sdf.torus" => &["radius1", "radius2"],
         "mujoco.sdf.gear" => &["alpha", "diameter", "teeth", "thickness", "innerdiameter"],
@@ -363,6 +367,9 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     let (jpos, jaxis) = (b.f64s("jnt_pos"), b.f64s("jnt_axis"));
     let (jstiff, jpoly) = (b.f64s("jnt_stiffness"), b.f64s("jnt_stiffnesspoly"));
     let (jrange, jmargin) = (b.f64s("jnt_range"), b.f64s("jnt_margin"));
+    let (jgrav, jfl) = (b.bytes("jnt_actgravcomp").to_vec(), b.bytes("jnt_actfrclimited").to_vec());
+    let jfr = b.f64s("jnt_actfrcrange");
+    let (jyield, jplas) = (b.f64s("jnt_springyield"), b.i32s("jnt_plasticadr"));
     let joints: Vec<Joint> = (0..njnt)
         .map(|j| Joint {
             name: name("name_jntadr", j),
@@ -383,6 +390,12 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             stiffness: jstiff[j],
             stiffness_poly: [jpoly[2 * j], jpoly[2 * j + 1]],
             limit: sol(&jsr, &jsi, j),
+            actgravcomp: jgrav[j] != 0,
+            actfrclimited: jfl[j] != 0,
+            actfrcrange: [jfr[2 * j], jfr[2 * j + 1]],
+            springyield: jyield[j],
+            plasticadr: opt_id(jplas[j]),
+            actuator_passive: false,
         })
         .collect();
     let (db, dj, dp) = (b.i32s("dof_bodyid"), b.i32s("dof_jntid"), b.i32s("dof_parentid"));
@@ -418,11 +431,13 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     let (gct, gca, gcd) = (b.i32s("geom_contype"), b.i32s("geom_conaffinity"), b.i32s("geom_condim"));
     let (gbody, gdata, gprio, gplug) =
         (b.i32s("geom_bodyid"), b.i32s("geom_dataid"), b.i32s("geom_priority"), b.i32s("geom_plugin"));
-    let (gsolmix, gsr, gsi) = (b.f64s("geom_solmix"), b.f64s("geom_solref"), b.f64s("geom_solimp"));
+    let (gsr, gsi) = (b.f64s("geom_solref"), b.f64s("geom_solimp"));
+    let (gmat, grgba, mrgba) = (b.i32s("geom_matid"), b.f32s("geom_rgba"), b.f32s("mat_rgba"));
     let (gsize, gaabb, grb) = (b.f64s("geom_size"), b.f64s("geom_aabb"), b.f64s("geom_rbound"));
     let (gpos, gquat, gfr) = (b.f64s("geom_pos"), b.f64s("geom_quat"), b.f64s("geom_friction"));
     let (gmargin, ggap, gadh, gfluid) =
         (b.f64s("geom_margin"), b.f64s("geom_gap"), b.f64s("geom_adhesion"), b.f64s("geom_fluid"));
+    let gsurf = b.f64s("geom_surfacevel");
     let mut geoms = Vec::with_capacity(ngeom);
     for g in 0..ngeom {
         let sdf_plugin = match opt_id(gplug[g]) {
@@ -449,10 +464,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             _ => None,
         };
         let hf = (ty == GeomType::HField).then(|| data.map(|k| hfields[k].clone())).flatten();
-        let size = match ty {
-            GeomType::Mesh | GeomType::Sdf => [0.0; 3],
-            _ => v3(&gsize, g),
-        };
+        let size = v3(&gsize, g);
         geoms.push(Geom {
             name: name("name_geomadr", g),
             ty,
@@ -466,17 +478,21 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             conaffinity: gca[g] as u32,
             condim: gcd[g] as usize,
             priority: gprio[g],
-            solmix: gsolmix[g],
             sol: sol(&gsr, &gsi, g),
             friction: v3(&gfr, g),
             margin: gmargin[g],
             gap: ggap[g],
             adhesion: gadh[g],
+            surfacevel: std::array::from_fn(|k| gsurf[6 * g + k]),
             mesh,
             fluid: (gfluid[12 * g] > 0.0).then(|| {
                 let c = &gfluid[12 * g + 1..12 * g + 6];
                 [c[0], c[1], c[2], c[3], c[4]]
             }),
+            invisible: match opt_id(gmat[g]) {
+                Some(k) => mrgba[4 * k + 3] == 0.0,
+                None => grgba[4 * g + 3] == 0.0,
+            },
             hfield: hf,
             aabb: Some([0, 1, 2, 3, 4, 5].map(|k| gaabb[6 * g + k])),
         });
@@ -500,6 +516,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                     6 => SiteZone::Box { half_extents: Vector3::new(z(0), z(1), z(2)) },
                     _ => SiteZone::Sphere { radius: z(0) },
                 },
+                exact: Exact::numbers(&ssize[3 * s..3 * s + 3]),
             }
         })
         .collect();
@@ -507,6 +524,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     // ---- cameras
     let (cmode, cbody, ctarget) = (b.i32s("cam_mode"), b.i32s("cam_bodyid"), b.i32s("cam_targetbodyid"));
     let (cpos, cquat, cfovy) = (b.f64s("cam_pos"), b.f64s("cam_quat"), b.f64s("cam_fovy"));
+    let cproj = b.i32s("cam_projection");
     let (cres, cintr, csens) = (b.i32s("cam_resolution"), b.f32s("cam_intrinsic"), b.f32s("cam_sensorsize"));
     let cameras: Vec<Camera> = (0..b.size("ncam"))
         .map(|c| Camera {
@@ -518,6 +536,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             target: opt_id(ctarget[c]),
             fovy: cfovy[c],
             resolution: [cres[2 * c], cres[2 * c + 1]],
+            orthographic: cproj[c] == 1,
             intrinsic: std::array::from_fn(|k| cintr[4 * c + k]),
             sensorsize: [csens[2 * c], csens[2 * c + 1]],
             pos0: [0.0; 3],
@@ -546,6 +565,17 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     );
     let (tspoly, tdpoly) = (b.f64s("tendon_stiffnesspoly"), b.f64s("tendon_dampingpoly"));
     let (wtype, wobj, wprm) = (b.i32s("wrap_type"), b.i32s("wrap_objid"), b.f64s("wrap_prm"));
+    let ttype = b.i32s("tendon_type");
+    let (tafl, tafr) =
+        (b.bytes("tendon_actfrclimited").to_vec(), b.f64s("tendon_actfrcrange"));
+    let wcap = b.f64s("wrap_capstan");
+    let (tcadr, tcnum, tref, tyield, tplas) = (
+        b.i32s("tendon_capadr"),
+        b.i32s("tendon_capnum"),
+        b.i32s("tendon_tensionref"),
+        b.f64s("tendon_springyield"),
+        b.i32s("tendon_plasticadr"),
+    );
     let tendons: Vec<Tendon> = (0..b.size("ntendon"))
         .map(|t| {
             let adr = tadr[t] as usize;
@@ -561,6 +591,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                     }
                     2 => Wrap::Pulley(wprm[w]),
                     3 => Wrap::Site(wobj[w] as usize),
+                    6 => Wrap::Spool { geom: wobj[w] as usize, wind: wprm[w] },
                     _ => Wrap::Geom {
                         geom: wobj[w] as usize,
                         side: (wprm[w] >= 0.0).then_some(wprm[w] as usize),
@@ -569,7 +600,8 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                 .collect();
             Tendon {
                 name: name("name_tendonadr", t),
-                spatial: !matches!(wraps.first(), Some(Wrap::Joint { .. })),
+                // `mjTENDON_SPATIAL`.
+                spatial: ttype[t] == 1,
                 wraps,
                 limited: tlim[t] != 0,
                 range: [trange[2 * t], trange[2 * t + 1]],
@@ -580,11 +612,22 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                 damping_poly: [tdpoly[2 * t], tdpoly[2 * t + 1]],
                 frictionloss: tfl[t],
                 armature: tarm[t],
+                actfrcrange: (tafl[t] != 0).then(|| [tafr[2 * t], tafr[2 * t + 1]]),
                 lengthspring: [tls[2 * t], tls[2 * t + 1]],
                 limit: sol(&tsrl, &tsil, t),
                 friction: sol(&tsrf, &tsif, t),
                 length0: tl0[t],
                 invweight0: tinv[t],
+                capstan: wcap[adr..adr + tnum[t] as usize].to_vec(),
+                capnum: tcnum[t] as usize,
+                capadr: tcadr[t].max(0) as usize,
+                tensionref: match tref[t] {
+                    1 => TensionRef::First,
+                    2 => TensionRef::Last,
+                    _ => TensionRef::Mean,
+                },
+                springyield: tyield[t],
+                plasticadr: opt_id(tplas[t]),
             }
         })
         .collect();
@@ -739,6 +782,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         (b.i32s("eq_type"), b.i32s("eq_obj1id"), b.i32s("eq_obj2id"), b.i32s("eq_objtype"));
     let (eact, esr, esi, edata) =
         (b.bytes("eq_active0").to_vec(), b.f64s("eq_solref"), b.f64s("eq_solimp"), b.f64s("eq_data"));
+    let neqdata = b.raw("eq_data").2;
     let mut equalities = Vec::new();
     for e in 0..b.size("neq") {
         let ty = match etype[e] {
@@ -763,7 +807,8 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             obj1: eo1[e] as usize,
             obj2,
             sites: eot[e] == 6,
-            data: std::array::from_fn(|k| edata[11 * e + k]),
+            // `mjNEQDATA` numbers each.
+            data: std::array::from_fn(|k| if k < neqdata { edata[neqdata * e + k] } else { 0.0 }),
             sol: sol(&esr, &esi, e),
             active0: eact[e] != 0,
         });
@@ -806,6 +851,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     );
     let (sint, sdim, sadr, sstage) =
         (b.i32s("sensor_intprm"), b.i32s("sensor_dim"), b.i32s("sensor_adr"), b.i32s("sensor_needstage"));
+    let splug = b.i32s("sensor_plugin");
     let (scut, shist, sdelay, sinter) =
         (b.f64s("sensor_cutoff"), b.i32s("sensor_history"), b.f64s("sensor_delay"), b.f64s("sensor_interval"));
     let geom_set = |ot: i32, id: i32| -> Vec<usize> {
@@ -821,6 +867,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             2 => Some(Obj::XBody(i)),
             5 => Some(Obj::Geom(i)),
             6 => Some(Obj::Site(i)),
+            7 => Some(Obj::Camera(i)),
             _ => None,
         }
     };
@@ -837,7 +884,8 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             4 => Some(T::Force(id)),
             5 => Some(T::Torque(id)),
             6 => Some(T::Magnetometer(id)),
-            7 if ot == 6 => Some(T::Rangefinder(id)),
+            7 if ot == 6 && sint[3 * s] == 1 => Some(T::Rangefinder(id)),
+            7 => obj(ot, oid).map(|o| T::Rays(o, sint[3 * s] as u8)),
             8 => Some(T::CamProjection(id, rid as usize)),
             9 => Some(T::JointPos(id)),
             10 => Some(T::JointVel(id)),
@@ -866,7 +914,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             35 => Some(T::SubtreeCom(id)),
             36 => Some(T::SubtreeLinVel(id)),
             37 => Some(T::SubtreeAngMom(id)),
-            38 => obj(ot, oid).map(|o| T::InsideSite(o, rid as usize)),
+            38 if sint[3 * s] == 0 => obj(ot, oid).map(|o| T::InsideSite(o, rid as usize)),
             39 => Some(T::GeomDist(geom_set(ot, oid), geom_set(rt, rid), cut)),
             40 => Some(T::GeomNormal(geom_set(ot, oid), geom_set(rt, rid), cut)),
             41 => Some(T::GeomFromTo(geom_set(ot, oid), geom_set(rt, rid), cut)),
@@ -902,28 +950,35 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
                     quat: m.quat,
                 })
             }
+            47 => opt_id(splug[s]).filter(|_| ot == 6).and_then(|p| {
+                let list = |k: &str| -> Vec<f64> {
+                    let v = plugins[p].attrs.get(k).map_or("", |v| v.as_str());
+                    v.split_whitespace().filter_map(|x| x.parse().ok()).collect()
+                };
+                let one = |k: &str| list(k).first().copied().unwrap_or(0.0);
+                let (&[sx, sy], &[fx, fy]) = (&list("size")[..], &list("fov")[..]) else {
+                    return None;
+                };
+                (plugins[p].name == "mujoco.sensor.touch_grid").then(|| {
+                    T::TouchGrid(id, [sx as usize, sy as usize], [fx, fy], one("gamma"), one("nchannel").max(1.0) as usize)
+                })
+            }),
             48 => Some(T::User),
             _ => None,
         };
         // The frame sensors' reference frame.
         let reference = if (26..=34).contains(&sty[s]) { obj(rt, rid) } else { None };
-        if ty.is_none() {
-            warnings.push(format!(
-                "sensor {:?} is not read by the joint-space engine; reads 0",
-                name("name_sensoradr", s)
-            ));
-        }
+        let Some(ty) = ty else {
+            return Err(format!("MJB: sensor {:?} (type {}) is not read", name("name_sensoradr", s), sty[s]));
+        };
         sensors.push(Sensor {
             name: name("name_sensoradr", s),
-            stage: match ty {
-                Some(_) => match sstage[s] {
-                    1 => Stage::Pos,
-                    2 => Stage::Vel,
-                    _ => Stage::Acc,
-                },
-                None => Stage::Acc,
+            stage: match sstage[s] {
+                1 => Stage::Pos,
+                2 => Stage::Vel,
+                _ => Stage::Acc,
             },
-            ty: ty.unwrap_or(SensorType::User),
+            ty,
             reference,
             dim: sdim[s] as usize,
             adr: sadr[s] as usize,
@@ -947,6 +1002,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         b.f64s("key_mpos"),
         b.f64s("key_mquat"),
     );
+    let (kplas, nplas) = (b.f64s("key_plastic"), b.size("nplastic"));
     let keyframes_exact: Vec<KeyExact> = (0..b.size("nkey"))
         .map(|k| KeyExact {
             time: ktime[k],
@@ -956,6 +1012,7 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             ctrl: kctrl[k * nu..(k + 1) * nu].to_vec(),
             mpos: kmpos[3 * k * nmocap..3 * (k + 1) * nmocap].to_vec(),
             mquat: kmquat[4 * k * nmocap..4 * (k + 1) * nmocap].to_vec(),
+            plastic: kplas[k * nplas..(k + 1) * nplas].to_vec(),
         })
         .collect();
     let keyframes = keyframes_exact
@@ -970,13 +1027,18 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
             act: e.act.iter().map(|x| *x as f32).collect(),
             mpos: e.mpos.iter().map(|x| *x as f32).collect(),
             mquat: e.mquat.iter().map(|x| *x as f32).collect(),
+            plastic: e.plastic.clone(),
+            exact: None,
         })
         .collect();
 
     let opt = options(b, &mut warnings);
+    for k in 0..b.size("nflex") {
+        flex_check(b, k)?;
+    }
     let mut m = Model {
         body_bvh: Vec::new(),
-        efm0: None,
+        efm: None,
         nq,
         nv,
         na,
@@ -984,6 +1046,14 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         nout: b.size("nout"),
         nhistory: 0,
         nmocap,
+        ncap: b.size("ncap"),
+        // The joints' and tendons' part, which comes first.
+        nplastic: joints
+            .iter()
+            .filter(|j: &&Joint| j.plasticadr.is_some())
+            .map(|j| j.ty.nq())
+            .chain(tendons.iter().filter(|t| t.plasticadr.is_some()).map(|_| 2))
+            .sum(),
         nsensordata: b.size("nsensordata"),
         bodies,
         joints,
@@ -1007,6 +1077,9 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         tree_dofnum: Vec::new(),
         dof_ancestors: Vec::new(),
         body_simple: Vec::new(),
+        body_sameframe: Vec::new(),
+        geom_sameframe: Vec::new(),
+        site_sameframe: Vec::new(),
         dof_d_rows: Vec::new(),
         tree_sleep_policy: Vec::new(),
         dof_m0: Vec::new(),
@@ -1014,36 +1087,16 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
         tree_bodynum: Vec::new(),
         dof_length: Vec::new(),
         tendon_trees: Vec::new(),
+        ten_cols: Vec::new(),
         body_of: (0..nbody).collect(),
         keyframes,
         keyframes_exact,
-        cables: Vec::new(),
         flexes: (0..b.size("nflex")).map(|k| flex(b, k)).collect(),
         warnings,
     };
-    // Cable plugin instances, their bodies in tree order.
-    let bplug = b.i32s("body_plugin");
-    let mut instances: Vec<usize> = Vec::new();
-    for (body, &pl) in bplug.iter().enumerate() {
-        let Some(i) = opt_id(pl) else { continue };
-        let p = &plugins[i];
-        if p.name != "mujoco.elasticity.cable" {
-            return Err(format!("MJB: body plugin {:?} is not read", p.name));
-        }
-        let k = match instances.iter().position(|&x| x == i) {
-            Some(k) => k,
-            None => {
-                instances.push(i);
-                m.cables.push(Cable {
-                    flat: p.attrs.get("flat").is_some_and(|v| v == "true"),
-                    twist: num(p, "twist").unwrap_or(0.0),
-                    bend: num(p, "bend").unwrap_or(0.0),
-                    ..Default::default()
-                });
-                m.cables.len() - 1
-            }
-        };
-        m.cables[k].bodies.push(body);
+    // No body plugin is left in MuJoCo 4 (a cable is a 1D flex now).
+    if let Some(i) = b.i32s("body_plugin").iter().find_map(|&p| opt_id(p)) {
+        return Err(format!("MJB: body plugin {:?} is not read", plugins[i].name));
     }
     finish(&mut m, None);
     // Actuators' armature and damping, which MuJoCo keeps apart from the
@@ -1060,7 +1113,10 @@ fn build(b: &Mjb, slots: &HashMap<i32, String>) -> Result<Model, String> {
     m.tree_bodyadr = b.i32s("tree_bodyadr").iter().map(|&x| x.max(0) as usize).collect();
     m.tree_bodynum = b.i32s("tree_bodynum").iter().map(|&x| x as usize).collect();
     m.tree_sleep_policy = b.i32s("tree_sleep_policy").iter().map(|&x| x as u8).collect();
+    super::model::set_tendon_trees(&mut m);
     super::setconst::set_const(&mut m);
+    super::efm::check(&m)?;
+    super::ipc::check(&m)?;
     Ok(m)
 }
 
@@ -1072,8 +1128,12 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
     let en = i("enableflags");
     let off = |bit: i32| dis & bit == 0;
     let on = |bit: i32| en & bit != 0;
-    if i("jacobian") != 2 {
-        warnings.push("MJB: the Jacobian is dense or sparse by the dof count, not `jacobian`".into());
+    for (set, flag) in [
+        (on(1 << 5), "diagexact"),
+    ] {
+        if set {
+            warnings.push(format!("MJB: the {flag} flag's setting is not modelled"));
+        }
     }
     Options {
         timestep: f("timestep"),
@@ -1086,6 +1146,7 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
             1 => Integrator::RK4,
             2 => Integrator::Implicit,
             3 => Integrator::ImplicitFast,
+            4 => Integrator::Discrete,
             _ => Integrator::Euler,
         },
         cone: if i("cone") == 1 { Cone::Elliptic } else { Cone::Pyramidal },
@@ -1106,6 +1167,20 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
         sdf_iterations: i("sdf_iterations") as usize,
         sdf_initpoints: i("sdf_initpoints") as usize,
         disableactuator: i("disableactuator") as u32,
+        autoreset: off(1 << 16),
+        primalnoslip: on(1 << 8),
+        ipc: on(1 << 6),
+        fricmix: match i("fricmix") {
+            1 => FrictionMix::Geometric,
+            2 => FrictionMix::Min,
+            _ => FrictionMix::Max,
+        },
+        solmix: if i("solmix") == 1 { SoftnessMix::Series } else { SoftnessMix::Average },
+        jacobian: match i("jacobian") {
+            0 => JacobianKind::Dense,
+            1 => JacobianKind::Sparse,
+            _ => JacobianKind::Auto,
+        },
         o_margin: f("o_margin"),
         o_sol: Sol {
             solref: [b.opt_f64("o_solref", 0), b.opt_f64("o_solref", 1)],
@@ -1123,6 +1198,7 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
         clampctrl: off(256),
         warmstart: off(512),
         filterparent: off(1024),
+        midphase: off(1 << 14),
         actuation: off(2048),
         refsafe: off(4096),
         sensor: off(8192),
@@ -1134,6 +1210,8 @@ fn options(b: &Mjb, warnings: &mut Vec<String>) -> Options {
         energy: on(2),
         fwdinv: on(4),
         invdiscrete: on(8),
+        diagexact: on(1 << 5),
+        speculative: on(1 << 7),
         sleep: on(16),
         sleep_tolerance: f("sleep_tolerance"),
     }
@@ -1260,7 +1338,62 @@ fn hfield(b: &Mjb, k: usize) -> RobotHeightField {
         ncol,
         elevation: b.f32s("hfield_data")[adr..adr + nrow * ncol].to_vec(),
         size: [0, 1, 2, 3].map(|j| size[4 * k + j] as f32),
+        exact: Exact::numbers(&size[4 * k..4 * k + 4]),
     }
+}
+
+/// Whether flex k is one `flex` reads, and its elasticity data as long as
+/// its kind has it: `flex_stiffness` holds 21 numbers a triangle or 24 a
+/// tetrahedron, or a (3·nodes)² block per cell; a cloth's `flex_bending` a
+/// rest angle per edge, then `mjSHELL_BEND_SIZE` numbers per triangle; a
+/// shell's both are its cage's.
+fn flex_check(b: &Mjb, k: usize) -> Result<(), String> {
+    let at = |n: &str| b.i32s(n)[k];
+    let name = b.name(b.i32s("name_flexadr")[k]);
+    let refuse = |what: &str| Err(format!("MJB: flex {name:?}: {what} not modelled"));
+    // A block runs to the next flex's that has one.
+    let block = |adrs: &str, total: usize| -> usize {
+        let a = b.i32s(adrs);
+        let end = a[k + 1..].iter().find(|&&x| x >= 0).map_or(total, |&x| x as usize);
+        end.saturating_sub(a[k].max(0) as usize)
+    };
+    let dim = at("flex_dim") as usize;
+    let interp = at("flex_interp");
+    let (enumb, nelem) = (at("flex_edgenum") as usize, at("flex_elemnum") as usize);
+    if interp < -1 || (interp < 0 && at("flex_cagevertadr") < 0) {
+        return refuse("a shell of that order is");
+    }
+    // A shell's elasticity is its cage's: two triangles a quad, and as many
+    // edges again by half.
+    let cn = b.i32s("flex_cellnum");
+    let [cx, cy, cz] = [0, 1, 2].map(|j| cn[3 * k + j].max(0) as usize);
+    let nquad = 2 * (cx * cy + cy * cz + cx * cz);
+    if at("flex_bendingadr") >= 0 && dim != 1 {
+        let len = block("flex_bendingadr", b.size("nflexbending"));
+        let want = if interp < 0 {
+            3 * nquad + super::flex::SHELL_BEND_SIZE * 2 * nquad
+        } else {
+            enumb + super::flex::SHELL_BEND_SIZE * nelem
+        };
+        if (dim != 2 && interp == 0) || interp > 0 || len != want {
+            return Err(format!("MJB: flex {name:?}: {len} bending numbers, {want} expected"));
+        }
+    }
+    if at("flex_stiffnessadr") >= 0 {
+        let len = block("flex_stiffnessadr", b.size("nflexstiffness"));
+        let want = if interp == 0 {
+            (if dim == 3 { 24 } else { 21 }) * nelem
+        } else if interp < 0 {
+            21 * 2 * nquad
+        } else {
+            let npe = (interp as usize + 1).pow(3);
+            cx * cy * cz * (3 * npe) * (3 * npe)
+        };
+        if len != want {
+            return Err(format!("MJB: flex {name:?}: {len} stiffness numbers, {want} expected"));
+        }
+    }
+    Ok(())
 }
 
 /// A flex as MuJoCo compiled it: its elements, edges, stiffness and
@@ -1269,9 +1402,9 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     let at = |n: &str| b.i32s(n)[k];
     let f64at = |n: &str| b.f64s(n)[k];
     let dim = at("flex_dim") as usize;
-    let interp = at("flex_interp");
-    let order = interp.unsigned_abs() as usize;
-    let shell = interp < 0;
+    // (A shell's order is negative.)
+    let shell = at("flex_interp") < 0;
+    let order = at("flex_interp").unsigned_abs() as usize;
     let cn = b.i32s("flex_cellnum");
     let cellnum = [0, 1, 2].map(|j| cn[3 * k + j].max(0) as usize);
     let (vadr, vnum) = (at("flex_vertadr") as usize, at("flex_vertnum") as usize);
@@ -1302,46 +1435,69 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     let erig = b.bytes("flexedge_rigid")[eadr..eadr + enumb].iter().map(|&x| x != 0).collect();
     let l0 = b.f64s("flexedge_length0")[eadr..eadr + enumb].to_vec();
     let iw = b.f64s("flexedge_invweight0")[eadr..eadr + enumb].to_vec();
-    // Stiffness: 21 per element, or a (3·nodes)² block per cell or face.
-    let npe = if shell { (order + 1) * (order + 1) } else { (order + 1).pow(3) };
-    let ncell = if shell {
-        2 * (cellnum[1] * cellnum[2] + cellnum[0] * cellnum[2] + cellnum[0] * cellnum[1])
-    } else {
-        cellnum[0] * cellnum[1] * cellnum[2]
-    };
+    // Stiffness: 21 a triangle or 24 a tetrahedron, or a (3·nodes)² block
+    // per cell.
+    let nquad = 2 * (cellnum[0] * cellnum[1] + cellnum[1] * cellnum[2] + cellnum[0] * cellnum[2]);
+    let npe = (order + 1).pow(3);
+    let ncell = cellnum[0] * cellnum[1] * cellnum[2];
     let sadr = at("flex_stiffnessadr");
     let all_k = b.f64s("flex_stiffness");
     let (stiffness, cell_stiffness) = if sadr < 0 {
         (Vec::new(), Vec::new())
+    } else if shell {
+        let s = sadr as usize;
+        (all_k[s..s + 21 * 2 * nquad].to_vec(), Vec::new())
     } else if order > 0 {
         let blk = (3 * npe) * (3 * npe);
         let s = sadr as usize;
         (Vec::new(), (0..ncell).map(|c| all_k[s + c * blk..s + (c + 1) * blk].to_vec()).collect())
     } else {
         let s = sadr as usize;
-        (all_k[s..s + 21 * nelem].to_vec(), Vec::new())
+        (all_k[s..s + (if dim == 3 { 24 } else { 21 }) * nelem].to_vec(), Vec::new())
     };
     let badr = at("flex_bendingadr");
     let all_b = b.f64s("flex_bending");
-    let (bending, shell_bending) = if badr < 0 {
-        (Vec::new(), Vec::new())
-    } else if shell {
+    // A 1D rod's records: the count, then `mjROD_HINGE_SIZE` each.
+    let rod = if badr >= 0 && dim == 1 && order == 0 {
         let s = badr as usize;
         let n = all_b[s] as usize;
-        (Vec::new(), all_b[s..s + 1 + 10 * n].to_vec())
+        all_b[s..s + 1 + super::rod::HINGE * n].to_vec()
     } else {
+        Vec::new()
+    };
+    // A cloth's: each edge's rest angle, then each triangle's matrix.
+    let bending = if badr >= 0 && shell {
         let s = badr as usize;
-        (all_b[s..s + 17 * enumb].to_vec(), Vec::new())
+        all_b[s..s + 3 * nquad + super::flex::SHELL_BEND_SIZE * 2 * nquad].to_vec()
+    } else if badr >= 0 && dim == 2 {
+        let s = badr as usize;
+        all_b[s..s + enumb + super::flex::SHELL_BEND_SIZE * nelem].to_vec()
+    } else {
+        Vec::new()
+    };
+    // An interpolated flex's empty cells, and each vertex's cell.
+    // (a shell's: each vertex's cage triangle)
+    let (cell_empty, vertcell) = if order > 0 {
+        let c = at("flex_celladr").max(0) as usize;
+        let n = if shell { 0 } else { ncell };
+        (
+            b.bytes("flex_cellempty")[c..c + n].iter().map(|&x| x != 0).collect(),
+            ints("flex_vertcell", vadr, vnum).iter().map(|&x| x as usize).collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new())
     };
     let elemlayer: Vec<usize> = ints("flex_elemlayer", at("flex_elemadr") as usize, nelem)
         .iter()
         .map(|&x| x.max(0) as usize)
         .collect();
-    let evpair: Vec<[usize; 2]> = if at("flex_evpairadr") >= 0 {
-        let n = at("flex_evpairnum") as usize;
-        ints("flex_evpair", 2 * at("flex_evpairadr") as usize, 2 * n)
-            .chunks_exact(2)
-            .map(|c| [c[0] as usize, c[1] as usize])
+    // Element-vertex pairs went with the flexes' internal collisions
+    // (MuJoCo 4.1).
+    let evpair: Vec<[usize; 2]> = Vec::new();
+    let shell_tri: Vec<[usize; 3]> = if dim == 3 {
+        ints("flex_shell", at("flex_shelldataadr").max(0) as usize, 3 * at("flex_shellnum") as usize)
+            .chunks_exact(3)
+            .map(|t| [0, 1, 2].map(|j| t[j] as usize))
             .collect()
     } else {
         Vec::new()
@@ -1357,13 +1513,53 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };
+    // A shell's cage: its quads' diagonals give the triangles, its nodes'
+    // rest places the edges' lengths (`mj_flexCageEdgeLen0`).
+    let cage = shell.then(|| {
+        let c = at("flex_celladr").max(0) as usize;
+        let diag: Vec<bool> = b.bytes("flex_cagediag")[c..c + nquad].iter().map(|&x| x != 0).collect();
+        let (elem, elemedge, edges, flaps) = super::flex_cage::cage_topo(cellnum, &diag);
+        let node0: &[V3] = &node0;
+        let len0 = edges
+            .iter()
+            .map(|e: &[usize; 2]| {
+                let dif = super::math::sub(node0[e[0]], node0[e[1]]);
+                (dif[0] * dif[0] + dif[1] * dif[1] + dif[2] * dif[2]).sqrt()
+            })
+            .collect();
+        let a = at("flex_cagevertadr") as usize;
+        let w = b.f64s("flex_vertweight");
+        super::flex_cage::Cage {
+            diag,
+            elem,
+            elemedge,
+            edges,
+            flaps,
+            len0,
+            vertnode: ints("flex_vertnode", 4 * a, 4 * vnum)
+                .chunks_exact(4)
+                .map(|n| [0, 1, 2, 3].map(|j| n[j] as usize))
+                .collect(),
+            vertweight: (a..a + vnum).map(|v| [0, 1, 2, 3].map(|j| w[4 * v + j])).collect(),
+        }
+    });
     let sr = b.f64s("flex_solref");
     let si = b.f64s("flex_solimp");
     let fr = b.f64s("flex_friction");
     let flag = |n: &str| b.bytes(n)[k] != 0;
     let edge_equality = at("flex_edgeequality") as u8;
-    let stretch = stiffness.first().is_some_and(|x| *x != 0.0);
+    // (a cage's: any triangle's)
+    let stretch = if shell {
+        stiffness.iter().any(|x| *x != 0.0)
+    } else {
+        stiffness.first().is_some_and(|x| *x != 0.0)
+    };
+    let plastic_mode = at("flex_plasticmode") as u8;
+    let yields = b.f64s("flex_yield");
     let exact = threers::loaders::robot::FlexExact {
+        stressyield: [yields[2 * k], yields[2 * k + 1]],
+        adhesion: f64at("flex_adhesion"),
+        adhesionside: at("flex_adhesionside") as u8,
         radius: f64at("flex_radius"),
         rigid: flag("flex_rigid"),
         damping: f64at("flex_damping"),
@@ -1375,11 +1571,10 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         solimp: std::array::from_fn(|j| si[5 * k + j]),
         margin: f64at("flex_margin"),
         gap: f64at("flex_gap"),
-        solmix: f64at("flex_solmix"),
         selfcollide: at("flex_selfcollide") as u8,
-        internal: flag("flex_internal"),
+        internal: false,
         activelayers: at("flex_activelayers"),
-        passive: at("flex_passive") != 0,
+        ipc: flag("flex_ipc"),
         explicit_eq: true,
         ..Default::default()
     };
@@ -1399,12 +1594,13 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         edge_invweight0: iw,
         flaps,
         stiffness,
-        bending: bending.clone(),
+        rod,
         edge_stiffness: exact.edge_stiffness,
         edge_damping: exact.edge_damping,
         damping: exact.damping,
         edge_equality,
-        elastic2d: if dim == 2 { (!bending.is_empty()) as u8 + 2 * stretch as u8 } else { 0 },
+        elastic2d: if dim == 2 || shell { (!bending.is_empty()) as u8 + 2 * stretch as u8 } else { 0 },
+        bending,
         contype: at("flex_contype") as u32,
         conaffinity: at("flex_conaffinity") as u32,
         condim: at("flex_condim") as usize,
@@ -1412,6 +1608,7 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         bvh: bvh(b, at("flex_bvhadr"), at("flex_bvhnum")),
         elemlayer,
         evpair,
+        shell_tri,
         vert0: vecs("flex_vert0", vadr, vnum),
         size: v3(&b.f64s("flex_size"), k),
         vertedge: Vec::new(),
@@ -1422,10 +1619,15 @@ fn flex(b: &Mjb, k: usize) -> super::flex::Flex {
         nodebody,
         node,
         node0,
-        cell_empty: Vec::new(),
+        cell_empty,
+        plastic_mode,
+        cell_alphas: Vec::new(),
+        fcm_cache: Vec::new(),
+        vertcell,
         cell_stiffness,
         shell,
-        shell_bending,
+        cage,
+        shell_bending: Vec::new(),
         error: None,
         compiled: true,
         exact,

@@ -1,0 +1,44 @@
+[package]
+name = "threers-android-demo"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+publish = false
+authors = ["Eugene Hauptmann"]
+description = "A threers-ecs game as an Android app: a cube driven with an on-screen stick, a script, and the device's back and home buttons handled"
+license = "MIT"
+
+# A shared library Android loads, and the same game as a desktop binary.
+[lib]
+crate-type = ["cdylib", "rlib"]
+bench = false
+
+[[bin]]
+name = "threers-android-demo"
+path = "src/main.rs"
+
+[features]
+default = []
+
+[dependencies]
+threers-ecs = { path = "../threers-ecs", features = ["window", "script"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+threers-ecs = { path = "../threers-ecs", features = ["android", "script"] }
+
+# Read by cargo-apk and xbuild; see docs/android.md.
+[package.metadata.android]
+package = "rs.threers.demo"
+apk_name = "threers-demo"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "threers"
+
+[package.metadata.android.application.activity]
+orientation = "landscape"
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|uiMode"

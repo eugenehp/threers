@@ -1,0 +1,27 @@
+<mujoco model="mesh_formats">
+  <!-- A MuJoCo .msh mesh, a hull held to a few vertices (`maxhullvert`),
+       primitives fitted to a mesh's inertia and to its box, a cable from an
+       OBJ's line elements and a soft body from a binary GMSH 2.2 file. -->
+  <compiler meshdir="assets" autolimits="true"/>
+  <option timestep="0.002"/>
+  <asset>
+    <mesh name="wedge_box" file="wedge_box.msh"/>
+    <mesh name="few" builtin="supersphere" params="9 0.8 1.2" scale="0.07 0.09 0.06" maxhullvert="12"/>
+    <mesh name="shape" builtin="supersphere" params="7 0.6 0.9" scale="0.04 0.09 0.05"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 0.1"/>
+    <body name="b1" pos="0 0 0.15" euler="10 5 0"><freejoint/><geom type="mesh" mesh="wedge_box"/></body>
+    <body name="b2" pos="0.02 0.01 0.3" euler="30 0 20"><freejoint/><geom type="mesh" mesh="few"/></body>
+    <body name="b3" pos="0.3 0 0.15" euler="80 0 0"><freejoint/><geom type="capsule" mesh="shape"/></body>
+    <body name="b4" pos="0.5 0 0.15" euler="0 70 0"><freejoint/><geom type="box" mesh="shape" fitscale="0.9"/></body>
+    <body name="b5" pos="0.7 0 0.15" euler="0 0 20"><freejoint/><geom type="ellipsoid" mesh="shape"/></body>
+    <flexcomp name="string" type="mesh" file="zigzag.obj" dim="1" pos="-0.5 0 0.2" radius="0.01" mass="0.05">
+      <edge equality="true"/>
+    </flexcomp>
+    <flexcomp name="jelly" type="gmsh" file="cube22.msh" pos="-0.5 0.4 0.1" radius="0.005" mass="0.2">
+      <contact selfcollide="none"/>
+      <elasticity young="2e4" poisson="0.2" damping="0.005"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

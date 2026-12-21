@@ -1,0 +1,25 @@
+<mujoco model="flex_particles">
+  <!-- Particle flexes (dim 0): a grid, a disc and an ellipsoid of spheres
+       falling on a plane, a sphere, a capsule, a box and a cylinder, and on
+       each other. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="1 1 .1"/>
+    <geom type="sphere" size="0.05" pos="0.01 0.02 0.04"/>
+    <geom type="capsule" size="0.03 0.06" pos="0.11 0 0.03" euler="80 0 20"/>
+    <geom type="box" size="0.04 0.05 0.03" pos="-0.1 0.01 0.03" euler="5 10 15"/>
+    <geom type="cylinder" size="0.04 0.03" pos="0 0.12 0.03" euler="10 0 0"/>
+    <flexcomp name="grid" type="grid" dim="0" count="5 4 2" spacing="0.05 0.047 0.031" pos="0.003 0.002 0.16"
+              radius="0.012" mass="0.2">
+      <contact selfcollide="auto" solref="0.01 1"/>
+    </flexcomp>
+    <flexcomp name="disc" type="disc" dim="0" count="5 5 1" spacing="0.04 0.04 0.04" pos="0.011 0.007 0.23"
+              radius="0.01" mass="0.1">
+      <contact selfcollide="auto" solref="0.01 1"/>
+    </flexcomp>
+    <flexcomp name="ell" type="ellipsoid" dim="0" count="4 3 3" spacing="0.03 0.04 0.03" pos="0.002 0.131 0.14"
+              radius="0.011" mass="0.1">
+      <contact selfcollide="none" solref="0.01 1"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

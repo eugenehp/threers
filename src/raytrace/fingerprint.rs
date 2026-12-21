@@ -57,11 +57,26 @@ impl SceneFingerprint {
         }
         for v in &scene.volumes {
             Arc::as_ptr(&v.density).hash(&mut h);
-            v.transform.elements.iter().for_each(|e| e.to_bits().hash(&mut h));
-            for x in [v.density_scale, v.albedo.x, v.albedo.y, v.albedo.z, v.anisotropy] {
+            v.transform
+                .elements
+                .iter()
+                .for_each(|e| e.to_bits().hash(&mut h));
+            for x in [
+                v.density_scale,
+                v.albedo.x,
+                v.albedo.y,
+                v.albedo.z,
+                v.anisotropy,
+            ] {
                 x.to_bits().hash(&mut h);
             }
-            for x in [v.emission_color.x, v.emission_color.y, v.emission_color.z, v.emission_strength, v.blackbody_intensity] {
+            for x in [
+                v.emission_color.x,
+                v.emission_color.y,
+                v.emission_color.z,
+                v.emission_strength,
+                v.blackbody_intensity,
+            ] {
                 x.to_bits().hash(&mut h);
             }
             v.emission.as_ref().map(Arc::as_ptr).hash(&mut h);
@@ -105,19 +120,42 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
         o.ies.as_ref().map(Arc::as_ptr).hash(h);
         if let Some(w) = &o.wear {
             for v in [
-                w.edge_radius, w.edge_amount, w.edge_color.r, w.edge_color.g, w.edge_color.b, w.edge_metalness, w.edge_roughness,
-                w.cavity_radius, w.cavity_amount, w.cavity_color.r, w.cavity_color.g, w.cavity_color.b, w.cavity_roughness, w.noise_scale,
+                w.edge_radius,
+                w.edge_amount,
+                w.edge_color.r,
+                w.edge_color.g,
+                w.edge_color.b,
+                w.edge_metalness,
+                w.edge_roughness,
+                w.cavity_radius,
+                w.cavity_amount,
+                w.cavity_color.r,
+                w.cavity_color.g,
+                w.cavity_color.b,
+                w.cavity_roughness,
+                w.noise_scale,
             ] {
                 v.to_bits().hash(h);
             }
         }
         if let Some(f) = &o.flakes {
-            for v in [f.color.r, f.color.g, f.color.b, f.size, f.coverage, f.spread, f.roughness] {
+            for v in [
+                f.color.r,
+                f.color.g,
+                f.color.b,
+                f.size,
+                f.coverage,
+                f.spread,
+                f.roughness,
+            ] {
                 v.to_bits().hash(h);
             }
         }
         for d in &o.decals {
-            d.transform.elements.iter().for_each(|v| v.to_bits().hash(h));
+            d.transform
+                .elements
+                .iter()
+                .for_each(|v| v.to_bits().hash(h));
             Arc::as_ptr(&d.texture).hash(h);
             for v in [d.opacity, d.roughness, d.metalness, d.max_angle] {
                 v.to_bits().hash(h);
@@ -176,25 +214,43 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
             std::mem::discriminant(l).hash(h);
             match l {
                 crate::lights::Light::Ambient(a) => {
+                    hash_color(&a.color, h);
                     a.intensity.to_bits().hash(h);
-                    a.color.r.to_bits().hash(h);
                 }
                 crate::lights::Light::Hemisphere(hl) => {
+                    hash_color(&hl.sky_color, h);
+                    hash_color(&hl.ground_color, h);
                     hl.intensity.to_bits().hash(h);
                 }
                 crate::lights::Light::Directional(d) => {
-                    d.intensity.to_bits().hash(h);
-                    d.color.r.to_bits().hash(h);
+                    hash_color(&d.color, h);
+                    d.cast_shadow.hash(h);
+                    for v in [d.intensity, d.direction.x, d.direction.y, d.direction.z] {
+                        v.to_bits().hash(h);
+                    }
                 }
                 crate::lights::Light::Point(p) => {
-                    p.intensity.to_bits().hash(h);
-                    p.distance.to_bits().hash(h);
+                    hash_color(&p.color, h);
+                    p.cast_shadow.hash(h);
+                    for v in [p.intensity, p.distance, p.decay] {
+                        v.to_bits().hash(h);
+                    }
                 }
                 crate::lights::Light::Spot(s) => {
-                    s.intensity.to_bits().hash(h);
-                    s.angle.to_bits().hash(h);
-                    s.penumbra.to_bits().hash(h);
-                    s.decay.to_bits().hash(h);
+                    hash_color(&s.color, h);
+                    s.cast_shadow.hash(h);
+                    for v in [
+                        s.intensity,
+                        s.direction.x,
+                        s.direction.y,
+                        s.direction.z,
+                        s.distance,
+                        s.decay,
+                        s.angle,
+                        s.penumbra,
+                    ] {
+                        v.to_bits().hash(h);
+                    }
                     // The cookie is baked into the flattened scene.
                     s.map.as_ref().map(Arc::as_ptr).hash(h);
                 }
@@ -223,6 +279,12 @@ fn hash_object(scene: &Scene, id: ObjectId, h: &mut DefaultHasher) {
         .flat_map(|o| o.children.clone())
     {
         hash_object(scene, child, h);
+    }
+}
+
+fn hash_color(c: &crate::math::Color, h: &mut DefaultHasher) {
+    for v in [c.r, c.g, c.b] {
+        v.to_bits().hash(h);
     }
 }
 
@@ -262,5 +324,63 @@ fn hash_influences(w: &[f32], h: &mut DefaultHasher) {
     w.len().hash(h);
     for v in w {
         v.to_bits().hash(h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lights::*;
+    use crate::math::{Color, Vector3};
+
+    /// Every colour channel and every number of every light is in the hash:
+    /// one left out is a path tracer that keeps showing the old light.
+    #[test]
+    fn every_property_of_a_light_counts() {
+        type Edit = fn(&mut Light);
+        let with = |light: Light, edits: &[Edit]| {
+            let mut scene = Scene::new();
+            let id = scene.add_light(light);
+            let settings = RaytraceSettings::default();
+            let was = SceneFingerprint::of(&scene, &settings);
+            for (n, edit) in edits.iter().enumerate() {
+                let kept = scene.get_mut(id).expect("just added").kind.clone();
+                let ObjectKind::Light(l) = &mut scene.get_mut(id).expect("just added").kind else {
+                    unreachable!()
+                };
+                edit(l);
+                let name = format!("edit {n} of {l:?}");
+                assert_ne!(SceneFingerprint::of(&scene, &settings), was, "{name}");
+                scene.get_mut(id).expect("just added").kind = kept;
+                assert_eq!(SceneFingerprint::of(&scene, &settings), was);
+            }
+        };
+        macro_rules! edits {
+            ($kind:ident: $($field:ident $(. $part:ident)? = $value:expr),* $(,)?) => {
+                &[$(|l: &mut Light| if let Light::$kind(l) = l { l.$field $(. $part)? = $value }),*]
+            };
+        }
+        let white = Color::WHITE;
+        with(
+            Light::Ambient(AmbientLight::new(white, 1.0)),
+            edits!(Ambient: color.r = 0.5, color.g = 0.5, color.b = 0.5, intensity = 2.0),
+        );
+        with(
+            Light::Hemisphere(HemisphereLight::new(white, white, 1.0)),
+            edits!(Hemisphere: sky_color.r = 0.5, sky_color.b = 0.5, ground_color.g = 0.5, intensity = 2.0),
+        );
+        with(
+            Light::Directional(DirectionalLight::new(white, 1.0)),
+            edits!(Directional: color.g = 0.5, color.b = 0.5, intensity = 2.0, direction = Vector3::new(1.0, 0.0, 0.0)),
+        );
+        with(
+            Light::Point(PointLight::new(white, 1.0)),
+            edits!(Point: color.r = 0.5, color.g = 0.5, color.b = 0.5, intensity = 2.0, distance = 7.0, decay = 1.5),
+        );
+        with(
+            Light::Spot(SpotLight::new(white, 1.0)),
+            edits!(Spot: color.r = 0.5, color.g = 0.5, color.b = 0.5, intensity = 2.0, distance = 7.0, decay = 1.5,
+                angle = 0.2, penumbra = 0.3, direction = Vector3::new(1.0, 0.0, 0.0)),
+        );
     }
 }

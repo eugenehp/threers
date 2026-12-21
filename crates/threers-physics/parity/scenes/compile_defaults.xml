@@ -1,0 +1,73 @@
+<mujoco model="compile_defaults">
+  <!-- Defaults and what is inferred from them: every actuator tag of a
+       class sets up the one actuator it has, an array given in part keeps
+       the class's tail, a ball joint's range does not limit it without
+       `limited`, setpoints inherit their ranges, and a keyframe's
+       quaternions are normalized. -->
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002"/>
+  <default>
+    <geom size="0.03 0.05 0.04" friction="0.5 0.01 0.0002" solimp="0.8 0.9 0.01 0.4 3"/>
+    <default class="servo">
+      <motor ctrlrange="-0.3 0.4" gear="0.5"/>
+      <position kp="2" kv="0.1"/>
+      <default class="strong">
+        <velocity kv="0.1"/>
+        <position kp="3"/>
+      </default>
+    </default>
+    <default class="muscled">
+      <muscle force="2" range="0.7 1.1"/>
+    </default>
+    <default class="partial">
+      <geom friction="0.9" solimp="0.7"/>
+      <general gainprm="0.5" biasprm="0 -0.5 -0.05" biastype="affine" dynprm="0.05"/>
+    </default>
+    <default class="spring">
+      <position kp="0.4" kv="0.03" timeconst="0.02"/>
+    </default>
+    <default class="brake">
+      <damper kv="0.2" ctrlrange="0 1"/>
+    </default>
+    <default class="press">
+      <cylinder area="0.3" bias="0.01 -0.1 -0.02" timeconst="0.03"/>
+    </default>
+  </default>
+  <worldbody>
+    <geom type="plane" size="2 2 0.1" friction="0.4"/>
+    <body name="top" pos="0 0 0.5">
+      <joint name="loose" type="ball" range="0 0.2" limited="false" damping="0.05" armature="0.01"/>
+      <geom type="capsule" fromto="0 0 0 0.2 0 0"/>
+      <body name="mid" pos="0.2 0 0">
+        <joint name="one" armature="0.01" axis="0 1 0" range="-0.5 0.7"/>
+        <geom type="capsule" size="0.02" fromto="0 0 0 0.15 0 0"/>
+        <body name="end" pos="0.15 0 0">
+          <joint name="two" armature="0.01" axis="0 0 1" range="-1 0.5"/>
+          <joint name="three" type="slide" axis="1 0 0" range="-0.02 0.03"/>
+          <geom type="box"/>
+        </body>
+      </body>
+    </body>
+    <body name="free" pos="0.4 0.3 0.1">
+      <freejoint name="free"/>
+      <geom class="partial" type="box" size="0.05"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position class="servo" joint="one" inheritrange="1"/>
+    <position class="strong" joint="one"/>
+    <velocity class="strong" joint="two"/>
+    <intvelocity joint="two" kp="0.5" kv="0.02" inheritrange="0.8"/>
+    <motor class="strong" joint="three"/>
+    <muscle class="muscled" joint="one"/>
+    <general class="partial" joint="two" gainprm="0.7" dyntype="filter" ctrlrange="-0.4 0.4"/>
+    <general class="spring" joint="one" biasprm="0.1"/>
+    <general class="brake" joint="two"/>
+    <general class="press" joint="three" gear="0.5"/>
+    <general class="muscled" joint="two"/>
+    <general class="strong" joint="one" gainprm="0.6"/>
+  </actuator>
+  <keyframe>
+    <key name="start" qpos="2 0.2 0 0.1  0.3 -0.2 0.01  0.4 0.3 0.1 0.7 0.5 -0.1 0.2" ctrl="0.1 0 0 0 0 0.2 0 0.1 0.5 0 0.3 0"/>
+  </keyframe>
+</mujoco>

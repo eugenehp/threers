@@ -2696,6 +2696,9 @@ fn shadow_at(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>) -> f32 {
     if (r < 0 || u32(r) >= frame.shadow_info.x) {
         return 1.0;
     }
+    if (vsm_has(r)) {
+        return vsm_shadow(r, world_pos, world_normal, false);
+    }
     let rec = shadow_record(r);
     let kind = rec.info.x;
     let biased = world_pos + world_normal * rec.params.y;
@@ -3299,6 +3302,9 @@ fn spot_cookie(world_pos : vec3<f32>, l : SpotLight) -> vec3<f32> {
 fn shadow_hard(r : i32, p : vec3<f32>) -> f32 {
     if (!THREERS_SHADOWS || r < 0 || u32(r) >= frame.shadow_info.x) {
         return 1.0;
+    }
+    if (vsm_has(r)) {
+        return vsm_shadow(r, p, vec3<f32>(0.0), true);
     }
     let rec = shadow_record(r);
     let kind = rec.info.x;
@@ -5980,6 +5986,8 @@ fn cl_lights_at(world_pos : vec3<f32>) -> vec4<u32> {
 }
 fn cl_point(ll : vec4<u32>, i : u32) -> PointLight { return frame.point_lights[i]; }
 fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight { return frame.spot_lights[i]; }
+fn vsm_has(r : i32) -> bool { return false; }
+fn vsm_shadow(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>, one_tap : bool) -> f32 { return 1.0; }
 "#
 );
 
@@ -6054,6 +6062,104 @@ fn cl_spot(ll : vec4<u32>, i : u32) -> SpotLight {
     if (i >= everywhere) { k = cl_index(ll.z + (ll.x - light_clusters.counts.x) + (i - everywhere)); }
     let o = light_clusters.offsets.y + k * 5u;
     return SpotLight(cl_cell_f(o), cl_cell_f(o + 1u), cl_cell_f(o + 2u), cl_cell_f(o + 3u), cl_cell_f(o + 4u));
+}
+
+// Virtual shadow maps (`renderer::virtual_shadow`, which writes the table and
+// documents it). The table is the end of the light list's buffer, from cell
+// `frame.shadow_info.z`; `shadow_info.y` has a bit for each record that has
+// one. Such a record still describes the light's ordinary shadow, which is
+// what the other text reads.
+const VSM_LIGHT_CELLS : u32 = 3091u;
+fn vsm_has(r : i32) -> bool {
+    return ((frame.shadow_info.y >> u32(r)) & 1u) == 1u;
+}
+// Where the page over `xy` (in the light's plane) is: its texel in the pool
+// as a uv, z 1; or z 0 where nothing casts, or past the last level.
+//
+// Looked up afresh for every tap: pages that touch in the shadow do not in
+// the pool. From `level` on, since a tap may leave the pages the view has.
+fn vsm_find(base : u32, level : u32, xy : vec2<f32>) -> vec3<f32> {
+    let pool = cl_cell_f(base + 5u);
+    let levels = u32(cl_cell_f(base + 4u).w);
+    for (var k = level; k < levels; k = k + 1u) {
+        let l = cl_cell_f(base + 7u + k);
+        let p = (xy - l.xy) * l.z;
+        if (any(p < vec2<f32>(0.0)) || any(p >= vec2<f32>(32.0))) { continue; }
+        let c = vec2<u32>(p);
+        let id = c.y * 32u + c.x;
+        let words = light_clusters.cells[base + 19u + k * 256u + (id >> 2u)];
+        let word = words[id & 3u];
+        if (word == 0u) { continue; }
+        if (word == 1u) { return vec3<f32>(0.0); }
+        let row = u32(pool.y);
+        let slot = vec2<f32>(f32((word - 2u) % row), f32((word - 2u) / row));
+        let f = p - floor(p);
+        return vec3<f32>((slot * 128.0 + vec2<f32>(1.0) + vec2<f32>(f.x, 1.0 - f.y) * 126.0) * pool.z, 1.0);
+    }
+    return vec3<f32>(0.0);
+}
+fn vsm_tap(base : u32, level : u32, xy : vec2<f32>, depth : f32) -> f32 {
+    let at = vsm_find(base, level, xy);
+    if (at.z < 0.5) { return 1.0; }
+    return textureSampleCompareLevel(shadow_tex, shadow_sampler, at.xy, i32(cl_cell_f(base + 5u).w), depth);
+}
+fn vsm_disc(base : u32, level : u32, xy : vec2<f32>, depth : f32, r : f32, taps : u32, phi : f32) -> f32 {
+    var sum = 0.0;
+    for (var k = 0u; k < taps; k = k + 1u) {
+        sum = sum + vsm_tap(base, level, xy + shadow_disc_tap(k, taps, phi) * r * 1.5, depth);
+    }
+    return sum / f32(taps);
+}
+// `shadow_at` for a record with a virtual map (`one_tap`: `shadow_hard`).
+// The filters are `shadow_filter`'s, over the light's plane in world units.
+fn vsm_shadow(r : i32, world_pos : vec3<f32>, world_normal : vec3<f32>, one_tap : bool) -> f32 {
+    let nth = countOneBits(frame.shadow_info.y & ((1u << u32(r)) - 1u));
+    let base = frame.shadow_info.z + nth * VSM_LIGHT_CELLS;
+    let pick = cl_cell_f(base + 4u);
+    let how = cl_cell_f(base + 6u);
+    // The level whose texels are nearest the size of a pixel here.
+    let view_depth = max(-(frame.view * vec4<f32>(world_pos, 1.0)).z, 0.0);
+    let pixel = max(pick.x * view_depth + pick.y, 1e-20);
+    let level = u32(clamp(floor(log2(pixel) + pick.z), 0.0, pick.w - 1.0));
+    let to_light = mat4x4<f32>(cl_cell_f(base), cl_cell_f(base + 1u), cl_cell_f(base + 2u), cl_cell_f(base + 3u));
+    let p = (to_light * vec4<f32>(world_pos + world_normal * how.y, 1.0)).xyz;
+    if (p.z < 0.0 || p.z > 1.0) { return 1.0; }
+    let depth = p.z - how.x;
+    let mode = frame.shadows[r].info.w;
+    if (one_tap || mode == 0u) {
+        return vsm_tap(base, level, p.xy, depth);
+    }
+    let texel = cl_cell_f(base + 7u + level).w;
+    let phi = shadow_disc_rotation(world_pos);
+    if (mode == 3u) {
+        // Percentage-closer soft shadows, reading the depths: this module
+        // never meets WebGL2, whose blocker search has to compare.
+        let pool = cl_cell_f(base + 5u);
+        let scale = pool.x * how.w;
+        let search = clamp(scale, 2.0 * texel, 32.0 * texel);
+        var sum = 0.0;
+        var count = 0.0;
+        for (var k = 0u; k < 16u; k = k + 1u) {
+            let at = vsm_find(base, level, p.xy + shadow_disc_tap(k, 16u, phi) * search);
+            if (at.z > 0.5) {
+                let d = textureLoad(shadow_tex, vec2<i32>(at.xy / pool.z), i32(pool.w), 0);
+                if (d < depth) {
+                    sum = sum + d;
+                    count = count + 1.0;
+                }
+            }
+        }
+        if (count == 0.0) { return 1.0; }
+        let gap = (depth - sum / count) * scale;
+        return vsm_disc(base, level, p.xy, depth, clamp(gap, texel, 64.0 * texel), 16u, phi);
+    }
+    if (mode == 2u) {
+        return vsm_disc(base, level, p.xy, depth, max(how.z * 2.0, 2.0) * texel, 24u, phi);
+    }
+    if (how.z <= 0.0) {
+        return vsm_tap(base, level, p.xy, depth);
+    }
+    return vsm_disc(base, level, p.xy, depth, how.z * texel, SHADOW_TAPS, phi);
 }
 "#
 );

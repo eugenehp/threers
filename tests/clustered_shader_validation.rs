@@ -110,8 +110,9 @@ fn clustered_material_map_variants_are_valid() {
 }
 
 /// The clustered text is the frame-uniform text with one passage exchanged:
-/// outside the light-list functions the two are the same shader, so a fix to
-/// one lighting loop cannot miss the other.
+/// outside the functions that read the storage buffer (the light list, and the
+/// virtual shadow maps' page table at the end of it) the two are the same
+/// shader, so a fix to one lighting loop cannot miss the other.
 #[test]
 fn the_two_texts_differ_only_in_the_light_list() {
     let (legacy, clustered) = (s::legacy_shader_source(), s::clustered_shader_source());
@@ -130,18 +131,24 @@ fn the_two_texts_differ_only_in_the_light_list() {
         &legacy[common_prefix..legacy.len() - common_suffix],
         &clustered[common_prefix..clustered.len() - common_suffix],
     );
-    for name in ["cl_lights_at", "cl_point", "cl_spot"] {
+    for name in [
+        "cl_lights_at",
+        "cl_point",
+        "cl_spot",
+        "vsm_has",
+        "vsm_shadow",
+    ] {
         assert!(
             a.contains(name) && b.contains(name),
             "{name} is in the exchanged passage of both"
         );
     }
-    // The passage is the light list and nothing else: no entry point, and
-    // none of the lighting.
+    // The passage is what reads that buffer and nothing else: no entry point,
+    // and none of the lighting.
     for text in [a, b] {
         assert!(!text.contains("@fragment") && !text.contains("@vertex"));
         assert!(
-            text.len() < 4096,
+            text.len() < 8192,
             "the exchanged passage is {} bytes",
             text.len()
         );

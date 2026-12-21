@@ -135,3 +135,8 @@ webdriver.json
 
 # Local https certificates the test server makes (tests/parity/server.js, HTTPS=1).
 /tests/parity/.https/
+
+# MuJoCo writes warnings here when a simulation runs.
+MUJOCO_LOG.TXT
+# gitrub sync activity log.
+/.gitrub_activity

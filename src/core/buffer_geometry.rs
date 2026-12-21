@@ -19,6 +19,10 @@ pub struct BufferGeometry {
     /// After writing the public fields directly, call
     /// [`bump_version`](Self::bump_version).
     pub geometry_version: u32,
+    /// [`geometry_version`](Self::geometry_version) when anything but the index
+    /// last changed: [`swap_index`](Self::swap_index) moves the one and not the
+    /// other, and the renderer then uploads the index alone.
+    pub(crate) vertex_version: u32,
     /// Give this geometry's GPU vertex buffer `STORAGE` usage, so a compute pass
     /// can write it directly.
     ///
@@ -173,8 +177,10 @@ fn next_geometry_version() -> u32 {
 
 impl BufferGeometry {
     pub fn new() -> Self {
+        let version = next_geometry_version();
         Self {
-            geometry_version: next_geometry_version(),
+            geometry_version: version,
+            vertex_version: version,
             ..Self::default()
         }
     }
@@ -192,6 +198,7 @@ impl BufferGeometry {
     /// does, and so does a BVH.
     pub fn bump_version(&mut self) -> &mut Self {
         self.geometry_version = next_geometry_version();
+        self.vertex_version = self.geometry_version;
         self
     }
 
@@ -206,7 +213,7 @@ impl BufferGeometry {
         // Invalidate cached bounds — they depend on positions.
         self.bounding_box = None;
         self.bounding_sphere = None;
-        self.geometry_version = next_geometry_version();
+        self.bump_version();
         #[cfg(feature = "mesh-bvh")]
         {
             self.bounds_tree = None;
@@ -272,7 +279,7 @@ impl BufferGeometry {
         targets: Vec<BufferAttribute>,
     ) -> &mut Self {
         self.morph_attributes.insert(name.into(), targets);
-        self.geometry_version = next_geometry_version();
+        self.bump_version();
         self
     }
 
@@ -325,7 +332,7 @@ impl BufferGeometry {
 
     pub fn set_index(&mut self, indices: Vec<u32>) -> &mut Self {
         self.index = Some(indices);
-        self.geometry_version = next_geometry_version();
+        self.bump_version();
         self.polygons = None;
         #[cfg(feature = "mesh-bvh")]
         {
@@ -335,6 +342,19 @@ impl BufferGeometry {
         {
             self.surfaces = None;
         }
+        self
+    }
+
+    /// [`set_index`](Self::set_index), promising that nothing else has changed
+    /// since the last `set_attribute`, `set_index` or
+    /// [`bump_version`](Self::bump_version): the renderer uploads the new index
+    /// and keeps the vertices it has. For a mesh whose triangles change often
+    /// and whose vertices do not, such as a level of detail. An attribute
+    /// written in place and not followed by `bump_version` would stay unseen.
+    pub fn swap_index(&mut self, indices: Vec<u32>) -> &mut Self {
+        let vertices = self.vertex_version;
+        self.set_index(indices);
+        self.vertex_version = vertices;
         self
     }
 
@@ -415,7 +435,7 @@ impl BufferGeometry {
         let polygons = valid.then_some(triangles_per_polygon);
         if polygons != self.polygons {
             self.polygons = polygons;
-            self.geometry_version = next_geometry_version();
+            self.bump_version();
         }
         self
     }

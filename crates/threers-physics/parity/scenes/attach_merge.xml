@@ -1,0 +1,23 @@
+<mujoco model="attach_merge">
+  <!-- An attachment whose file disagrees with this one and is merged in: the
+       smaller time step, the more iterations, its own gravity and flags; its
+       plugin instance, its sheet over its own bodies and its servo, twice. --><!-- Comments
+       side by side, and before a closing tag. -->
+  <compiler conflict="merge"/>
+  <option timestep=".002" iterations="30"><flag energy="enable"/></option>
+  <asset><model name="g" file="attach_merge.inc.xml"/></asset>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <flexcomp name="rope" type="grid" count="4 1 1" spacing=".05 .05 .05" pos="1 0 .3" dim="1" radius=".01" mass=".1">
+      <edge equality="true"/>
+    </flexcomp>
+    <body name="h" pos="0 0 .6"><freejoint/><geom size=".05"/>
+      <attach model="g" body="arm" prefix="x_"/>
+    </body>
+    <body name="k" pos="0 .6 .6"><freejoint/><geom size=".05"/>
+      <attach model="g" body="arm" prefix="y_"/><!-- before a close -->
+    </body><!-- one --><!-- two -->
+    <camera name="eye" pos="0 -1 1.2" euler="80 0 0" resolution="64 48" focal=".013 .017" focalpixel="50 0" principalpixel="2 0" principal="0 .001" sensorsize=".0123 .0091"/>
+  </worldbody>
+  <sensor><camprojection site="x_tip" camera="eye"/></sensor>
+</mujoco>

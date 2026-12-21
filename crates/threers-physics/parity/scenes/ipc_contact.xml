@@ -1,0 +1,31 @@
+<mujoco>
+  <!-- The discrete integrator's intersection-free contacts: an adhesive cloth
+       over a soft cube and a ball, a rope across it held by equalities. -->
+  <option integrator="discrete" timestep="0.002" solver="Newton"/>
+  <default>
+    <flex><contact ipc="true"/></flex>
+  </default>
+  <worldbody>
+    <geom name="floor" type="plane" size="1 1 .1"/>
+    <geom name="ball" type="sphere" size=".03" pos=".07 .02 .04"/>
+    <flexcomp name="cube" type="grid" dim="3" dof="trilinear" count="3 3 3" cellcount="1 1 1" spacing=".025 .025 .025" pos="-.03 0 .03" radius=".001" mass=".03">
+      <elasticity young="5e3" poisson=".3" damping=".01"/>
+      <contact selfcollide="none"/>
+    </flexcomp>
+    <body name="tab" pos="-.06 0 .062">
+      <joint name="lift" type="slide" axis="0 0 1" stiffness="20" damping="2" springref=".05"/>
+      <geom type="sphere" size=".004" mass=".02" contype="0" conaffinity="0"/>
+    </body>
+    <flexcomp name="cloth" type="grid" dim="2" count="7 4 1" spacing=".02 .02 .02" pos="0 0 .062" radius=".001" mass=".004">
+      <elasticity young="1e5" poisson=".25" thickness=".001" elastic2d="both" damping=".002"/>
+      <contact selfcollide="none" adhesion="500" gap=".002" adhesionside="neg"/>
+    </flexcomp>
+    <flexcomp name="rope" type="grid" dim="1" count="8 1 1" spacing=".02 .02 .02" pos="0 .005 .075" euler="0 0 70" radius=".002" mass=".01">
+      <edge equality="true" solref=".004 1"/>
+      <elasticity young="1e6" damping=".002"/>
+    </flexcomp>
+  </worldbody>
+  <equality>
+    <connect body1="cloth_1" body2="tab" anchor="0 0 0" solref=".004 1"/>
+  </equality>
+</mujoco>

@@ -33,15 +33,19 @@ int main(void) {
   printf("OPT disableactuator %zu\n", offsetof(mjOption, disableactuator));
   printf("OPT sdf_initpoints %zu\n", offsetof(mjOption, sdf_initpoints));
   printf("OPT sdf_iterations %zu\n", offsetof(mjOption, sdf_iterations));
+  printf("OPT fricmix %zu\n", offsetof(mjOption, fricmix));
+  printf("OPT solmix %zu\n", offsetof(mjOption, solmix));
   printf("OPTSIZE %zu\nVISSIZE %zu\nSTATSIZE %zu\nBOOLSIZE %zu\n", sizeof(mjOption), sizeof(mjVisual), sizeof(mjStatistic), sizeof(mjtBool));
+  // mj_saveModel writes three flags after the structs: flg_gravcomp, flg_surfacevel, flg_adhesion.
+  printf("NBOOL 3\n");
 #define X(name) printf("SIZE %s\n", #name);
   MJMODEL_SIZES
 #undef X
   {
 #define VARS(S) int nuser_body=S, nuser_jnt=S, nuser_geom=S, nuser_site=S, nuser_cam=S, nuser_tendon=S, \
-        nuser_actuator=S, nuser_sensor=S, nq=S, nv=S, na=S, nu=S, nmocap=S; \
+        nuser_actuator=S, nuser_sensor=S, nq=S, nv=S, na=S, nu=S, nmocap=S, nplastic=S; \
     (void)nuser_body;(void)nuser_jnt;(void)nuser_geom;(void)nuser_site;(void)nuser_cam;(void)nuser_tendon; \
-    (void)nuser_actuator;(void)nuser_sensor;(void)nq;(void)nv;(void)na;(void)nu;(void)nmocap;
+    (void)nuser_actuator;(void)nuser_sensor;(void)nq;(void)nv;(void)na;(void)nu;(void)nmocap;(void)nplastic;
     long a[600], b[600]; int k;
     { VARS(7) k = 0;
 #define X(type, name, nr, nc) a[k++] = (long)(nc);

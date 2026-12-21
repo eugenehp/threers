@@ -144,10 +144,16 @@ fn a_quick_tap_on_a_stick_is_a_click() {
     let mut g = touch_game();
     g.input().touch_start(1, at(100.0, 200.0));
     g.frames(2);
-    assert!(!g.input().is_down(MouseButton::Left), "a thumb on the stick is not the mouse");
+    assert!(
+        !g.input().is_down(MouseButton::Left),
+        "a thumb on the stick is not the mouse"
+    );
     g.input().touch_end(1);
     g.frames(1);
-    assert!(g.input().is_down(MouseButton::Left), "the tap clicks where it landed");
+    assert!(
+        g.input().is_down(MouseButton::Left),
+        "the tap clicks where it landed"
+    );
     assert_eq!(g.input().mouse_position, at(100.0, 200.0));
     g.frames(1);
     assert!(!g.input().is_down(MouseButton::Left));
@@ -285,6 +291,37 @@ fn a_pack_round_trips_and_rejects_damage() {
     for cut in 0..bytes.len() {
         assert!(Pack::parse(&bytes[..cut]).is_err(), "cut at {cut}");
     }
+}
+
+/// A pack from the asset cooker goes in where an ordinary one does, and a
+/// damaged one is refused.
+#[cfg(feature = "cook")]
+#[test]
+fn a_cooked_pack_opens_as_any_other() {
+    let dir = temp("cooked");
+    let text = b"the same words over and over ".repeat(500);
+    let key = threers_cook::Hash256::of(b"");
+    let mut builder = threers_cook::PackBuilder::new(threers_cook::PackConfig::default());
+    builder
+        .add("a.bin", key, b"packed".to_vec(), ["b/long.txt"])
+        .unwrap();
+    builder
+        .add("b/long.txt", key, text.clone(), [""; 0])
+        .unwrap();
+    let mut bytes = builder.build().unwrap();
+    assert!(bytes.len() < text.len(), "it is compressed");
+    std::fs::write(dir.join("level.pack"), &bytes).unwrap();
+
+    let mut g = assets_game(&dir);
+    let assets = g.world().resource_mut::<Assets>();
+    assets.load_pack("level.pack");
+    let long = assets.load::<Bytes>("b/long.txt");
+    wait(&mut g, |g| !g.resource::<Assets>().is_loading());
+    assert_eq!(g.resource::<Assets>().get(&long).unwrap().0, text);
+
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    assert!(Pack::parse(&bytes).is_err());
 }
 
 #[test]

@@ -308,6 +308,7 @@ impl Schedule {
         let system = &mut self.systems[index];
         let key = (system.label.id, system.nth);
         world.enter_system(key);
+        let scope = threers::profiler::scope(crate::profile::short(system.label.name));
         let start = crate::clock::now_ms();
         let outcome = if let Some(prepare) = &mut system.prepare {
             let job = prepare(world);
@@ -321,6 +322,7 @@ impl Schedule {
             Ok(())
         };
         let spent = crate::clock::now_ms() - start;
+        drop(scope);
         self.finish(index, world, spent, outcome);
         world.leave_system(key);
         world.flush();
@@ -338,14 +340,15 @@ impl Schedule {
                 .prepare
                 .as_mut()
                 .expect("only parallel systems batch");
-            jobs.push((index, prepare(world)));
+            jobs.push((index, system.label.name, prepare(world)));
             world.leave_system(key);
         }
         let catch = world.catch_panics;
         let results: Vec<(usize, f64, Result<(), String>)> = crate::clock::run_together(
             jobs.into_iter()
-                .map(|(index, job)| {
+                .map(|(index, name, job)| {
                     move || {
+                        let _scope = threers::profiler::scope(crate::profile::short(name));
                         let start = crate::clock::now_ms();
                         let outcome = run_caught(catch, job);
                         (index, crate::clock::now_ms() - start, outcome)

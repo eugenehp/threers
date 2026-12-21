@@ -23,7 +23,9 @@ pub mod state {
     pub const EQ_ACTIVE: u32 = 1 << 9;
     pub const MOCAP_POS: u32 = 1 << 10;
     pub const MOCAP_QUAT: u32 = 1 << 11;
-    pub const PHYSICS: u32 = QPOS | QVEL | ACT | HISTORY;
+    /// What has yielded, and the frames that rods carry (`mjData.plastic`).
+    pub const PLASTIC: u32 = 1 << 14;
+    pub const PHYSICS: u32 = QPOS | QVEL | ACT | HISTORY | PLASTIC;
     pub const FULLPHYSICS: u32 = TIME | PHYSICS;
     pub const USER: u32 = CTRL | QFRC_APPLIED | XFRC_APPLIED | EQ_ACTIVE | MOCAP_POS | MOCAP_QUAT;
     pub const INTEGRATION: u32 = FULLPHYSICS | USER | WARMSTART;
@@ -41,13 +43,14 @@ fn element_size(m: &Model, d: &Data, bit: u32) -> usize {
         state::EQ_ACTIVE => m.equalities.len(),
         state::MOCAP_POS => 3 * d.mocap_pos.len(),
         state::MOCAP_QUAT => 4 * d.mocap_quat.len(),
+        state::PLASTIC => d.plastic.len() + d.rod_state.iter().map(Vec::len).sum::<usize>(),
         _ => 0,
     }
 }
 
 /// How many numbers the parts `sig` make (`mj_stateSize`).
 pub fn state_size(m: &Model, d: &Data, sig: u32) -> usize {
-    (0..12)
+    (0..15)
         .filter(|i| sig & (1 << i) != 0)
         .map(|i| element_size(m, d, 1 << i))
         .sum()
@@ -56,7 +59,7 @@ pub fn state_size(m: &Model, d: &Data, sig: u32) -> usize {
 /// The parts `sig` of the state, in MuJoCo's order (`mj_getState`).
 pub fn get_state(m: &Model, d: &Data, sig: u32) -> Vec<f64> {
     let mut out = Vec::with_capacity(state_size(m, d, sig));
-    for i in 0..12 {
+    for i in 0..15 {
         let bit = 1 << i;
         if sig & bit == 0 {
             continue;
@@ -74,6 +77,10 @@ pub fn get_state(m: &Model, d: &Data, sig: u32) -> Vec<f64> {
             state::EQ_ACTIVE => out.extend(d.eq_active.iter().map(|&a| a as u8 as f64)),
             state::MOCAP_POS => out.extend(d.mocap_pos.iter().flatten()),
             state::MOCAP_QUAT => out.extend(d.mocap_quat.iter().flatten()),
+            state::PLASTIC => {
+                out.extend_from_slice(&d.plastic);
+                out.extend(d.rod_state.iter().flatten());
+            }
             _ => {}
         }
     }
@@ -88,7 +95,7 @@ pub fn set_state(m: &Model, d: &mut Data, src: &[f64], sig: u32) {
         at += n;
         s
     };
-    for i in 0..12 {
+    for i in 0..15 {
         let bit = 1 << i;
         if sig & bit == 0 {
             continue;
@@ -124,6 +131,15 @@ pub fn set_state(m: &Model, d: &mut Data, src: &[f64], sig: u32) {
                     q.copy_from_slice(&s[4 * k..4 * k + 4]);
                 }
             }
+            state::PLASTIC => {
+                let (joints, mut flexes) = s.split_at(d.plastic.len());
+                d.plastic.copy_from_slice(joints);
+                for f in &mut d.rod_state {
+                    let (own, rest) = flexes.split_at(f.len());
+                    f.copy_from_slice(own);
+                    flexes = rest;
+                }
+            }
             _ => {}
         }
     }
@@ -134,7 +150,7 @@ pub fn set_state(m: &Model, d: &mut Data, src: &[f64], sig: u32) {
 pub fn extract_state(m: &Model, d: &Data, state_src: &[f64], src: u32, dst: u32) -> Vec<f64> {
     let mut out = Vec::new();
     let mut at = 0;
-    for i in 0..12 {
+    for i in 0..15 {
         let bit = 1 << i;
         if src & bit == 0 {
             continue;
@@ -396,32 +412,45 @@ pub enum BadState {
     Qacc(usize),
 }
 
-/// `mj_checkPos`/`mj_checkVel`: a bad coordinate resets the state (and
-/// counts in `Data::warnings`).
+/// `mj_checkPos`/`mj_checkVel`: a bad coordinate counts in
+/// `Data::warnings`, and resets the state unless the `autoreset` flag is
+/// off.
 pub(crate) fn check_pos_vel(m: &Model, d: &mut Data) {
     if let Some(i) = d.qpos.iter().position(|&x| bad(x)) {
-        d.reset(m);
+        if m.opt.autoreset {
+            d.reset(m);
+            d.warnings.push(BadState::Qpos(i));
+            return;
+        }
         d.warnings.push(BadState::Qpos(i));
-        return;
     }
     if let Some(i) = d.qvel.iter().position(|&x| bad(x)) {
-        d.reset(m);
+        if m.opt.autoreset {
+            d.reset(m);
+        }
         d.warnings.push(BadState::Qvel(i));
     }
 }
 
-/// `mj_checkAcc`: a bad acceleration resets the state and runs the forward
-/// pass again.
-pub(crate) fn check_acc(m: &Model, d: &mut Data) {
-    if let Some(i) = d.qacc.iter().position(|&x| bad(x)) {
-        d.reset(m);
+/// `mj_checkAcc`: a bad acceleration resets the state (`autoreset`) and
+/// runs the forward pass again. Whether there was one.
+pub(crate) fn check_acc(m: &Model, d: &mut Data) -> bool {
+    let found = d.qacc.iter().position(|&x| bad(x));
+    if let Some(i) = found {
+        if m.opt.autoreset {
+            d.reset(m);
+        }
         d.warnings.push(BadState::Qacc(i));
-        super::forward::forward(m, d);
+        if m.opt.autoreset {
+            super::forward::forward(m, d);
+        }
     }
+    found.is_some()
 }
 
 /// Rays from `p` along each of `dirs` (`mj_multiRay`): the distance to the
-/// first geom each meets, `-1` for none or past `cutoff`.
+/// first geom each meets, `-1` for none; geoms wholly past `cutoff` are
+/// not looked at.
 pub fn multi_ray(
     m: &Model,
     d: &Data,
@@ -432,12 +461,7 @@ pub fn multi_ray(
 ) -> Vec<f64> {
     dirs.iter()
         .map(|&v| {
-            let t = super::sensor::ray(m, d, p, v, exclude_body);
-            if t < 0.0 || t > cutoff {
-                -1.0
-            } else {
-                t
-            }
+            super::ray::nearest(m, d, p, v, exclude_body, cutoff).1.0
         })
         .collect()
 }

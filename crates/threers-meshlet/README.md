@@ -56,3 +56,7 @@ estimate), and never decrease from a meshlet to its replacement.
 `MeshletMesh` holds flat arrays ready for upload: 112-byte `Meshlet` records
 of `f32` and `u32`, per-meshlet vertex positions and attributes, and one byte
 per micro-index.
+
+## Example
+
+`cargo run --release -p threers-meshlet --example terrain_lod` shows how much of a terrain is drawn as the camera climbs, and with `-- cut.obj` writes the result out.

@@ -308,7 +308,7 @@ pub fn tendon_j_colind(m: &Model, t: usize) -> Vec<usize> {
     } else {
         let wrap_body = |w: &Wrap| match w {
             Wrap::Site(s) => Some(m.sites[*s].body),
-            Wrap::Geom { geom, .. } => Some(m.geoms[*geom].body),
+            Wrap::Geom { geom, .. } | Wrap::Spool { geom, .. } => Some(m.geoms[*geom].body),
             _ => None,
         };
         let mut lca: Option<usize> = None;
@@ -401,7 +401,7 @@ pub fn is_free_body(m: &Model, b: usize) -> bool {
         return false;
     }
     let adr = m.joints[body.jntadr].dofadr;
-    m.tree_dofnum[m.dof_treeid[adr]] == 6 && body.subtreemass == body.mass
+    m.tree_dofnum[m.dof_treeid[adr]] == 6
 }
 
 /// `M − h·∂f/∂v` for a free body's 6 dofs with its bias derivative
@@ -409,62 +409,59 @@ pub fn is_free_body(m: &Model, b: usize) -> bool {
 pub fn free_mhat(m: &Model, d: &Data, b: usize, h: f64, qderiv: &[f64]) -> [f64; 36] {
     let nv = m.nv;
     let adr = m.joints[m.bodies[b].jntadr].dofadr;
-    let mut a = [0.0; 36];
-    for r in 0..6 {
-        let row = adr + r;
-        for c in m.dof_ancestors[row].iter().copied().chain([row]) {
-            let cc = c - adr;
-            a[6 * r + cc] = d.m[row * nv + c];
-            a[6 * cc + r] = d.m[row * nv + c];
-        }
-    }
+    let mut a = free_m(m, d, adr);
     for r in 0..6 {
         let row = adr + r;
         for &c in &m.dof_d_rows[row] {
             a[6 * r + (c - adr)] -= h * qderiv[row * nv + c];
         }
     }
-    let body = &m.bodies[b];
-    let s = sub(d.xipos[b], d.xpos[b]);
-    let (lin, rot) = free_bias_blocks(
-        body.mass,
-        &d.xmat[b],
-        &d.ximat[b],
-        body.inertia,
-        s,
-        [d.qvel[adr + 3], d.qvel[adr + 4], d.qvel[adr + 5]],
-    );
-    let h_mass = -h * body.mass;
-    for r in 0..3 {
-        for c in 0..3 {
-            a[6 * r + 3 + c] += h_mass * lin[3 * r + c];
-            a[6 * (3 + r) + 3 + c] += h * rot[3 * r + c];
+    add_free_bias(m, d, b, h, &mut a);
+    a
+}
+
+/// A free body's 6×6 block of M, its dofs from `adr`.
+pub fn free_m(m: &Model, d: &Data, adr: usize) -> [f64; 36] {
+    let mut a = [0.0; 36];
+    for r in 0..6 {
+        let row = adr + r;
+        for c in m.dof_ancestors[row].iter().copied().chain([row]) {
+            let cc = c - adr;
+            a[6 * r + cc] = d.m[row * m.nv + c];
+            a[6 * cc + r] = d.m[row * m.nv + c];
         }
     }
     a
 }
 
-/// `freeBias_vel_blocks`.
-fn free_bias_blocks(mass: f64, r: &M3, xi: &M3, inertia: V3, s: V3, qrot: V3) -> (M3, M3) {
-    let w = mat_vec(r, qrot);
-    let mut xii = [0.0; 9];
-    for i in 0..3 {
-        xii[3 * i] = xi[3 * i] * inertia[0];
-        xii[3 * i + 1] = xi[3 * i + 1] * inertia[1];
-        xii[3 * i + 2] = xi[3 * i + 2] * inertia[2];
+/// `a += h·∂(bias)/∂v` of a free body (`mjd_freeBias_vel`).
+pub fn add_free_bias(m: &Model, d: &Data, b: usize, h: f64, a: &mut [f64; 36]) {
+    let adr = m.joints[m.bodies[b].jntadr].dofadr;
+    // The whole subtree's, with the bodies fixed to it.
+    let i = &d.crb[b];
+    let mass = i[9];
+    let iw = [i[0], i[3], i[4], i[3], i[1], i[5], i[4], i[5], i[2]];
+    let s = sub(d.subtree_com[b], d.xpos[b]);
+    let (lin, rot) = free_bias_blocks(
+        mass,
+        &d.xmat[b],
+        &iw,
+        s,
+        [d.qvel[adr + 3], d.qvel[adr + 4], d.qvel[adr + 5]],
+    );
+    for r in 0..3 {
+        for c in 0..3 {
+            a[6 * r + 3 + c] += -mass * lin[3 * r + c] * h;
+            a[6 * (3 + r) + 3 + c] += rot[3 * r + c] * h;
+        }
     }
-    let mut iw = [0.0; 9];
-    iw[0] = xii[0] * xi[0] + xii[1] * xi[1] + xii[2] * xi[2];
-    iw[4] = xii[3] * xi[3] + xii[4] * xi[4] + xii[5] * xi[5];
-    iw[8] = xii[6] * xi[6] + xii[7] * xi[7] + xii[8] * xi[8];
-    iw[1] = xii[0] * xi[3] + xii[1] * xi[4] + xii[2] * xi[5];
-    iw[3] = iw[1];
-    iw[2] = xii[0] * xi[6] + xii[1] * xi[7] + xii[2] * xi[8];
-    iw[6] = iw[2];
-    iw[5] = xii[3] * xi[6] + xii[4] * xi[7] + xii[5] * xi[8];
-    iw[7] = iw[5];
+}
+
+/// `freeBias_vel_blocks`.
+fn free_bias_blocks(mass: f64, r: &M3, iw: &M3, s: V3, qrot: V3) -> (M3, M3) {
+    let w = mat_vec(r, qrot);
     let ws = cross(w, s);
-    let iww = mat_vec(&iw, w);
+    let iww = mat_vec(iw, w);
     let wds = w[0] * s[0] + w[1] * s[1] + w[2] * s[2];
     let k = [
         s[0] * w[0] - wds,

@@ -1,0 +1,30 @@
+<mujoco model="flex_contact_body">
+  <!-- What stands for a flex's side of a contact: touch and contact sensors
+       and sleep go by the body of a vertex, or of an element's first vertex
+       that can move; an adhesion actuator does not count it at all. -->
+  <option><flag sleep="enable"/></option>
+  <worldbody>
+    <geom name="floor" type="plane" size="2 2 .1"/>
+    <flexcomp name="c" type="grid" count="5 5 1" spacing=".08 .08 .08" pos="0 0 .25" dim="2" radius=".01" mass=".5">
+      <contact selfcollide="none"/><edge equality="true"/><pin id="0 4 20 24"/>
+    </flexcomp>
+    <body name="ball" pos=".02 .01 .36"><freejoint/>
+      <geom name="ball" size=".05" mass=".2"/><site name="skin" size=".06"/>
+    </body>
+    <flexcomp name="t" type="grid" count="3 3 3" spacing=".07 .07 .07" pos="1 0 .12" dim="3" radius=".01" mass=".6" dof="trilinear">
+      <contact selfcollide="none"/><elasticity young="2e4" poisson=".2" damping=".01"/>
+    </flexcomp>
+    <body name="box" pos="1 0 .3"><freejoint/>
+      <geom name="box" type="box" size=".05 .05 .03" mass=".2"/><site name="lid" type="box" size=".06 .06 .04"/>
+    </body>
+  </worldbody>
+  <actuator><adhesion body="ball" ctrlrange="0 1" gain="2"/><adhesion body="box" ctrlrange="0 1" gain="2"/></actuator>
+  <sensor>
+    <touch site="skin"/>
+    <touch site="lid"/>
+    <contact geom1="ball" num="3" data="found force dist pos normal"/>
+    <contact body2="box" num="2" data="found pos linvel angvel"/>
+    <contact site="lid" num="2" data="found normal"/>
+    <contact subtree1="ball" data="found force torque pos" reduce="netforce"/>
+  </sensor>
+</mujoco>

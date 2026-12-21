@@ -1,0 +1,33 @@
+<mujoco model="discrete_flex">
+  <!-- The discrete integrator's metric with flexes: a solid and a rod carried by a
+       moving arm, a hanging cloth, and a closed ring falling to the floor. -->
+  <option timestep="0.002" integrator="discrete" solver="Newton"/>
+  <worldbody>
+    <geom name="floor" type="plane" size="3 3 .1"/>
+    <body name="arm" pos="0 0 .75">
+      <joint name="swing" type="hinge" axis="0 1 0" stiffness=".5" damping=".02"/>
+      <geom name="link" type="capsule" fromto="0 0 0 .25 0 0" size=".02" mass=".3"/>
+      <flexcomp name="pad" type="grid" dim="3" dof="trilinear" count="3 3 3" cellcount="2 1 1" spacing=".0625 .03125 .03125" pos=".3125 0 0" mass=".1" radius=".002">
+        <pin id="0 1 2 3"/>
+        <contact contype="0" conaffinity="0" selfcollide="none"/>
+        <elasticity young="2e4" poisson=".25" damping=".01"/>
+      </flexcomp>
+      <flexcomp name="whip" type="grid" dim="1" count="6 1 1" spacing=".03125 .03125 .03125" pos="0 .125 0" mass=".03" radius=".004">
+        <pin id="0 1"/>
+        <contact contype="0" conaffinity="0" selfcollide="none"/>
+        <elasticity young="1e6" damping=".002"/>
+        <edge equality="true"/>
+      </flexcomp>
+    </body>
+    <flexcomp name="cloth" type="grid" dim="2" count="4 4 1" spacing=".0625 .0625 .0625" pos="0 -.75 .5" mass=".05" radius=".002">
+      <pin id="0 3"/>
+      <contact contype="0" conaffinity="0" selfcollide="none"/>
+      <elasticity young="2e4" poisson=".25" thickness=".004" elastic2d="both" damping=".005"/>
+    </flexcomp>
+    <flexcomp name="ring" type="circle" dim="1" count="13 1 1" spacing=".03 .03 .03" pos="0 1 .25" mass=".05" radius=".006">
+      <contact condim="3" selfcollide="none"/>
+      <elasticity young="1e6" damping=".002"/>
+      <edge equality="true" solref=".004 1"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

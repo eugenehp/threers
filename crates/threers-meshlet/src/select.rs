@@ -43,9 +43,11 @@ pub enum Projection {
 /// An eye, a projection and the error, in pixels, that it will tolerate.
 ///
 /// The eye is in the mesh's own space. For a mesh drawn with a model matrix,
-/// bring the camera into mesh space with the inverse of it; if the matrix
-/// scales uniformly by `s`, also multiply the projection's `scale` by `s`,
-/// since every length in the mesh is `s` times longer on screen.
+/// bring the camera into mesh space with the inverse of it. If the matrix
+/// scales uniformly by `s`, a perspective `scale` stays as it is, since the
+/// distance in mesh space is `s` times shorter as the error is, and `near` is
+/// divided by `s`. An orthographic `scale`, which no distance divides, is
+/// multiplied by `s`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub eye: Vector3,

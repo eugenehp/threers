@@ -105,7 +105,7 @@ pub struct RobotOptions {
     pub use_model_options: bool,
     /// Collide with MuJoCo's contact model — each geom's `condim`
     /// (torsional and rolling friction), soft contacts by `solref` and
-    /// `solimp`, `priority` and `solmix`: see [`crate::contact_model`]. Off,
+    /// `solimp` and `priority`: see [`crate::contact_model`]. Off,
     /// the robot's contacts are this engine's own rigid ones.
     pub mujoco_contacts: bool,
 }
@@ -883,7 +883,7 @@ pub fn spawn_robot(
         }
         if t.stiffness > 0.0 || t.damping > 0.0 {
             let rest = match t.spring_length {
-                Some(l) => l,
+                Some([_, end]) => end,
                 None => base
                     .length_in(world.bodies(), world.joints())
                     .unwrap_or(0.0),
@@ -1429,7 +1429,6 @@ pub(crate) fn contact_model(c: &threers::loaders::robot::GeomContact) -> crate::
         solref: c.solref,
         solimp: c.solimp,
         priority: c.priority,
-        solmix: c.solmix,
     }
 }
 

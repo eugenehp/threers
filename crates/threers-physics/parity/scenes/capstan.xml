@@ -1,0 +1,50 @@
+<mujoco model="capstan">
+  <!-- A rope with friction over a fixed post and round a free roller, and one
+       through eyelets. -->
+  <option timestep="0.001" integrator="implicitfast"/>
+  <worldbody>
+    <geom name="post" type="cylinder" size=".05 .03" zaxis="0 1 0" pos="0 0 1.18" contype="0" conaffinity="0"/>
+    <site name="post_side" pos="0 0 1.3"/>
+    <body name="load" pos="-.05 0 .72">
+      <joint name="load" type="slide" axis="0 0 1" damping=".35"/>
+      <geom type="box" size=".04 .04 .05" mass="2" contype="0" conaffinity="0"/>
+      <site name="load" pos="0 0 .05"/>
+    </body>
+    <body name="roller" pos=".25 0 1.05">
+      <joint name="roller" type="hinge" axis="0 1 0" damping=".002"/>
+      <geom name="roller" type="cylinder" size=".04 .03" zaxis="0 1 0" mass=".2" contype="0" conaffinity="0"/>
+    </body>
+    <site name="roller_side" pos=".25 0 1.2"/>
+    <body name="light" pos=".29 0 .6">
+      <joint name="light" type="slide" axis="0 0 1" damping=".15"/>
+      <geom type="box" size=".04 .04 .03" mass="1.5" contype="0" conaffinity="0"/>
+      <site name="light" pos="0 0 .03"/>
+    </body>
+    <site name="eye1" pos="0 .5 1"/>
+    <site name="eye2" pos=".2 .5 1.1"/>
+    <body name="left" pos="-.1 .5 .7">
+      <joint name="left" type="slide" axis="0 0 1" damping=".1"/>
+      <geom type="sphere" size=".03" mass=".6"/>
+      <site name="left"/>
+    </body>
+    <body name="right" pos=".3 .5 .7">
+      <joint name="right" type="slide" axis="0 0 1" damping=".1"/>
+      <geom type="sphere" size=".03" mass=".4"/>
+      <site name="right"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="rope" stiffness="3000" damping="10" springlength="0 1.15">
+      <site site="load"/>
+      <geom geom="post" sidesite="post_side" capstan=".15"/>
+      <geom geom="roller" sidesite="roller_side" capstan=".3"/>
+      <site site="light"/>
+    </spatial>
+    <spatial name="line" stiffness="3000" damping="10" springlength="0 .9">
+      <site site="left"/>
+      <site site="eye1" capstan=".2"/>
+      <site site="eye2" capstan=".1"/>
+      <site site="right"/>
+    </spatial>
+  </tendon>
+</mujoco>

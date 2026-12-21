@@ -1,0 +1,30 @@
+<mujoco model="rod_contacts">
+  <!-- Twisting rods in contact: round and box sections on the floor and over
+       a sphere, a capsule and a box. -->
+  <option timestep="0.0005" integrator="Euler" solver="Newton" tolerance="0" iterations="30"/>
+  <worldbody>
+    <geom type="plane" size="4 4 .1"/>
+    <flexcomp name="a_r" type="grid" dim="1" count="7 1 1" spacing=".05 .05 .05" pos="0 0 .02" mass=".2" radius=".01" euler="0 8 0">
+      <contact selfcollide="none" condim="4"/>
+      <elasticity young="1e6" poisson=".3" damping=".01" />
+    </flexcomp>
+    <flexcomp name="b_r" type="grid" dim="1" count="7 1 1" spacing=".05 .05 .05" pos="0 0.6 .03" mass=".2" euler="20 8 0">
+      <contact selfcollide="none"/>
+      <elasticity young="1e6" poisson=".3" damping=".01" section="box" sectionsize=".015 .006"/>
+    </flexcomp>
+    <geom type="sphere" size=".05" pos="0.9 0.01 .05"/>
+    <geom type="capsule" size=".04 .1" pos="1.05 0 .05" euler="90 0 0"/>
+    <geom type="box" size=".03 .05 .05" pos="1.14 0 .05" euler="0 0 20"/>
+    <flexcomp name="c_r" type="grid" dim="1" count="7 1 1" spacing=".05 .05 .05" pos="1 0 .12" mass=".2" >
+      <contact selfcollide="none"/>
+      <elasticity young="1e6" poisson=".3" damping=".01" section="box" sectionsize=".015 .006"/>
+    </flexcomp>
+    <geom type="sphere" size=".05" pos="0.9 0.61 .05"/>
+    <geom type="capsule" size=".04 .1" pos="1.05 0.6 .05" euler="90 0 0"/>
+    <geom type="box" size=".03 .05 .05" pos="1.14 0.6 .05" euler="0 0 20"/>
+    <flexcomp name="d_r" type="grid" dim="1" count="7 1 1" spacing=".05 .05 .05" pos="1 0.6 .14" mass=".2" radius=".01">
+      <contact selfcollide="none"/>
+      <elasticity young="1e6" poisson=".3" damping=".01" />
+    </flexcomp>
+  </worldbody>
+</mujoco>

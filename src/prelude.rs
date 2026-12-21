@@ -79,7 +79,7 @@ pub use crate::geometries::{
 };
 pub use crate::lights::{
     AmbientLight, AreaShape, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
-    ShadowSettings, ShadowType, SpotLight,
+    ShadowSettings, ShadowType, SpotLight, VirtualShadow,
 };
 pub use crate::materials::{
     BasicMaterial, DepthMaterial, LambertMaterial, LineBasicMaterial, MatcapMaterial, Material,

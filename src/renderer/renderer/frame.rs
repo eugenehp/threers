@@ -346,6 +346,8 @@ impl Renderer {
         // multisampled path has one and not the other.
         taa_src: Option<(&wgpu::Texture, &wgpu::Texture)>,
     ) {
+        crate::profile_scope!("render");
+        let prepare = crate::profiler::scope("render: prepare");
         // Taken before anything that renders nested (the transmission
         // capture, probes), so only this frame can record.
         let record_requested = std::mem::take(&mut self.replay_record);
@@ -472,12 +474,28 @@ impl Renderer {
                 camera.position().z,
                 if reversed { 1.0 } else { 0.0 },
             ],
-            medium: scene.medium.filter(|m| m.density > 0.0).map_or([0.0; 4], |m| {
-                [m.density, m.anisotropy, MEDIUM_STEPS as f32, m.bounds.is_some() as u32 as f32]
-            }),
-            medium_albedo: scene.medium.map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
-            medium_min: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
-            medium_max: scene.medium.and_then(|m| m.bounds).map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
+            medium: scene
+                .medium
+                .filter(|m| m.density > 0.0)
+                .map_or([0.0; 4], |m| {
+                    [
+                        m.density,
+                        m.anisotropy,
+                        MEDIUM_STEPS as f32,
+                        m.bounds.is_some() as u32 as f32,
+                    ]
+                }),
+            medium_albedo: scene
+                .medium
+                .map_or([0.0; 4], |m| [m.albedo.x, m.albedo.y, m.albedo.z, 0.0]),
+            medium_min: scene
+                .medium
+                .and_then(|m| m.bounds)
+                .map_or([0.0; 4], |(lo, _)| [lo.x, lo.y, lo.z, 0.0]),
+            medium_max: scene
+                .medium
+                .and_then(|m| m.bounds)
+                .map_or([0.0; 4], |(_, hi)| [hi.x, hi.y, hi.z, 0.0]),
             fog_color: [scene.fog.color.r, scene.fog.color.g, scene.fog.color.b, 1.0],
             fog_params: [
                 scene.fog.near,
@@ -678,8 +696,8 @@ impl Renderer {
             view_z: f32,
             render_order: i32,
             /// The material this was made from, by address: two draws with the
-            /// same one have the same material fields. Null where nothing may
-            /// assume that.
+            /// same one have the same material fields. Null for what is never
+            /// batched: a sprite, or a surface its material displaces.
             material: *const Material,
             /// How many of `instance_count` the colour passes draw. An
             /// automatic batch puts the instances in view first; the shadow
@@ -693,6 +711,9 @@ impl Renderer {
             /// throw a shadow across the whole view — so culled draws stay in
             /// this list and only the colour passes skip them.
             in_frustum: bool,
+            /// Found behind other meshes (`set_occlusion_culling`): as far as the
+            /// colour passes go, out of view.
+            occluded: bool,
             /// three.js's transmissive material (`Material::transmissive`).
             transmissive: bool,
             /// Any transmissive physical material: cast with the cut-out shadow
@@ -809,11 +830,18 @@ impl Renderer {
         let mut shader_data: Vec<ShaderDrawData> = Vec::new();
         self.custom_cache.begin_frame();
         let mut instance_buffers: Vec<wgpu::Buffer> = Vec::new();
+        // Whose instances each `InstancedMesh` buffer holds, and the matrices
+        // in each automatic batch's: for the pages of a virtual shadow map,
+        // which are kept or redrawn by what stands over each.
+        let mut instanced_objects: HashMap<usize, crate::core::ObjectId> = HashMap::new();
+        let mut batch_models: HashMap<usize, Vec<Matrix4>> = HashMap::new();
         struct SkinData {
             bone_buf: wgpu::Buffer,
             bg: Option<wgpu::BindGroup>,
             /// The bone matrices, hashed, for the shadow fingerprint.
             bone_hash: u64,
+            /// Where the pose can reach (`vsm::skinned_bounds`).
+            bounds: Option<crate::math::Sphere>,
         }
         let mut skin_data: Vec<SkinData> = Vec::new();
 
@@ -966,8 +994,8 @@ impl Renderer {
             // holds one scale and translation, applied in the vertex stage to
             // every map; a material whose maps need more gets a shader variant
             // that transforms each map itself (`material_maps::needs_variant`).
-            let uv_transform =
-                super::super::material_maps::legacy_uv_transform(&mat.texture_slots());
+            let slots = mat.texture_slots();
+            let uv_transform = super::super::material_maps::legacy_uv_transform(&slots);
             let atmos = mat.atmosphere_params();
             let (eclipse, sun_angle) = mat.eclipse();
             let twilight = {
@@ -1006,13 +1034,18 @@ impl Renderer {
             DrawMesh {
                 key,
                 topology,
-                material: mat as *const Material,
+                material: if displacement[1] != 0.0 || slots.displacement_map.is_some() {
+                    std::ptr::null()
+                } else {
+                    mat as *const Material
+                },
                 visible_instances: 1,
                 batched: 0,
                 view_z,
                 render_order: obj.render_order,
                 clip_plane: clip_plane_of(obj),
                 in_frustum: true,
+                occluded: false,
                 transmissive: mat.transmissive(),
                 shadow_transmits,
                 cast_shadow: obj.cast_shadow,
@@ -1210,7 +1243,9 @@ impl Renderer {
                             params: [l.distance, l.decay, cos_outer, cos_inner],
                             // Through the shadow camera, built the same way
                             // below (`Caster::Spot`).
-                            cookie: crate::renderer::cookie_layers::cookie_projection(p, dir, l.angle),
+                            cookie: crate::renderer::cookie_layers::cookie_projection(
+                                p, dir, l.angle,
+                            ),
                         });
                         if let Some(map) = &l.map {
                             // A cookie is a layer of the texture array the
@@ -1510,6 +1545,7 @@ impl Renderer {
                         render_order: obj.render_order,
                         clip_plane: clip_plane_of(obj),
                         in_frustum: true,
+                        occluded: false,
                         transmissive: false,
                         shadow_transmits: false,
                         cast_shadow: false,
@@ -1649,6 +1685,7 @@ impl Renderer {
                     };
                     let idx = instance_buffers.len();
                     instance_buffers.push(buf);
+                    instanced_objects.insert(idx, obj_id);
                     // A `ShaderMaterial` reads the two custom columns too:
                     // eight floats an instance, zero-padded, in slot 2.
                     let custom_idx = items
@@ -1684,7 +1721,8 @@ impl Renderer {
                                 && pm.transparency == crate::materials::TransparencyMode::Refract);
                         if (material.transmissive() || refracting) && !material.wireframe() {
                             for t in &im.transforms {
-                                let mut d = make_draw(&im.geometry, material, obj, Topology::Triangle);
+                                let mut d =
+                                    make_draw(&im.geometry, material, obj, Topology::Triangle);
                                 let world = obj.matrix_world.multiply(t);
                                 d.model = world.elements;
                                 d.normal_matrix =
@@ -1832,12 +1870,24 @@ impl Renderer {
                     // uniform buffer at binding 0. One per draw: each group
                     // has its own mesh uniform, and the bones are shared.
                     let bone_hash = hash_words(bone_data.iter().map(|v| v.to_bits() as u64));
+                    let bounds = self
+                        .geom_cache
+                        .get(&key)
+                        .and_then(|g| g.sphere)
+                        .and_then(|s| {
+                            vsm::skinned_bounds(
+                                &s,
+                                &sm.skeleton.bone_matrices,
+                                obj.world_position(),
+                            )
+                        });
                     for &(material, range) in &items {
                         let idx = skin_data.len();
                         skin_data.push(SkinData {
                             bone_buf: bone_buf.clone(),
                             bg: None,
                             bone_hash,
+                            bounds,
                         });
                         let mut d = with_span(
                             make_draw(&sm.geometry, material, obj, Topology::Skinned),
@@ -1853,12 +1903,114 @@ impl Renderer {
             }
         });
 
+        // Occlusion culling (`set_occlusion_culling`). Before the batches are
+        // made, so that one leaves out the hidden meshes it stands for. Not while
+        // recording: a later camera may see what this one does not.
+        #[cfg(feature = "occlusion")]
+        if let Some(mut buffer) = self.occlusion.take() {
+            self.occluded = 0;
+            if self.frustum_culling && !record_requested {
+                // A mesh that stands where its vertices say, whole, and is
+                // drawn behind whatever is in front of it.
+                let plain = |d: &DrawMesh| {
+                    matches!(
+                        d.topology,
+                        Topology::Triangle | Topology::TriangleNoCull | Topology::TriangleAlpha
+                    ) && !d.material.is_null()
+                        && d.morph[0] == 0.0
+                        && d.polygon_offset.is_none()
+                        && d.state == crate::materials::RenderState::DEFAULT
+                };
+                // One that also hides everything behind it, in every pass that
+                // would have drawn that.
+                let solid = |d: &DrawMesh| {
+                    plain(d)
+                        && d.topology != Topology::TriangleAlpha
+                        && !d.transmissive
+                        && !d.shadow_transmits
+                        && d.refract_capture
+                        && d.alpha_test == 0.0
+                        && d.shader_flags & FLAG_SHADOW_MAT == 0
+                        && d.clip_plane == [0.0; 4]
+                        && d.range.is_none()
+                        // Mirrored, its front faces are wound the other way.
+                        && Matrix4 { elements: d.model }.determinant() > 0.0
+                };
+                let shape = |d: &DrawMesh| {
+                    self.geom_cache
+                        .get(&d.key)
+                        .and_then(|g| Some((g.occlusion.clone()?, g.sphere?)))
+                };
+                let eye = camera.position();
+                let mut occluders: Vec<(f32, usize)> = Vec::new();
+                for (i, d) in draws.iter().enumerate().filter(|(_, d)| solid(d)) {
+                    let Some((shape, sphere)) = shape(d) else {
+                        continue;
+                    };
+                    let world = sphere.apply_matrix4(&Matrix4 { elements: d.model });
+                    if shape.occluder.is_none() || !upload_frustum.intersects_sphere(&world) {
+                        continue;
+                    }
+                    let size = world.radius / world.center.distance_to(eye).max(1e-6);
+                    if size >= super::occlusion::MIN_SIZE {
+                        occluders.push((size, i));
+                    }
+                }
+                occluders.sort_by(|a, b| b.0.total_cmp(&a.0));
+                occluders.truncate(super::occlusion::MAX_OCCLUDERS);
+                if !occluders.is_empty() {
+                    buffer.begin(&unjittered);
+                    for &(_, i) in &occluders {
+                        let d = &draws[i];
+                        let faces = match d.side {
+                            0 => threers_cull::Faces::Front,
+                            1 => threers_cull::Faces::Back,
+                            _ => threers_cull::Faces::Both,
+                        };
+                        if let Some((positions, indices)) =
+                            shape(d).as_ref().and_then(|(s, _)| s.occluder.as_ref())
+                        {
+                            // An index out of range is an occluder not drawn,
+                            // which hides nothing.
+                            let model = Matrix4 { elements: d.model };
+                            let _ = buffer.add(&model, positions, indices, faces);
+                        }
+                    }
+                    buffer.finish();
+                    let hidden: Vec<usize> = draws
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, d)| plain(d))
+                        .filter(|(_, d)| {
+                            let Some((shape, sphere)) = shape(d) else {
+                                return false;
+                            };
+                            let model = Matrix4 { elements: d.model };
+                            shape.bounds.is_some_and(|b| {
+                                upload_frustum.intersects_sphere(&sphere.apply_matrix4(&model))
+                                    && !buffer.box_visible(&model, &b)
+                            })
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    self.occluded = hidden.len();
+                    for i in hidden {
+                        draws[i].occluded = true;
+                    }
+                }
+            }
+            self.occlusion = Some(buffer);
+        }
+
         // Automatic instancing (`set_auto_instancing`): opaque meshes that share
         // geometry, material and everything else a draw is built from, except
         // where they stand, become one instanced draw — the one an
         // `InstancedMesh` with their world matrices would make. It takes the
         // place of the first of them in scene order.
         self.batch_stats = (0, 0);
+        let wants_pages = casters
+            .iter()
+            .any(|c| vsm::virtual_light(c, self.shadow_type).is_some());
         if self.auto_instancing {
             #[derive(PartialEq, Eq, Hash)]
             struct BatchKey {
@@ -1889,8 +2041,6 @@ impl Renderer {
                     && !d.transmissive
                     && !d.shadow_transmits
                     && d.morph[0] == 0.0
-                    && d.displacement[0] == 0.0
-                    && d.displacement[1] == 0.0
                     && d.polygon_offset.is_none()
                     && d.state == crate::materials::RenderState::DEFAULT
             };
@@ -1918,15 +2068,23 @@ impl Renderer {
             let cull = self.frustum_culling && !record_requested;
             let mut merged = vec![false; draws.len()];
             for members in &batches {
-                let sphere = self.geom_cache.get(&draws[members[0]].key).and_then(|g| g.sphere);
+                let sphere = self
+                    .geom_cache
+                    .get(&draws[members[0]].key)
+                    .and_then(|g| g.sphere);
                 let seen = |i: usize| match sphere {
-                    Some(s) if cull => upload_frustum
-                        .intersects_sphere(&s.apply_matrix4(&Matrix4 { elements: draws[i].model })),
+                    Some(s) if cull => {
+                        upload_frustum.intersects_sphere(&s.apply_matrix4(&Matrix4 {
+                            elements: draws[i].model,
+                        }))
+                    }
                     _ => true,
                 };
                 // In view first, so the colour passes draw a prefix and the
                 // shadow passes, which need every caster, the whole buffer.
-                let (near, far): (Vec<usize>, Vec<usize>) = members.iter().partition(|&&i| seen(i));
+                let (near, far): (Vec<usize>, Vec<usize>) = members
+                    .iter()
+                    .partition(|&&i| !draws[i].occluded && seen(i));
                 let mut data: Vec<f32> = Vec::with_capacity(members.len() * 20);
                 for &i in near.iter().chain(&far) {
                     data.extend_from_slice(&draws[i].model);
@@ -1940,6 +2098,17 @@ impl Renderer {
                         .flat_map(|&i| draws[i].model.iter().map(|v| v.to_bits() as u64)),
                 );
                 let buffer = self.batch_buffer(&data);
+                if wants_pages {
+                    batch_models.insert(
+                        instance_buffers.len(),
+                        members
+                            .iter()
+                            .map(|&i| Matrix4 {
+                                elements: draws[i].model,
+                            })
+                            .collect(),
+                    );
+                }
                 let d = &mut draws[members[0]];
                 d.topology = Topology::Instanced;
                 d.model = Matrix4::identity().elements;
@@ -1950,6 +2119,7 @@ impl Renderer {
                 d.batched = members.len() as u32;
                 d.visible_instances = near.len() as u32;
                 d.in_frustum = !near.is_empty();
+                d.occluded = false;
                 instance_buffers.push(buffer);
                 members[1..].iter().for_each(|&i| merged[i] = true);
                 self.batch_stats.0 += 1;
@@ -2106,7 +2276,7 @@ impl Renderer {
                     continue;
                 };
                 let world = sphere.apply_matrix4(&Matrix4 { elements: d.model });
-                d.in_frustum = frustum.intersects_sphere(&world);
+                d.in_frustum = !d.occluded && frustum.intersects_sphere(&world);
             }
         }
         // The transmission capture passes (`capture_transmission`): the first
@@ -2133,7 +2303,13 @@ impl Renderer {
         let drawn: usize = draws
             .iter()
             .filter(|d| d.in_frustum)
-            .map(|d| if d.batched > 0 { d.visible_instances as usize } else { 1 })
+            .map(|d| {
+                if d.batched > 0 {
+                    d.visible_instances as usize
+                } else {
+                    1
+                }
+            })
             .sum();
         self.cull_stats = (drawn, draws.iter().map(objects).sum::<usize>() - drawn);
 
@@ -2186,9 +2362,24 @@ impl Renderer {
         // so the first frame that names one reallocates. `map_size` used to be
         // read and discarded, which is a worse failure than not offering it:
         // the caller sets 4096, sees no error, and gets 1024.
+        //
+        // A light with a virtual shadow map (`vsm.rs`) keeps its pages in the
+        // first directional layer, shared by all such lights. Its record still
+        // describes its ordinary shadow, which is what a `ShaderMaterial` (and
+        // so a particle) reads: their layout has no binding for the page
+        // table. Those maps are drawn only when the scene has such a reader.
+        let (vsm_mask, vsm_lights) = self.virtual_lights(&casters);
+        let pool_layers = usize::from(vsm_mask != 0);
+        let plain_readers = draws
+            .iter()
+            .any(|d| matches!(d.topology, Topology::Custom(..)));
+        let ordinary = |r: usize| (vsm_mask >> r) & 1 == 0 || plain_readers;
         let layers_of = |kind: u8| -> usize {
             casters
                 .iter()
+                .enumerate()
+                .filter(|&(r, _)| ordinary(r))
+                .map(|(_, c)| c)
                 .filter(|c| {
                     matches!(
                         (kind, c),
@@ -2200,11 +2391,17 @@ impl Renderer {
                 .map(Caster::layers)
                 .sum()
         };
-        let (dir_layers, spot_layers, point_layers) = (layers_of(0), layers_of(1), layers_of(2));
+        let (dir_layers, spot_layers, point_layers) =
+            (pool_layers + layers_of(0), layers_of(1), layers_of(2));
         self.ensure_shadow_arrays(
             casters
                 .iter()
-                .filter_map(|c| match c {
+                .enumerate()
+                .filter_map(|(r, c)| match c {
+                    // A pool smaller than this holds too few pages for a view.
+                    Caster::Dir { settings, .. } if (vsm_mask >> r) & 1 == 1 => {
+                        Some(settings.map_size.max(2048))
+                    }
                     Caster::Dir { settings, .. } => Some(settings.map_size),
                     _ => None,
                 })
@@ -2215,25 +2412,29 @@ impl Renderer {
             point_layers / 6,
         );
         let mut shadow_passes: Vec<ShadowPass> = Vec::new();
-        let mut next_layer = [0usize; 3];
+        let mut next_layer = [pool_layers, 0, 0];
         // Shadow maps fitted to the view follow the camera, so a frozen
         // scene's recording cannot stand for later cameras with them.
-        let camera_shadows = casters.iter().any(|c| {
-            matches!(c, Caster::Dir { .. }) && (c.layers() > 1 || c.settings().fit_view > 0.0)
-        });
+        let camera_shadows = vsm_mask != 0
+            || casters.iter().any(|c| {
+                matches!(c, Caster::Dir { .. }) && (c.layers() > 1 || c.settings().fit_view > 0.0)
+            });
         for (r, caster) in casters.iter().enumerate() {
             let settings = caster.settings();
             let filter = settings.filter.unwrap_or(self.shadow_type).code();
             let bias = settings.bias.max(0.0);
             let normal_bias = settings.normal_bias.max(0.0);
             let mut rec = ShadowRecordGpu::zeroed();
+            let passes_before = shadow_passes.len();
             match *caster {
                 Caster::Dir { dir, settings } => {
                     let size = self.dir_shadows.size;
                     let texel = 1.0 / size as f32;
                     let layer = next_layer[0];
                     let cascades = caster.layers();
-                    next_layer[0] += cascades;
+                    if ordinary(r) {
+                        next_layer[0] += cascades;
+                    }
                     // The light's size as a penumbra per unit of normalised
                     // depth, in map uv: an angle times the depth range over
                     // the map's width. Cascades keep that ratio fixed (see
@@ -2273,6 +2474,7 @@ impl Renderer {
                                 layer: (layer + c) as u32,
                                 vp,
                                 pos: [0.0; 4],
+                                page: None,
                             });
                         }
                     } else {
@@ -2314,6 +2516,7 @@ impl Renderer {
                             layer: layer as u32,
                             vp,
                             pos: [0.0; 4],
+                            page: None,
                         });
                     }
                 }
@@ -2356,6 +2559,7 @@ impl Renderer {
                         layer: layer as u32,
                         vp,
                         pos: [0.0; 4],
+                        page: None,
                     });
                 }
                 Caster::Point {
@@ -2385,13 +2589,24 @@ impl Renderer {
                             layer: (layer + face) as u32,
                             vp: point_face_vp(pos, radius, face),
                             pos: at,
+                            page: None,
                         });
                     }
                 }
             }
             frame_u.shadows[r] = rec;
+            if !ordinary(r) {
+                shadow_passes.truncate(passes_before);
+            }
         }
-        frame_u.shadow_info = [casters.len() as u32, 0, 0, 0];
+        frame_u.shadow_info = [
+            casters.len() as u32,
+            vsm_mask,
+            self.light_clusters
+                .as_ref()
+                .map_or(0, |lc| lc.shadow_table_at().1),
+            0,
+        ];
         // The filters compiled into this frame's pipelines only when it has a
         // shadow map to read (`pipeline_state::SHADOWS_CONSTANT`).
         self.state_pipelines.set_shadows(!casters.is_empty());
@@ -2805,27 +3020,39 @@ impl Renderer {
         let cluster_proj = match &pane_msaa {
             Some(p) => {
                 let proj = camera.projection_matrix();
-                p.projection_fix.as_ref().map_or(proj, |fix| fix.multiply(&proj))
+                p.projection_fix
+                    .as_ref()
+                    .map_or(proj, |fix| fix.multiply(&proj))
             }
             None => replay_base_proj,
         };
         light_stats.point = points.len() as u32;
         light_stats.spot = spots.len() as u32;
         self.light_stats = light_stats;
-        let lights_clustered = self.upload_light_clusters(&view_m, &cluster_proj, (cam_near, cam_far), &points, &spots);
+        let lights_clustered = self.upload_light_clusters(
+            &view_m,
+            &cluster_proj,
+            (cam_near, cam_far),
+            &points,
+            &spots,
+        );
         self.light_points = points;
         self.light_spots = spots;
-        let same_probes = self.probes_uploaded.as_ref().is_some_and(|up| match (up, &scene.probe_volume) {
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        });
+        let same_probes =
+            self.probes_uploaded
+                .as_ref()
+                .is_some_and(|up| match (up, &scene.probe_volume) {
+                    (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                });
         if !same_probes {
             let packed = match &scene.probe_volume {
                 Some(v) => v.pack(),
                 None => crate::probe_volume::ProbeVolume::pack_none(),
             };
-            self.queue.write_buffer(&self.probe_buffer, 0, bytemuck::cast_slice(&packed));
+            self.queue
+                .write_buffer(&self.probe_buffer, 0, bytemuck::cast_slice(&packed));
             self.probes_uploaded = Some(scene.probe_volume.clone());
         }
         for (i, d) in draws.iter().enumerate() {
@@ -3021,12 +3248,38 @@ impl Renderer {
             })
             .collect();
 
+        drop(prepare);
+        let _encode = crate::profiler::scope("render: encode");
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("threers encoder"),
             });
 
+        // Each caster's world bounding sphere, where its geometry's bounds
+        // really bound what it draws (as the main pass culls): a pass skips
+        // casters outside its light's frustum.
+        let caster_spheres: Vec<Option<crate::math::Sphere>> = draws
+            .iter()
+            .map(|d| {
+                let plain = d.cast_shadow
+                    && (matches!(
+                        d.topology,
+                        Topology::Triangle | Topology::TriangleNoCull | Topology::TriangleAlpha
+                    ) || d.topology.is_glass_mesh())
+                    && d.instance_count == 1
+                    && d.skin_idx == usize::MAX
+                    && d.shader_idx == usize::MAX
+                    && d.morph[0] == 0.0
+                    // Its map moves the surface off the geometry's bounds.
+                    && d.slots.displacement_map.is_none();
+                if !plain {
+                    return None;
+                }
+                let sphere = self.geom_cache.get(&d.key).and_then(|g| g.sphere)?;
+                Some(sphere.apply_matrix4(&Matrix4 { elements: d.model }))
+            })
+            .collect();
         // Whether this render redraws the shadow maps: always, unless
         // `shadow_map.auto_update` is off — then only when asked, or when the
         // maps were last drawn for other casters or another size. They
@@ -3038,93 +3291,291 @@ impl Renderer {
         // lights are the same as last time keeps the maps it has: a still
         // scene under a moving camera stops redrawing every caster into every
         // map each frame.
+        // Whether a draw casts through its own shader's vertex stage, which can
+        // put it anywhere.
+        let own_vertex = |d: &DrawMesh| {
+            shader_data
+                .get(d.shader_idx)
+                .is_some_and(|sd| sd.sm().shadow_vertex && sd.sm().vertex.is_some())
+        };
+        // Everything a caster's depth depends on, hashed, or `None` where that
+        // cannot be told.
+        let mut caster_hash = |d: &DrawMesh, by_page: bool| -> Option<u64> {
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            let mut mix = |x: u64| h = mix_word(h, x);
+            // Skinned: the pose. Instanced: the instance data, through
+            // its content stamp.
+            if d.topology.is_skinned() {
+                mix(skin_data.get(d.skin_idx).map_or(0, |s| s.bone_hash));
+            }
+            // Pages take each instance by itself, with its own matrix.
+            if !by_page {
+                mix(d.instance_stamp);
+                mix(d.instance_count as u64);
+            }
+            // A custom shader is a function of its inputs — there is
+            // no clock in the frame uniforms — so its data, storage and
+            // source stand for its output. Not its textures: a texture
+            // can be drawn into without anything here changing.
+            // Nor does any of it matter to a page when the shader has no
+            // vertex stage to cast through.
+            if matches!(d.topology, Topology::Custom(..)) && !(by_page && !own_vertex(d)) {
+                match shader_data.get(d.shader_idx).map(|sd| sd.sm()) {
+                    Some(sm) if sm.textures.is_empty() && sm.volumes.is_empty() => {
+                        // A map is pixels the renderer owns: its id
+                        // and upload count stand for its contents.
+                        sm.maps.iter().for_each(|m| {
+                            let k = tex_cache_key(m);
+                            mix(k.0);
+                            mix(k.1);
+                        });
+                        // a volume map is immutable behind its `Arc`
+                        sm.volume_maps
+                            .iter()
+                            .for_each(|v| mix(std::sync::Arc::as_ptr(v) as u64));
+                        sm.data_slots()
+                            .iter()
+                            .flatten()
+                            .for_each(|v| mix(v.to_bits() as u64));
+                        // Storage by its stamp — a version for live
+                        // storage, the allocation for a field — rather
+                        // than by its megabytes, as the upload cache
+                        // tells a change from no change.
+                        sm.storage_stamps().into_iter().for_each(&mut mix);
+                        // The pipeline's hash stands for both sources.
+                        mix(self.custom_cache.shader_hash(sm));
+                    }
+                    _ => return None,
+                }
+            }
+            mix(d.key as usize as u64);
+            mix(self.geom_cache.get(&d.key).map_or(0, |e| e.version) as u64);
+            d.model.iter().for_each(|v| mix(v.to_bits() as u64));
+            mix(d.shadow_side as u64);
+            mix(d.alpha_test.to_bits() as u64);
+            mix(d
+                .slots
+                .map
+                .as_ref()
+                .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize as u64));
+            mix(d
+                .slots
+                .alpha_map
+                .as_ref()
+                .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize as u64));
+            mix(d
+                .slots
+                .displacement_map
+                .as_ref()
+                .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize as u64));
+            d.displacement[..2]
+                .iter()
+                .for_each(|v| mix(v.to_bits() as u64));
+            mix(d.shader_flags as u64);
+            d.color
+                .iter()
+                .chain(&d.physical)
+                .chain(&d.morph)
+                .for_each(|v| mix(v.to_bits() as u64));
+            d.morph_weights.iter().for_each(|v| mix(v.to_bits() as u64));
+            mix(d
+                .range
+                .map_or(u64::MAX, |(a, b)| ((a as u64) << 32) | b as u64));
+            Some(h)
+        };
+        // The pages of the virtual shadow maps this view needs drawn.
+        let mut page_passes: Vec<ShadowPass> = Vec::new();
+        if vsm_mask != 0 {
+            use crate::renderer::virtual_shadow::{CasterBounds, Receiver, Refresh, View};
+            // How far a displacement map moves a vertex, at most.
+            let displaced_by = |d: &DrawMesh| match &d.slots.displacement_map {
+                Some(_) => d.displacement[0].abs() + d.displacement[1].abs(),
+                None => 0.0,
+            };
+            let instances_of = |d: &DrawMesh| -> Option<&[Matrix4]> {
+                if let Some(m) = batch_models.get(&d.instance_buf_idx) {
+                    return Some(m);
+                }
+                match &scene
+                    .get(*instanced_objects.get(&d.instance_buf_idx)?)?
+                    .kind
+                {
+                    ObjectKind::InstancedMesh(im) => Some(&im.transforms),
+                    _ => None,
+                }
+            };
+            let mut over: Vec<CasterBounds> = Vec::new();
+            for (i, d) in draws.iter().enumerate() {
+                let instanced = d.instance_buf_idx != usize::MAX;
+                let casts = d.cast_shadow
+                    && (matches!(
+                        d.topology,
+                        Topology::Triangle
+                            | Topology::TriangleNoCull
+                            | Topology::TriangleAlpha
+                            | Topology::Skinned
+                            | Topology::SkinnedAlpha
+                            | Topology::Instanced
+                            | Topology::InstancedAlpha
+                            | Topology::Custom(..)
+                    ) || d.topology.is_glass_mesh());
+                if !casts {
+                    continue;
+                }
+                let draw = i as u32;
+                let hash = caster_hash(d, true);
+                let whole = |bounds| CasterBounds {
+                    draw,
+                    bounds,
+                    hash: hash.map(|h| mix_word(h, d.instance_stamp)),
+                };
+                if caster_spheres[i].is_some() {
+                    over.push(whole(caster_spheres[i]));
+                    continue;
+                }
+                let bind = self
+                    .geom_cache
+                    .get(&d.key)
+                    .and_then(|g| g.sphere)
+                    .filter(|_| d.morph[0] == 0.0 && !own_vertex(d))
+                    .map(|s| crate::math::Sphere {
+                        radius: s.radius + displaced_by(d),
+                        ..s
+                    });
+                let Some(bind) = bind else {
+                    over.push(whole(None));
+                    continue;
+                };
+                let model = Matrix4 { elements: d.model };
+                if d.topology.is_skinned() {
+                    let posed = skin_data.get(d.skin_idx).and_then(|s| s.bounds);
+                    over.push(whole(posed.filter(|_| d.slots.displacement_map.is_none())));
+                } else if instanced {
+                    let Some(from) = instances_of(d) else {
+                        over.push(whole(None));
+                        continue;
+                    };
+                    let place = |m: &Matrix4| bind.apply_matrix4(&model.multiply(m));
+                    // Each instance over its own pages, so that moving one of a
+                    // forest spoils one tree's shadow. Past some thousands,
+                    // the walk costs more than it saves.
+                    if from.len() <= vsm::MAX_BINNED_INSTANCES {
+                        over.extend(from.iter().map(|m| CasterBounds {
+                            draw,
+                            bounds: Some(place(m)),
+                            hash: hash.map(|h| {
+                                mix_word(
+                                    h,
+                                    hash_words(m.elements.iter().map(|v| v.to_bits() as u64)),
+                                )
+                            }),
+                        }));
+                    } else {
+                        over.push(whole(vsm::around(from.iter().map(place))));
+                    }
+                } else {
+                    over.push(whole(Some(bind.apply_matrix4(&model))));
+                }
+            }
+            // What the shadows fall on. Fog is lit all through the view.
+            let mut on: Option<Vec<Receiver>> = scene.medium.is_none().then(Vec::new);
+            for d in draws.iter().filter(|d| {
+                d.in_frustum
+                    && !d.occluded
+                    && d.shader_flags & FLAG_RECEIVE_SHADOW != 0
+                    && !matches!(d.topology, Topology::Custom(..))
+            }) {
+                let Some(boxes) = &mut on else { break };
+                let entry = self.geom_cache.get(&d.key);
+                let moved = d.morph[0] != 0.0;
+                let bounds = if d.topology.is_skinned() {
+                    skin_data
+                        .get(d.skin_idx)
+                        .and_then(|s| s.bounds)
+                        .filter(|_| !moved && d.slots.displacement_map.is_none())
+                        .map(|s| s.bounding_box())
+                } else {
+                    entry
+                        .and_then(|g| g.bounds)
+                        .filter(|_| !moved)
+                        .map(|b| vsm::displaced(b, displaced_by(d)))
+                };
+                let Some(bounds) = bounds else {
+                    // It could be anywhere.
+                    on = None;
+                    break;
+                };
+                let model = Matrix4 { elements: d.model };
+                match instances_of(d) {
+                    _ if d.topology.is_skinned() => {
+                        boxes.push(vsm::corners(&bounds, &Matrix4::identity()))
+                    }
+                    Some(from) if from.len() <= vsm::MAX_BINNED_INSTANCES => boxes.extend(
+                        from.iter()
+                            .map(|m| vsm::corners(&bounds, &model.multiply(m))),
+                    ),
+                    Some(_) => on = None,
+                    None if d.instance_buf_idx != usize::MAX => on = None,
+                    None => boxes.push(vsm::corners(&bounds, &model)),
+                }
+            }
+            let refresh = match (self.shadow_map.auto_update, self.shadow_map.needs_update) {
+                (true, _) => Refresh::Changed,
+                (false, true) => Refresh::All,
+                (false, false) => Refresh::Never,
+            };
+            let row = self.vsm.pool(&self.dir_shadows.texture);
+            let plan = self.vsm.cache.plan(
+                &vsm_lights,
+                &View {
+                    view: view_m,
+                    projection: camera.projection_matrix(),
+                    near: cam_near,
+                    far: cam_far,
+                    height: vp_plan.viewport.height as f32,
+                },
+                &over,
+                on.as_deref(),
+                refresh,
+                row,
+            );
+            self.vsm.stats = plan.stats;
+            if let Some(lc) = &self.light_clusters {
+                self.queue.write_buffer(
+                    &lc.buffer,
+                    lc.shadow_table_at().0,
+                    bytemuck::cast_slice(&plan.table),
+                );
+            }
+            page_passes.extend(plan.pages.into_iter().map(|p| ShadowPass {
+                kind: ShadowKind::Dir,
+                layer: 0,
+                vp: p.vp,
+                pos: [0.0; 4],
+                page: Some(ShadowPage {
+                    at: vsm::slot_origin(p.slot, row),
+                    casters: p.casters,
+                }),
+            }));
+        }
         let mut pass_hashes: Vec<Option<u64>> = Vec::new();
         let mut pass_changed: Vec<bool> = Vec::new();
         let update_shadows = !shadow_passes.is_empty() && {
             let sig: ShadowSig = (
-                dir_layers,
+                // A layer that was the pages' pool is not a map kept.
+                dir_layers | pool_layers << 16,
                 spot_layers,
                 point_layers,
                 self.dir_shadows.size,
                 self.spot_shadows.size,
             );
             let valid = self.shadow_sig == Some(sig);
-            let content = {
-                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-                let mut mix = |x: u64| h = mix_word(h, x);
-                let mut known = true;
-                for d in draws.iter().filter(|d| d.cast_shadow) {
-                    // Skinned: the pose. Instanced: the instance data, through
-                    // its content stamp.
-                    if d.topology.is_skinned() {
-                        mix(skin_data.get(d.skin_idx).map_or(0, |s| s.bone_hash));
-                    }
-                    mix(d.instance_stamp);
-                    mix(d.instance_count as u64);
-                    // A custom shader is a function of its inputs — there is
-                    // no clock in the frame uniforms — so its data, storage and
-                    // source stand for its output. Not its textures: a texture
-                    // can be drawn into without anything here changing.
-                    if let Topology::Custom(..) = d.topology {
-                        match shader_data.get(d.shader_idx).map(|sd| sd.sm()) {
-                            Some(sm) if sm.textures.is_empty() && sm.volumes.is_empty() => {
-                                // A map is pixels the renderer owns: its id
-                                // and upload count stand for its contents.
-                                sm.maps.iter().for_each(|m| {
-                                    let k = tex_cache_key(m);
-                                    mix(k.0);
-                                    mix(k.1);
-                                });
-                                // a volume map is immutable behind its `Arc`
-                                sm.volume_maps
-                                    .iter()
-                                    .for_each(|v| mix(std::sync::Arc::as_ptr(v) as u64));
-                                sm.data_slots()
-                                    .iter()
-                                    .flatten()
-                                    .for_each(|v| mix(v.to_bits() as u64));
-                                // Storage by its stamp — a version for live
-                                // storage, the allocation for a field — rather
-                                // than by its megabytes, as the upload cache
-                                // tells a change from no change.
-                                sm.storage_stamps().into_iter().for_each(&mut mix);
-                                // The pipeline's hash stands for both sources.
-                                mix(self.custom_cache.shader_hash(sm));
-                            }
-                            _ => {
-                                known = false;
-                                break;
-                            }
-                        }
-                    }
-                    mix(d.key as usize as u64);
-                    mix(self.geom_cache.get(&d.key).map_or(0, |e| e.version) as u64);
-                    d.model.iter().for_each(|v| mix(v.to_bits() as u64));
-                    mix(d.shadow_side as u64);
-                    mix(d.alpha_test.to_bits() as u64);
-                    mix(d
-                        .slots
-                        .map
-                        .as_ref()
-                        .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize as u64));
-                    mix(d
-                        .slots
-                        .alpha_map
-                        .as_ref()
-                        .map_or(0, |t| std::sync::Arc::as_ptr(t) as usize as u64));
-                    mix(d.shader_flags as u64);
-                    d.color
-                        .iter()
-                        .chain(&d.physical)
-                        .chain(&d.morph)
-                        .for_each(|v| mix(v.to_bits() as u64));
-                    d.morph_weights.iter().for_each(|v| mix(v.to_bits() as u64));
-                    mix(d
-                        .range
-                        .map_or(u64::MAX, |(a, b)| ((a as u64) << 32) | b as u64));
-                }
-                known.then_some(h)
-            };
+            let content = draws
+                .iter()
+                .filter(|d| d.cast_shadow)
+                .try_fold(0xcbf2_9ce4_8422_2325, |h, d| {
+                    Some(mix_word(h, caster_hash(d, false)?))
+                });
             // Each pass's own: the casters and its light's matrix. A pass is
             // redrawn when its own changed — a cascade following the camera
             // does not take a still point light's six faces with it.
@@ -3151,7 +3602,7 @@ impl Renderer {
         };
         // A forced update (`needs_update` with `auto_update` off) redraws
         // every pass; an automatic one, the passes that changed.
-        let draw_pass: Vec<bool> = (0..shadow_passes.len())
+        let mut draw_pass: Vec<bool> = (0..shadow_passes.len())
             .map(|k| {
                 update_shadows
                     && (!self.shadow_map.auto_update
@@ -3161,6 +3612,15 @@ impl Renderer {
         if update_shadows {
             self.shadow_pass_hashes = std::mem::take(&mut pass_hashes);
         }
+        if vsm_mask != 0 {
+            // Consumed above, when no ordinary pass was there to.
+            self.shadow_map.needs_update = false;
+        } else if update_shadows && dir_layers > 0 {
+            self.vsm.forget();
+        }
+        // After the ordinary passes, and together: they share a render pass.
+        draw_pass.resize(shadow_passes.len() + page_passes.len(), true);
+        shadow_passes.append(&mut page_passes);
         let update_shadows = draw_pass.iter().any(|&d| d);
         if update_shadows {
             self.shadow_updates += 1;
@@ -3185,28 +3645,6 @@ impl Renderer {
         // The shadow depth passes: every caster from each light, one layer
         // each (six for a point light). The timer brackets the first pass's
         // start and the last one's end.
-        // Each caster's world bounding sphere, where its geometry's bounds
-        // really bound what it draws (as the main pass culls): a pass skips
-        // casters outside its light's frustum.
-        let caster_spheres: Vec<Option<crate::math::Sphere>> = draws
-            .iter()
-            .map(|d| {
-                let plain = d.cast_shadow
-                    && (matches!(
-                        d.topology,
-                        Topology::Triangle | Topology::TriangleNoCull | Topology::TriangleAlpha
-                    ) || d.topology.is_glass_mesh())
-                    && d.instance_count == 1
-                    && d.skin_idx == usize::MAX
-                    && d.shader_idx == usize::MAX
-                    && d.morph[0] == 0.0;
-                if !plain {
-                    return None;
-                }
-                let sphere = self.geom_cache.get(&d.key).and_then(|g| g.sphere)?;
-                Some(sphere.apply_matrix4(&Matrix4 { elements: d.model }))
-            })
-            .collect();
         // `ShaderMaterial` casters that ask to (`shadow_vertex`) cast through
         // their own vertex stage in the directional and spot passes, so what
         // the stage moves, grows or hides casts the shadow of what is drawn:
@@ -3273,9 +3711,16 @@ impl Renderer {
         let mut custom_shadow_todo: Vec<(usize, usize)> = Vec::new();
         let drawn: Vec<usize> = (0..shadow_passes.len()).filter(|&k| draw_pass[k]).collect();
         self.shadow_stats.0 += drawn.len() as u64;
-        for (n, &k) in drawn.iter().enumerate() {
-            let p = &shadow_passes[k];
-            let pass_frustum = Frustum::from_projection_matrix(&Matrix4 { elements: p.vp });
+        let clear_page = shadow_passes
+            .iter()
+            .any(|p| p.page.is_some())
+            .then(|| self.vsm.clear_pipeline(&self.device));
+        // One render pass each, but one for all the pages.
+        let groups: Vec<&[usize]> = drawn
+            .chunk_by(|&a, &b| shadow_passes[a].page.is_some() && shadow_passes[b].page.is_some())
+            .collect();
+        for (n, group) in groups.iter().enumerate() {
+            let p = &shadow_passes[group[0]];
             let view = match p.kind {
                 ShadowKind::Dir => self.dir_shadows.layer_view(p.layer),
                 ShadowKind::Spot => self.spot_shadows.layer_view(p.layer),
@@ -3284,7 +3729,7 @@ impl Renderer {
             let timestamp_writes =
                 self.shadow_timer
                     .as_ref()
-                    .and_then(|t| match (n == 0, n + 1 == drawn.len()) {
+                    .and_then(|t| match (n == 0, n + 1 == groups.len()) {
                         (true, true) => Some(t.mark_both(0, 1)),
                         (true, false) => Some(t.mark(0)),
                         (false, true) => Some(t.mark_end(1)),
@@ -3300,7 +3745,11 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &view,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        // Pages clear themselves, and keep the others.
+                        load: match p.page {
+                            Some(_) => wgpu::LoadOp::Load,
+                            None => wgpu::LoadOp::Clear(1.0),
+                        },
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -3312,143 +3761,164 @@ impl Renderer {
             let Some((_, pass_bg)) = &self.shadow_pass_buffer else {
                 break;
             };
-            spass.set_bind_group(0, pass_bg, &[(k as u64 * self.shadow_pass_stride) as u32]);
-            for (i, d) in draws.iter().enumerate() {
-                // three.js draws only `castShadow` objects into a shadow map.
-                if !d.cast_shadow {
-                    continue;
+            for &k in *group {
+                let p = &shadow_passes[k];
+                let pass_frustum = Frustum::from_projection_matrix(&Matrix4 { elements: p.vp });
+                if let (Some(page), Some(clear)) = (&p.page, &clear_page) {
+                    page.set(&mut spass);
+                    spass.set_pipeline(clear);
+                    spass.draw(0..3, 0..1);
                 }
-                if caster_spheres[i]
-                    .as_ref()
-                    .is_some_and(|s| !pass_frustum.intersects_sphere(s))
-                {
-                    continue;
-                }
-                self.shadow_stats.1 += 1;
-                if custom_shadow[i].is_some() && p.kind != ShadowKind::Point {
-                    custom_shadow_todo.push((k, i));
-                    continue;
-                }
-                let skinned = matches!(d.topology, Topology::Skinned | Topology::SkinnedAlpha);
-                // A `ShaderMaterial` casts its geometry, as three.js's depth
-                // material draws it (and the Metal backend does): the mesh's
-                // own triangles, on an `InstancedMesh` at each instance.
-                let custom = matches!(d.topology, Topology::Custom(..));
-                let instanced =
-                    matches!(d.topology, Topology::Instanced | Topology::InstancedAlpha)
-                        || (custom && shader_data.get(d.shader_idx).is_some_and(|sd| sd.instanced));
-                // A transparent caster casts too: three.js's shadow map ignores
-                // blending (only `alphaTest` cuts a shadow). So does glass in
-                // the modes with passes of their own: solid glass fully, thin
-                // glass through the cut-out pipelines (`shadow_transmits`).
-                if d.topology != Topology::Triangle
-                    && d.topology != Topology::TriangleNoCull
-                    && d.topology != Topology::TriangleAlpha
-                    && !d.topology.is_glass_mesh()
-                    && !skinned
-                    && !instanced
-                    && !custom
-                {
-                    continue;
-                }
-                let gm = &self.geom_cache[&d.key].mesh;
-                let mut instances = 0..1;
-                // three.js's shadow depth material takes `map` and `alphaTest`;
-                // the point passes have no cut-out variant.
-                let cut = p.kind != ShadowKind::Point
-                    && (d.shadow_transmits
-                        || (d.alpha_test > 0.0
-                            && (d.slots.map.is_some() || d.slots.alpha_map.is_some())));
-                let c = &self.shadow_cut;
-                let base = match (p.kind, skinned, instanced, cut) {
-                    (ShadowKind::Dir, true, _, false) => &self.pipeline_shadow_skinned,
-                    (ShadowKind::Dir, true, _, true) => &c.dir_skinned,
-                    (ShadowKind::Dir, false, true, false) => &self.pipeline_shadow_instanced,
-                    (ShadowKind::Dir, false, true, true) => &c.dir_instanced,
-                    (ShadowKind::Dir, false, false, false) => &self.pipeline_shadow,
-                    (ShadowKind::Dir, false, false, true) => &c.dir,
-                    (ShadowKind::Spot, true, _, false) => &self.pipeline_shadow_spot_skinned,
-                    (ShadowKind::Spot, true, _, true) => &c.spot_skinned,
-                    (ShadowKind::Spot, false, true, false) => &self.pipeline_shadow_spot_instanced,
-                    (ShadowKind::Spot, false, true, true) => &c.spot_instanced,
-                    (ShadowKind::Spot, false, false, false) => &self.pipeline_shadow_spot,
-                    (ShadowKind::Spot, false, false, true) => &c.spot,
-                    (ShadowKind::Point, true, _, _) => &self.pipeline_shadow_point_skinned,
-                    (ShadowKind::Point, false, true, _) => &self.pipeline_shadow_point_instanced,
-                    (ShadowKind::Point, false, false, _) => &self.pipeline_shadow_point,
-                };
-                let cull = if p.kind == ShadowKind::Point {
-                    shadow_cull_point(d.shadow_side)
-                } else {
-                    shadow_cull(d.shadow_side)
-                };
-                if skinned {
-                    // The pose, not the bind pose: the skinned pipeline with
-                    // the bones and the joint/weight buffer.
-                    let (Some(bg), Some(attrs)) = (
-                        skin_data.get(d.skin_idx).and_then(|s| s.bg.as_ref()),
-                        self.skin_attr_cache.get(&d.key),
-                    ) else {
+                spass.set_bind_group(0, pass_bg, &[(k as u64 * self.shadow_pass_stride) as u32]);
+                // A page knows what is over it.
+                let listed = p.page.as_ref().map(|page| page.casters.as_slice());
+                let count = listed.map_or(draws.len(), <[u32]>::len);
+                for i in (0..count).map(|c| listed.map_or(c, |l| l[c] as usize)) {
+                    let d = &draws[i];
+                    // three.js draws only `castShadow` objects into a shadow map.
+                    if !d.cast_shadow {
                         continue;
-                    };
-                    let base = variant_pipeline(
-                        &mut self.state_pipelines,
-                        &self.map_variants,
-                        &self.device,
-                        &self.main_shader,
-                        base,
-                        d.map_variant,
-                    );
-                    let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
-                    let Some(pipe) = layout_pipeline(
-                        &mut self.state_pipelines,
-                        &self.device,
-                        &self.geom_cache,
-                        d.key,
-                        false,
-                        pipe,
-                    ) else {
-                        continue;
-                    };
-                    spass.set_pipeline(&pipe);
-                    spass.set_bind_group(1, bg, &[]);
-                    spass.set_vertex_buffer(1, attrs.slice(..));
-                } else {
-                    let base = variant_pipeline(
-                        &mut self.state_pipelines,
-                        &self.map_variants,
-                        &self.device,
-                        &self.main_shader,
-                        base,
-                        d.map_variant,
-                    );
-                    let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
-                    let Some(pipe) = layout_pipeline(
-                        &mut self.state_pipelines,
-                        &self.device,
-                        &self.geom_cache,
-                        d.key,
-                        false,
-                        pipe,
-                    ) else {
-                        continue;
-                    };
-                    spass.set_pipeline(&pipe);
-                    spass.set_bind_group(1, &self.per_mesh[i].1, &[]);
-                    if instanced {
-                        // Every instance, at its matrix and with its morph row.
-                        spass.set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..));
-                        instances = 0..d.instance_count;
                     }
-                }
-                spass.set_bind_group(2, &*self.per_mesh[i].2, &[]);
-                spass.set_bind_group(3, &self.shadow_env_bind_group, &[]);
-                spass.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
-                if let Some(ib) = &gm.index_buffer {
-                    spass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                    spass.draw_indexed(draw_span(d.range, gm.index_count), 0, instances);
-                } else {
-                    spass.draw(draw_span(d.range, gm.vertex_count), instances);
+                    if caster_spheres[i]
+                        .as_ref()
+                        .is_some_and(|s| !pass_frustum.intersects_sphere(s))
+                    {
+                        continue;
+                    }
+                    self.shadow_stats.1 += 1;
+                    if custom_shadow[i].is_some() && p.kind != ShadowKind::Point {
+                        custom_shadow_todo.push((k, i));
+                        continue;
+                    }
+                    let skinned = matches!(d.topology, Topology::Skinned | Topology::SkinnedAlpha);
+                    // A `ShaderMaterial` casts its geometry, as three.js's depth
+                    // material draws it (and the Metal backend does): the mesh's
+                    // own triangles, on an `InstancedMesh` at each instance.
+                    let custom = matches!(d.topology, Topology::Custom(..));
+                    let instanced =
+                        matches!(d.topology, Topology::Instanced | Topology::InstancedAlpha)
+                            || (custom
+                                && shader_data.get(d.shader_idx).is_some_and(|sd| sd.instanced));
+                    // A transparent caster casts too: three.js's shadow map ignores
+                    // blending (only `alphaTest` cuts a shadow). So does glass in
+                    // the modes with passes of their own: solid glass fully, thin
+                    // glass through the cut-out pipelines (`shadow_transmits`).
+                    if d.topology != Topology::Triangle
+                        && d.topology != Topology::TriangleNoCull
+                        && d.topology != Topology::TriangleAlpha
+                        && !d.topology.is_glass_mesh()
+                        && !skinned
+                        && !instanced
+                        && !custom
+                    {
+                        continue;
+                    }
+                    let gm = &self.geom_cache[&d.key].mesh;
+                    let mut instances = 0..1;
+                    // three.js's shadow depth material takes `map` and `alphaTest`;
+                    // the point passes have no cut-out variant.
+                    let cut = p.kind != ShadowKind::Point
+                        && (d.shadow_transmits
+                            || (d.alpha_test > 0.0
+                                && (d.slots.map.is_some() || d.slots.alpha_map.is_some())));
+                    let c = &self.shadow_cut;
+                    let base = match (p.kind, skinned, instanced, cut) {
+                        (ShadowKind::Dir, true, _, false) => &self.pipeline_shadow_skinned,
+                        (ShadowKind::Dir, true, _, true) => &c.dir_skinned,
+                        (ShadowKind::Dir, false, true, false) => &self.pipeline_shadow_instanced,
+                        (ShadowKind::Dir, false, true, true) => &c.dir_instanced,
+                        (ShadowKind::Dir, false, false, false) => &self.pipeline_shadow,
+                        (ShadowKind::Dir, false, false, true) => &c.dir,
+                        (ShadowKind::Spot, true, _, false) => &self.pipeline_shadow_spot_skinned,
+                        (ShadowKind::Spot, true, _, true) => &c.spot_skinned,
+                        (ShadowKind::Spot, false, true, false) => {
+                            &self.pipeline_shadow_spot_instanced
+                        }
+                        (ShadowKind::Spot, false, true, true) => &c.spot_instanced,
+                        (ShadowKind::Spot, false, false, false) => &self.pipeline_shadow_spot,
+                        (ShadowKind::Spot, false, false, true) => &c.spot,
+                        (ShadowKind::Point, true, _, _) => &self.pipeline_shadow_point_skinned,
+                        (ShadowKind::Point, false, true, _) => {
+                            &self.pipeline_shadow_point_instanced
+                        }
+                        (ShadowKind::Point, false, false, _) => &self.pipeline_shadow_point,
+                    };
+                    let cull = if p.kind == ShadowKind::Point {
+                        shadow_cull_point(d.shadow_side)
+                    } else {
+                        shadow_cull(d.shadow_side)
+                    };
+                    if skinned {
+                        // The pose, not the bind pose: the skinned pipeline with
+                        // the bones and the joint/weight buffer.
+                        let (Some(bg), Some(attrs)) = (
+                            skin_data.get(d.skin_idx).and_then(|s| s.bg.as_ref()),
+                            self.skin_attr_cache.get(&d.key),
+                        ) else {
+                            continue;
+                        };
+                        let base = variant_pipeline(
+                            &mut self.state_pipelines,
+                            &self.map_variants,
+                            &self.device,
+                            &self.main_shader,
+                            base,
+                            d.map_variant,
+                        );
+                        let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            false,
+                            pipe,
+                        ) else {
+                            continue;
+                        };
+                        spass.set_pipeline(&pipe);
+                        spass.set_bind_group(1, bg, &[]);
+                        spass.set_vertex_buffer(1, attrs.slice(..));
+                    } else {
+                        let base = variant_pipeline(
+                            &mut self.state_pipelines,
+                            &self.map_variants,
+                            &self.device,
+                            &self.main_shader,
+                            base,
+                            d.map_variant,
+                        );
+                        let pipe = self.state_pipelines.cull_variant(&self.device, &base, cull);
+                        let Some(pipe) = layout_pipeline(
+                            &mut self.state_pipelines,
+                            &self.device,
+                            &self.geom_cache,
+                            d.key,
+                            false,
+                            pipe,
+                        ) else {
+                            continue;
+                        };
+                        spass.set_pipeline(&pipe);
+                        spass.set_bind_group(1, &self.per_mesh[i].1, &[]);
+                        if instanced {
+                            // Every instance, at its matrix and with its morph row.
+                            spass.set_vertex_buffer(
+                                1,
+                                instance_buffers[d.instance_buf_idx].slice(..),
+                            );
+                            instances = 0..d.instance_count;
+                        }
+                    }
+                    spass.set_bind_group(2, &*self.per_mesh[i].2, &[]);
+                    spass.set_bind_group(3, &self.shadow_env_bind_group, &[]);
+                    spass.set_vertex_buffer(0, gm.vertex_buffer.slice(..));
+                    if let Some(ib) = &gm.index_buffer {
+                        spass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                        spass.draw_indexed(draw_span(d.range, gm.index_count), 0, instances);
+                    } else {
+                        spass.draw(draw_span(d.range, gm.vertex_count), instances);
+                    }
                 }
             }
         }
@@ -3716,7 +4186,11 @@ impl Renderer {
         // the frame uniforms whose camera is the pass's light.
         if !custom_shadow_todo.is_empty() {
             let stride = self.custom_shadow_frame_stride as usize;
-            let n = shadow_passes.len();
+            // A copy for each pass that has such a caster: hundreds of pages
+            // may be drawn, and most will have none.
+            let mut passes: Vec<usize> = custom_shadow_todo.iter().map(|&(k, _)| k).collect();
+            passes.dedup();
+            let n = passes.len();
             if self
                 .custom_shadow_frames
                 .as_ref()
@@ -3746,7 +4220,7 @@ impl Renderer {
                 self.custom_shadow_frames = Some((buffer, bg, n));
             }
             let mut bytes = vec![0u8; stride * n];
-            for (k, p) in shadow_passes.iter().enumerate() {
+            for (k, p) in passes.iter().map(|&k| &shadow_passes[k]).enumerate() {
                 let mut f = frame_u;
                 f.view_proj = p.vp;
                 f.camera_position = [p.pos[0], p.pos[1], p.pos[2], frame_u.camera_position[3]];
@@ -3757,6 +4231,7 @@ impl Renderer {
                 self.custom_shadow_frames.as_ref().expect("made above");
             self.queue.write_buffer(frames_buffer, 0, &bytes);
             let mut at = 0;
+            let mut nth = 0;
             while at < custom_shadow_todo.len() {
                 let k = custom_shadow_todo[at].0;
                 let end = at
@@ -3785,7 +4260,11 @@ impl Renderer {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                spass.set_bind_group(0, frames_bg, &[(k * stride) as u32]);
+                if let Some(page) = &p.page {
+                    page.set(&mut spass);
+                }
+                spass.set_bind_group(0, frames_bg, &[(nth * stride) as u32]);
+                nth += 1;
                 for &(_, i) in &custom_shadow_todo[at..end] {
                     let d = &draws[i];
                     let (Some(key), Some(bg)) = (custom_shadow[i], &user_bgs[i]) else {
@@ -4350,7 +4829,10 @@ impl Renderer {
                 let custom_instanced = matches!(d.topology, Topology::Custom(..))
                     && shader_data[d.shader_idx].instanced;
                 let instance_count = if d.topology.is_instanced() || custom_instanced {
-                    enc!(set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..)));
+                    enc!(set_vertex_buffer(
+                        1,
+                        instance_buffers[d.instance_buf_idx].slice(..)
+                    ));
                     if custom_instanced {
                         let custom = &instance_buffers[shader_data[d.shader_idx].custom_buf];
                         enc!(set_vertex_buffer(2, custom.slice(..)));
@@ -4413,7 +4895,8 @@ impl Renderer {
                     msaa: self.msaa,
                     for_camera: freezing,
                     encoded: None,
-                    lights: lights_clustered.then(|| (self.light_points.clone(), self.light_spots.clone())),
+                    lights: lights_clustered
+                        .then(|| (self.light_points.clone(), self.light_spots.clone())),
                     planes: (cam_near, cam_far),
                 });
             }
@@ -4486,17 +4969,19 @@ impl Renderer {
                             .take(draws.len())
                             .collect();
                     let mut ep_bundle = record.then(|| {
-                        bundle_device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                            label: Some("threers encoded blend bundle"),
-                            color_formats: &[Some(unorm)],
-                            depth_stencil: Some(wgpu::RenderBundleDepthStencil {
-                                format: DEPTH_FORMAT,
-                                depth_read_only: false,
-                                stencil_read_only: true,
-                            }),
-                            sample_count: if use_msaa { self.msaa_samples } else { 1 },
-                            multiview: None,
-                        })
+                        bundle_device.create_render_bundle_encoder(
+                            &wgpu::RenderBundleEncoderDescriptor {
+                                label: Some("threers encoded blend bundle"),
+                                color_formats: &[Some(unorm)],
+                                depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                                    format: DEPTH_FORMAT,
+                                    depth_read_only: false,
+                                    stencil_read_only: true,
+                                }),
+                                sample_count: if use_msaa { self.msaa_samples } else { 1 },
+                                multiview: None,
+                            },
+                        )
                     });
                     macro_rules! enc2 {
                         ($m:ident($($a:expr),* $(,)?)) => {
@@ -4656,7 +5141,10 @@ impl Renderer {
                         let custom_instanced = matches!(d.topology, Topology::Custom(..))
                             && shader_data[d.shader_idx].instanced;
                         let instances = if d.topology.is_instanced() || custom_instanced {
-                            enc2!(set_vertex_buffer(1, instance_buffers[d.instance_buf_idx].slice(..)));
+                            enc2!(set_vertex_buffer(
+                                1,
+                                instance_buffers[d.instance_buf_idx].slice(..)
+                            ));
                             if custom_instanced {
                                 let custom =
                                     &instance_buffers[shader_data[d.shader_idx].custom_buf];
@@ -4668,7 +5156,11 @@ impl Renderer {
                         };
                         if let Some(ib) = &gm.index_buffer {
                             enc2!(set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32));
-                            enc2!(draw_indexed(draw_span(d.range, gm.index_count), 0, 0..instances));
+                            enc2!(draw_indexed(
+                                draw_span(d.range, gm.index_count),
+                                0,
+                                0..instances
+                            ));
                         } else {
                             enc2!(draw(draw_span(d.range, gm.vertex_count), 0..instances));
                         }
@@ -4686,7 +5178,8 @@ impl Renderer {
                             bundle,
                             color: color_view.clone(),
                             depth: depth_pass_view.clone(),
-                            resolve: use_msaa.then(|| (main_color_view.clone(), msaa_resolve.cloned())),
+                            resolve: use_msaa
+                                .then(|| (main_color_view.clone(), msaa_resolve.cloned())),
                         });
                     }
                     if let Some(t) = &target_srgb {
@@ -6111,6 +6604,16 @@ impl Renderer {
         if let Some(t) = &mut self.shadow_timer {
             let device = self.device.clone();
             t.poll(&device);
+        }
+        if crate::profiler::enabled() {
+            if let Some(t) = &self.shadow_timer
+                && update_shadows
+            {
+                crate::profiler::gpu("shadow maps", f64::from(t.last_ms()));
+            }
+            if let Some(t) = &self.timer {
+                crate::profiler::gpu("main pass and after", f64::from(t.last_ms()));
+            }
         }
         let _ = (&self.frame_bgl,);
     }

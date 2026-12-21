@@ -1,0 +1,23 @@
+<mujoco model="flex_gap">
+  <!-- A sheet whose contacts act before they touch: the flex's gap, and
+       adhesion on either side of it, reach through the midphase's boxes. -->
+  <option gravity="0 0 -1"/>
+  <worldbody>
+    <body name="b1" pos="0 0 .6"><freejoint/>
+      <geom size=".05" adhesion="5"/>
+      <geom pos=".3 0 0" size=".05"/>
+    </body>
+    <flexcomp name="c" type="grid" count="5 5 1" spacing=".1 .1 .1" pos="0 0 .5" dim="2" radius=".01" mass="1">
+      <contact selfcollide="none" gap=".1"/>
+      <edge equality="true"/>
+    </flexcomp>
+    <body name="b2" pos="2 0 .6"><freejoint/>
+      <geom size=".05"/>
+      <geom pos=".3 0 0" size=".05" gap=".02"/>
+    </body>
+    <flexcomp name="s" type="grid" count="5 5 1" spacing=".1 .1 .1" pos="2 0 .5" dim="2" radius=".01" mass="1">
+      <contact selfcollide="none" gap=".1" adhesion="5"/>
+      <edge equality="true"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

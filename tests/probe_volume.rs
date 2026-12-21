@@ -16,11 +16,17 @@ use threers::lights::{Light, PointLight};
 use threers::math::Quaternion;
 use threers::prelude::*;
 use threers::probe_volume::ProbeVolume;
-use threers::raytrace::{bake_probe_volume, BackgroundMode, RaytraceRenderer, RaytraceSettings};
+use threers::raytrace::{
+    bake_probe_volume, BackgroundMode, ProbeUpdater, RaytraceRenderer, RaytraceSettings,
+};
 use threers::{HeadlessRenderer, OrthographicCamera, ToneMapping};
 
 fn renderer(w: u32, h: u32) -> Option<HeadlessRenderer> {
-    match HeadlessRenderer::builder().size(w, h).supersample(1).build() {
+    match HeadlessRenderer::builder()
+        .size(w, h)
+        .supersample(1)
+        .build()
+    {
         Ok(mut r) => {
             r.renderer().set_tone_mapping(ToneMapping::None, 1.0);
             Some(r)
@@ -34,12 +40,21 @@ fn renderer(w: u32, h: u32) -> Option<HeadlessRenderer> {
 
 fn decode(b: u8) -> f32 {
     let c = b as f32 / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn encode(l: f32) -> f32 {
     let l = l.clamp(0.0, 1.0);
-    255.0 * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+    255.0
+        * if l <= 0.003_130_8 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        }
 }
 
 /// Plain xorshift, for reproducible random probes.
@@ -57,11 +72,21 @@ fn shader_reads_the_volume_as_the_cpu_does() {
     const N: u32 = 64;
     let Some(mut hr) = renderer(N, N) else { return };
     let n = Vector3::new(0.3, -0.4, 1.0).normalize();
-    let mut vol = ProbeVolume::new(Vector3::new(-2.5, -2.5, -2.0), Vector3::new(2.5, 2.5, 2.0), [5, 4, 3]).unwrap();
+    let mut vol = ProbeVolume::new(
+        Vector3::new(-2.5, -2.5, -2.0),
+        Vector3::new(2.5, 2.5, 2.0),
+        [5, 4, 3],
+    )
+    .unwrap();
     let mut r = rng(0x5eed_1234_abcd);
     for (i, p) in vol.probes.iter_mut().enumerate() {
         for ch in &mut p.sh {
-            *ch = [0.3 + 2.1 * r(), 0.6 * r() - 0.3, 0.6 * r() - 0.3, 0.6 * r() - 0.3];
+            *ch = [
+                0.3 + 2.1 * r(),
+                0.6 * r() - 0.3,
+                0.6 * r() - 0.3,
+                0.6 * r() - 0.3,
+            ];
         }
         p.invalid = i % 17 == 5;
     }
@@ -89,7 +114,12 @@ fn shader_reads_the_volume_as_the_cpu_does() {
             for (c, want) in [e.x, e.y, e.z].into_iter().enumerate() {
                 let d = (img[i + c] as f32 - encode(want)).abs();
                 worst = worst.max(d);
-                assert!(d <= 2.0, "pixel ({px}, {py}) channel {c}: {} where the CPU has {:.1}", img[i + c], encode(want));
+                assert!(
+                    d <= 2.0,
+                    "pixel ({px}, {py}) channel {c}: {} where the CPU has {:.1}",
+                    img[i + c],
+                    encode(want)
+                );
             }
         }
     }
@@ -98,7 +128,10 @@ fn shader_reads_the_volume_as_the_cpu_does() {
     // Taking the volume away takes its light away.
     scene.probe_volume = None;
     let dark = hr.render_to_rgba(&mut scene, &cam);
-    assert!(dark.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0), "light left after removing the volume");
+    assert!(
+        dark.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0),
+        "light left after removing the volume"
+    );
 }
 
 /// A 3 × 3 × 3 room open at the front: white floor, ceiling and back wall,
@@ -116,11 +149,41 @@ fn room() -> Scene {
         o
     };
     let white = Color::new(0.8, 0.8, 0.8);
-    s.add(wall(3.0, 3.0, white, Vector3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)));
-    s.add(wall(3.0, 3.0, white, Vector3::new(0.0, 3.0, 0.0), Vector3::new(0.0, -1.0, 0.0)));
-    s.add(wall(3.0, 3.0, white, Vector3::new(0.0, 1.5, -1.5), Vector3::new(0.0, 0.0, 1.0)));
-    s.add(wall(3.0, 3.0, Color::new(0.8, 0.1, 0.1), Vector3::new(-1.5, 1.5, 0.0), Vector3::new(1.0, 0.0, 0.0)));
-    s.add(wall(3.0, 3.0, Color::new(0.1, 0.8, 0.1), Vector3::new(1.5, 1.5, 0.0), Vector3::new(-1.0, 0.0, 0.0)));
+    s.add(wall(
+        3.0,
+        3.0,
+        white,
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ));
+    s.add(wall(
+        3.0,
+        3.0,
+        white,
+        Vector3::new(0.0, 3.0, 0.0),
+        Vector3::new(0.0, -1.0, 0.0),
+    ));
+    s.add(wall(
+        3.0,
+        3.0,
+        white,
+        Vector3::new(0.0, 1.5, -1.5),
+        Vector3::new(0.0, 0.0, 1.0),
+    ));
+    s.add(wall(
+        3.0,
+        3.0,
+        Color::new(0.8, 0.1, 0.1),
+        Vector3::new(-1.5, 1.5, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    ));
+    s.add(wall(
+        3.0,
+        3.0,
+        Color::new(0.1, 0.8, 0.1),
+        Vector3::new(1.5, 1.5, 0.0),
+        Vector3::new(-1.0, 0.0, 0.0),
+    ));
     let mut light = Object3D::light(Light::Point(PointLight::new(Color::WHITE, 6.0)));
     light.position = Vector3::new(0.0, 2.6, 0.0);
     s.add(light);
@@ -153,7 +216,10 @@ fn baked_probes_bring_the_raster_render_to_the_path_tracer() {
     let truth = pt.render_to_hdr(&mut scene, &cam);
 
     let raster = |hr: &mut HeadlessRenderer, scene: &mut Scene| -> Vec<f32> {
-        hr.render_to_rgba(scene, &cam).chunks(4).flat_map(|p| [decode(p[0]), decode(p[1]), decode(p[2])]).collect()
+        hr.render_to_rgba(scene, &cam)
+            .chunks(4)
+            .flat_map(|p| [decode(p[0]), decode(p[1]), decode(p[2])])
+            .collect()
     };
     let direct_only = raster(&mut hr, &mut scene);
 
@@ -162,13 +228,28 @@ fn baked_probes_bring_the_raster_render_to_the_path_tracer() {
     let probes = layout.probes.len();
     let t = std::time::Instant::now();
     let baked = bake_probe_volume(&mut scene, layout, 512, &settings(1));
-    eprintln!("baked {probes} probes in {:.2} s", t.elapsed().as_secs_f32());
-    assert!(baked.probes.iter().all(|p| !p.invalid), "a probe inside the open room was called invalid");
+    eprintln!(
+        "baked {probes} probes in {:.2} s",
+        t.elapsed().as_secs_f32()
+    );
+    assert!(
+        baked.probes.iter().all(|p| !p.invalid),
+        "a probe inside the open room was called invalid"
+    );
     scene.probe_volume = Some(Arc::new(baked));
     let with_probes = raster(&mut hr, &mut scene);
 
-    let truth: Vec<f32> = truth.chunks(4).flat_map(|p| [p[0].min(1.0), p[1].min(1.0), p[2].min(1.0)]).collect();
-    let error = |img: &[f32]| img.iter().zip(&truth).map(|(a, b)| (a - b).abs()).sum::<f32>() / img.len() as f32;
+    let truth: Vec<f32> = truth
+        .chunks(4)
+        .flat_map(|p| [p[0].min(1.0), p[1].min(1.0), p[2].min(1.0)])
+        .collect();
+    let error = |img: &[f32]| {
+        img.iter()
+            .zip(&truth)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / img.len() as f32
+    };
     let (before, after) = (error(&direct_only), error(&with_probes));
     // The floor's left and right thirds: red from the left wall, green from
     // the right, as red minus green.
@@ -190,9 +271,109 @@ fn baked_probes_bring_the_raster_render_to_the_path_tracer() {
         tints(&direct_only),
         tints(&with_probes)
     );
-    assert!(after < 0.4 * before, "probes took the raster error only from {before} to {after}");
+    assert!(
+        after < 0.4 * before,
+        "probes took the raster error only from {before} to {after}"
+    );
     let (tl, tr) = tints(&truth);
     let (pl, pr) = tints(&with_probes);
-    assert!(tl > 0.0 && tr < 0.0, "the path tracer's floor is not tinted by the walls: {tl} {tr}");
-    assert!(pl > 0.5 * tl && pr < 0.5 * tr, "probes bleed ({pl}, {pr}) where the path tracer has ({tl}, {tr})");
+    assert!(
+        tl > 0.0 && tr < 0.0,
+        "the path tracer's floor is not tinted by the walls: {tl} {tr}"
+    );
+    assert!(
+        pl > 0.5 * tl && pr < 0.5 * tr,
+        "probes bleed ({pl}, {pr}) where the path tracer has ({tl}, {tr})"
+    );
+}
+
+/// The probes' mean irradiance over six directions, per channel.
+fn mean_light(v: &ProbeVolume) -> [f32; 3] {
+    let mut sum = Vector3::ZERO;
+    let mut n = 0.0;
+    for p in v.probes.iter().filter(|p| !p.invalid) {
+        for (x, y, z) in [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)] {
+            for s in [-1.0, 1.0] {
+                sum = sum + p.irradiance(Vector3::new(x * s, y * s, z * s));
+                n += 1.0;
+            }
+        }
+    }
+    [sum.x / n, sum.y / n, sum.z / n]
+}
+
+/// The largest channel's relative distance between two mean lights.
+fn off_by(a: &ProbeVolume, b: &ProbeVolume) -> f32 {
+    let (a, b) = (mean_light(a), mean_light(b));
+    let scale = b.iter().fold(1e-6f32, |m, v| m.max(*v));
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs() / scale)
+        .fold(0.0, f32::max)
+}
+
+/// Updated a few at a time, the probes settle on what a bake gives; when the
+/// light changes colour they follow it, and when it goes out they go dark.
+#[test]
+fn live_probes_follow_the_light() {
+    let mut scene = room();
+    let layout = ProbeVolume::new(
+        Vector3::new(-1.4, 0.1, -1.4),
+        Vector3::new(1.4, 2.9, 1.4),
+        [4, 4, 4],
+    )
+    .unwrap();
+    let s = settings(1);
+    let lamp = {
+        let mut found = None;
+        scene.arena.traverse(scene.root, &mut |id, o| {
+            if matches!(o.kind, ObjectKind::Light(_)) {
+                found = Some(id);
+            }
+        });
+        found.unwrap()
+    };
+    let mut gi = ProbeUpdater::new(layout.clone());
+    gi.probes_per_update = 20;
+    gi.rays_per_probe = 64;
+
+    // 64 probes, 20 at a time: the fourth update ends the first round.
+    for _ in 0..4 {
+        gi.update(&mut scene, &s);
+    }
+    let baked = bake_probe_volume(&mut scene, layout.clone(), 1024, &s);
+    let first = off_by(gi.volume(), &baked);
+    for _ in 0..60 {
+        gi.update(&mut scene, &s);
+    }
+    let settled = off_by(gi.volume(), &baked);
+    eprintln!("live probes: off by {first:.3} after a round, {settled:.3} once settled");
+    assert!(first < 0.2, "a round in, off by {first}");
+    assert!(settled < 0.05, "settled, off by {settled}");
+    let in_scene = scene.probe_volume.as_deref().expect("update puts it there");
+    assert_eq!(in_scene, gi.volume());
+
+    let set = |scene: &mut Scene, color: Color, intensity: f32| {
+        let ObjectKind::Light(Light::Point(p)) = &mut scene.get_mut(lamp).unwrap().kind else {
+            unreachable!()
+        };
+        (p.color, p.intensity) = (color, intensity);
+    };
+    set(&mut scene, Color::new(0.1, 0.2, 1.0), 6.0);
+    for _ in 0..26 {
+        gi.update(&mut scene, &s);
+    }
+    let blue = bake_probe_volume(&mut scene, layout, 1024, &s);
+    let followed = off_by(gi.volume(), &blue);
+    eprintln!("live probes: off by {followed:.3} eight rounds after a change of colour");
+    assert!(
+        followed < 0.12,
+        "eight rounds after the change, off by {followed}"
+    );
+
+    set(&mut scene, Color::WHITE, 0.0);
+    for _ in 0..400 {
+        gi.update(&mut scene, &s);
+    }
+    assert!(mean_light(gi.volume())[2] < 0.06 * mean_light(&blue)[2]);
 }

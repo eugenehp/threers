@@ -45,6 +45,10 @@ pub enum TransportError {
     TooLarge { len: usize, max: usize },
     /// The endpoint has been closed.
     Closed,
+    /// The transport has no peer by that address.
+    UnknownAddress,
+    /// The operating system refused it.
+    Io(std::io::ErrorKind),
 }
 
 impl fmt::Display for TransportError {
@@ -54,6 +58,8 @@ impl fmt::Display for TransportError {
                 write!(f, "datagram of {len} bytes is over the transport's {max}")
             }
             Self::Closed => write!(f, "transport is closed"),
+            Self::UnknownAddress => write!(f, "transport knows no peer by that address"),
+            Self::Io(kind) => write!(f, "the socket refused the datagram: {kind}"),
         }
     }
 }

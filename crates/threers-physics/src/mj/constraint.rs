@@ -5,12 +5,15 @@
 use super::math::*;
 use super::model::*;
 use super::{smooth, Data};
+use threers::loaders::robot::JacobianKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EfcType {
     Equality,
     FrictionDof,
     FrictionTendon,
+    /// One frictional bend of a tendon; the id is the bend's.
+    FrictionCapstan,
     LimitJoint,
     LimitTendon,
     ContactFrictionless,
@@ -40,9 +43,11 @@ pub struct Contact {
     pub solreffriction: [f64; 2],
     pub solimp: [f64; 5],
     pub mu: f64,
-    pub h: [f64; 36],
     pub dim: usize,
     pub geom: [usize; 2],
+    /// The second surface's velocity over the first's, from the geoms'
+    /// `surfacevel`: along the tangents, and about the normal.
+    pub surfacevel: V3,
     pub exclude: u8,
     pub efc_address: Option<usize>,
     /// The adhesive pull along the normal: the contact stays in the
@@ -72,9 +77,42 @@ impl Contact {
         Some([side(0)?, side(1)?])
     }
 
+    /// One body standing for a side (`contactBodyId`, `mj_flexBody`): a geom's
+    /// or a flex vertex's own; for a flex element its first vertex's that
+    /// can move, for an interpolated flex its first such node's.
+    pub fn body(&self, m: &Model, side: usize) -> usize {
+        if self.geom[side] != usize::MAX {
+            return m.geoms[self.geom[side]].body;
+        }
+        let f = &m.flexes[self.flex[side].expect("a flex side")];
+        let first = |bodies: &mut dyn Iterator<Item = usize>| {
+            let all: Vec<usize> = bodies.collect();
+            all.iter().copied().find(|&b| m.body_treeid[b].is_some()).unwrap_or(all[0])
+        };
+        if f.order > 0 {
+            return first(&mut f.nodebody.iter().copied());
+        }
+        match (self.vert[side], self.elem[side]) {
+            (Some(v), _) => f.vertbody[v],
+            (None, e) => {
+                let e = e.expect("a flex element") * (f.dim + 1);
+                first(&mut f.elem[e..=e + f.dim].iter().map(|&v| f.vertbody[v]))
+            }
+        }
+    }
+
+    /// [`bodies`](Self::bodies), but none for a twisting rod's vertex,
+    /// which turns with its element (`contactSingleBody`).
+    pub fn single_bodies(&self, m: &Model) -> Option<[usize; 2]> {
+        if (0..2).any(|k| self.flex[k].is_some_and(|fi| super::rod::has_twist(&m.flexes[fi]))) {
+            return None;
+        }
+        self.bodies(m)
+    }
+
     /// The bodies on one side and their weights: a geom's body or a flex
-    /// vertex's at 1, an element's vertices by inverse distance to the
-    /// contact point, normalized (`mj_elemBodyWeight`).
+    /// vertex's at 1, an element's vertices by their barycentric weights
+    /// at the contact point (`mj_contactBodyWeight`).
     pub fn side_weights(&self, m: &Model, d: &Data, side: usize) -> Vec<(usize, f64)> {
         if self.geom[side] != usize::MAX {
             return vec![(m.geoms[self.geom[side]].body, 1.0)];
@@ -90,25 +128,18 @@ impl Contact {
         let e = self.elem[side].expect("a flex element");
         let ev = &f.elem[(f.dim + 1) * e..(f.dim + 1) * (e + 1)];
         let xpos = &d.flexvert_xpos[fi];
-        let other = self.vert[1 - side];
-        let mut out: Vec<(usize, f64)> = Vec::with_capacity(ev.len());
-        for &v in ev {
-            if Some(v) == other {
-                continue;
-            }
-            let p = xpos[v];
-            let dif = [self.pos[0] - p[0], self.pos[1] - p[1], self.pos[2] - p[2]];
-            let dist = (dif[0] * dif[0] + dif[1] * dif[1] + dif[2] * dif[2]).sqrt();
-            out.push((f.vertbody[v], 1.0 / dist.max(1e-15)));
-        }
-        let mut sum = 0.0;
-        for w in &out {
-            sum += w.1;
-        }
-        let inv = 1.0 / sum;
-        for w in &mut out {
-            w.1 *= inv;
-        }
+        let other = if self.flex[1 - side] == Some(fi) { self.vert[1 - side] } else { None };
+        // The element's vertices, the other side's own vertex left out,
+        // weighted barycentrically at the element's point closest to the
+        // contact (`mj_elemVertWeight`).
+        let pts: Vec<[f64; 3]> = ev.iter().filter(|&&v| Some(v) != other).map(|&v| xpos[v]).collect();
+        let w = super::collision::simplex_weights(self.pos, &pts);
+        let out: Vec<(usize, f64)> = ev
+            .iter()
+            .filter(|&&v| Some(v) != other)
+            .zip(&w)
+            .map(|(&v, &w)| (f.vertbody[v], w))
+            .collect();
         if f.order > 0 {
             // Vertices, not bodies: on to the nodes. (`out` holds vertex
             // bodies; redo it by vertex.)
@@ -132,7 +163,7 @@ impl Contact {
     /// weighted sum over every body involved (`mj_jacSum`).
     pub fn jac_dif(&self, m: &Model, d: &Data) -> Option<(Vec<f64>, Vec<f64>)> {
         let nv = m.nv;
-        if let Some([b1, b2]) = self.bodies(m) {
+        if let Some([b1, b2]) = self.single_bodies(m) {
             let (j1p, j1r) = smooth::jac(m, d, self.pos, b1);
             let (j2p, j2r) = smooth::jac(m, d, self.pos, b2);
             let common = shared_dofs(m, b1, b2);
@@ -157,6 +188,12 @@ impl Contact {
             for (b, w) in self.side_weights(m, d, side) {
                 bw.push((b, sign * w));
             }
+            bw.extend(super::rod::contact_bodies(m, self, side).into_iter().map(|b| (b, 0.0)));
+        }
+        // Nothing to move one side over the other (`noDofs`).
+        let root = |b: usize| if m.body_treeid[b].is_some() { m.bodies[b].weldid } else { 0 };
+        if bw.iter().all(|&(b, _)| root(b) == root(bw[0].0)) {
+            return None;
         }
         let (mut jdp, mut jdr) = smooth::jac(m, d, self.pos, bw[0].0);
         for x in jdp.iter_mut().chain(jdr.iter_mut()) {
@@ -169,14 +206,21 @@ impl Contact {
                 jdr[k] += jr[k] * w;
             }
         }
+        for side in 0..2 {
+            super::rod::contact_jac(m, d, self, side, &mut jdp, &mut jdr);
+        }
         Some((jdp, jdr))
     }
 }
 
-/// MuJoCo's automatic Jacobian layout: sparse from 60 dofs on
-/// (`mj_isSparse`).
-pub fn is_sparse(nv: usize) -> bool {
-    nv >= 60
+/// The Jacobian's layout (`mj_isSparse`): as the model asks, or sparse
+/// from 60 dofs on.
+pub fn is_sparse(m: &Model) -> bool {
+    match m.opt.jacobian {
+        JacobianKind::Dense => false,
+        JacobianKind::Sparse => true,
+        JacobianKind::Auto => m.nv >= 60,
+    }
 }
 
 /// The dofs moving a body (its weld root's chain), ascending.
@@ -212,8 +256,8 @@ pub fn merge_chain(m: &Model, b1: usize, b2: usize, skipcommon: bool) -> Vec<usi
 
 /// The sparse pattern of the rows from `from` on (MuJoCo's chain for
 /// them), when sparse.
-fn set_pattern(d: &mut Data, nv: usize, from: usize, cols: &[usize]) {
-    if !is_sparse(nv) {
+fn set_pattern(d: &mut Data, from: usize, cols: &[usize]) {
+    if !d.jac_sparse {
         return;
     }
     for r in from..d.efc_cols.len() {
@@ -237,19 +281,23 @@ fn add_rows(
         EfcType::Equality => skip(0),
         EfcType::FrictionDof => skip(1),
         EfcType::LimitJoint => skip(2),
+        EfcType::FrictionTendon | EfcType::LimitTendon => skip(3),
         _ => false,
     } {
         return;
     }
     let nonempty = matches!(
         ty,
-        EfcType::ContactFrictionless | EfcType::ContactPyramidal | EfcType::ContactElliptic
+        EfcType::ContactFrictionless
+            | EfcType::ContactPyramidal
+            | EfcType::ContactElliptic
+            | EfcType::FrictionCapstan
     ) || jac[..size * nv].iter().any(|x| *x != 0.0);
     if !nonempty {
         return;
     }
     for i in 0..size {
-        if is_sparse(nv) {
+        if d.jac_sparse {
             let row = &jac[i * nv..(i + 1) * nv];
             d.efc_cols
                 .push((0..nv).filter(|&k| row[k] != 0.0).collect());
@@ -263,7 +311,7 @@ fn add_rows(
     }
     match ty {
         EfcType::Equality => d.ne += size,
-        EfcType::FrictionDof | EfcType::FrictionTendon => d.nf += size,
+        EfcType::FrictionDof | EfcType::FrictionTendon | EfcType::FrictionCapstan => d.nf += size,
         EfcType::LimitJoint | EfcType::LimitTendon => d.nl += size,
         _ => {}
     }
@@ -316,12 +364,12 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                     add_rows(d, nv, &jac, &[cpos], &[0.0], 0.0, 1, EfcType::Equality, i);
                     let ed = f.edges[k];
                     let cols = super::flex::chain_pair(m, f.vertbody[ed[0]], f.vertbody[ed[1]]);
-                    set_pattern(d, nv, from, &cols);
+                    set_pattern(d, from, &cols);
                 }
             }
             EqType::FlexStrain => {
                 for (cpos, jac, cols) in super::flex::strain_rows(m, d, e.obj1, &data[..3]) {
-                    if is_sparse(nv) {
+                    if is_sparse(m) {
                         if cols.is_empty() {
                             continue;
                         }
@@ -349,7 +397,7 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                         let jac = d.flexvert_j[e.obj1][row * nv..(row + 1) * nv].to_vec();
                         let cols = &f.vert_cols[v];
                         // Sparse: a row with any dofs stays, zeros or not.
-                        if is_sparse(nv) && !cols.is_empty() {
+                        if is_sparse(m) && !cols.is_empty() {
                             d.efc_cols.push(cols.clone());
                             d.efc_j.extend_from_slice(&jac);
                             d.efc_pos.push(cpos);
@@ -358,7 +406,7 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                             d.efc_type.push(EfcType::Equality);
                             d.efc_id.push(i);
                             d.ne += 1;
-                        } else if !is_sparse(nv) {
+                        } else if !is_sparse(m) {
                             add_rows(d, nv, &jac, &[cpos], &[0.0], 0.0, 1, EfcType::Equality, i);
                         }
                     }
@@ -372,7 +420,7 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                 let jac: Vec<f64> = (0..3 * nv).map(|k| j1[k] - j2[k]).collect();
                 let from = d.efc_cols.len();
                 add_rows(d, nv, &jac, &cpos, &[0.0; 3], 0.0, 3, EfcType::Equality, i);
-                set_pattern(d, nv, from, &merge_chain(m, b2, b1, false));
+                set_pattern(d, from, &merge_chain(m, b2, b1, false));
             }
             EqType::Weld => {
                 let (p1, p2, b1, b2) = anchors(m, d, e);
@@ -415,7 +463,7 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                 }
                 let from = d.efc_cols.len();
                 add_rows(d, nv, &jac, &cpos, &[0.0; 6], 0.0, 6, EfcType::Equality, i);
-                set_pattern(d, nv, from, &merge_chain(m, b2, b1, false));
+                set_pattern(d, from, &merge_chain(m, b2, b1, false));
             }
             EqType::Joint | EqType::Tendon => {
                 let joint = e.ty == EqType::Joint;
@@ -454,7 +502,19 @@ fn instantiate_equality(m: &Model, d: &mut Data) {
                     }
                     None => p0 - r0 - data[0],
                 };
+                let from = d.efc_cols.len();
                 add_rows(d, nv, &jac, &[cpos], &[0.0], 0.0, 1, EfcType::Equality, i);
+                let mut cols = Vec::new();
+                for obj in std::iter::once(e.obj1).chain(e.obj2) {
+                    if e.ty == EqType::Joint {
+                        cols.push(m.joints[obj].dofadr);
+                    } else {
+                        cols.extend_from_slice(&m.ten_cols[obj]);
+                    }
+                }
+                cols.sort_unstable();
+                cols.dedup();
+                set_pattern(d, from, &cols);
             }
         }
     }
@@ -476,6 +536,7 @@ fn instantiate_friction(m: &Model, d: &mut Data) {
     for (t, ten) in m.tendons.iter().enumerate() {
         if ten.frictionloss > 0.0 {
             let jac = d.ten_j[t * nv..(t + 1) * nv].to_vec();
+            let from = d.efc_cols.len();
             add_rows(
                 d,
                 nv,
@@ -487,6 +548,31 @@ fn instantiate_friction(m: &Model, d: &mut Data) {
                 EfcType::FrictionTendon,
                 t,
             );
+            set_pattern(d, from, &super::derivative::tendon_j_colind(m, t));
+        }
+    }
+    // Tendons with frictional bends (`instantiateCapstanTendon`): all of a
+    // tendon's bends, if any of them slips at all.
+    let filter = super::sleep::filtering(m, d);
+    for (t, ten) in m.tendons.iter().enumerate() {
+        if ten.capnum == 0 || (filter && super::sleep::tendon(m, d, t) == super::sleep::State::Asleep) {
+            continue;
+        }
+        let caps = ten.capadr..ten.capadr + ten.capnum;
+        let slips = |d: &Data, c: usize| {
+            d.cap_beta[c] > 0.0 && d.ten_jslip[c * nv..(c + 1) * nv].iter().any(|x| *x != 0.0)
+        };
+        if !caps.clone().any(|c| slips(d, c)) {
+            continue;
+        }
+        let cols = super::derivative::tendon_j_colind(m, t);
+        for c in caps {
+            if d.cap_beta[c] > 0.0 {
+                let from = d.efc_cols.len();
+                let jac = d.ten_jslip[c * nv..(c + 1) * nv].to_vec();
+                add_rows(d, nv, &jac, &[0.0], &[0.0], 0.0, 1, EfcType::FrictionCapstan, c);
+                set_pattern(d, from, &cols);
+            }
         }
     }
 }
@@ -536,6 +622,7 @@ fn instantiate_limit(m: &Model, d: &mut Data) {
                     for k in 0..3 {
                         jac[j.dofadr + k] = -aa[k];
                     }
+                    let from = d.efc_cols.len();
                     add_rows(
                         d,
                         nv,
@@ -547,6 +634,7 @@ fn instantiate_limit(m: &Model, d: &mut Data) {
                         EfcType::LimitJoint,
                         i,
                     );
+                    set_pattern(d, from, &[j.dofadr, j.dofadr + 1, j.dofadr + 2]);
                 }
             }
             JointType::Free => {}
@@ -569,6 +657,7 @@ fn instantiate_limit(m: &Model, d: &mut Data) {
                     .iter()
                     .map(|x| -side * x)
                     .collect();
+                let from = d.efc_cols.len();
                 add_rows(
                     d,
                     nv,
@@ -580,6 +669,7 @@ fn instantiate_limit(m: &Model, d: &mut Data) {
                     EfcType::LimitTendon,
                     t,
                 );
+                set_pattern(d, from, &super::derivative::tendon_j_colind(m, t));
             }
         }
     }
@@ -591,22 +681,6 @@ fn instantiate_contact(m: &Model, d: &mut Data) {
     }
     let nv = m.nv;
     let pyramid = m.opt.cone == Cone::Pyramidal;
-    // Passive flex contacts (`mj_nc`): flex against flex, or against
-    // geometry welded to the world, when either flex asks for it — springs
-    // in the implicit metric, not rows.
-    for c in &mut d.contacts {
-        let wants = c.flex.iter().any(|f| f.is_some_and(|f| m.flexes[f].exact.passive));
-        let mut ok = c.flex[0].is_some() && c.flex[1].is_some();
-        for s in 0..2 {
-            if !ok && c.flex[s].is_none() && c.geom[s] != usize::MAX {
-                ok = m.bodies[m.geoms[c.geom[s]].body].weldid == 0;
-            }
-        }
-        if wants && ok {
-            c.efc_address = None;
-            c.exclude = 4;
-        }
-    }
     for i in 0..d.contacts.len() {
         if d.contacts[i].exclude != 0 {
             continue;
@@ -681,13 +755,16 @@ fn instantiate_contact(m: &Model, d: &mut Data) {
                 i,
             );
         }
-        if is_sparse(nv) {
-            let cols = match c.bodies(m) {
+        if is_sparse(m) {
+            let cols = match c.single_bodies(m) {
                 Some([b1, b2]) => merge_chain(m, b1, b2, true),
                 None => {
                     let mut all = Vec::new();
                     for side in 0..2 {
                         for (b, _) in c.side_weights(m, d, side) {
+                            all.extend(body_chain(m, b));
+                        }
+                        for b in super::rod::contact_bodies(m, &c, side) {
                             all.extend(body_chain(m, b));
                         }
                     }
@@ -696,7 +773,7 @@ fn instantiate_contact(m: &Model, d: &mut Data) {
                     all
                 }
             };
-            set_pattern(d, nv, from, &cols);
+            set_pattern(d, from, &cols);
         }
     }
 }
@@ -815,16 +892,45 @@ fn diag_approx(m: &Model, d: &mut Data) {
             }
             EfcType::FrictionDof => d.efc_diag_approx[i] = m.dofs[id].invweight0,
             EfcType::LimitJoint => d.efc_diag_approx[i] = m.dofs[m.joints[id].dofadr].invweight0,
+            // (`diagApproxCapstan`)
+            EfcType::FrictionCapstan => {
+                let mut w = 0.0;
+                for (j, dof) in d.efc_j[i * m.nv..(i + 1) * m.nv].iter().zip(&m.dofs) {
+                    w += j * j * dof.invweight0;
+                }
+                d.efc_diag_approx[i] = w.max(MINVAL);
+            }
             EfcType::FrictionTendon | EfcType::LimitTendon => {
                 d.efc_diag_approx[i] = m.tendons[id].invweight0
             }
             EfcType::ContactFrictionless | EfcType::ContactPyramidal | EfcType::ContactElliptic => {
                 let c = &d.contacts[id];
+                // A side whose flex can have negative node weights (quadratic,
+                // or a shell cage: `flexHasSignedWeights`) counts them squared;
+                // a sum that still comes out `<= 0` falls back to all squared.
                 let (mut tran, mut rot) = (0.0, 0.0);
+                let (mut t2, mut r2) = (0.0, 0.0);
                 for side in 0..2 {
+                    let sq = c.flex[side].is_some_and(|fi| m.flexes[fi].order >= 2 || m.flexes[fi].shell);
                     for (b, w) in c.side_weights(m, d, side) {
-                        tran += m.bodies[b].invweight0[0] * w;
-                        rot += m.bodies[b].invweight0[1] * w;
+                        let wk = if sq { w * w } else { w };
+                        tran += m.bodies[b].invweight0[0] * wk;
+                        rot += m.bodies[b].invweight0[1] * wk;
+                    }
+                }
+                if tran <= 0.0 || rot < 0.0 {
+                    for side in 0..2 {
+                        for (b, w) in c.side_weights(m, d, side) {
+                            let ww = w * w;
+                            t2 += m.bodies[b].invweight0[0] * ww;
+                            r2 += m.bodies[b].invweight0[1] * ww;
+                        }
+                    }
+                    if tran <= 0.0 {
+                        tran = t2;
+                    }
+                    if rot < 0.0 {
+                        rot = r2;
                     }
                 }
                 match d.efc_type[i] {
@@ -862,6 +968,10 @@ fn sol_params(m: &Model, d: &Data, i: usize) -> ([f64; 2], [f64; 2], [f64; 5]) {
         EfcType::FrictionDof => (m.dofs[id].friction.solref, m.dofs[id].friction.solimp),
         EfcType::LimitTendon => (m.tendons[id].limit.solref, m.tendons[id].limit.solimp),
         EfcType::FrictionTendon => (m.tendons[id].friction.solref, m.tendons[id].friction.solimp),
+        EfcType::FrictionCapstan => {
+            let f = &m.tendons[d.cap_tendonid[id]].friction;
+            (f.solref, f.solimp)
+        }
         _ => {
             let c = &d.contacts[id];
             srf = c.solreffriction;
@@ -871,13 +981,16 @@ fn sol_params(m: &Model, d: &Data, i: usize) -> ([f64; 2], [f64; 2], [f64; 5]) {
     if (sr[0] > 0.0) ^ (sr[1] > 0.0) {
         sr = [0.02, 1.0];
     }
-    if m.opt.refsafe && sr[0] > 0.0 {
+    // (The discrete integrator's rows are implicit, stable at any time
+    // constant.)
+    let refsafe = m.opt.refsafe && !super::efm::is_metric(m);
+    if refsafe && sr[0] > 0.0 {
         sr[0] = sr[0].max(2.0 * m.opt.timestep);
     }
     if (srf[0] > 0.0) ^ (srf[1] > 0.0) {
         srf = [0.0; 2];
     }
-    if m.opt.refsafe && srf[0] > 0.0 {
+    if refsafe && srf[0] > 0.0 {
         srf[0] = srf[0].max(2.0 * m.opt.timestep);
     }
     const MINIMP: f64 = 0.0001;
@@ -949,11 +1062,11 @@ fn make_impedance(m: &Model, d: &mut Data) {
             EfcType::Equality => match m.equalities[id].ty {
                 EqType::Weld => {
                     dim = 6;
-                    pos = (0..6).map(|k| d.efc_pos[i + k].powi(2)).sum::<f64>().sqrt();
+                    pos = mj_norm(&d.efc_pos[i..i + 6]);
                 }
                 EqType::Connect => {
                     dim = 3;
-                    pos = (0..3).map(|k| d.efc_pos[i + k].powi(2)).sum::<f64>().sqrt();
+                    pos = mj_norm(&d.efc_pos[i..i + 3]);
                 }
                 _ => {}
             },
@@ -970,8 +1083,10 @@ fn make_impedance(m: &Model, d: &mut Data) {
             } else {
                 sr
             };
-            let kk = if matches!(tp, EfcType::FrictionDof | EfcType::FrictionTendon)
-                || elliptic_friction
+            let kk = if matches!(
+                tp,
+                EfcType::FrictionDof | EfcType::FrictionTendon | EfcType::FrictionCapstan
+            ) || elliptic_friction
             {
                 0.0
             } else if r[0] > 0.0 {
@@ -1024,6 +1139,12 @@ fn make_impedance(m: &Model, d: &mut Data) {
 
 /// All constraint rows at the current positions (`mj_makeConstraint`).
 pub fn make_constraint(m: &Model, d: &mut Data) {
+    clear(d);
+    make_constraint_rows(m, d);
+}
+
+/// No constraint rows (`mj_clearEfc`).
+pub fn clear(d: &mut Data) {
     d.ne = 0;
     d.nf = 0;
     d.nl = 0;
@@ -1034,6 +1155,10 @@ pub fn make_constraint(m: &Model, d: &mut Data) {
     d.efc_frictionloss.clear();
     d.efc_type.clear();
     d.efc_id.clear();
+    finish(d);
+}
+
+fn make_constraint_rows(m: &Model, d: &mut Data) {
     if !m.opt.constraint {
         finish(d);
         return;
@@ -1050,6 +1175,9 @@ pub fn make_constraint(m: &Model, d: &mut Data) {
             (0..m.joints.len())
                 .map(|i| super::sleep::row_asleep(m, d, EfcType::LimitJoint, i))
                 .collect(),
+            (0..m.tendons.len())
+                .map(|i| super::sleep::row_asleep(m, d, EfcType::LimitTendon, i))
+                .collect(),
         ]
     } else {
         Default::default()
@@ -1062,8 +1190,176 @@ pub fn make_constraint(m: &Model, d: &mut Data) {
     if d.efc_pos.is_empty() {
         return;
     }
-    diag_approx(m, d);
+    if super::efm::is_metric(m) {
+        return;
+    }
+    if m.opt.diagexact {
+        d.efc_diag_approx = super::solver::diag_exact(d);
+    } else {
+        diag_approx(m, d);
+    }
     make_impedance(m, d);
+}
+
+/// The rows' impedance under the discrete integrator, once the metric is
+/// known (`mj_regularizeConstraint`), and their reference.
+pub fn regularize(m: &Model, d: &mut Data) {
+    if d.efc_pos.is_empty() {
+        return;
+    }
+    if m.opt.diagexact {
+        d.efc_diag_approx = super::solver::diag_exact(d);
+    } else {
+        diag_approx(m, d);
+        scale_diag_approx(d);
+    }
+    make_implicit_impedance(m, d);
+    reference(m, d);
+}
+
+/// `scaleDiagApproxMetric`: each row's approximate diagonal scaled by how
+/// the metric's diagonal compares with M's over the row.
+fn scale_diag_approx(d: &mut Data) {
+    let Some(sdiag) = d.efm.as_ref().and_then(|e| e.sdiag.as_ref()) else { return };
+    let nv = sdiag.len();
+    let dm: Vec<f64> = (0..nv).map(|c| d.m[c * (nv + 1)].max(MINVAL)).collect();
+    let dms: Vec<f64> = (0..nv).map(|c| (d.m[c * (nv + 1)] + sdiag[c]).max(MINVAL)).collect();
+    for (r, a) in d.efc_diag_approx.iter_mut().enumerate() {
+        let (mut num, mut den) = (0.0, 0.0);
+        for (c, &j) in d.efc_j[r * nv..(r + 1) * nv].iter().enumerate() {
+            if j != 0.0 {
+                let j2 = j * j;
+                num += j2 / dms[c];
+                den += j2 / dm[c];
+            }
+        }
+        if den > MINVAL {
+            *a *= num / den;
+        }
+    }
+}
+
+/// `implicitFactor`: what treating a row's spring and damper implicitly
+/// divides its regularizer and its reference by.
+fn implicit_factor([k, b, imp, _]: [f64; 4], h: f64) -> f64 {
+    1.0 + h * b + h * h * k * imp
+}
+
+/// `mj_makeImpedance` under the discrete integrator: each row's `R` over
+/// its implicit factor, no lower than the impedance's ceiling allows, and
+/// a contact or limit too stiff for the step (`h²·K·I > 1`) softened to the
+/// stiffest that does not bounce.
+fn make_implicit_impedance(m: &Model, d: &mut Data) {
+    const MAXIMP: f64 = 0.9999;
+    let n = d.efc_pos.len();
+    let h = m.opt.timestep;
+    let h2 = h * h;
+    let rmin_ratio = (1.0 - MAXIMP) / MAXIMP;
+    d.efc_r = vec![0.0; n];
+    d.efc_d = vec![0.0; n];
+    d.efc_kbip = vec![[0.0; 4]; n];
+    let mut i = 0;
+    while i < n {
+        let (sr, srf, si) = sol_params(m, d, i);
+        let (tp, id) = (d.efc_type[i], d.efc_id[i]);
+        let (mut pos, mut dim) = (d.efc_pos[i], 1);
+        match tp {
+            EfcType::ContactElliptic => dim = d.contacts[id].dim,
+            EfcType::ContactPyramidal => dim = 2 * (d.contacts[id].dim - 1),
+            EfcType::Equality => {
+                dim = match m.equalities[id].ty {
+                    EqType::Weld => 6,
+                    EqType::Connect => 3,
+                    _ => 1,
+                };
+                if dim > 1 {
+                    pos = mj_norm(&d.efc_pos[i..i + dim]);
+                }
+            }
+            _ => {}
+        }
+        let friction = matches!(
+            tp,
+            EfcType::FrictionDof | EfcType::FrictionTendon | EfcType::FrictionCapstan
+        );
+        let unilateral = !friction && tp != EfcType::Equality;
+        let (imp, impp) = impedance(&si, pos, d.efc_margin[i]);
+        let om_imp = 1.0 - imp;
+        let damper = |r: [f64; 2]| {
+            if r[1] > 0.0 {
+                2.0 / (si[1] * r[0]).max(MINVAL)
+            } else {
+                -r[1] / si[1].max(MINVAL)
+            }
+        };
+        let mut k0 = if friction {
+            0.0
+        } else if sr[0] > 0.0 {
+            1.0 / (si[1] * si[1] * sr[0] * sr[0] * sr[1] * sr[1]).max(MINVAL)
+        } else {
+            -sr[0] / (si[1] * si[1]).max(MINVAL)
+        };
+        let mut b0 = damper(sr);
+        let unclamped = implicit_factor([k0, b0, imp, 0.0], h);
+        let mut f0 = unclamped;
+        if m.opt.refsafe && sr[0] > 0.0 && k0 > 0.0 && unilateral {
+            let excess = h2 * k0 * imp;
+            if excess > 1.0 {
+                let fmax = MAXIMP * om_imp / (imp * (1.0 - MAXIMP)).max(MINVAL);
+                k0 = 1.0 / (h2 * imp);
+                b0 = (b0 / excess.sqrt()).min((fmax - 2.0).max(0.0) / h);
+                f0 = implicit_factor([k0, b0, imp, 0.0], h);
+            }
+        }
+        // `computeRowR`
+        let row_r = |da: f64, f: f64| {
+            let r = (om_imp * da / imp).max(MINVAL);
+            (r / f).max((rmin_ratio * da).max(MINVAL))
+        };
+        for j in 0..dim {
+            d.efc_kbip[i + j] = [k0, b0, imp, impp];
+        }
+        match tp {
+            EfcType::ContactPyramidal => {
+                let r0 = row_r(d.efc_diag_approx[i], f0);
+                let c = &mut d.contacts[id];
+                c.mu = if m.opt.impratio == 1.0 {
+                    c.friction[0]
+                } else {
+                    c.friction[0] * (r0 / m.opt.impratio.max(MINVAL) / r0).sqrt()
+                };
+                d.efc_r[i..i + dim].fill(2.0 * c.mu * c.mu * r0);
+            }
+            EfcType::ContactElliptic => {
+                let da = d.efc_diag_approx[i];
+                let r0 = row_r(da, f0);
+                let r1 = row_r(da, unclamped) / m.opt.impratio.max(MINVAL);
+                let c = &mut d.contacts[id];
+                let fr = c.friction;
+                c.mu = if r1 == r0 { fr[0] } else { fr[0] * (r1 / r0).sqrt() };
+                let bf = if srf != [0.0; 2] { damper(srf) } else { damper(sr) };
+                for j in 1..dim {
+                    d.efc_kbip[i + j] = [0.0, bf, imp, impp];
+                }
+                d.efc_r[i] = r0;
+                d.efc_r[i + 1] = r1;
+                for j in 1..dim - 1 {
+                    d.efc_r[i + j + 1] =
+                        if fr[0] == 1.0 && fr[j] == 1.0 { r1 } else { r1 * fr[0] * fr[0] / (fr[j] * fr[j]) };
+                }
+            }
+            _ => {
+                for j in i..i + dim {
+                    d.efc_r[j] = row_r(d.efc_diag_approx[j], f0);
+                }
+            }
+        }
+        for j in i..i + dim {
+            d.efc_d[j] = 1.0 / d.efc_r[j];
+            d.efc_diag_approx[j] = d.efc_r[j] * imp / om_imp;
+        }
+        i += dim;
+    }
 }
 
 fn finish(d: &mut Data) {
@@ -1113,20 +1409,62 @@ pub fn mul_jac_t(d: &Data, nv: usize, f: &[f64]) -> Vec<f64> {
     out
 }
 
+/// Rows' velocities (`mj_velocityConstraint`).
+pub fn velocity(m: &Model, d: &mut Data) {
+    if !d.efc_pos.is_empty() {
+        d.efc_vel = mul_jac(d, m.nv, &d.qvel);
+        surface_vel(m, d);
+    }
+}
+
+/// The surfaces' own velocities on contacts' frictional rows
+/// (`addSurfaceVel`): sliding along each tangent, and spin.
+fn surface_vel(m: &Model, d: &mut Data) {
+    let pyramid = m.opt.cone == Cone::Pyramidal;
+    for c in &d.contacts {
+        let (Some(adr), sv) = (c.efc_address, c.surfacevel) else { continue };
+        if c.dim <= 1 || sv == [0.0; 3] {
+            continue;
+        }
+        for k in 1..c.dim.min(4) {
+            if pyramid {
+                let mu = c.friction[k - 1];
+                d.efc_vel[adr + 2 * (k - 1)] += mu * sv[k - 1];
+                d.efc_vel[adr + 2 * (k - 1) + 1] -= mu * sv[k - 1];
+            } else {
+                d.efc_vel[adr + k] += sv[k - 1];
+            }
+        }
+    }
+}
+
 /// Rows' velocities and reference accelerations, less `J̇·v` for connects
-/// and welds (`mj_referenceConstraint`).
+/// and welds (`mj_referenceConstraint`). Under the discrete integrator the
+/// position is the one the velocity leads to, and the whole is divided by
+/// the row's implicit factor.
 pub fn reference(m: &Model, d: &mut Data) {
     let n = d.efc_pos.len();
     if n == 0 {
         return;
     }
-    d.efc_vel = mul_jac(d, m.nv, &d.qvel);
+    velocity(m, d);
+    let metric = super::efm::is_metric(m);
+    let h = m.opt.timestep;
     for i in 0..n {
         let [k, b, imp, _] = d.efc_kbip[i];
-        d.efc_aref[i] = -b * d.efc_vel[i] - k * imp * (d.efc_pos[i] - d.efc_margin[i]);
+        let mut pos = d.efc_pos[i] - d.efc_margin[i];
+        if metric {
+            pos += h * d.efc_vel[i];
+        }
+        d.efc_aref[i] = -b * d.efc_vel[i] - k * imp * pos;
+    }
+    jdotv(m, d);
+    if metric {
+        for i in 0..n {
+            d.efc_aref[i] /= implicit_factor(d.efc_kbip[i], h);
+        }
     }
     adhesion_ref(m, d);
-    jdotv(m, d);
 }
 
 /// Adhesive contacts' rows biased by `R·adhesion` (`mj_adhesionRef`), so
@@ -1196,12 +1534,19 @@ fn jdotv(m: &Model, d: &mut Data) {
         let weld = e.ty == EqType::Weld;
         let (jd1p, jd1r) = smooth::jac_dot(m, d, p1, b1);
         let (jd2p, jd2r) = smooth::jac_dot(m, d, p2, b2);
+        // Summed over the two bodies' merged chains when sparse.
+        let chain = is_sparse(m).then(|| merge_chain(m, b1, b2, false));
         let mv = |j: &[f64]| -> V3 {
-            let mut r = [0.0; 3];
-            for a in 0..3 {
-                r[a] = (0..nv).map(|k| j[a * nv + k] * d.qvel[k]).sum();
-            }
-            r
+            std::array::from_fn(|a| {
+                let row = &j[a * nv..(a + 1) * nv];
+                match &chain {
+                    Some(ind) => {
+                        let v: Vec<f64> = ind.iter().map(|&k| row[k]).collect();
+                        mj_dot_sparse(&v, &d.qvel, ind)
+                    }
+                    None => mj_dot(row, &d.qvel, nv),
+                }
+            })
         };
         let (jdv1, jdv2) = (mv(&jd1p), mv(&jd2p));
         for a in 0..3 {
@@ -1243,9 +1588,8 @@ fn jdotv(m: &Model, d: &mut Data) {
 }
 
 /// Forces and states of every row for `jar = J·qacc − aref`, and the cost
-/// (`mj_constraintUpdate_impl`); with `cone_hessian`, elliptic cones'
-/// Hessians into their contacts.
-pub fn update(d: &mut Data, jar: &[f64], cone_hessian: bool) -> f64 {
+/// (`mj_constraintUpdate_impl`).
+pub fn update(d: &mut Data, jar: &[f64]) -> f64 {
     let n = d.efc_pos.len();
     let (ne, nf) = (d.ne, d.nf);
     let mut s = 0.0;
@@ -1259,6 +1603,22 @@ pub fn update(d: &mut Data, jar: &[f64], cone_hessian: bool) -> f64 {
             s += 0.5 * dd * jar[i] * jar[i];
             d.efc_state[i] = EfcState::Quadratic;
             i += 1;
+            continue;
+        }
+        // A tendon's frictional bends together (`updateCapstanFriction`).
+        if i < ne + nf && d.efc_type[i] == EfcType::FrictionCapstan {
+            let b = super::capstan::block(d, i);
+            let state = if b.taut() {
+                let (f, cost) = b.force(&jar[i..], &d.efc_r[i..]);
+                d.efc_force[i..i + b.m].copy_from_slice(&f[..b.m]);
+                s += cost;
+                EfcState::Cone
+            } else {
+                d.efc_force[i..i + b.m].fill(0.0);
+                EfcState::Satisfied
+            };
+            d.efc_state[i..i + b.m].fill(state);
+            i += b.m;
             continue;
         }
         if i < ne + nf {
@@ -1318,39 +1678,9 @@ pub fn update(d: &mut Data, jar: &[f64], cone_hessian: bool) -> f64 {
             s += 0.5 * dm * nmt * nmt;
             d.efc_force[i] = -dm * nmt * mu;
             for j in 1..dim {
-                d.efc_force[i + j] = -d.efc_force[i] / t * u[j] * fr[j - 1];
+                d.efc_force[i + j] = -d.efc_force[i] * (u[j] / t) * fr[j - 1];
             }
             state = EfcState::Cone;
-            if cone_hessian {
-                let h = &mut d.contacts[id].h;
-                *h = [0.0; 36];
-                let scl0 = -mu / t;
-                h[0] = 1.0;
-                for j in 1..dim {
-                    h[j] = scl0 * u[j];
-                }
-                let scl1 = mu * nn / (t * t * t);
-                for k in 1..dim {
-                    for j in k..dim {
-                        h[k * dim + j] = scl1 * u[j] * u[k];
-                    }
-                }
-                let scl2 = mu * mu - mu * nn / t;
-                for j in 1..dim {
-                    h[j * (dim + 1)] += scl2;
-                }
-                for k in 0..dim {
-                    let sk = dm * if k == 0 { mu } else { fr[k - 1] };
-                    for j in k..dim {
-                        h[k * dim + j] *= sk * if j == 0 { mu } else { fr[j - 1] };
-                    }
-                }
-                for k in 0..dim {
-                    for j in k + 1..dim {
-                        h[j * dim + k] = h[k * dim + j];
-                    }
-                }
-            }
         }
         for j in 0..dim {
             d.efc_state[i + j] = state;

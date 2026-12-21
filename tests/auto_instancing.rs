@@ -64,7 +64,7 @@ fn scene() -> Scene {
     }
     let mut glass = StandardMaterial::new(Color::from_hex(0x22ff88));
     glass.opacity = 0.5;
-    glass.transparent = true;
+    glass.transparent = Some(true);
     let glass = Arc::new(Material::Standard(glass));
     for x in [-1.0, 1.0] {
         let mut o = Object3D::mesh(Mesh::from_arc(shapes[0].clone(), glass.clone()));
@@ -89,9 +89,16 @@ fn differing(a: &[u8], b: &[u8], tolerance: u8) -> usize {
         .count()
 }
 
+/// Both halves share a renderer: on a software GPU, compiling its pipelines is
+/// nearly all of the time.
 #[test]
 fn batching_does_not_change_the_picture() {
     let Some(mut hr) = renderer() else { return };
+    still_views(&mut hr);
+    a_mesh_that_moves(&mut hr);
+}
+
+fn still_views(hr: &mut HeadlessRenderer) {
     let mut s = scene();
     let views = [
         camera(Vector3::new(0.0, 8.0, 14.0), Vector3::ZERO),
@@ -110,16 +117,18 @@ fn batching_does_not_change_the_picture() {
         let batched = hr.render_to_rgba(&mut s, cam);
         // Two shapes, two materials, casting or not: eight batches of all 200.
         assert_eq!(hr.renderer().auto_instancing_stats(), (8, 200), "view {v}");
-        assert_eq!(hr.renderer().cull_stats(), counts, "view {v}: the same meshes are in view");
+        assert_eq!(
+            hr.renderer().cull_stats(),
+            counts,
+            "view {v}: the same meshes are in view"
+        );
         let wrong = differing(&single, &batched, 2);
         assert!(wrong <= 4, "view {v}: {wrong} pixels differ");
     }
 }
 
 /// A moved mesh moves in the next frame, with its shadow.
-#[test]
-fn a_batched_mesh_that_moves_is_drawn_where_it_went() {
-    let Some(mut hr) = renderer() else { return };
+fn a_mesh_that_moves(hr: &mut HeadlessRenderer) {
     let mut s = scene();
     let cam = camera(Vector3::new(0.0, 8.0, 14.0), Vector3::ZERO);
     hr.renderer().set_auto_instancing(true);
@@ -136,9 +145,14 @@ fn a_batched_mesh_that_moves_is_drawn_where_it_went() {
         })
         .collect();
     let placed = hr.render_to_rgba(&mut s, &cam);
-    assert!(differing(&before, &placed, 8) > 100, "the two new boxes show");
+    assert_eq!(hr.renderer().auto_instancing_stats(), (9, 202));
+    assert!(
+        differing(&before, &placed, 8) > 100,
+        "the two new boxes show"
+    );
     s.arena.get_mut(ids[0]).expect("just added").position.x = -5.0;
     let moved = hr.render_to_rgba(&mut s, &cam);
+    assert_eq!(hr.renderer().auto_instancing_stats(), (9, 202));
     assert!(differing(&placed, &moved, 8) > 100, "the box moved");
 
     hr.renderer().set_auto_instancing(false);

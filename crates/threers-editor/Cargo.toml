@@ -1,0 +1,28 @@
+[package]
+name = "threers-editor"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+authors = ["Eugene Hauptmann"]
+description = "A level editor inside a threers-ecs game: select, move, rotate and scale with a gizmo, edit components, delete and duplicate, undo and redo, save and load"
+license = "MIT"
+# On threers-ecs, which is not on crates.io yet.
+publish = false
+readme = "README.md"
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-editor"
+keywords = ["editor", "level-editor", "gizmo", "undo", "gamedev"]
+categories = ["game-development", "game-engines"]
+
+[lib]
+bench = false
+
+[dependencies]
+threers-ecs = { path = "../threers-ecs", version = "0.1.4" }
+threers = { path = "../..", version = "0.1.4", default-features = false }
+
+[dev-dependencies]
+threers-ecs = { path = "../threers-ecs", features = ["window"] }
+
+[[example]]
+name = "editor"

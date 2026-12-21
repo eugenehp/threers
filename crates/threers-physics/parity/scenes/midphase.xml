@@ -1,0 +1,83 @@
+<mujoco model="midphase">
+  <!-- Bodies of many geoms tumbling into one another: the broad phase's
+       sweep over the bodies, then the two bodies' trees of boxes walked
+       together, so contacts come in the trees' order. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="2 2 0.1"/>
+    <geom type="box" size="0.3 0.02 0.1" pos="0 0.32 0.1"/>
+    <geom type="box" size="0.3 0.02 0.1" pos="0 -0.32 0.1"/>
+    <body name="b1" pos="-0.14 -0.13 0.15" euler="0 0 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b2" pos="0.14 -0.13 0.17" euler="17 31 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b3" pos="-0.14 0.13 0.19" euler="34 62 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b4" pos="0.14 0.13 0.21" euler="51 93 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b5" pos="-0.14 -0.13 0.45" euler="68 124 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b6" pos="0.14 -0.13 0.47" euler="85 155 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b7" pos="-0.14 0.13 0.49" euler="102 186 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+    <body name="b8" pos="0.14 0.13 0.51" euler="119 217 0">
+      <freejoint/>
+      <geom type="box" size="0.05 0.02 0.02"/>
+      <geom type="box" size="0.02 0.05 0.02" pos="0.07 0 0"/>
+      <geom type="capsule" size="0.015 0.04" pos="-0.06 0 0.03"/>
+      <geom type="sphere" size="0.025" pos="0 0.05 0.04"/>
+      <geom type="cylinder" size="0.02 0.03" pos="0 -0.05 -0.02" euler="40 0 0"/>
+      <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.02 0 -0.06"/>
+    </body>
+  </worldbody>
+</mujoco>

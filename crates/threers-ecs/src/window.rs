@@ -72,6 +72,10 @@ impl WindowOptions {
     }
 }
 
+/// The activity, and handing it over, for `android_main`: see `docs/android.md`.
+#[cfg(target_os = "android")]
+pub use threers::sketch::{set_android_app, AndroidApp};
+
 /// Feed a key event to `input`. Keys with no [`Key`] are ignored.
 pub fn apply_key(input: &mut Input, code: KeyCode, pressed: bool) {
     let Some(key) = Key::from_code(&format!("{code:?}")) else {
@@ -177,7 +181,24 @@ pub fn run(mut app: App, options: WindowOptions) {
                 // after each one: iOS drops a redraw asked for while one is
                 // being drawn, and the game would stop after its first frames.
                 Event::AboutToWait => {
-                    win.request_redraw();
+                    if !view.suspended() {
+                        win.request_redraw();
+                    }
+                    return;
+                }
+                // Android takes the surface when the app goes to the
+                // background and gives a new one when it comes back. The
+                // game's clock skips the time away rather than catching up.
+                Event::Suspended => {
+                    view.suspend();
+                    app.world.resource_mut::<Input>().release_all();
+                    return;
+                }
+                Event::Resumed => {
+                    if let Err(error) = view.resume() {
+                        eprintln!("no surface on resume: {error}");
+                    }
+                    last = Instant::now();
                     return;
                 }
                 _ => return,

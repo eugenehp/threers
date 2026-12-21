@@ -1,9 +1,11 @@
 <mujoco model="flex_strain">
   <!-- Interpolated flexes held by strain equalities (edge equality=
-       "strain"): each element kept to its rest shape mode by mode (the
-       eigenmodes of its linear stiffness, a shell's face also its twist).
-       Two boxes cantilevered from four pinned nodes, one trilinear, one
-       quadratic, and a shell dropped on the floor. -->
+       "strain"): each cell kept to its rest shape mode by mode (the
+       eigenmodes of its linear stiffness). Two boxes cantilevered from
+       four pinned nodes, one trilinear, one quadratic, and a closed
+       surface mesh in a 2x2x2 lattice dropped on the floor. (MuJoCo 4.2.1
+       has no strain equality for interpolated shells, so the surface mesh
+       is interpolated as a volume.) -->
   <compiler meshdir="assets"/>
   <option timestep="0.001"/>
   <worldbody>
@@ -26,7 +28,6 @@
     </body>
     <flexcomp name="hull" type="mesh" file="octa.obj" dim="2" dof="trilinear" cellcount="2 2 2" scale="2 2 2"
               pos="0.5 0 0.2" euler="0 15 5" mass="0.3" radius="0.003">
-      <elasticity thickness="0.01" elastic2d="both"/>
       <edge equality="strain"/>
       <contact selfcollide="none"/>
     </flexcomp>

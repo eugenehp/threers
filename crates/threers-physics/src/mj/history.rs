@@ -176,8 +176,11 @@ pub fn advance(m: &Model, d: &mut Data) {
     for a in &m.actuators {
         let Some(adr) = a.historyadr else { continue };
         let n = a.nsample;
-        let slot = insert(&mut d.history[adr..adr + 2 + 2 * n], n, 1, d.time);
-        d.history[adr + slot] = d.ctrl[a.ctrladr];
+        let dim = a.ctrlnum;
+        let slot = insert(&mut d.history[adr..adr + 2 + n + n * dim], n, dim, d.time);
+        for k in 0..dim {
+            d.history[adr + slot + k] = d.ctrl[a.ctrladr + k];
+        }
     }
     for s in &m.sensors {
         let Some(adr) = s.historyadr else { continue };
@@ -202,23 +205,16 @@ pub fn advance(m: &Model, d: &mut Data) {
 }
 
 impl Data {
-    /// What actuator `i` reads as its control now, when delayed
+    /// What actuator `i` reads as its controls now, when delayed
     /// (`mj_readCtrl`).
-    pub fn delayed_ctrl(&self, m: &Model, i: usize) -> Option<f64> {
+    pub fn delayed_ctrl(&self, m: &Model, i: usize) -> Option<Vec<f64>> {
         let a = &m.actuators[i];
         if a.delay <= 0.0 {
             return None;
         }
         let adr = a.historyadr?;
-        let n = a.nsample;
-        Some(
-            read(
-                &self.history[adr..adr + 2 + 2 * n],
-                n,
-                1,
-                self.time - a.delay,
-                a.interp,
-            )[0],
-        )
+        let (n, dim) = (a.nsample, a.ctrlnum);
+        let buf = &self.history[adr..adr + 2 + n + n * dim];
+        Some(read(buf, n, dim, self.time - a.delay, a.interp))
     }
 }

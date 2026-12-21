@@ -1,0 +1,35 @@
+[package]
+name = "threers-rendergraph"
+version.workspace = true
+edition = "2024"
+rust-version = "1.99"
+authors = ["Eugene Hauptmann"]
+description = "A render graph: passes declare what they read and write, and the graph drops the ones nothing uses, shares transient textures between them and times each on the GPU. Planning is plain data; running is wgpu"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/eugenehp/threers"
+documentation = "https://docs.rs/threers-rendergraph"
+keywords = ["render-graph", "wgpu", "frame-graph", "graphics", "gamedev"]
+categories = ["graphics", "rendering", "game-engines"]
+
+[lib]
+bench = false
+
+[features]
+default = ["wgpu"]
+# Runs a planned graph. Off, the crate is the planner alone, with no dependencies.
+wgpu = ["dep:wgpu"]
+
+[[test]]
+name = "gpu"
+required-features = ["wgpu"]
+
+[[example]]
+name = "bloom"
+required-features = ["wgpu"]
+
+[dependencies]
+wgpu = { version = "30", optional = true }
+
+[dev-dependencies]
+pollster = "1"

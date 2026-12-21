@@ -210,7 +210,7 @@ fn make_bvh(out: &mut Bvh, elems: &mut [usize], aamms: &[[f64; 6]], lpos: &[V3])
     }
     // The median by position, ties within `mjEPS` by element. That order
     // is not transitive, so which elements land on which side is
-    // libc++'s `nth_element`'s, reproduced step for step.
+    // `std::nth_element`'s, reproduced step for step.
     let less = |a: usize, b: usize| {
         let (pa, pb) = (lpos[a][axis], lpos[b][axis]);
         if (pa - pb).abs() > EPS {
@@ -231,212 +231,116 @@ fn make_bvh(out: &mut Bvh, elems: &mut [usize], aamms: &[[f64; 6]], lpos: &[V3])
     index as i32
 }
 
-/// libc++'s `__sort3` (the branching one): sorts three, says if it swapped.
-fn sort3(v: &mut [usize], x: usize, y: usize, z: usize, c: &dyn Fn(usize, usize) -> bool) -> bool {
-    if !c(v[y], v[x]) {
-        if !c(v[z], v[y]) {
-            return false;
+/// libstdc++'s `__adjust_heap`, then `__push_heap`: `value` put in the
+/// heap `v` from `hole` down.
+fn adjust_heap(v: &mut [usize], mut hole: usize, value: usize, less: &dyn Fn(usize, usize) -> bool) {
+    let (top, len) = (hole, v.len());
+    let mut second = hole;
+    while second < (len - 1) / 2 {
+        second = 2 * (second + 1);
+        if less(v[second], v[second - 1]) {
+            second -= 1;
         }
-        v.swap(y, z);
-        if c(v[y], v[x]) {
-            v.swap(x, y);
-        }
-        return true;
+        v[hole] = v[second];
+        hole = second;
     }
-    if c(v[z], v[y]) {
-        v.swap(x, z);
-        return true;
+    if len & 1 == 0 && second == (len - 2) / 2 {
+        second = 2 * (second + 1);
+        v[hole] = v[second - 1];
+        hole = second - 1;
     }
-    v.swap(x, y);
-    if c(v[z], v[y]) {
-        v.swap(y, z);
+    while hole > top && less(v[(hole - 1) / 2], value) {
+        v[hole] = v[(hole - 1) / 2];
+        hole = (hole - 1) / 2;
     }
-    true
+    v[hole] = value;
 }
 
-/// libc++'s `__selection_sort`.
-fn selection_sort(v: &mut [usize], first: usize, last: usize, c: &dyn Fn(usize, usize) -> bool) {
-    let mut f = first;
-    while f != last - 1 {
-        let mut min = f;
-        for i in f + 1..last {
-            if c(v[i], v[min]) {
-                min = i;
-            }
-        }
-        if min != f {
-            v.swap(f, min);
-        }
-        f += 1;
+/// libstdc++'s `std::nth_element` (`__introselect`), step for step, so
+/// that the elements on either side of the median, and their order, are
+/// the ones MuJoCo's compiler has.
+pub(super) fn nth_element(v: &mut [usize], nth: usize, less: &dyn Fn(usize, usize) -> bool) {
+    let (mut first, mut last) = (0, v.len());
+    if nth >= last {
+        return;
     }
-}
-
-/// libc++'s `std::nth_element` (`__nth_element`), step for step, so that
-/// an order that is not quite transitive splits as MuJoCo's compiler does.
-fn nth_element(v: &mut [usize], nth: usize, c: &dyn Fn(usize, usize) -> bool) {
-    let (mut first, mut last) = (0usize, v.len());
-    const LIMIT: usize = 7;
-    loop {
-        if nth == last {
+    let mut depth_limit = 2 * last.ilog2();
+    while last - first > 3 {
+        if depth_limit == 0 {
+            // __heap_select, then the greatest of the heap is the nth.
+            let len = nth + 1 - first;
+            if len >= 2 {
+                for parent in (0..=(len - 2) / 2).rev() {
+                    let value = v[first + parent];
+                    adjust_heap(&mut v[first..=nth], parent, value, less);
+                }
+            }
+            for i in nth + 1..last {
+                if less(v[i], v[first]) {
+                    let value = v[i];
+                    v[i] = v[first];
+                    adjust_heap(&mut v[first..=nth], 0, value, less);
+                }
+            }
+            v.swap(first, nth);
             return;
         }
-        let len = last - first;
-        match len {
-            0 | 1 => return,
-            2 => {
-                if c(v[last - 1], v[first]) {
-                    v.swap(first, last - 1);
-                }
-                return;
-            }
-            3 => {
-                sort3(v, first, first + 1, last - 1, c);
-                return;
-            }
-            _ => {}
-        }
-        if len <= LIMIT {
-            selection_sort(v, first, last, c);
-            return;
-        }
-        let mut m = first + len / 2;
-        let lm1 = last - 1;
-        let mut n_swaps = sort3(v, first, m, lm1, c) as u32;
-        let mut i = first;
-        let mut j = lm1;
-        let mut restart = false;
-        if !c(v[i], v[m]) {
-            // Guard for the downward search.
-            let mut found = false;
-            loop {
-                j -= 1;
-                if i == j {
-                    break;
-                }
-                if c(v[j], v[m]) {
-                    found = true;
-                    break;
-                }
-            }
-            if found {
-                v.swap(i, j);
-                n_swaps += 1;
+        depth_limit -= 1;
+        // __unguarded_partition_pivot: the median of three goes first.
+        let mid = first + (last - first) / 2;
+        let (a, b, c) = (first + 1, mid, last - 1);
+        let median = if less(v[a], v[b]) {
+            if less(v[b], v[c]) {
+                b
+            } else if less(v[a], v[c]) {
+                c
             } else {
-                i += 1;
-                j = last;
-                j -= 1;
-                if !c(v[first], v[j]) {
-                    loop {
-                        if i == j {
-                            return;
-                        } else if c(v[first], v[i]) {
-                            v.swap(i, j);
-                            n_swaps += 1;
-                            i += 1;
-                            break;
-                        }
-                        i += 1;
-                    }
-                }
-                if i == j {
-                    return;
-                }
-                loop {
-                    while !c(v[first], v[i]) {
-                        i += 1;
-                    }
-                    loop {
-                        j -= 1;
-                        if !c(v[first], v[j]) {
-                            break;
-                        }
-                    }
-                    if i >= j {
-                        break;
-                    }
-                    v.swap(i, j);
-                    n_swaps += 1;
-                    i += 1;
-                }
-                if nth < i {
-                    return;
-                }
-                first = i;
-                restart = true;
+                a
             }
-        }
-        if restart {
-            continue;
-        }
-        i += 1;
-        if i < j {
-            loop {
-                while c(v[i], v[m]) {
-                    i += 1;
-                }
-                loop {
-                    j -= 1;
-                    if c(v[j], v[m]) {
-                        break;
-                    }
-                }
-                if i >= j {
-                    break;
-                }
-                v.swap(i, j);
-                n_swaps += 1;
-                if m == i {
-                    m = j;
-                }
-                i += 1;
-            }
-        }
-        if i != m && c(v[m], v[i]) {
-            v.swap(i, m);
-            n_swaps += 1;
-        }
-        if nth == i {
-            return;
-        }
-        if n_swaps == 0 {
-            if nth < i {
-                let (mut jj, mut mm) = (first, first);
-                let sorted = loop {
-                    jj += 1;
-                    if jj == i {
-                        break true;
-                    }
-                    if c(v[jj], v[mm]) {
-                        break false;
-                    }
-                    mm = jj;
-                };
-                if sorted {
-                    return;
-                }
-            } else {
-                let (mut jj, mut mm) = (i, i);
-                let sorted = loop {
-                    jj += 1;
-                    if jj == last {
-                        break true;
-                    }
-                    if c(v[jj], v[mm]) {
-                        break false;
-                    }
-                    mm = jj;
-                };
-                if sorted {
-                    return;
-                }
-            }
-        }
-        if nth < i {
-            last = i;
+        } else if less(v[a], v[c]) {
+            a
+        } else if less(v[b], v[c]) {
+            c
         } else {
-            i += 1;
-            first = i;
+            b
+        };
+        v.swap(first, median);
+        let pivot = v[first];
+        let (mut lo, mut hi) = (first + 1, last);
+        let cut = loop {
+            while less(v[lo], pivot) {
+                lo += 1;
+            }
+            hi -= 1;
+            while less(pivot, v[hi]) {
+                hi -= 1;
+            }
+            if lo >= hi {
+                break lo;
+            }
+            v.swap(lo, hi);
+            lo += 1;
+        };
+        if cut <= nth {
+            first = cut;
+        } else {
+            last = cut;
         }
+    }
+    // __insertion_sort
+    for i in first + 1..last {
+        let value = v[i];
+        let mut j = i;
+        if less(value, v[first]) {
+            v.copy_within(first..i, first + 1);
+            j = first;
+        } else {
+            while less(value, v[j - 1]) {
+                v[j] = v[j - 1];
+                j -= 1;
+            }
+        }
+        v[j] = value;
     }
 }
 
@@ -454,9 +358,11 @@ fn point_box_dist_sq(p: V3, aabb: &[f64; 6]) -> f64 {
     d
 }
 
-/// Squared distance from `p` to a triangle, and the nearest point's
-/// barycentric coordinates (`pointTriDistSqWithUV`).
-fn point_tri(p: V3, v0: V3, v1: V3, v2: V3) -> (f64, f64, f64) {
+/// Squared distance from `p` to a triangle, the nearest point's
+/// barycentric coordinates and the feature it lies on — corner 0, 1, 2,
+/// the side from corner 0, 1, 2 to the next (3, 4, 5), or the inside (6)
+/// (`pointTriDistSqWithUV`, `TriangleFeature`).
+fn point_tri(p: V3, v0: V3, v1: V3, v2: V3) -> (f64, f64, f64, usize) {
     let ab = sub(v1, v0);
     let ac = sub(v2, v0);
     let ap = sub(p, v0);
@@ -464,13 +370,13 @@ fn point_tri(p: V3, v0: V3, v1: V3, v2: V3) -> (f64, f64, f64) {
     let d1 = d3(ab, ap);
     let d2 = d3(ac, ap);
     if d1 <= 0.0 && d2 <= 0.0 {
-        return (d3(ap, ap), 0.0, 0.0);
+        return (d3(ap, ap), 0.0, 0.0, 0);
     }
     let bp = sub(p, v1);
     let dd3 = d3(ab, bp);
     let d4 = d3(ac, bp);
     if dd3 >= 0.0 && d4 <= dd3 {
-        return (d3(bp, bp), 1.0, 0.0);
+        return (d3(bp, bp), 1.0, 0.0, 1);
     }
     let dist = |c: V3| {
         (p[0] - c[0]) * (p[0] - c[0])
@@ -481,26 +387,26 @@ fn point_tri(p: V3, v0: V3, v1: V3, v2: V3) -> (f64, f64, f64) {
     if vc <= 0.0 && d1 >= 0.0 && dd3 <= 0.0 {
         let u = d1 / (d1 - dd3);
         let c = [v0[0] + u * ab[0], v0[1] + u * ab[1], v0[2] + u * ab[2]];
-        return (dist(c), u, 0.0);
+        return (dist(c), u, 0.0, 3);
     }
     let cp = sub(p, v2);
     let d5 = d3(ab, cp);
     let d6 = d3(ac, cp);
     if d6 >= 0.0 && d5 <= d6 {
-        return (d3(cp, cp), 0.0, 1.0);
+        return (d3(cp, cp), 0.0, 1.0, 2);
     }
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
         let v = d2 / (d2 - d6);
         let c = [v0[0] + v * ac[0], v0[1] + v * ac[1], v0[2] + v * ac[2]];
-        return (dist(c), 0.0, v);
+        return (dist(c), 0.0, v, 5);
     }
     let va = dd3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - dd3) >= 0.0 && (d5 - d6) >= 0.0 {
         let w = (d4 - dd3) / ((d4 - dd3) + (d5 - d6));
         let bc = sub(v2, v1);
         let c = [v1[0] + w * bc[0], v1[1] + w * bc[1], v1[2] + w * bc[2]];
-        return (dist(c), 1.0 - w, w);
+        return (dist(c), 1.0 - w, w, 4);
     }
     let denom = 1.0 / (va + vb + vc);
     let u = vb * denom;
@@ -510,7 +416,59 @@ fn point_tri(p: V3, v0: V3, v1: V3, v2: V3) -> (f64, f64, f64) {
         v0[1] + u * ab[1] + v * ac[1],
         v0[2] + u * ab[2] + v * ac[2],
     ];
-    (dist(c), u, v)
+    (dist(c), u, v, 6)
+}
+
+/// Angle-weighted vertex normals and summed edge normals of a mesh
+/// (`MeshPseudonormals`; Bærentzen and Aanæs): they give the sign of the
+/// distance to a closest point on a shared corner or edge.
+pub struct Pseudonormals {
+    vertex: Vec<V3>,
+    edge: Vec<V3>,
+    /// The edge of each side of each face.
+    side: Vec<[usize; 3]>,
+}
+
+impl Pseudonormals {
+    pub fn new(vert: &[V3], faces: &[[usize; 3]]) -> Self {
+        let mut vertex = vec![[0.0; 3]; vert.len()];
+        let mut edge: Vec<V3> = Vec::new();
+        let mut side = vec![[0usize; 3]; faces.len()];
+        let mut edge_index: HashMap<(usize, usize), usize> = HashMap::new();
+        for (f, v) in faces.iter().enumerate() {
+            let p = [vert[v[0]], vert[v[1]], vert[v[2]]];
+            let e1 = sub(p[1], p[0]);
+            let e2 = sub(p[2], p[0]);
+            let normal = cross(e1, e2);
+            let length = dot(normal, normal).sqrt();
+            for k in 0..3 {
+                // Every side has an edge; a degenerate face adds no normal.
+                let (a, b) = (v[k], v[(k + 1) % 3]);
+                let key = (a.min(b), a.max(b));
+                let next_id = edge_index.len();
+                let id = *edge_index.entry(key).or_insert(next_id);
+                if id == edge.len() {
+                    edge.push([0.0; 3]);
+                }
+                side[f][k] = id;
+                if length == 0.0 {
+                    continue;
+                }
+                let next = p[(k + 1) % 3];
+                let prev = p[(k + 2) % 3];
+                let a = sub(next, p[k]);
+                let b = sub(prev, p[k]);
+                let weight = length.atan2(dot(a, b));
+                for i in 0..3 {
+                    vertex[v[k]][i] += weight * normal[i] / length;
+                }
+                for i in 0..3 {
+                    edge[id][i] += normal[i] / length;
+                }
+            }
+        }
+        Pseudonormals { vertex, edge, side }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -520,7 +478,7 @@ fn closest(
     faces: &[[usize; 3]],
     node: usize,
     p: V3,
-    best: &mut (f64, i32, f64, f64),
+    best: &mut (f64, i32, f64, f64, usize),
 ) {
     if point_box_dist_sq(p, &bvh.aabb[node]) >= best.0 {
         return;
@@ -530,9 +488,9 @@ fn closest(
         let fi = bvh.nodeid[node];
         if fi >= 0 {
             let f = faces[fi as usize];
-            let (d, u, v) = point_tri(p, vert[f[0]], vert[f[1]], vert[f[2]]);
+            let (d, u, v, feature) = point_tri(p, vert[f[0]], vert[f[1]], vert[f[2]]);
             if d < best.0 {
-                *best = (d, fi, u, v);
+                *best = (d, fi, u, v, feature);
             }
         }
         return;
@@ -546,25 +504,29 @@ fn closest(
 }
 
 /// Signed distance from `p` to the mesh: to its nearest triangle, negative
-/// behind it (`querySignedDistance`).
-pub fn signed_distance(bvh: &Bvh, vert: &[V3], faces: &[[usize; 3]], p: V3) -> f64 {
+/// behind it — behind the corner's or edge's pseudonormal when the nearest
+/// point is on one (`querySignedDistance`).
+pub fn signed_distance(bvh: &Bvh, vert: &[V3], faces: &[[usize; 3]], normals: &Pseudonormals, p: V3) -> f64 {
     if bvh.aabb.is_empty() {
         return 0.0;
     }
-    let mut best = (1e20, -1, 0.0, 0.0);
+    let mut best = (1e20, -1, 0.0, 0.0, 6);
     closest(bvh, vert, faces, 0, p, &mut best);
     let dist = best.0.sqrt();
     let mut sign = 1.0;
     if best.1 >= 0 {
         let f = faces[best.1 as usize];
         let (v0, v1, v2) = (vert[f[0]], vert[f[1]], vert[f[2]]);
-        let e1 = sub(v1, v0);
-        let e2 = sub(v2, v0);
-        let mut normal = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
+        let feature = best.4;
+        let normal = if feature <= 2 {
+            normals.vertex[f[feature]]
+        } else if feature <= 5 {
+            normals.edge[normals.side[best.1 as usize][feature - 3]]
+        } else {
+            let e1 = sub(v1, v0);
+            let e2 = sub(v2, v0);
+            cross(e1, e2)
+        };
         let (bu, bv) = (best.2, best.3);
         let c = [
             v0[0] + bu * (v1[0] - v0[0]) + bv * (v2[0] - v0[0]),
@@ -572,10 +534,7 @@ pub fn signed_distance(bvh: &Bvh, vert: &[V3], faces: &[[usize; 3]], p: V3) -> f
             v0[2] + bu * (v1[2] - v0[2]) + bv * (v2[2] - v0[2]),
         ];
         let u = sub(p, c);
-        let dot = u[0] * normal[0] + u[1] * normal[1] + u[2] * normal[2];
-        let len = normvec(&mut normal);
-        let eps = 1e-12 * len * dist;
-        sign = if dot > eps { 1.0 } else { -1.0 };
+        sign = if dot(u, normal) >= 0.0 { 1.0 } else { -1.0 };
     }
     sign * dist
 }
@@ -963,6 +922,7 @@ pub fn octree(
     let nv = b.vert.len();
     let mut coeffs = vec![0.0; nv];
     let mut done = vec![false; nv];
+    let normals = Pseudonormals::new(vert, faces);
     let mut queue = VecDeque::from([0usize]);
     while let Some(n) = queue.pop_front() {
         for j in 0..8 {
@@ -971,7 +931,7 @@ pub fn octree(
                 continue;
             }
             coeffs[v] = if b.hang[v].is_empty() {
-                signed_distance(bvh, vert, faces, b.vert[v])
+                signed_distance(bvh, vert, faces, &normals, b.vert[v])
             } else {
                 b.hang[v].iter().map(|&d| coeffs[d]).sum::<f64>() / b.hang[v].len() as f64
             };
@@ -1050,6 +1010,18 @@ mod tests {
             )
             .unwrap();
         }
-        std::fs::write("/tmp/rs_oct.txt", s).unwrap();
+        for (i, v) in mesh.vert.iter().enumerate() {
+            writeln!(s, "V {i} {:?} {:?} {:?}", v[0], v[1], v[2]).unwrap();
+        }
+        for (i, f) in mesh.faces.iter().enumerate() {
+            writeln!(s, "F {i} {} {} {}", f[0], f[1], f[2]).unwrap();
+        }
+        write!(s, "G").unwrap();
+        for x in super::super::sdf::geom_aabb(&m, gi) {
+            write!(s, " {x:?}").unwrap();
+        }
+        writeln!(s, " {:?}", m.geoms[gi].rbound).unwrap();
+        let out = std::env::var("SDF_OUT").unwrap_or_else(|_| "/tmp/rs_oct.txt".into());
+        std::fs::write(out, s).unwrap();
     }
 }

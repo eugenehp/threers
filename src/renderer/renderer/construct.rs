@@ -141,7 +141,9 @@ impl Renderer {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(super::super::light_clusters::MIN_BINDING_BYTES),
+                    min_binding_size: wgpu::BufferSize::new(
+                        super::super::light_clusters::MIN_BINDING_BYTES,
+                    ),
                 },
                 count: None,
             });
@@ -1906,8 +1908,8 @@ impl Renderer {
         // (`vs_wide_lines` / `fs_wide_lines`), opaque or blended, as points are.
         // Multisampled and opaque, a wide line's samples are each tested
         // (`fs_wide_lines_msaa`) where the shader may write the sample mask.
-        let wide_line_mask = super::super::caps::supports_storage_buffers(&device)
-            && super::sample_mask_is_cheap();
+        let wide_line_mask =
+            super::super::caps::supports_storage_buffers(&device) && super::sample_mask_is_cheap();
         let make_wide_line_pipeline =
             |fmt: wgpu::TextureFormat, blend: bool, samples: u32, label: &str| {
                 let fragment = if samples > 1 && !blend && wide_line_mask {
@@ -3867,6 +3869,11 @@ impl Renderer {
             geom_cache: IdentityKeyed::default(),
             frustum_culling: true,
             cull_stats: (0, 0),
+            index_swaps: 0,
+            #[cfg(feature = "occlusion")]
+            occlusion: None,
+            #[cfg(feature = "occlusion")]
+            occluded: 0,
             auto_instancing: false,
             batch_stats: (0, 0),
             batch_buffers: HashMap::new(),
@@ -3948,6 +3955,7 @@ impl Renderer {
             frame_buffer_for_bg,
             transmission_dummy_view: transmission_dummy.1,
             light_clusters,
+            vsm: Default::default(),
             light_stats: Default::default(),
             light_points: Vec::new(),
             light_spots: Vec::new(),

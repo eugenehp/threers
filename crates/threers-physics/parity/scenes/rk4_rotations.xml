@@ -1,0 +1,32 @@
+<mujoco model="rk4_rotations">
+  <!-- Runge-Kutta steps of free and ball joints that spin fast, and of actuators with states. -->
+  <option integrator="RK4" timestep="0.005"/>
+  <worldbody>
+    <body name="b1" pos="0 0 1">
+      <freejoint/>
+      <geom type="box" size=".05 .1 .2"/>
+      <site name="top" pos="0 0 .2"/>
+    </body>
+    <body name="b2" pos="1 0 1">
+      <joint name="ball" type="ball" damping=".01"/>
+      <geom type="capsule" size=".03" fromto="0 0 0 .2 .1 -.2"/>
+      <body name="b3" pos=".2 .1 -.2">
+        <joint name="hinge" axis="0 1 0" damping=".05"/>
+        <geom type="capsule" size=".02" fromto="0 0 0 0 0 -.3"/>
+        <site name="tip" pos="0 0 -.3"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <intvelocity joint="hinge" kp="3" ctrlrange="-40 40" actrange="-100 100"/>
+    <general joint="hinge" dyntype="filter" dynprm=".05" gainprm=".2"/>
+  </actuator>
+  <sensor>
+    <framequat objtype="site" objname="top"/>
+    <gyro site="tip"/>
+    <accelerometer site="tip"/>
+  </sensor>
+  <keyframe>
+    <key qpos="0 0 1 1 0 0 0 1 0 0 0 0" qvel=".3 0 2 9 1 25 4 12 2 0"/>
+  </keyframe>
+</mujoco>

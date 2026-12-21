@@ -1,0 +1,42 @@
+<mujoco model="diag_exact">
+  <!-- Every row's inverse inertia worked out from the mass matrix rather
+       than estimated (`diagexact`): joint limits, friction loss, a tendon,
+       an anchor and contacts of every dimension, elliptic cones, Newton. -->
+  <option timestep="0.002" cone="elliptic" solver="Newton"><flag diagexact="enable"/></option>
+  <default>
+    <geom solref="0.01 1" friction="0.7 0.02 0.001"/>
+  </default>
+  <worldbody>
+    <geom type="plane" size="2 2 0.1"/>
+    <body name="b1" pos="0 0 0.14" euler="5 10 0">
+      <freejoint/>
+      <geom type="box" size="0.1 0.12 0.08" condim="4"/>
+      <body name="b2" pos="0.15 0 0.05">
+        <joint name="hinge" axis="0 1 0" range="-40 20" frictionloss="0.2" damping="0.02"/>
+        <geom type="capsule" size="0.03" fromto="0 0 0 0.25 0 0.1"/>
+        <body name="tip" pos="0.25 0 0.1">
+          <joint type="ball" range="0 30"/>
+          <geom type="capsule" size="0.02" fromto="0 0 0 0.1 0.05 -0.1" condim="6"/>
+        </body>
+      </body>
+    </body>
+    <body name="arm" pos="-0.4 0 0.5">
+      <joint name="a" axis="0 1 0" armature="0.01"/>
+      <geom type="capsule" size="0.03" fromto="0 0 0 0.2 0 0"/>
+      <body name="fore" pos="0.2 0 0">
+        <joint name="b" axis="0 1 0.1"/>
+        <geom type="capsule" size="0.025" fromto="0 0 0 0.2 0 0"/>
+      </body>
+    </body>
+    <body name="ball" pos="-0.1 0.05 0.75">
+      <freejoint/>
+      <geom type="sphere" size="0.06" condim="3"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <fixed name="pull" limited="true" range="-0.5 0.3" frictionloss="0.1"><joint joint="a" coef="1"/><joint joint="b" coef="-0.5"/></fixed>
+  </tendon>
+  <equality>
+    <connect body1="fore" anchor="0.2 0 0" body2="world"/>
+  </equality>
+</mujoco>

@@ -232,6 +232,8 @@ impl App {
     /// A negative or non-finite `delta` counts as zero, since one bad timestamp
     /// should not poison the accumulator for the rest of the session.
     pub fn frame(&mut self, delta: f64) {
+        threers::profiler::frame();
+        let _frame = threers::profiler::scope("game frame");
         self.record_frame(delta);
         crate::tuning::watch_tuning(&mut self.world);
         if let Some(hud) = self.world.get_resource_mut::<Hud>() {

@@ -64,3 +64,7 @@ assert_eq!(uniforms.len(), kernel.params_size());
 The crate has no dependency on wgpu: it produces shader text and buffer
 contents, and the caller creates the pipeline. `gpu`'s module documentation
 lists the bindings.
+
+## Example
+
+`cargo run -p threers-vfx --example fountain` draws a fountain in the terminal, or with `-- --wgsl` prints its compute shader.

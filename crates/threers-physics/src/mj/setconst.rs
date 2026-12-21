@@ -7,13 +7,145 @@ use super::math::*;
 use super::model::*;
 use super::{smooth, Data};
 
+/// The tolerance of frame comparison (`kSameFrameEps`).
+const SAME_FRAME_EPS: f64 = 1e-6;
+
+/// `mjtSameFrame`.
+pub const SAMEFRAME_NONE: u8 = 0;
+pub const SAMEFRAME_BODY: u8 = 1;
+pub const SAMEFRAME_INERTIA: u8 = 2;
+pub const SAMEFRAME_BODYROT: u8 = 3;
+pub const SAMEFRAME_INERTIAROT: u8 = 4;
+
+fn is_null_vec3(v: V3) -> bool {
+    v[0].abs() < SAME_FRAME_EPS && v[1].abs() < SAME_FRAME_EPS && v[2].abs() < SAME_FRAME_EPS
+}
+
+/// Near the identity, either cover.
+fn is_null_quat(q: Q4) -> bool {
+    let plus = (q[0] - 1.0).abs() < SAME_FRAME_EPS
+        && q[1].abs() < SAME_FRAME_EPS
+        && q[2].abs() < SAME_FRAME_EPS
+        && q[3].abs() < SAME_FRAME_EPS;
+    let minus = (q[0] + 1.0).abs() < SAME_FRAME_EPS
+        && q[1].abs() < SAME_FRAME_EPS
+        && q[2].abs() < SAME_FRAME_EPS
+        && q[3].abs() < SAME_FRAME_EPS;
+    plus || minus
+}
+
+/// Near equal, either cover.
+fn is_same_quat(q1: Q4, q2: Q4) -> bool {
+    let plus = (0..4).all(|k| (q1[k] - q2[k]).abs() < SAME_FRAME_EPS);
+    let minus = (0..4).all(|k| (q1[k] + q2[k]).abs() < SAME_FRAME_EPS);
+    plus || minus
+}
+
+fn is_same_vec3(v1: V3, v2: V3) -> bool {
+    (0..3).all(|k| (v1[k] - v2[k]).abs() < SAME_FRAME_EPS)
+}
+
+/// A geom's or site's frame against its body's and the body's inertial
+/// frame (`childSameframe`).
+fn child_sameframe(pos: V3, quat: Q4, ipos: V3, iquat: Q4) -> u8 {
+    if is_null_vec3(pos) && is_null_quat(quat) {
+        SAMEFRAME_BODY
+    } else if is_null_quat(quat) {
+        SAMEFRAME_BODYROT
+    } else if is_same_vec3(pos, ipos) && is_same_quat(quat, iquat) {
+        SAMEFRAME_INERTIA
+    } else if is_same_quat(quat, iquat) {
+        SAMEFRAME_INERTIAROT
+    } else {
+        SAMEFRAME_NONE
+    }
+}
+
+/// `setSameframe`: which inertial, geom and site frames coincide with
+/// their body's (or its inertial) frame within `kSameFrameEps`.
+fn set_sameframe(m: &mut Model) {
+    m.body_sameframe = vec![SAMEFRAME_BODY; m.bodies.len()];
+    for i in 1..m.bodies.len() {
+        let b = &m.bodies[i];
+        m.body_sameframe[i] = if is_null_vec3(b.ipos) && is_null_quat(b.iquat) {
+            SAMEFRAME_BODY
+        } else if is_null_quat(b.iquat) {
+            SAMEFRAME_BODYROT
+        } else {
+            SAMEFRAME_NONE
+        };
+    }
+    m.geom_sameframe = m
+        .geoms
+        .iter()
+        .map(|g| {
+            let b = &m.bodies[g.body];
+            child_sameframe(g.pos, g.quat, b.ipos, b.iquat)
+        })
+        .collect();
+    m.site_sameframe = m
+        .sites
+        .iter()
+        .map(|s| {
+            let b = &m.bodies[s.body];
+            child_sameframe(s.pos, s.quat, b.ipos, b.iquat)
+        })
+        .collect();
+}
+
+/// The dofs a tendon's Jacobian has columns for, ascending: a fixed
+/// tendon's joints, or the dofs of a spatial one's bodies below their
+/// lowest common ancestor (`makeTendonSparse`).
+fn tendon_cols(m: &Model, t: &Tendon) -> Vec<usize> {
+    let mut cols: Vec<usize> = Vec::new();
+    let bodies = || {
+        t.wraps.iter().filter_map(|w| match *w {
+            Wrap::Site(s) => Some(m.sites[s].body),
+            Wrap::Geom { geom, .. } | Wrap::Spool { geom, .. } => Some(m.geoms[geom].body),
+            Wrap::Joint { .. } | Wrap::Pulley(_) => None,
+        })
+    };
+    if t.spatial {
+        let lca = bodies()
+            .reduce(|mut a, mut b| {
+                while a != b {
+                    if a > b {
+                        a = m.bodies[a].parent;
+                    } else {
+                        b = m.bodies[b].parent;
+                    }
+                }
+                a
+            })
+            .unwrap_or(0);
+        for mut b in bodies() {
+            while b > lca {
+                let body = &m.bodies[b];
+                cols.extend(body.dofadr..body.dofadr + body.dofnum);
+                b = body.parent;
+            }
+        }
+    } else {
+        cols.extend(t.wraps.iter().filter_map(|w| match *w {
+            Wrap::Joint { dof, .. } => Some(dof),
+            _ => None,
+        }));
+    }
+    cols.sort_unstable();
+    cols.dedup();
+    cols
+}
+
 pub fn set_const(m: &mut Model) {
     let nv = m.nv;
+    set_sameframe(m);
+    m.ten_cols = m.tendons.iter().map(|t| tendon_cols(m, t)).collect();
     let mut d = Data::new_plain(m);
     d.qpos = m.qpos0.clone();
     smooth::kinematics(m, &mut d);
     smooth::com_pos(m, &mut d);
     smooth::camlight(m, &mut d, true);
+    super::tendon::set_spool0(m, &d);
     // Cameras' offsets from their bodies and targets, and their frames,
     // at the reference pose.
     for i in 0..m.cameras.len() {
@@ -77,25 +209,6 @@ pub fn set_const(m: &mut Model) {
             size[i] = size[i].max(geom.rbound + norm(sub(d.xipos[i], d.geom_xpos[g])));
         }
     }
-    for s in size.iter_mut().skip(1) {
-        *s = s.max(1e-5);
-    }
-    m.dof_length = (0..nv)
-        .map(|i| {
-            let j = &m.joints[m.dofs[i].jnt];
-            let rot = match j.ty {
-                JointType::Ball | JointType::Hinge => true,
-                JointType::Free => i - j.dofadr >= 3,
-                JointType::Slide => false,
-            };
-            if rot {
-                size[m.dofs[i].body]
-            } else {
-                1.0
-            }
-        })
-        .collect();
-
     if nv > 0 {
         m.meaninertia = (0..nv).map(|i| d.m[i * nv + i]).sum::<f64>() / nv as f64;
     }
@@ -117,7 +230,7 @@ pub fn set_const(m: &mut Model) {
         let mut a = vec![0.0; n * n];
         for r in 0..n {
             for c in 0..n {
-                a[r * n + c] = (0..nv).map(|k| rows[r * nv + k] * x[c * nv + k]).sum();
+                a[r * n + c] = mj_dot(&rows[r * nv..(r + 1) * nv], &x[c * nv..(c + 1) * nv], nv);
             }
         }
         a
@@ -140,6 +253,10 @@ pub fn set_const(m: &mut Model) {
     }
     for j in 0..m.joints.len() {
         let (ty, id) = (m.joints[j].ty, m.joints[j].dofadr);
+        if m.body_simple[m.joints[j].body] == 2 {
+            m.dofs[id].invweight0 = 1.0 / m.bodies[m.joints[j].body].mass.max(MINVAL);
+            continue;
+        }
         let n = ty.nv();
         let mut rows = vec![0.0; n * nv];
         for k in 0..n {
@@ -167,7 +284,42 @@ pub fn set_const(m: &mut Model) {
     // Flexes: rest lengths and edge weights.
     super::flex::kinematics(m, &mut d);
     super::flex::set_const(m, &d, &minv_dot);
-    super::efm::set_const(m, &d);
+    // A flex's bodies reach along its edges, or to its cage's other nodes.
+    for f in &m.flexes {
+        if f.order > 0 {
+            for &b1 in &f.nodebody {
+                for &b2 in &f.nodebody {
+                    size[b1] = size[b1].max(norm(sub(d.xpos[b1], d.xpos[b2])));
+                }
+            }
+            continue;
+        }
+        for (e, l) in f.edges.iter().zip(&f.edge_length0) {
+            for v in e {
+                let b = f.vertbody[*v];
+                size[b] = size[b].max(*l);
+            }
+        }
+    }
+    for s in size.iter_mut().skip(1) {
+        *s = s.max(1e-5);
+    }
+    m.dof_length = (0..nv)
+        .map(|i| {
+            let j = &m.joints[m.dofs[i].jnt];
+            let rot = match j.ty {
+                JointType::Ball | JointType::Hinge => true,
+                JointType::Free => i - j.dofadr >= 3,
+                JointType::Slide => false,
+            };
+            if rot {
+                size[m.dofs[i].body]
+            } else {
+                1.0
+            }
+        })
+        .collect();
+    super::efm::set_const(m);
     for t in 0..m.tendons.len() {
         m.tendons[t].length0 = d.ten_length[t];
         if nv > 0 {
@@ -183,15 +335,16 @@ pub fn set_const(m: &mut Model) {
             if nv > 0 {
                 let mut x = d.actuator_moment[(o + r) * nv..(o + r + 1) * nv].to_vec();
                 smooth::solve_m(m, &d, &mut x);
-                m.actuators[a].acc0s[r] = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+                m.actuators[a].acc0s[r] = mj_dot(&x, &x, nv).sqrt();
             }
         }
         m.actuators[a].length0 = m.actuators[a].length0s[0];
         m.actuators[a].acc0 = m.actuators[a].acc0s[0];
     }
-    // `dampratio`: a positive `biasprm[2]` on a position-like servo is a
-    // ratio of critical damping against the inertia its transmission
-    // reflects (`dof_M0` over the moment squared).
+    // `dampratio` (`setDampRatio`): a positive `biasprm[2]` on a
+    // position-like servo is a ratio of critical damping against the
+    // inertia its transmission reflects, `1 / (J M⁻¹ Jᵀ)` averaged over
+    // the actuator's force outputs.
     for a in 0..m.actuators.len() {
         let act = &m.actuators[a];
         let pid = matches!(act.gain, Gain::Pid(_));
@@ -203,12 +356,18 @@ pub fn set_const(m: &mut Model) {
             continue;
         }
         let mut mass = 0.0;
-        let o = act.outadr;
-        for k in 0..nv {
-            let trn = d.actuator_moment[o * nv + k].abs();
-            let trn2 = trn * trn;
-            if trn2 > MINVAL {
-                mass += m.dof_m0[k] / trn2;
+        if nv > 0 {
+            let (o, n) = (act.outadr, act.outnum);
+            let mut w = 0.0;
+            for r in 0..n {
+                let moment = &d.actuator_moment[(o + r) * nv..(o + r + 1) * nv];
+                let mut x = moment.to_vec();
+                smooth::solve_m(m, &d, &mut x);
+                w += mj_dot(moment, &x, nv);
+            }
+            w /= n as f64;
+            if w > MINVAL {
+                mass = 1.0 / w;
             }
         }
         let kp = match act.gain {
@@ -233,7 +392,7 @@ pub fn set_const(m: &mut Model) {
                 let l = mat_t_vec(&d.xmat[b2], sub(p, d.xpos[b2]));
                 e.data[3..6].copy_from_slice(&l);
             }
-            EqType::Weld => {
+            EqType::Weld if e.data[11] != 0.0 => {
                 let a = [e.data[0], e.data[1], e.data[2]];
                 let p = add(mat_vec(&d.xmat[b2], a), d.xpos[b2]);
                 let l = mat_t_vec(&d.xmat[b1], sub(p, d.xpos[b1]));
@@ -243,61 +402,6 @@ pub fn set_const(m: &mut Model) {
             }
             _ => {}
         }
-    }
-    // Cables: stiffness from each body's first geom, rest curvature and
-    // spacing from the model's pose (the plugin's `Cable::Cable`).
-    for c in 0..m.cables.len() {
-        let bodies = m.cables[c].bodies.clone();
-        let (g_mod, e_mod, flat) = (m.cables[c].twist, m.cables[c].bend, m.cables[c].flat);
-        let mut stiffness = Vec::new();
-        let mut omega0 = Vec::new();
-        for (k, &b) in bodies.iter().enumerate() {
-            let body = &m.bodies[b];
-            let has_prev = k > 0;
-            if has_prev && !flat {
-                let j = &m.joints[body.jntadr + body.jntnum - 1];
-                let qadr = j.qposadr;
-                let q = [
-                    m.qpos0[qadr],
-                    m.qpos0[qadr + 1],
-                    m.qpos0[qadr + 2],
-                    m.qpos0[qadr + 3],
-                ];
-                omega0.push(sub_quat(body.quat, q));
-            } else {
-                omega0.push([0.0; 3]);
-            }
-            let geom = m.geoms.iter().find(|g| g.body == b);
-            let (jj, iy, iz) = match geom {
-                Some(g) if matches!(g.ty, GeomType::Cylinder | GeomType::Capsule) => {
-                    let r4 = g.size[0].powi(4);
-                    (
-                        std::f64::consts::PI * r4 / 2.0,
-                        std::f64::consts::PI * r4 / 4.0,
-                        std::f64::consts::PI * r4 / 4.0,
-                    )
-                }
-                Some(g) if g.ty == GeomType::Box => {
-                    let (h, w) = (g.size[1], g.size[2]);
-                    let (a, bb) = (h.max(w), h.min(w));
-                    (
-                        a * bb.powi(3)
-                            * (16.0 / 3.0 - 3.36 * bb / a * (1.0 - bb.powi(4) / a.powi(4) / 12.0)),
-                        (2.0 * w).powi(3) * 2.0 * h / 12.0,
-                        (2.0 * h).powi(3) * 2.0 * w / 12.0,
-                    )
-                }
-                _ => (0.0, 0.0, 0.0),
-            };
-            let spacing = if has_prev {
-                norm(sub(d.xpos[b], d.xpos[bodies[k - 1]]))
-            } else {
-                0.0
-            };
-            stiffness.push([jj * g_mod, iy * e_mod, iz * e_mod, spacing]);
-        }
-        m.cables[c].stiffness = stiffness;
-        m.cables[c].omega0 = omega0;
     }
     // Tendon springs with no rest length rest where they are at qpos_spring.
     if m.tendons.iter().any(|t| t.lengthspring[0] < 0.0) {

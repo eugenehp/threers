@@ -130,6 +130,13 @@ struct WgpuWindow {
     present_modes: Vec<wgpu::PresentMode>,
     device: Arc<wgpu::Device>,
     renderer: Renderer,
+    /// To make the surface again after the system took it (Android, when the
+    /// app goes to the background).
+    instance: wgpu::Instance,
+    window: Arc<Window>,
+    /// Between [`WindowRenderer::suspend`] and [`WindowRenderer::resume`]:
+    /// the surface is gone, so nothing is drawn.
+    suspended: bool,
     /// Held exclusively while reconfiguring, so a
     /// [`ViewProducer`](super::ViewProducer) on another thread is never
     /// submitting meanwhile.
@@ -267,6 +274,56 @@ impl WindowRenderer {
             backend: Backend::Metal(Box::new(m)),
             size,
         })
+    }
+
+    /// The system has taken the window's surface away (winit's `Suspended`:
+    /// on Android, the app went to the background). Frames draw nothing until
+    /// [`resume`](Self::resume). The device and everything uploaded stay.
+    pub fn suspend(&mut self) {
+        match &mut self.backend {
+            #[cfg(winit_window)]
+            Backend::Wgpu(w) => w.suspended = true,
+            #[cfg(metal_backend)]
+            Backend::Metal(_) => {}
+        }
+    }
+
+    /// Makes the surface again after [`suspend`](Self::suspend) (winit's
+    /// `Resumed`). Nothing to do if it was never suspended.
+    ///
+    /// # Errors
+    ///
+    /// If the window has no surface to give yet.
+    pub fn resume(&mut self) -> Result<(), String> {
+        match &mut self.backend {
+            #[cfg(winit_window)]
+            Backend::Wgpu(w) if w.suspended => {
+                w.surface = w
+                    .instance
+                    .create_surface(w.window.clone())
+                    .map_err(|e| format!("surface: {e}"))?;
+                // A new surface can come back at a size of its own.
+                let size = w.window.inner_size();
+                w.config.width = size.width.max(1);
+                w.config.height = size.height.max(1);
+                w.configure();
+                w.renderer.resize(w.config.width, w.config.height);
+                self.size = (w.config.width, w.config.height);
+                w.suspended = false;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether frames are drawing nothing for want of a surface.
+    pub fn suspended(&self) -> bool {
+        match &self.backend {
+            #[cfg(winit_window)]
+            Backend::Wgpu(w) => w.suspended,
+            #[cfg(metal_backend)]
+            Backend::Metal(_) => false,
+        }
     }
 
     /// New drawable size in physical pixels (winit's `Resized`); no-op when
@@ -773,7 +830,7 @@ impl WgpuWindow {
         desc.backends = wgpu::Backends::PRIMARY;
         let instance = wgpu::Instance::new(desc);
         let surface = instance
-            .create_surface(window)
+            .create_surface(window.clone())
             .map_err(|e| format!("surface: {e}"))?;
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -847,6 +904,9 @@ impl WgpuWindow {
             present_modes: caps.present_modes.clone(),
             device,
             renderer,
+            instance,
+            window,
+            suspended: false,
             gate: super::SubmitGate::new(),
         })
     }
@@ -938,6 +998,9 @@ impl WgpuWindow {
     /// when the surface asks for it).
     fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture as Acquired;
+        if self.suspended {
+            return None;
+        }
         match self.surface.get_current_texture() {
             Acquired::Success(f) => Some(f),
             // Usable now; the window changed under it, so fit the next one.

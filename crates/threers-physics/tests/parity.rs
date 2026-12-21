@@ -337,6 +337,17 @@ impl Outcome {
         }
     }
 
+    /// What went past the scene's bound: qpos itself, or, as rates and
+    /// forces are larger than positions, a thousand times it for qvel and
+    /// the sensors.
+    fn past_bound(&self) -> Option<String> {
+        let b = self.bound?;
+        [("qpos", self.qpos, b), ("qvel", self.qvel, 1e3 * b), ("sensors", self.sensors, 1e3 * b)]
+            .into_iter()
+            .find(|(_, x, b)| !(x <= b))
+            .map(|(what, x, b)| format!("{} {what}: {x:.3e} > {b:.0e}", self.name))
+    }
+
     /// Fold in one frame: qpos error, qvel and sensor differences.
     fn record(&mut self, t: f64, qpos: f64, qvel: f64, sensors: f64) {
         let e = if qpos.is_finite() {
@@ -674,8 +685,8 @@ fn parity_with_mujoco() {
     failed.extend(
         outcomes
             .iter()
-            .filter(|o| o.engine == "joint-space" && o.bound.is_some_and(|b| !(o.qpos <= b)))
-            .map(|o| format!("{}: {:.3e} > {:.0e}", o.name, o.qpos, o.bound.unwrap())),
+            .filter(|o| o.engine == "joint-space")
+            .filter_map(Outcome::past_bound),
     );
     assert!(failed.is_empty(), "past their bounds: {failed:?}");
 }
@@ -731,9 +742,7 @@ fn mjb_with_mujoco() {
         if !(o.bodies.0 <= 1e-4) {
             failed.push(format!("{} masses: {:.3e} in {}", o.name, o.bodies.0, o.bodies.1));
         }
-        if o.bound.is_some_and(|b| !(o.qpos <= b)) {
-            failed.push(format!("{}: {:.3e} > {:.0e}", o.name, o.qpos, o.bound.unwrap()));
-        }
+        failed.extend(o.past_bound());
     }
     println!("{ran} MJB models run");
     assert!(failed.is_empty(), "MJB past their bounds: {failed:?}");
@@ -744,6 +753,11 @@ fn mjb_with_mujoco() {
 /// engine's contacts after each step to `/tmp/rs_contacts.txt`, in the
 /// format of `mjref scene.xml contacts steps out.txt`, and its state to
 /// `/tmp/rs_state.txt` (`mjref scene.xml state steps out.txt`).
+/// With `PARITY_REPLAY=path` to such a state file of MuJoCo's, each step
+/// takes MuJoCo's qpos and qvel instead of stepping: the contacts are then
+/// this engine's at MuJoCo's states, whatever came before.
+/// With `PARITY_LIGHT=1` the state file holds qpos and qvel alone
+/// (`mjref scene.xml light steps out.txt`), for large models.
 #[test]
 #[ignore]
 fn dump_contacts() {
@@ -757,8 +771,11 @@ fn dump_contacts() {
         bound: None,
         mj_only: true,
     };
-    let robot = load(&scene);
-    let model = Model::compile(&robot).unwrap();
+    // (`PARITY_MJB`: the model as MuJoCo compiled it, the loader left out.)
+    let model = match std::env::var("PARITY_MJB") {
+        Ok(path) => threers_physics::mj::mjb::load(&std::fs::read(path).unwrap()).unwrap(),
+        Err(_) => Model::compile(&load(&scene)).unwrap(),
+    };
     let mut data = Data::new(&model);
     if !model.keyframes.is_empty() {
         data.reset_to_keyframe(&model, 0);
@@ -766,15 +783,73 @@ fn dump_contacts() {
     let mut out = String::new();
     let mut state = String::new();
     let set_ctrl = |data: &mut Data| set_ctrl(&model, data);
+    let light = std::env::var_os("PARITY_LIGHT").is_some();
+    let replay: Option<Vec<(Vec<f64>, Vec<f64>)>> = std::env::var("PARITY_REPLAY").ok().map(|path| {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut rows = vec![(Vec::new(), Vec::new()); steps + 1];
+        for line in text.lines() {
+            let mut it = line.split(' ');
+            let (Some(s), Some(name)) = (it.next(), it.next()) else { continue };
+            let s: usize = s.parse().unwrap();
+            if s > steps {
+                continue;
+            }
+            let vals: Vec<f64> = it.map(|v| v.parse().unwrap()).collect();
+            match name {
+                "qpos" => rows[s].0 = vals,
+                "qvel" => rows[s].1 = vals,
+                _ => {}
+            }
+        }
+        rows
+    });
     for s in 0..=steps {
-        if s > 0 {
+        if let Some(rows) = &replay {
+            data.qpos.copy_from_slice(&rows[s].0);
+            data.qvel.copy_from_slice(&rows[s].1);
+        } else if s > 0 {
             set_ctrl(&mut data);
             data.step(&model);
         }
         set_ctrl(&mut data);
         data.forward(&model);
+        if light {
+            for (name, vals) in [("qpos", &data.qpos), ("qvel", &data.qvel)] {
+                write!(state, "{s} {name}").unwrap();
+                for v in vals {
+                    write!(state, " {v:e}").unwrap();
+                }
+                state.push('\n');
+            }
+            continue;
+        }
         state += &format!("{s} niter {}\n", data.solver_niter);
+        let nv = model.nv;
+        let mut qm = Vec::new();
+        for i in 0..nv {
+            for j in 0..=i {
+                qm.push(data.m[i * nv + j]);
+            }
+        }
+        let flat = |v: &[f64]| v.to_vec();
+        let xpos: Vec<f64> = data.xpos.iter().flat_map(|v| flat(v)).collect();
+        let xquat: Vec<f64> = data.xquat.iter().flat_map(|v| flat(v)).collect();
+        let xipos: Vec<f64> = data.xipos.iter().flat_map(|v| flat(v)).collect();
+        let ximat: Vec<f64> = data.ximat.iter().flat_map(|v| flat(v)).collect();
+        let cinert: Vec<f64> = data.cinert.iter().flat_map(|v| flat(v)).collect();
+        let cdof: Vec<f64> = data.cdof.iter().flat_map(|v| flat(v)).collect();
+        let geom_xmat: Vec<f64> = data.geom_xmat.iter().flat_map(|v| flat(v)).collect();
         for (name, vals) in [
+            ("xpos", &xpos),
+            ("xquat", &xquat),
+            ("xipos", &xipos),
+            ("ximat", &ximat),
+            ("cinert", &cinert),
+            ("cdof", &cdof),
+            ("geom_xmat", &geom_xmat),
+            ("qfrc_bias", &data.qfrc_bias),
+            ("qfrc_smooth", &data.qfrc_smooth),
+            ("qM", &qm),
             ("qpos", &data.qpos),
             ("qvel", &data.qvel),
             ("qacc", &data.qacc),
@@ -798,6 +873,16 @@ fn dump_contacts() {
             }
             state += "\n";
         }
+        for (name, vals) in [
+            ("geom_xpos", data.geom_xpos.as_flattened()),
+            ("geom_xmat", data.geom_xmat.as_flattened()),
+        ] {
+            state += &format!("{s} {name}");
+            for v in vals.iter() {
+                state += &format!(" {v:e}");
+            }
+            state += "\n";
+        }
         for c in &data.contacts {
             out += &format!(
                 "{s} {} {} {:e} {:e} {:e} {:e} {:e} {:e} {:e}\n",
@@ -813,23 +898,10 @@ fn dump_contacts() {
             );
         }
     }
-    std::fs::write("/tmp/rs_contacts.txt", out).unwrap();
-    // TEMPBVH
-    if let Ok(fs) = std::env::var("PARITY_FLEXBVH") {
-        let fi: usize = fs.parse().unwrap();
-        data.forward(&model);
-        let b = &model.flexes[fi].bvh;
-        let mut t = String::new();
-        for i in 0..b.nodeid.len() {
-            let a = data.flex_bvh[fi][i];
-            t += &format!(
-                "{i} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
-                b.child[i][0], b.child[i][1], b.nodeid[i], a[0], a[1], a[2], a[3], a[4], a[5]
-            );
-        }
-        std::fs::write("/tmp/rs_bvh.txt", t).unwrap();
-    }
-    std::fs::write("/tmp/rs_state.txt", state).unwrap();
+    // `PARITY_DUMP_DIR` moves both files out of /tmp.
+    let dir = std::env::var("PARITY_DUMP_DIR").unwrap_or_else(|_| "/tmp".into());
+    std::fs::write(format!("{dir}/rs_contacts.txt"), out).unwrap();
+    std::fs::write(format!("{dir}/rs_state.txt"), state).unwrap();
 }
 
 /// Inverse dynamics against MuJoCo: after each step, forward then

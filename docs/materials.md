@@ -146,6 +146,7 @@ and spot light with `cast_shadow` set casts shadows, up to sixteen at once.
 | `bias`, `normal_bias` | Depth and surface-normal offsets against shadow acne. |
 | `radius` | How soft a filtered edge is: the radius, in texels, it is filtered over. 1 (the default) anti-aliases, larger values give a penumbra, 0 is one comparison. |
 | `cascades`, `cascade_distance`, `cascade_split` | Cascaded shadow maps for a directional light: 2–4 maps over the camera's view out to `cascade_distance`, fine near the camera and coarse far off, in place of the fixed cube. |
+| `virtual_map` | `Some(VirtualShadow { levels, first_extent, resolution_bias })`: a virtual shadow map for a directional light, in place of all three ways above of placing its map. See below. |
 | `light_size` | The light's size for PCSS: world units for point and spot lights, radians for a directional one. |
 | `filter` | This light's filter, in place of the renderer's. |
 
@@ -173,6 +174,46 @@ mean blocker depth comes from integrating that. `tests/shadow_types.rs`
 checks the filters' order of edge width, PCSS's hardening toward contact,
 and that four cascades put a small shadow near the camera where a tightly
 fitted map does when one map stretched over the whole reach loses it.
+
+**Virtual shadow maps.** Cascades spread a fixed number of texels over
+everything in view. A virtual shadow map gives each point texels about the size
+of the pixel it is seen through, near or far, by drawing only the parts of a
+much larger map that the picture looks at:
+
+```rust
+sun.cast_shadow = true;
+sun.shadow.virtual_map = Some(VirtualShadow::default());
+```
+
+The map is a stack of levels, each 4032² texels and twice as wide as the one
+before, cut into pages of 128². The pages under what the camera sees are kept
+in one map of `map_size` (at least 2048²; 1024 pages at 4096²). A page is
+drawn again only when a caster over it changes, so a still scene draws none, a
+moving camera draws the few that come into view, and a moving object draws its
+own. Instances are told apart: moving one tree of a forest redraws that tree's
+pages.
+
+![An avenue in four cascades, above, and a virtual shadow map, below](images/virtual_shadows.jpg)
+
+*`cargo run --release --example virtual_shadows`: four cascades of 2048²
+above, a virtual map in one of 2048² below.*
+
+- `Renderer::supports_virtual_shadows` says whether the device can: it takes
+  what clustered lights take, so not in a browser. There, and on the Metal
+  backend, the light draws the ordinary shadow its other settings describe.
+  So does a `ShaderMaterial` or a particle that reads it; a scene with either
+  draws the ordinary maps as well as the pages.
+- Four lights a frame can have one. Point and spot lights do not.
+- `Renderer::virtual_shadow_stats` counts the pages needed and drawn. If
+  `coarsened` is not 0 the pages did not fit and every shadow was drawn that
+  many levels coarser: raise `map_size` or `resolution_bias`.
+- A PCSS penumbra is at most 64 texels wide, so a very soft one wants a
+  `resolution_bias` of 1 or 2.
+- The pages needed come from the boxes round what receives a shadow, not from
+  what is visible, so those behind a wall are drawn too. A caster the renderer
+  cannot bound (one with morph targets, or a `ShaderMaterial` that casts
+  through its own vertex stage) counts as over every page: when it moves,
+  they are all drawn again.
 
 **Storage.** Each casting light owns a shadow record (its kind, layers,
 matrices, biases and filter) and names it in its own colour's alpha, so
@@ -226,6 +267,22 @@ harmonics — twelve numbers — so a whole volume of up to 340 probes is one
 uniform buffer, and needs no texture unit (WebGL2's sixteen are all taken).
 Re-bake when the lights or the room change; moving objects are lit by the
 probes but do not change them.
+
+Where the light does change, a `ProbeUpdater` keeps the volume current instead,
+tracing a few probes each frame and averaging them in:
+
+```rust
+use threers::raytrace::{ProbeUpdater, RaytraceSettings};
+
+let mut gi = ProbeUpdater::new(layout);
+// each frame, before rendering
+gi.update(&mut scene, &RaytraceSettings::default());
+```
+
+A change of light or of where things stand is in the probes after eight rounds
+of the volume (`probes_per_update` sets how many frames that is), and in a still
+scene they settle on the baked answer. It runs on the CPU: use the `parallel`
+feature, and a release build.
 
 Light leaking through walls is held back two ways. A probe a quarter or more
 of whose rays meet back faces is inside geometry and takes no part, and a

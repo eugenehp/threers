@@ -1,0 +1,26 @@
+<mujoco model="adhesion_gap">
+  <!-- Adhesion on a body whose contacts are partly in their gap, and surface velocities that carry what rests on them. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="2 2 .1"/>
+    <geom name="belt" type="box" size=".5 .2 .05" pos="0 0 .3" surfacevel=".4 0 0 0 0 0"/>
+    <body name="gripper" pos="0 0 .52">
+      <joint name="z" type="slide" axis="0 0 1" range="-.3 .5" damping="2"/>
+      <joint name="x" type="slide" axis="1 0 0" damping="2"/>
+      <geom type="box" size=".05 .05 .02" margin=".02" gap=".02"/>
+      <geom type="sphere" size=".02" pos="0 0 -.015" margin=".02" gap=".02"/>
+    </body>
+    <body name="b1" pos="0 0 .43">
+      <freejoint/>
+      <geom type="box" size=".04 .03 .05" condim="4"/>
+    </body>
+    <body name="b2" pos="-.3 0 .4">
+      <freejoint/>
+      <geom type="cylinder" size=".04 .05"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <adhesion body="gripper" ctrlrange="0 1" gain="30"/>
+    <position joint="z" kp="200" kv="10" ctrlrange="-.1 .2"/>
+  </actuator>
+</mujoco>

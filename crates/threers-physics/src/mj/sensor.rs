@@ -15,6 +15,7 @@ fn frame(d: &Data, o: Obj) -> (V3, M3) {
         Obj::XBody(b) => (d.xpos[b], d.xmat[b]),
         Obj::Geom(g) => (d.geom_xpos[g], d.geom_xmat[g]),
         Obj::Site(s) => (d.site_xpos[s], d.site_xmat[s]),
+        Obj::Camera(c) => (d.cam_xpos[c], d.cam_xmat[c]),
     }
 }
 
@@ -24,6 +25,7 @@ fn quat(m: &Model, d: &Data, o: Obj) -> Q4 {
         Obj::Body(b) => quat_mul(d.xquat[b], m.bodies[b].iquat),
         Obj::Geom(g) => quat_mul(d.xquat[m.geoms[g].body], m.geoms[g].quat),
         Obj::Site(s) => quat_mul(d.xquat[m.sites[s].body], m.sites[s].quat),
+        Obj::Camera(c) => quat_mul(d.xquat[m.cameras[c].body], m.cameras[c].quat),
     }
 }
 
@@ -32,6 +34,7 @@ fn body_of(m: &Model, o: Obj) -> usize {
         Obj::Body(b) | Obj::XBody(b) => b,
         Obj::Geom(g) => m.geoms[g].body,
         Obj::Site(s) => m.sites[s].body,
+        Obj::Camera(c) => m.cameras[c].body,
     }
 }
 
@@ -53,13 +56,14 @@ pub fn object_velocity(m: &Model, d: &Data, o: Obj, local: bool) -> S6 {
 
 pub fn object_acceleration(m: &Model, d: &Data, o: Obj, local: bool) -> S6 {
     let b = body_of(m, o);
-    if m.bodies[m.bodies[b].weldid].dofnum == 0 {
-        return [0.0; 6];
-    }
     let (pos, mat) = frame(d, o);
     let com = d.subtree_com[m.bodies[b].rootid];
     let rot = local.then_some(&mat);
     let mut res = transform_motion(&d.cacc[b], pos, com, rot);
+    // A body that does not move feels gravity alone.
+    if m.bodies[m.bodies[b].weldid].dofnum == 0 {
+        return res;
+    }
     let vel = transform_motion(&d.cvel[b], pos, com, rot);
     let c = cross([vel[0], vel[1], vel[2]], [vel[3], vel[4], vel[5]]);
     for k in 0..3 {
@@ -84,6 +88,152 @@ pub fn contact_force(m: &Model, d: &Data, i: usize) -> S6 {
     // The net force: the solver's push less the adhesive pull.
     r[0] -= c.adhesion;
     r
+}
+
+/// What the tendons' forces do to the bodies along their paths: the
+/// tendons' part of `mj_rnePostConstraint`.
+fn tendon_ext(m: &Model, d: &Data, ext: &mut [S6]) {
+    if m.tendons.is_empty() {
+        return;
+    }
+    let (nt, nv) = (m.tendons.len(), m.nv);
+    let mut frc = vec![0.0; nt];
+    let mut cap = vec![0.0; m.ncap];
+    let mut i = 0;
+    while i < d.ne {
+        let id = d.efc_id[i];
+        let e = &m.equalities[id];
+        if e.ty == EqType::Tendon {
+            frc[e.obj1] += d.efc_force[i];
+            if let Some(o2) = e.obj2 {
+                let dif = d.ten_length[o2] - m.tendons[o2].length0;
+                let deriv = e.data[1]
+                    + 2.0 * e.data[2] * dif
+                    + 3.0 * e.data[3] * dif * dif
+                    + 4.0 * e.data[4] * dif * dif * dif;
+                frc[o2] -= deriv * d.efc_force[i];
+            }
+        }
+        i += 1;
+    }
+    // Friction and limit rows; a lower limit's comes before the upper's.
+    let mut nlimit = vec![0; nt];
+    for r in d.ne..d.ne + d.nf + d.nl {
+        let t = d.efc_id[r];
+        match d.efc_type[r] {
+            EfcType::FrictionTendon => frc[t] += d.efc_force[r],
+            EfcType::FrictionCapstan => cap[t] = d.efc_force[r],
+            EfcType::LimitTendon => {
+                let ten = &m.tendons[t];
+                let lower = nlimit[t] == 0 && -(ten.range[0] - d.ten_length[t]) < ten.margin;
+                nlimit[t] += 1;
+                frc[t] += if lower { d.efc_force[r] } else { -d.efc_force[r] };
+            }
+            _ => {}
+        }
+    }
+    for a in &m.actuators {
+        if let Trn::Tendon(t) = a.trn {
+            frc[t] += d.actuator_force[a.outadr] * a.gear[0];
+        }
+    }
+    let filter = super::sleep::filtering(m, d);
+    for (t, ten) in m.tendons.iter().enumerate() {
+        if !ten.spatial
+            || (filter && super::sleep::tendon(m, d, t) == super::sleep::State::Asleep)
+        {
+            continue;
+        }
+        frc[t] += super::tendon::smooth_force(m, d, t);
+        if ten.armature != 0.0 {
+            let mut acc = super::forward::tendon_dot(m, d, t);
+            for k in super::derivative::tendon_j_colind(m, t) {
+                acc += d.ten_j[t * nv + k] * d.qacc[k];
+            }
+            frc[t] -= ten.armature * acc;
+        }
+        if frc[t] != 0.0 || ten.capnum > 0 {
+            tendon_path_ext(m, d, t, frc[t], &cap, ext);
+        }
+    }
+}
+
+/// The force along one spatial tendon on the bodies of its path
+/// (`addTendon`); past each frictional bend, what that bend left of it.
+fn tendon_path_ext(m: &Model, d: &Data, t: usize, base: f64, cap: &[f64], ext: &mut [S6]) {
+    let ten = &m.tendons[t];
+    let caps = ten.capadr..ten.capadr + ten.capnum;
+    let (weight, cap) = (&d.cap_weight[caps.clone()], &cap[caps]);
+    // (`capstanGroupForce`)
+    let group = |grp: usize| {
+        let mut f = base;
+        for b in 0..grp {
+            let coef = weight[b] - 1.0;
+            if coef != 0.0 {
+                f += coef * cap[b];
+            }
+        }
+        for b in (grp..weight.len()).rev() {
+            if weight[b] != 0.0 {
+                f += weight[b] * cap[b];
+            }
+        }
+        f
+    };
+    let mut frc = group(0);
+    let (mut divisor, mut prev, mut grp, mut p) = (1.0, None, 0, 0);
+    let path = &d.ten_path[t];
+    let mut add = |body: usize, pnt: V3, f: V3, sign: f64| {
+        if body != 0 {
+            let cf = [0.0, 0.0, 0.0, f[0], f[1], f[2]];
+            let c = transform_force(&cf, d.subtree_com[m.bodies[body].rootid], pnt, None);
+            for k in 0..6 {
+                ext[body][k] += c[k] * sign;
+            }
+        }
+    };
+    for (j, w) in ten.wraps.iter().enumerate() {
+        let (npnt, body) = match *w {
+            Wrap::Pulley(div) => {
+                divisor = div;
+                prev = None;
+                p += 1;
+                continue;
+            }
+            Wrap::Site(s) => (1, m.sites[s].body),
+            Wrap::Geom { geom, .. } | Wrap::Spool { geom, .. } => {
+                let on = path.get(p).is_some_and(|x| x.1 == geom as i32);
+                (if on { 2 } else { 0 }, m.geoms[geom].body)
+            }
+            Wrap::Joint { .. } => continue,
+        };
+        for _ in 0..npnt {
+            let pnt = path[p].0;
+            if let Some((pb, pp)) = prev
+                && pb != body
+                && frc != 0.0
+            {
+                let mut dir = sub(pnt, pp);
+                if normalize(&mut dir) >= MINVAL {
+                    let s = frc / divisor;
+                    let f = [dir[0] * s, dir[1] * s, dir[2] * s];
+                    add(body, pnt, f, 1.0);
+                    add(pb, pp, f, -1.0);
+                }
+            }
+            prev = Some((body, pnt));
+            p += 1;
+        }
+        if grp < ten.capnum
+            && !matches!(w, Wrap::Spool { .. })
+            && j > 0
+            && j + 1 < ten.wraps.len()
+            && ten.capstan[j] > 0.0
+        {
+            grp += 1;
+            frc = group(grp);
+        }
+    }
 }
 
 /// Body accelerations and the forces between bodies and their parents
@@ -145,7 +295,21 @@ pub fn rne_post_constraint(m: &Model, d: &mut Data) {
                 let mut cf = [0.0; 6];
                 cf[3..].copy_from_slice(&d.efc_force[i..i + 3]);
                 if weld {
-                    cf[..3].copy_from_slice(&d.efc_force[i + 3..i + 6]);
+                    // The rotational rows' adjoint: torquescale/2 ·
+                    // q1·force·neg(q0·relpose), site frames in their place.
+                    let (b1, b2) = (e.obj1, e.obj2.unwrap_or(0));
+                    let (q0, q1) = if e.sites {
+                        let at = |s: usize| quat_mul(d.xquat[m.sites[s].body], m.sites[s].quat);
+                        (at(b1), at(b2))
+                    } else {
+                        let rel = [e.data[6], e.data[7], e.data[8], e.data[9]];
+                        (quat_mul(d.xquat[b1], rel), d.xquat[b2])
+                    };
+                    let f = [d.efc_force[i + 3], d.efc_force[i + 4], d.efc_force[i + 5]];
+                    let q = quat_mul(quat_mul_axis(q1, f), quat_neg(q0));
+                    for k in 0..3 {
+                        cf[k] = q[1 + k] * (e.data[10] / 2.0);
+                    }
                 }
                 let objs = [
                     (e.obj1, 1.0, weld as usize),
@@ -176,14 +340,15 @@ pub fn rne_post_constraint(m: &Model, d: &mut Data) {
             _ => i += 1,
         }
     }
+    tendon_ext(m, d, &mut ext);
     let mut int = vec![[0.0; 6]; nb];
     for j in 1..nb {
         let b = &m.bodies[j];
         let mut a = d.cacc[b.parent];
-        for k in 0..b.dofnum {
-            let dof = b.dofadr + k;
+        for (dof, v) in [(&d.cdof_dot, &d.qvel), (&d.cdof, &d.qacc)] {
+            let s = super::smooth::mul_dof_vec(dof, v, b.dofadr, b.dofnum);
             for c in 0..6 {
-                a[c] += d.cdof_dot[dof][c] * d.qvel[dof] + d.cdof[dof][c] * d.qacc[dof];
+                a[c] += s[c];
             }
         }
         d.cacc[j] = a;
@@ -274,48 +439,43 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
             }
             res
         };
-        for j in &m.joints {
+        for (jid, j) in m.joints.iter().enumerate() {
             let (k, poly) = (j.stiffness, j.stiffness_poly);
             if k == 0.0 && poly == [0.0; 2] {
                 continue;
             }
             let mut p = j.qposadr;
+            let mut rest = super::tendon::joint_spring(m, d, jid);
             match j.ty {
                 JointType::Free | JointType::Ball => {
                     if j.ty == JointType::Free {
                         let dif = sub(
                             [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2]],
-                            [m.qpos_spring[p], m.qpos_spring[p + 1], m.qpos_spring[p + 2]],
+                            [rest[0], rest[1], rest[2]],
                         );
                         pot += potential(k, poly, norm(dif));
                         p += 3;
+                        rest = &rest[3..];
                     }
                     let q = [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2], d.qpos[p + 3]];
-                    let s = [
-                        m.qpos_spring[p],
-                        m.qpos_spring[p + 1],
-                        m.qpos_spring[p + 2],
-                        m.qpos_spring[p + 3],
-                    ];
+                    let s = [rest[0], rest[1], rest[2], rest[3]];
                     pot += potential(k, poly, norm(sub_quat(q, s)));
                 }
                 _ => {
-                    let x = d.qpos[p] - m.qpos_spring[p];
+                    let x = d.qpos[p] - rest[0];
                     pot += potential(k, poly, x);
                 }
             }
         }
         for (t, ten) in m.tendons.iter().enumerate() {
-            let len = d.ten_length[t];
-            let [lo, hi] = ten.lengthspring;
-            let x = if len > hi {
-                len - hi
-            } else if len < lo {
-                len - lo
-            } else {
-                0.0
-            };
+            let x = super::tendon::stretch(d.ten_length[t], super::tendon::length_spring(m, d, t));
             pot += potential(ten.stiffness, ten.stiffness_poly, x);
+        }
+        // A 1D flex's rod bending and twist energy (`mj_rodEnergy`).
+        for (fi, f) in m.flexes.iter().enumerate() {
+            if !f.rigid && f.order == 0 && f.dim == 1 && !f.rod.is_empty() {
+                pot += super::rod::energy(m, d, fi);
+            }
         }
     }
     let mv = super::smooth::mul_m(m, d, &d.qvel);
@@ -323,147 +483,156 @@ pub fn energy(m: &Model, d: &Data) -> [f64; 2] {
     [pot, kin]
 }
 
-/// A ray from `p` along unit `v` against geom `g`: the distance, or none.
-fn ray_geom(m: &Model, d: &Data, g: usize, p: V3, v: V3) -> Option<f64> {
-    let geom = &m.geoms[g];
-    let (gp, gm, s) = (d.geom_xpos[g], &d.geom_xmat[g], geom.size);
-    let lp = mat_t_vec(gm, sub(p, gp));
-    let lv = mat_t_vec(gm, v);
-    let quad = |a: f64, b: f64, c: f64| -> Option<f64> {
-        let det = b * b - a * c;
-        if det < 0.0 || a < MINVAL {
-            return None;
-        }
-        let sq = det.sqrt();
-        let t1 = (-b - sq) / a;
-        let t2 = (-b + sq) / a;
-        if t1 >= 0.0 {
-            Some(t1)
-        } else if t2 >= 0.0 {
-            Some(t2)
-        } else {
-            None
-        }
-    };
-    match geom.ty {
-        GeomType::Plane => {
-            if lv[2] >= 0.0 || lp[2] < 0.0 {
-                return None;
-            }
-            let t = -lp[2] / lv[2];
-            let hit = add_scl(lp, lv, t);
-            if (s[0] > 0.0 && hit[0].abs() > s[0]) || (s[1] > 0.0 && hit[1].abs() > s[1]) {
-                return None;
-            }
-            Some(t)
-        }
-        GeomType::Sphere => quad(dot(lv, lv), dot(lp, lv), dot(lp, lp) - s[0] * s[0]),
-        GeomType::Ellipsoid => {
-            let sp = [lp[0] / s[0], lp[1] / s[1], lp[2] / s[2]];
-            let sv = [lv[0] / s[0], lv[1] / s[1], lv[2] / s[2]];
-            quad(dot(sv, sv), dot(sp, sv), dot(sp, sp) - 1.0)
-        }
-        GeomType::Box => {
-            let (mut t0, mut t1) = (0.0f64, f64::MAX);
-            for k in 0..3 {
-                if lv[k].abs() < MINVAL {
-                    if lp[k].abs() > s[k] {
-                        return None;
-                    }
-                } else {
-                    let a = (-s[k] - lp[k]) / lv[k];
-                    let b = (s[k] - lp[k]) / lv[k];
-                    t0 = t0.max(a.min(b));
-                    t1 = t1.min(a.max(b));
-                }
-            }
-            (t0 <= t1).then_some(t0)
-        }
-        GeomType::Cylinder | GeomType::Capsule => {
-            let mut best: Option<f64> = None;
-            let mut take = |t: Option<f64>| {
-                if let Some(t) = t
-                    && best.is_none_or(|b| t < b)
-                {
-                    best = Some(t);
-                }
-            };
-            // The side.
-            let a = lv[0] * lv[0] + lv[1] * lv[1];
-            let b = lp[0] * lv[0] + lp[1] * lv[1];
-            let c = lp[0] * lp[0] + lp[1] * lp[1] - s[0] * s[0];
-            if let Some(t) = quad(a, b, c)
-                && (lp[2] + t * lv[2]).abs() <= s[1]
-            {
-                take(Some(t));
-            }
-            if geom.ty == GeomType::Cylinder {
-                for z in [-s[1], s[1]] {
-                    if lv[2].abs() > MINVAL {
-                        let t = (z - lp[2]) / lv[2];
-                        let h = add_scl(lp, lv, t);
-                        if t >= 0.0 && h[0] * h[0] + h[1] * h[1] <= s[0] * s[0] {
-                            take(Some(t));
-                        }
-                    }
-                }
-            } else {
-                for z in [-s[1], s[1]] {
-                    let q = sub(lp, [0.0, 0.0, z]);
-                    take(quad(dot(lv, lv), dot(q, lv), dot(q, q) - s[0] * s[0]));
-                }
-            }
-            best
-        }
-        GeomType::Mesh | GeomType::Sdf => {
-            // The hull's bounding sphere is all the vertices give without faces.
-            quad(
-                dot(lv, lv),
-                dot(lp, lv),
-                dot(lp, lp) - geom.rbound * geom.rbound,
-            )
-        }
-        GeomType::HField => None,
+/// The distance to the nearest geom along a ray, skipping one body's
+/// (`mj_ray`).
+pub fn ray(m: &Model, d: &Data, p: V3, v: V3, exclude_body: usize) -> f64 {
+    super::ray::nearest(m, d, p, v, exclude_body, f64::INFINITY).1.0
+}
+
+/// One ray's readings (`fillRaydata`); `camera` is where it is and its z
+/// axis.
+fn ray_fields(fields: u8, hit: super::ray::Hit, from: V3, dir: V3, camera: Option<(V3, V3)>, out: &mut Vec<f64>) {
+    let (dist, normal) = hit;
+    let met = dist >= 0.0;
+    let or0 = |v: V3| if met { v } else { [0.0; 3] };
+    let point = or0(add_scl(from, dir, dist));
+    let on = |k: u8| fields & (1 << k) != 0;
+    if on(0) {
+        out.push(dist);
+    }
+    if on(1) {
+        out.extend(or0(dir));
+    }
+    if on(2) {
+        out.extend(from);
+    }
+    if on(3) {
+        out.extend(point);
+    }
+    if on(4) {
+        out.extend(or0(normal));
+    }
+    if on(5) {
+        out.push(match camera {
+            _ if !met => -1.0,
+            Some((at, z)) => -dot(sub(point, at), z),
+            None => dist,
+        });
     }
 }
 
-/// The nearest geom along a ray, skipping one body's (`mj_ray`).
-pub fn ray(m: &Model, d: &Data, p: V3, v: V3, exclude_body: usize) -> f64 {
-    let mut best = -1.0;
-    for g in 0..m.geoms.len() {
-        if m.geoms[g].body == exclude_body {
-            continue;
-        }
-        if let Some(t) = ray_geom(m, d, g, p, v)
-            && (best < 0.0 || t < best)
-        {
-            best = t;
+/// A camera's rays, a pixel each (`mju_camIntrinsics`, `mju_camPixelRay`).
+fn camera_rays(m: &Model, d: &Data, cam: usize, fields: u8) -> Vec<f64> {
+    let c = &m.cameras[cam];
+    let [width, height] = c.resolution;
+    let (at, mat) = (d.cam_xpos[cam], &d.cam_xmat[cam]);
+    let z = [mat[2], mat[5], mat[8]];
+    let (s, i) = (c.sensorsize, c.intrinsic);
+    let (fx, fy, cx, cy) = if c.orthographic {
+        let (x, y) = (width as f64 / 2.0, height as f64 / 2.0);
+        (x, y, x, y)
+    } else if s[0] != 0.0 && s[1] != 0.0 {
+        // In single precision, as MuJoCo's floats give them.
+        (
+            (i[0] / s[0] * width as f32) as f64,
+            (i[1] / s[1] * height as f32) as f64,
+            (i[2] / s[0] * width as f32) as f64,
+            (i[3] / s[1] * height as f32) as f64,
+        )
+    } else {
+        let f = 0.5 / (c.fovy * std::f64::consts::PI / 360.0).tan() * height as f64;
+        (f, f, width as f64 / 2.0, height as f64 / 2.0)
+    };
+    let mut out = Vec::new();
+    for row in 0..height {
+        for col in 0..width {
+            let px = col as f64 + 0.5 - cx;
+            let py = row as f64 + 0.5 - cy;
+            let (from, dir) = if c.orthographic {
+                let half = c.fovy / 2.0;
+                let off = mat_vec(mat, [px / fx * half, -py / fy * half, 0.0]);
+                (add(at, off), [-mat[2], -mat[5], -mat[8]])
+            } else {
+                let mut dir = mat_vec(mat, [px / fx, -py / fy, -1.0]);
+                normalize(&mut dir);
+                (at, dir)
+            };
+            let hit = super::ray::nearest(m, d, from, dir, c.body, 1e10).1;
+            ray_fields(fields, hit, from, dir, Some((at, z)), &mut out);
         }
     }
-    best
+    out
 }
+
+/// The `touch_grid` plugin (`TouchGrid::Compute`): the forces of the
+/// contacts on a site's body, normal first, summed in bins of where each is
+/// seen from the site.
+fn touch_grid(m: &Model, d: &Data, site: usize, size: [usize; 2], fov: [f64; 2], gamma: f64, channels: usize) -> Vec<f64> {
+    let mut out = vec![0.0; size[0] * size[1] * channels];
+    let weld = |g: usize| m.bodies[m.geoms[g].body].weldid;
+    let own = m.bodies[m.bodies[m.sites[site].body].weldid].weldid;
+    let (pos, mat) = (d.site_xpos[site], &d.site_xmat[site]);
+    let edges = |k: usize| -> Vec<f64> {
+        let step = 2.0 / size[k] as f64;
+        let mut at = -1.0;
+        (0..=size[k])
+            .map(|_| {
+                let x: f64 = at;
+                at += step;
+                let x = if gamma == 0.0 { x } else { gamma * x.powf(5.0) + (1.0 - gamma) * x };
+                x * (fov[k] * std::f64::consts::PI / 180.0)
+            })
+            .collect()
+    };
+    let (ex, ey) = (edges(0), edges(1));
+    for i in 0..d.contacts.len() {
+        let con = &d.contacts[i];
+        let [g1, g2] = con.geom;
+        if con.flex.iter().any(|f| f.is_some()) || (weld(g1) != own && weld(g2) != own) {
+            continue;
+        }
+        let f = contact_force(m, d, i);
+        let side = if weld(g1) == own { -1.0 } else { 1.0 };
+        let turn = |v: V3| mat_t_vec(mat, mat_t_vec(&con.frame, v)).map(|x| x * side);
+        let (a, b) = (turn([f[0], f[1], f[2]]), turn([f[3], f[4], f[5]]));
+        let force = [a[2], a[0], a[1], b[2], b[0], b[1]];
+        let [x, y, z] = mat_t_vec(mat, sub(con.pos, pos));
+        let az = x.atan2(-z);
+        let el = y.atan2((x * x + z * z).sqrt());
+        // The first edge it does not pass.
+        let bin = |e: &[f64], v: f64| {
+            let k = e.partition_point(|e| !(v <= *e));
+            (k > 0 && k < e.len()).then(|| k - 1)
+        };
+        if let (Some(cx), Some(cy)) = (bin(&ex, az), bin(&ey, el)) {
+            for k in 0..channels {
+                out[k * size[0] * size[1] + cy * size[0] + cx] += force[k];
+            }
+        }
+    }
+    out
+}
+
 
 /// MuJoCo's `tactile` sensor: for each taxel (a mesh vertex placed by
 /// `geom`), how deep it sits in any geom touching `geom`'s body, by that
 /// geom's signed distance; and, when the mesh gives each taxel a frame
 /// (a `wedge` or `plate`, or three normals per vertex), the speeds it
-/// slides at along the frame's two tangents, summed over what it touches.
-fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]], frames: Option<&[[f32; 3]]>, mquat: Q4) -> Vec<f64> {
+/// slides at along the frame's two tangents (both in `geom`'s frame),
+/// summed over what it touches.
+fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]], frames: Option<&[[f32; 3]]>) -> Vec<f64> {
     let n = taxels.len();
     let mut out = vec![0.0; 3 * n];
     let weld = |g: usize| m.bodies[m.geoms[g].body].weldid;
     let own = weld(geom);
     let mut others: Vec<usize> = Vec::new();
     for c in &d.contacts {
-        let [g1, g2] = c.geom;
-        if g1 == usize::MAX || g2 == usize::MAX {
-            continue;
-        }
-        if weld(g1) == own && !others.contains(&g2) {
-            others.push(g2);
-        }
-        if weld(g2) == own && !others.contains(&g1) {
-            others.push(g1);
+        // The geoms touching its body; a flex has none.
+        let [b1, b2] = [0, 1].map(|k| m.bodies[c.body(m, k)].weldid);
+        for (b, g) in [(b1, c.geom[1]), (b2, c.geom[0])] {
+            if b == own && g != usize::MAX && g != geom && !others.contains(&g) {
+                others.push(g);
+            }
         }
     }
     if others.is_empty() {
@@ -473,7 +642,14 @@ fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]], frames: Option
     for (j, t) in taxels.iter().enumerate() {
         let xpos = add(mat_vec(gmat, t.map(f64::from)), gpos);
         for &g in &others {
-            let lpos = mat_t_vec(&d.geom_xmat[g], sub(xpos, d.geom_xpos[g]));
+            let mut lpos = mat_t_vec(&d.geom_xmat[g], sub(xpos, d.geom_xpos[g]));
+            // A plugin's field is in its mesh's original frame.
+            if m.geoms[g].ty == GeomType::Sdf
+                && m.geoms[g].sdf_plugin.is_some()
+                && let Some(mesh) = &m.geoms[g].mesh
+            {
+                lpos = add(mat_vec(&quat_to_mat(mesh.quat), lpos), mesh.pos);
+            }
             let Some(dist) = super::sdf::distance(m, g, lpos) else {
                 continue;
             };
@@ -485,10 +661,10 @@ fn tactile(m: &Model, d: &Data, geom: usize, taxels: &[[f32; 3]], frames: Option
             if let Some(fr) = frames {
                 let body = m.geoms[g].body;
                 let vs = super::smooth::transform_motion(&d.cvel[own], xpos, d.subtree_com[m.bodies[own].rootid], None);
-                let vo = super::smooth::transform_motion(&d.cvel[body], d.geom_xpos[g], d.subtree_com[m.bodies[body].rootid], None);
-                let rel = [vs[3] - vo[3], vs[4] - vo[4], vs[5] - vo[5]];
-                let t1 = rot_vec_quat(fr[3 * j + 1].map(f64::from), mquat);
-                let t2 = rot_vec_quat(fr[3 * j + 2].map(f64::from), mquat);
+                let vo = super::smooth::transform_motion(&d.cvel[body], xpos, d.subtree_com[m.bodies[body].rootid], None);
+                let rel = mat_t_vec(gmat, [vs[3] - vo[3], vs[4] - vo[4], vs[5] - vo[5]]);
+                let t1 = fr[3 * j + 1].map(f64::from);
+                let t2 = fr[3 * j + 2].map(f64::from);
                 out[n + j] += dot(rel, t1).abs();
                 out[2 * n + j] += dot(rel, t2).abs();
             }
@@ -502,7 +678,7 @@ fn write(m: &Model, d: &mut Data, s: &Sensor, vals: &[f64]) {
     out.resize(s.dim, 0.0);
     if s.cutoff > 0.0 {
         match s.ty {
-            SensorType::Touch(_) | SensorType::Rangefinder(_) => {
+            SensorType::Touch(_) => {
                 for x in out.iter_mut() {
                     *x = x.min(s.cutoff);
                 }
@@ -549,13 +725,22 @@ fn limit_row(d: &Data, ty: EfcType, id: usize) -> Option<usize> {
 pub fn sensor_pos(m: &Model, d: &mut Data) {
     let filter = super::sleep::filtering(m, d);
     for s in m.sensors.iter().filter(|s| s.stage == Stage::Pos) {
-        // A sleeping sensor keeps its last reading.
-        if filter && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
+        // A sleeping sensor without a history keeps its last reading.
+        if filter && s.nsample == 0 && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
             continue;
         }
         let v: Vec<f64> = match &s.ty {
             SensorType::Magnetometer(site) => {
                 mat_t_vec(&d.site_xmat[*site], m.opt.magnetic).to_vec()
+            }
+            SensorType::Rays(Obj::Camera(c), fields) => camera_rays(m, d, *c, *fields),
+            SensorType::Rays(o, fields) => {
+                let (from, mat) = frame(d, *o);
+                let dir = col(&mat, 2);
+                let hit = super::ray::nearest(m, d, from, dir, body_of(m, *o), f64::INFINITY).1;
+                let mut out = Vec::new();
+                ray_fields(*fields, hit, from, dir, None, &mut out);
+                out
             }
             SensorType::Rangefinder(site) => {
                 let dir = col(&d.site_xmat[*site], 2);
@@ -675,6 +860,7 @@ pub fn sensor_pos(m: &Model, d: &mut Data) {
                     Obj::XBody(b) => d.xpos[b],
                     Obj::Geom(g) => d.geom_xpos[g],
                     Obj::Site(s) => d.site_xpos[s],
+                    Obj::Camera(c) => d.cam_xpos[c],
                 };
                 vec![if inside_site(m, d, *site, p) { 1.0 } else { 0.0 }]
             }
@@ -693,6 +879,14 @@ pub fn sensor_pos(m: &Model, d: &mut Data) {
                 vec![d.energy[1]]
             }
             SensorType::Clock => vec![d.time],
+            // A contact sensor that needs no forces (`mjSTAGE_POS`).
+            SensorType::Contact {
+                obj1,
+                obj2,
+                data,
+                num,
+                reduce,
+            } => contact_sensor(m, d, *obj1, *obj2, data, *num, *reduce),
             _ => continue,
         };
         write(m, d, s, &v);
@@ -710,8 +904,8 @@ pub fn sensor_vel(m: &Model, d: &mut Data) {
     }
     let filter = super::sleep::filtering(m, d);
     for s in m.sensors.iter().filter(|s| s.stage == Stage::Vel) {
-        // A sleeping sensor keeps its last reading.
-        if filter && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
+        // A sleeping sensor without a history keeps its last reading.
+        if filter && s.nsample == 0 && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
             continue;
         }
         let v: Vec<f64> = match &s.ty {
@@ -765,6 +959,12 @@ pub fn sensor_vel(m: &Model, d: &mut Data) {
             }
             SensorType::SubtreeLinVel(b) => d.subtree_linvel[*b].to_vec(),
             SensorType::SubtreeAngMom(b) => d.subtree_angmom[*b].to_vec(),
+            SensorType::Contact { obj1, obj2, data, num, reduce } => {
+                contact_sensor(m, d, *obj1, *obj2, data, *num, *reduce)
+            }
+            SensorType::Tactile { geom, taxels, frames, .. } => {
+                tactile(m, d, *geom, taxels, frames.as_deref().map(|v| v.as_slice()))
+            }
             SensorType::EnergyKinetic => {
                 if !d.flg_energyvel {
                     energy_vel(m, d);
@@ -792,8 +992,8 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
     }
     let filter = super::sleep::filtering(m, d);
     for s in m.sensors.iter().filter(|s| s.stage == Stage::Acc) {
-        // A sleeping sensor keeps its last reading.
-        if filter && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
+        // A sleeping sensor without a history keeps its last reading.
+        if filter && s.nsample == 0 && super::sleep::sensor(m, d, s) == super::sleep::State::Asleep {
             continue;
         }
         let v: Vec<f64> = match &s.ty {
@@ -804,17 +1004,12 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
                 num,
                 reduce,
             } => contact_sensor(m, d, *obj1, *obj2, data, *num, *reduce),
-            SensorType::Tactile { geom, taxels, frames, quat } => {
-                tactile(m, d, *geom, taxels, frames.as_deref().map(|v| v.as_slice()), *quat)
-            }
             SensorType::Touch(site) => {
                 let body = m.sites[*site].body;
                 let mut total = 0.0;
                 for i in 0..d.contacts.len() {
                     let con = &d.contacts[i];
-                    let Some([b0, b1]) = con.bodies(m) else {
-                        continue;
-                    };
+                    let (b0, b1) = (con.body(m, 0), con.body(m, 1));
                     if con.efc_address.is_none() || (body != b0 && body != b1) {
                         continue;
                     }
@@ -828,27 +1023,17 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
                         r = scl(r, -1.0);
                     }
                     // The contact counts when its ray meets the site's zone.
-                    let local = mat_t_vec(&d.site_xmat[*site], sub(con.pos, d.site_xpos[*site]));
-                    let lr = mat_t_vec(&d.site_xmat[*site], r);
-                    let inside = m.sites[*site].zone.contains(threers::math::Vector3::new(
-                        local[0] as f32,
-                        local[1] as f32,
-                        local[2] as f32,
-                    ));
-                    let hit = inside
-                        || (0..200).any(|k| {
-                            let p = add_scl(local, lr, k as f64 * 0.005);
-                            m.sites[*site].zone.contains(threers::math::Vector3::new(
-                                p[0] as f32,
-                                p[1] as f32,
-                                p[2] as f32,
-                            ))
-                        });
+                    let (ty, size) = zone(&m.sites[*site]);
+                    let at = (d.site_xpos[*site], &d.site_xmat[*site]);
+                    let hit = super::ray::primitive(ty, at.0, at.1, size, con.pos, r).0 >= 0.0;
                     if hit {
                         total += f[0];
                     }
                 }
                 vec![total]
+            }
+            SensorType::TouchGrid(site, size, fov, gamma, channels) => {
+                touch_grid(m, d, *site, *size, *fov, *gamma, *channels)
             }
             SensorType::Accelerometer(site) => {
                 let x = object_acceleration(m, d, Obj::Site(*site), true);
@@ -903,38 +1088,37 @@ pub fn sensor_acc(m: &Model, d: &mut Data) {
     }
 }
 
+/// A site's volume: its type and size.
+fn zone(s: &Site) -> (GeomType, V3) {
+    use threers::loaders::robot::SiteZone as Z;
+    let f = |x: f32| s.exact.get(x).unwrap_or_else(|| super::model::f(x));
+    let round = |r: f32, h: f32| [f(r), f(h), 0.0];
+    let v = |v: threers::math::Vector3| [f(v.x), f(v.y), f(v.z)];
+    match s.zone {
+        Z::Sphere { radius } => (GeomType::Sphere, [f(radius), 0.0, 0.0]),
+        Z::Capsule { radius, half_length } => (GeomType::Capsule, round(radius, half_length)),
+        Z::Cylinder { radius, half_length } => (GeomType::Cylinder, round(radius, half_length)),
+        Z::Ellipsoid { radii } => (GeomType::Ellipsoid, v(radii)),
+        Z::Box { half_extents } => (GeomType::Box, v(half_extents)),
+    }
+}
+
 /// `mju_insideGeom` for a site's volume: whether `p` is strictly inside.
 fn inside_site(m: &Model, d: &Data, site: usize, p: V3) -> bool {
-    use threers::loaders::robot::SiteZone as Z;
-    let f = super::model::f;
     let v = sub(p, d.site_xpos[site]);
     let l = mat_t_vec(&d.site_xmat[site], v);
-    match m.sites[site].zone {
-        Z::Sphere { radius } => dot(v, v) < f(radius) * f(radius),
-        Z::Capsule {
-            radius,
-            half_length,
-        } => {
-            let (r, h) = (f(radius), f(half_length));
-            let zc = l[2].clamp(-h, h);
-            l[0] * l[0] + l[1] * l[1] + (l[2] - zc) * (l[2] - zc) < r * r
+    let (ty, s) = zone(&m.sites[site]);
+    match ty {
+        GeomType::Sphere => dot(v, v) < s[0] * s[0],
+        GeomType::Capsule => {
+            let zc = l[2].clamp(-s[1], s[1]);
+            l[0] * l[0] + l[1] * l[1] + (l[2] - zc) * (l[2] - zc) < s[0] * s[0]
         }
-        Z::Ellipsoid { radii } => {
-            let s = [f(radii.x), f(radii.y), f(radii.z)];
-            l[0] * l[0] / (s[0] * s[0]) + l[1] * l[1] / (s[1] * s[1]) + l[2] * l[2] / (s[2] * s[2])
-                < 1.0
+        GeomType::Ellipsoid => {
+            l[0] * l[0] / (s[0] * s[0]) + l[1] * l[1] / (s[1] * s[1]) + l[2] * l[2] / (s[2] * s[2]) < 1.0
         }
-        Z::Cylinder {
-            radius,
-            half_length,
-        } => {
-            let (r, h) = (f(radius), f(half_length));
-            l[2].abs() < h && l[0] * l[0] + l[1] * l[1] < r * r
-        }
-        Z::Box { half_extents } => {
-            let s = [f(half_extents.x), f(half_extents.y), f(half_extents.z)];
-            l[0].abs() < s[0] && l[1].abs() < s[1] && l[2].abs() < s[2]
-        }
+        GeomType::Cylinder => l[2].abs() < s[1] && l[0] * l[0] + l[1] * l[1] < s[0] * s[0],
+        _ => l[0].abs() < s[0] && l[1].abs() < s[1] && l[2].abs() < s[2],
     }
 }
 
@@ -974,10 +1158,7 @@ fn match_contact(
         return None;
     }
     let (g1, g2) = (c.geom[0], c.geom[1]);
-    if g1 == usize::MAX || g2 == usize::MAX {
-        return None;
-    }
-    let (b1, b2) = (m.geoms[g1].body, m.geoms[g2].body);
+    let (b1, b2) = (c.body(m, 0), c.body(m, 1));
     let m11 = check_match(m, b1, g1, o1);
     let m12 = check_match(m, b2, g2, o1);
     let m21 = check_match(m, b1, g1, o2);
@@ -1005,18 +1186,49 @@ fn match_contact(
     }
 }
 
+/// The second side's linear and angular velocity at the contact less the
+/// first's, in the world's axes (`copySensorData`): from the two bodies'
+/// velocities, or through the contact's Jacobian when a side is several
+/// bodies.
+fn contact_velocity(m: &Model, d: &Data, c: &super::constraint::Contact) -> [V3; 2] {
+    if let Some(bodies) = c.bodies(m) {
+        let [a, b] = bodies.map(|b| {
+            transform_motion(&d.cvel[b], c.pos, d.subtree_com[m.bodies[b].rootid], None)
+        });
+        return [
+            [b[3] - a[3], b[4] - a[4], b[5] - a[5]],
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+        ];
+    }
+    let Some((jp, jr)) = c.jac_dif(m, d) else {
+        return [[0.0; 3]; 2];
+    };
+    let nv = m.nv;
+    let sparse = super::constraint::is_sparse(m);
+    [jp, jr].map(|j| {
+        [0, 1, 2].map(|r| {
+            let row = &j[r * nv..(r + 1) * nv];
+            if sparse {
+                row.iter().zip(&d.qvel).fold(0.0, |s, (x, v)| s + x * v)
+            } else {
+                mj_dot(row, &d.qvel, nv)
+            }
+        })
+    })
+}
+
 /// MuJoCo's contact sensor.
 fn contact_sensor(
     m: &Model,
     d: &Data,
     o1: Option<ContactObj>,
     o2: Option<ContactObj>,
-    data: &[bool; 7],
+    data: &[bool; 9],
     num: usize,
     reduce: u8,
 ) -> Vec<f64> {
-    const SIZES: [usize; 7] = [1, 3, 3, 1, 3, 3, 3];
-    let size: usize = (0..7).filter(|&k| data[k]).map(|k| SIZES[k]).sum();
+    const SIZES: [usize; 9] = [1, 3, 3, 1, 3, 3, 3, 3, 3];
+    let size: usize = (0..9).filter(|&k| data[k]).map(|k| SIZES[k]).sum();
     let mut out = vec![0.0; num * size];
     // Matches: (criterion, contact, flip).
     let mut found: Vec<(f64, usize, bool)> = Vec::new();
@@ -1090,7 +1302,8 @@ fn contact_sensor(
     let mut at = 0;
     for &(_, i, flip) in found.iter().take(nslot) {
         let c = &d.contacts[i];
-        for k in 0..7 {
+        let velocity = if data[7] || data[8] { contact_velocity(m, d, c) } else { [[0.0; 3]; 2] };
+        for k in 0..9 {
             if !data[k] {
                 continue;
             }
@@ -1109,6 +1322,12 @@ fn contact_sensor(
                 5 => {
                     for a in 0..3 {
                         out[at + a] = if flip { -c.frame[a] } else { c.frame[a] };
+                    }
+                }
+                7 | 8 => {
+                    out[at..at + 3].copy_from_slice(&mat_vec(&c.frame, velocity[k - 7]));
+                    if flip {
+                        out[at + 2] *= -1.0;
                     }
                 }
                 _ => {

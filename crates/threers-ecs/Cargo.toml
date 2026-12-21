@@ -25,6 +25,8 @@ default = []
 physics = ["dep:threers-physics"]
 # A native window around an `App`. Off, the crate has no windowing dependency.
 window = ["dep:winit", "threers/sketch"]
+# The window on Android, through winit's NativeActivity: see docs/android.md.
+android = ["window", "threers/android"]
 # Draw the window through threers' native Metal renderer instead of wgpu, on
 # macOS and iOS: `WindowOptions::metal()`, or `THREERS_BACKEND=metal`.
 metal = ["window", "threers/metal"]
@@ -55,6 +57,16 @@ ui = ["threers/ui"]
 # Video on meshes: `Spawned::video` and the `Video` component, over
 # `threers-video`'s `VideoPlayer`.
 video = ["dep:threers-video"]
+# `Assets::load_pack` also opens the packs `threers-cook` makes.
+cook = ["dep:threers-cook"]
+# Agents that find their way over a navigation mesh baked from the scene.
+nav = ["dep:threers-nav"]
+# Particle effects as entities.
+particles = ["dep:threers-vfx"]
+# Blend trees, layers and root motion on scene nodes.
+anim-graph = ["dep:threers-animgraph"]
+# Behaviour in Rhai scripts on entities, reloaded as their files change.
+script = ["dep:rhai"]
 
 [[bench]]
 name = "query"
@@ -98,6 +110,22 @@ name = "window"
 required-features = ["window"]
 
 [[test]]
+name = "nav"
+required-features = ["nav"]
+
+[[test]]
+name = "particles"
+required-features = ["particles"]
+
+[[test]]
+name = "anim_graph"
+required-features = ["anim-graph"]
+
+[[test]]
+name = "script"
+required-features = ["script"]
+
+[[test]]
 name = "gamepad"
 required-features = ["gamepad"]
 
@@ -133,7 +161,13 @@ required-features = ["physics", "window", "audio"]
 threers = { path = "../..", version = "0.1.4" }
 threers-physics = { path = "../threers-physics", version = "0.1.4", optional = true }
 threers-video = { path = "../threers-video", version = "0.1.4", optional = true }
+threers-cook = { path = "../threers-cook", version = "0.1.4", optional = true }
+threers-nav = { path = "../threers-nav", version = "0.1.4", optional = true }
+threers-vfx = { path = "../threers-vfx", version = "0.1.4", optional = true }
+threers-animgraph = { path = "../threers-animgraph", version = "0.1.4", optional = true }
 slotmap = "1.0"
+# `no_time`: Rhai's timestamps read a clock a browser does not have.
+rhai = { version = "1", optional = true, features = ["no_time"] }
 gilrs = { version = "0.11", optional = true }
 rayon = { version = "1", optional = true }
 symphonia = { version = "0.6", optional = true, default-features = false, features = ["wav", "pcm", "ogg", "vorbis", "mp3"] }

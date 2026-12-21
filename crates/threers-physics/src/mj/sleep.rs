@@ -11,6 +11,7 @@
 //! its sleeping island's cycle.
 
 use super::constraint::EfcType;
+use super::math::MINVAL;
 use super::model::*;
 use super::Data;
 
@@ -129,7 +130,34 @@ fn wake_island(tree_asleep: &mut [i32], i: usize, wakeval: i32) -> usize {
     n
 }
 
-/// Wake sleepers changed from outside (`mj_wake`): moved, pushed.
+/// Under the integrators without a metric, flexes no constraint holds
+/// cannot sleep (`wakeNonMetricFlex`): their sleeping trees are woken (when
+/// `wake`), the awake ones' counts start over.
+fn wake_non_metric_flex(m: &Model, d: &mut Data, wake: bool) -> usize {
+    let mut n = 0;
+    if super::efm::is_metric(m) {
+        return 0;
+    }
+    for (fi, f) in m.flexes.iter().enumerate() {
+        if f.edge_equality != 0 || !f.stiff_possible() {
+            continue;
+        }
+        for b in flex_bodies(m, fi) {
+            let Some(t) = m.body_treeid[b] else { continue };
+            if d.tree_asleep[t] >= 0 {
+                if wake {
+                    n += wake_island(&mut d.tree_asleep, t, AWAKE);
+                }
+            } else {
+                d.tree_asleep[t] = AWAKE;
+            }
+        }
+    }
+    n
+}
+
+/// Wake sleepers changed from outside (`mj_wake`): moved (the kinematics
+/// marked their trees), pushed.
 pub fn wake(m: &Model, d: &mut Data) -> bool {
     let ntree = m.tree_dofadr.len();
     if !m.opt.sleep {
@@ -140,6 +168,9 @@ pub fn wake(m: &Model, d: &mut Data) -> bool {
         return false;
     }
     let mut n = 0;
+    if d.ntree_awake < ntree {
+        n += wake_non_metric_flex(m, d, true);
+    }
     for t in 0..ntree {
         if d.tree_asleep[t] < 0 {
             continue;
@@ -160,22 +191,7 @@ pub fn wake_collision(m: &Model, d: &mut Data) -> bool {
     for i in 0..d.contacts.len() {
         // A flex side by a representative body (`mj_flexBody`).
         let c = &d.contacts[i];
-        let side = |k: usize| -> usize {
-            if c.geom[k] != usize::MAX {
-                return m.geoms[c.geom[k]].body;
-            }
-            let fi = c.flex[k].unwrap();
-            let f = &m.flexes[fi];
-            if f.order > 0 {
-                return f.nodebody[0];
-            }
-            match (c.vert[k], c.elem[k]) {
-                (Some(v), _) => f.vertbody[v],
-                (None, Some(e)) => f.vertbody[f.elem[e * (f.dim + 1)]],
-                _ => f.vertbody[0],
-            }
-        };
-        let (b1, b2) = (side(0), side(1));
+        let (b1, b2) = (c.body(m, 0), c.body(m, 1));
         let (t1, t2) = (m.body_treeid[b1], m.body_treeid[b2]);
         let (t1, t2) = match (t1, t2) {
             (Some(a), Some(b)) => (a, b),
@@ -212,7 +228,8 @@ fn tendon_limit(t: &Tendon, len: f64) -> usize {
     (len - t.range[0] < t.margin) as usize + (t.range[1] - len < t.margin) as usize
 }
 
-/// Wake sleepers a limited tendon ties to the awake (`mj_wakeTendon`).
+/// Wake sleepers a tendon with a limit near or with dry friction ties to
+/// the awake (`mj_wakeTendon`).
 pub fn wake_tendon(m: &Model, d: &mut Data) -> bool {
     if !m.opt.sleep {
         return false;
@@ -220,10 +237,36 @@ pub fn wake_tendon(m: &Model, d: &mut Data) -> bool {
     let mut n = 0;
     for (i, t) in m.tendons.iter().enumerate() {
         let trees = &m.tendon_trees[i];
-        if trees.len() != 2 || tendon_limit(t, d.ten_length[i]) == 0 {
+        // One the discrete metric holds ties all its trees, limit or not.
+        let metric = super::efm::is_metric(m) && super::efm::tendon_possible(m, i);
+        if trees.len() > 2 && metric {
+            let awake = trees.iter().filter(|&&t| d.tree_awake[t]);
+            if let Some(wakeval) = awake.map(|&t| d.tree_asleep[t]).min() {
+                for &t in trees {
+                    if d.tree_asleep[t] >= 0 {
+                        n += wake_island(&mut d.tree_asleep, t, wakeval);
+                    }
+                }
+            }
+            continue;
+        }
+        if trees.len() != 2 {
             continue;
         }
         let (t1, t2) = (trees[0], trees[1]);
+        // (`tendonHasActiveCapstan`)
+        let friction = m.opt.constraint
+            && m.opt.frictionloss
+            && (t.frictionloss > 0.0
+                || (d.tree_awake[t1] != d.tree_awake[t2]
+                    && (t.capadr..t.capadr + t.capnum).any(|c| {
+                        d.cap_beta[c] > 0.0
+                            && d.ten_jslip[c * m.nv..(c + 1) * m.nv].iter().any(|x| *x != 0.0)
+                    })));
+        let limit = m.opt.constraint && m.opt.limit && tendon_limit(t, d.ten_length[i]) != 0;
+        if !limit && !friction && !metric {
+            continue;
+        }
         let (a1, a2) = (d.tree_awake[t1], d.tree_awake[t2]);
         if a1 != a2 {
             let (sleeping, wakeval) = if a1 {
@@ -257,22 +300,21 @@ pub fn wake_equality(m: &Model, d: &mut Data) -> bool {
                 Some(m.joints[e.obj1].body),
                 e.obj2.map(|j| m.joints[j].body),
             ),
-            // A flex's equality: when any of its trees is awake, wake the
-            // first sleeping one (its island with it).
+            // A flex's equality: when any of its trees is awake, wake every
+            // sleeping island it spans, to the most awake count.
             EqType::Flex | EqType::FlexVert | EqType::FlexStrain => {
                 let bodies = flex_bodies(m, e.obj1);
-                let awake = bodies
+                let trees: Vec<usize> = bodies.iter().filter_map(|&b| m.body_treeid[b]).collect();
+                let wakeval = trees
                     .iter()
-                    .filter_map(|&b| m.body_treeid[b])
-                    .find(|&t| d.tree_awake[t]);
-                if let Some(t) = awake {
-                    let wakeval = d.tree_asleep[t];
-                    if let Some(s) = bodies
-                        .iter()
-                        .filter_map(|&b| m.body_treeid[b])
-                        .find(|&t| !d.tree_awake[t])
-                    {
-                        n += wake_island(&mut d.tree_asleep, s, wakeval);
+                    .filter(|&&t| d.tree_awake[t])
+                    .map(|&t| d.tree_asleep[t].min(0))
+                    .min();
+                if let Some(wakeval) = wakeval {
+                    for &t in &trees {
+                        if d.tree_asleep[t] >= 0 {
+                            n += wake_island(&mut d.tree_asleep, t, wakeval);
+                        }
                     }
                 }
                 continue;
@@ -325,6 +367,11 @@ fn sleep_trees(m: &Model, d: &mut Data, trees: &[usize]) {
         for i in adr..adr + num {
             d.qvel[i] = 0.0;
             d.qacc[i] = 0.0;
+            d.cdof_dot[i] = [0.0; 6];
+        }
+        let (adr, num) = (m.tree_bodyadr[t], m.tree_bodynum[t]);
+        for i in adr..adr + num {
+            d.cvel[i] = [0.0; 6];
         }
     }
 }
@@ -363,6 +410,7 @@ pub fn sleep(m: &Model, d: &mut Data) -> usize {
             d.tree_asleep[t] = AWAKE;
         }
     }
+    wake_non_metric_flex(m, d, false);
     let mut n = 0;
     let mut in_island = vec![false; ntree];
     for trees in &islands {
@@ -400,9 +448,26 @@ pub fn reset(m: &Model, d: &mut Data) {
                     AWAKE
                 };
             }
-            sleep(m, d);
+            // Those that could not be slept are left awake.
+            if sleep(m, d) != ninit {
+                for t in 0..ntree {
+                    if m.tree_sleep_policy[t] == 5 && d.tree_asleep[t] < 0 {
+                        d.tree_asleep[t] = AWAKE;
+                    }
+                }
+            }
             d.qacc_smooth.iter_mut().for_each(|x| *x = 0.0);
             d.qfrc_smooth.iter_mut().for_each(|x| *x = 0.0);
+            // `mj_clearEfc`
+            d.contacts.clear();
+            super::constraint::clear(d);
+        } else {
+            // What static bodies need, which later steps leave alone.
+            super::smooth::kinematics(m, d);
+            super::smooth::com_pos(m, d);
+            super::smooth::camlight(m, d, false);
+            super::flex::kinematics(m, d);
+            super::smooth::tendon(m, d);
         }
     }
     update(m, d, false);
@@ -436,27 +501,41 @@ pub fn tendon(m: &Model, d: &Data, i: usize) -> State {
     }
 }
 
-/// An equality's (`mj_equalitySleepState`): asleep unless a side is awake.
-/// The bodies carrying a flex's dofs: its nodes, or its vertices.
-fn flex_bodies(m: &Model, fi: usize) -> Vec<usize> {
+/// The bodies carrying a flex's dofs: its nodes, or its vertices, and a
+/// twisting rod's edges (`flexBodySlice`, `flexBodyAt`).
+pub(crate) fn flex_bodies(m: &Model, fi: usize) -> Vec<usize> {
     let f = &m.flexes[fi];
     if f.order > 0 {
-        f.nodebody.clone()
-    } else {
-        f.vertbody.clone()
+        return f.nodebody.clone();
     }
+    let mut out = f.vertbody.clone();
+    if super::rod::has_twist(f) {
+        let edges = f.elem.len() / (f.dim + 1);
+        out.extend(
+            (0..edges)
+                .filter_map(|c| super::rod::chain_twist_jnt(m, fi, c))
+                .map(|j| m.joints[j].body),
+        );
+    }
+    out
 }
 
-/// A flex's sleep state: its first moving body's (`mjOBJ_FLEX`).
+/// A flex's sleep state (`flexSleepState`): awake if any of its moving
+/// bodies is.
 pub fn flex(m: &Model, d: &Data, fi: usize) -> State {
+    let mut state = State::Static;
     for b in flex_bodies(m, fi) {
         if m.body_treeid[b].is_some() {
-            return d.body_awake[b];
+            if d.body_awake[b] == State::Awake {
+                return State::Awake;
+            }
+            state = State::Asleep;
         }
     }
-    State::Static
+    state
 }
 
+/// An equality's (`equalitySleepState`): asleep unless a side is awake.
 pub fn equality(m: &Model, d: &Data, i: usize) -> State {
     let e = &m.equalities[i];
     let side = |o: Option<usize>| -> State {
@@ -487,6 +566,7 @@ pub fn row_asleep(m: &Model, d: &Data, ty: EfcType, id: usize) -> bool {
         EfcType::Equality => equality(m, d, id) == State::Asleep,
         EfcType::FrictionDof => body(d, m.dofs[id].body) == State::Asleep,
         EfcType::LimitJoint => body(d, m.joints[id].body) == State::Asleep,
+        EfcType::FrictionTendon | EfcType::LimitTendon => tendon(m, d, id) == State::Asleep,
         _ => false,
     }
 }
@@ -504,14 +584,56 @@ pub fn actuator(m: &Model, d: &Data, i: usize) -> State {
             }
         }
         Trn::Tendon(t) => tendon(m, d, t),
-        Trn::Site { site, .. } => body(d, m.sites[site].body),
+        Trn::Site { site, refsite } => {
+            let s1 = body(d, m.sites[site].body);
+            let Some(r) = refsite else { return s1 };
+            let s2 = body(d, m.sites[r].body);
+            if s1 == State::Awake || s2 == State::Awake {
+                State::Awake
+            } else if s1 == State::Asleep || s2 == State::Asleep {
+                State::Asleep
+            } else {
+                State::Static
+            }
+        }
         Trn::Body(b) => body(d, b),
         Trn::So3Joint(j) => body(d, m.joints[j].body),
-        Trn::So3Site { site, .. } => body(d, m.sites[site].body),
+        Trn::So3Site { site, refsite } => {
+            let (s1, s2) = (body(d, m.sites[site].body), body(d, m.sites[refsite].body));
+            if s1 == State::Awake || s2 == State::Awake {
+                State::Awake
+            } else {
+                State::Asleep
+            }
+        }
     }
 }
 
-/// A sensor's (`mj_sensorSleepState`): awake if its object or its
+/// A kinematic subtree's (`subtreeSleepState`): a moving root's own, else
+/// the most awake of its bodies.
+fn subtree(m: &Model, d: &Data, i: usize) -> State {
+    if d.body_awake[i] != State::Static {
+        return d.body_awake[i];
+    }
+    let mut state = State::Static;
+    for b in i + 1..m.bodies.len() {
+        let mut p = b;
+        while p > i {
+            p = m.bodies[p].parent;
+        }
+        if p != i {
+            break;
+        }
+        match d.body_awake[b] {
+            State::Awake => return State::Awake,
+            State::Asleep => state = State::Asleep,
+            State::Static => {}
+        }
+    }
+    state
+}
+
+/// A sensor's (`sensorSleepState`): awake if its object or its
 /// reference is; sensors of nothing in particular are always awake.
 pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
     let obj = |o: &Obj| -> State {
@@ -519,12 +641,14 @@ pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
             Obj::Body(b) | Obj::XBody(b) => body(d, b),
             Obj::Geom(g) => body(d, m.geoms[g].body),
             Obj::Site(k) => body(d, m.sites[k].body),
+            Obj::Camera(c) => body(d, m.cameras[c].body),
         }
     };
     let contact_obj = |c: &Option<ContactObj>| -> Option<State> {
         c.map(|c| match c {
             ContactObj::Geom(g) => body(d, m.geoms[g].body),
-            ContactObj::Body(b) | ContactObj::Subtree(b) => body(d, b),
+            ContactObj::Body(b) => body(d, b),
+            ContactObj::Subtree(b) => subtree(m, d, b),
             ContactObj::Site(_) => State::Awake,
         })
     };
@@ -570,10 +694,23 @@ pub fn sensor(m: &Model, d: &Data, s: &Sensor) -> State {
             b.first().map(|g| body(d, m.geoms[*g].body)),
         ),
         SensorType::Contact { obj1, obj2, .. } => {
-            if matches!(obj1, Some(ContactObj::Site(_))) {
+            if matches!(obj1, Some(ContactObj::Site(_))) || matches!(obj2, Some(ContactObj::Site(_))) {
                 return State::Awake;
             }
             (contact_obj(obj1), contact_obj(obj2))
+        }
+        // The body's own state stands for its subtree's when it has mass.
+        SensorType::InsideSite(o, k) => {
+            let s = match *o {
+                Obj::XBody(b) => subtree(m, d, b),
+                Obj::Body(b)
+                    if b > 0 && m.bodies[b].mass < MINVAL && m.bodies[b].subtreemass >= MINVAL =>
+                {
+                    subtree(m, d, b)
+                }
+                _ => obj(o),
+            };
+            (Some(s), Some(body(d, m.sites[*k].body)))
         }
         _ => return State::Awake,
     };

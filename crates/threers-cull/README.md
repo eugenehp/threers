@@ -65,3 +65,7 @@ assert_eq!(draws.opaque.len(), 1);
 assert_eq!(draws.opaque[0].instance_count, 1);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Example
+
+`cargo run --release -p threers-cull --example city` takes 10,000 buildings down to nine instanced draws.

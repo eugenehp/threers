@@ -136,7 +136,7 @@ where
 {
     use winit::application::ApplicationHandler;
     use winit::event::{DeviceEvent, DeviceId, Event, StartCause, WindowEvent};
-    use winit::event_loop::{ActiveEventLoop, EventLoop};
+    use winit::event_loop::ActiveEventLoop;
     use winit::window::WindowId;
 
     struct App<I, H> {
@@ -213,11 +213,51 @@ where
         init: Some(init),
         handler: None,
     };
-    EventLoop::new()
-        .expect("event loop")
-        .run_app(&mut app)
-        .expect("event loop");
+    event_loop().run_app(&mut app).expect("event loop");
 }
+
+/// The event loop: on Android, the one the activity gave
+/// [`set_android_app`]; elsewhere a new one.
+fn event_loop() -> winit::event_loop::EventLoop<()> {
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        let app = ANDROID_APP
+            .get()
+            .expect("on Android, call threers::sketch::set_android_app(app) first, in android_main")
+            .clone();
+        winit::event_loop::EventLoop::builder()
+            .with_android_app(app)
+            .build()
+            .expect("event loop")
+    }
+    #[cfg(not(target_os = "android"))]
+    winit::event_loop::EventLoop::new().expect("event loop")
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
+    std::sync::OnceLock::new();
+
+/// Hands the windowing code the activity, on Android: call it first thing in
+/// `android_main`, and `sketch`, `run_window` and `threers-ecs`'s window
+/// then work as they do elsewhere. See `docs/android.md`.
+///
+/// ```ignore
+/// #[unsafe(no_mangle)]
+/// fn android_main(app: threers::sketch::AndroidApp) {
+///     threers::sketch::set_android_app(app);
+///     my_game::run();
+/// }
+/// ```
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: AndroidApp) {
+    let _ = ANDROID_APP.set(app);
+}
+
+/// The activity `android_main` is given.
+#[cfg(target_os = "android")]
+pub use winit::platform::android::activity::AndroidApp;
 
 /// Window and renderer settings. Everything has a default worth starting from.
 #[derive(Debug, Clone)]

@@ -1,0 +1,18 @@
+<mujoco model="libccd">
+  <!-- Every convex pair through libccd's MPR instead of MuJoCo's own
+       GJK and EPA (nativeccd off): one contact at a time, the rest from
+       turning the pair. -->
+  <option><flag nativeccd="disable"/></option>
+  <asset>
+    <mesh name="wedge" vertex="-.08 -.06 0  .08 -.06 0  .08 .06 0  -.08 .06 0  -.08 -.06 .07  -.08 .06 .07"/>
+  </asset>
+  <worldbody>
+    <geom type="box" size="1 1 .1" pos="0 0 -.1"/>
+    <body name="b1" pos="0 0 .1" euler="20 10 0"><freejoint/><geom type="cylinder" size=".06 .05"/></body>
+    <body name="b2" pos=".02 .01 .25"><freejoint/><geom type="ellipsoid" size=".07 .05 .04"/></body>
+    <body name="b3" pos=".4 0 .12" euler="0 30 15"><freejoint/><geom type="mesh" mesh="wedge"/></body>
+    <body name="b4" pos=".41 .02 .3" euler="70 0 0"><freejoint/><geom type="capsule" size=".03 .07"/></body>
+    <body name="b5" pos="-.4 0 .1"><freejoint/><geom type="cylinder" size=".07 .04"/></body>
+    <body name="b6" pos="-.39 .01 .22"><freejoint/><geom type="cylinder" size=".05 .06"/></body>
+  </worldbody>
+</mujoco>

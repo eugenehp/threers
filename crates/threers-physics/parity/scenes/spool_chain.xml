@@ -1,0 +1,51 @@
+<mujoco model="spool_chain">
+  <!-- A drum winding a tendon that runs over consecutive idlers, and a muscle whose length range is found. -->
+  <option timestep="0.002" integrator="implicitfast"/>
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+  <worldbody>
+    <body name="drum" pos="-.3 0 .25">
+      <joint name="drum" axis="0 -1 0" damping=".02" armature=".001"/>
+      <geom name="drum" type="cylinder" size=".04 .035" zaxis="0 1 0" mass=".2"/>
+      <site name="end" pos="0 .02 .04"/>
+    </body>
+    <geom name="idler0" type="cylinder" size=".05 .02" pos="0 0 .8" zaxis="0 1 0"/>
+    <geom name="idler1" type="cylinder" size=".04 .01" pos=".25 0 .9" zaxis="0 1 0"/>
+    <site name="over0" pos="0 0 1"/>
+    <site name="over1" pos=".3 0 1.05"/>
+    <body name="load" pos=".29 0 .4">
+      <joint name="lift" type="slide" axis="0 0 1" damping="1"/>
+      <geom type="box" size=".05 .05 .05" mass="1"/>
+      <site name="hook" pos="0 0 .05"/>
+      <body name="b1" pos="0 0 -.05">
+        <joint name="swing" axis="0 1 0" range="-60 60" damping=".05"/>
+        <geom type="capsule" size=".015" fromto="0 0 0 0 0 -.2"/>
+        <site name="low" pos=".015 0 -.15"/>
+      </body>
+      <site name="high" pos=".05 0 .04"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="rope" limited="true" range="0 1.85">
+      <site site="end"/>
+      <geom geom="drum" turns="1"/>
+      <geom geom="idler0" sidesite="over0"/>
+      <geom geom="idler1" sidesite="over1"/>
+      <site site="hook"/>
+    </spatial>
+    <spatial name="pull">
+      <site site="high"/>
+      <site site="low"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    <position joint="drum" kp="4" kv="1" ctrlrange="-12 9"/>
+    <muscle name="pull" tendon="pull" force="20" ctrlrange="0 1"/>
+  </actuator>
+  <sensor>
+    <tendonpos tendon="rope"/>
+    <tendonvel tendon="rope"/>
+    <actuatorfrc actuator="pull"/>
+  </sensor>
+</mujoco>

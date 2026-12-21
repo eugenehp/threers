@@ -1,0 +1,9 @@
+# A polyline: line elements only, as a cable's OBJ has them.
+v 0 0 0
+v 0.06 0.01 0
+v 0.12 -0.01 0
+v 0.18 0.01 0.01
+v 0.24 0 0
+v 0.30 0.01 0
+l 1 2 3
+l 3 4 5 6

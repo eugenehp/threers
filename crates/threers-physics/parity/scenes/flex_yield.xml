@@ -1,0 +1,35 @@
+<mujoco model="flex_yield">
+  <!-- Elastic flexes that yield: cloths stretching and bending, a solid,
+       interpolated volumes and a shell cage. -->
+  <option timestep="0.0005" integrator="Euler"/>
+  <worldbody>
+    <geom type="plane" size="4 4 .1"/>
+    <flexcomp name="a_c" type="grid" dim="2" count="6 5 1" spacing=".05 .05 .05" pos="0 0 .3" radius=".005" mass=".1">
+      <pin id="0 1 2 3 4"/>
+      <contact selfcollide="none"/>
+      <elasticity young="2e5" poisson=".3" thickness=".004" elastic2d="both" damping=".002" yield=".002 .002"/>
+    </flexcomp>
+    <flexcomp name="b_c" type="grid" dim="2" count="6 5 1" spacing=".05 .05 .05" pos="0.6 0 .3" radius=".005" mass=".1">
+      <edge equality="true"/>
+      <pin id="0 1 2 3 4"/>
+      <contact selfcollide="none"/>
+      <elasticity young="4e6" poisson=".3" thickness=".004" elastic2d="bend" damping=".002" yield=".0005"/>
+    </flexcomp>
+    <flexcomp name="s_s" type="grid" dim="3" count="4 3 3" spacing=".05 .05 .05" pos="0 0.6 .12" radius=".005" mass=".5">
+      <contact selfcollide="none"/>
+      <elasticity young="3e4" poisson=".3" damping=".005" yield=".01"/>
+    </flexcomp>
+    <flexcomp name="t_s" type="grid" dim="3" count="5 4 4" cellcount="2 1 1" spacing=".05 .05 .05" pos="0.6 0.6 .12" radius=".005" mass=".5" dof="trilinear">
+      <contact selfcollide="none"/>
+      <elasticity young="1e4" poisson=".3" damping=".005" yield=".004"/>
+    </flexcomp>
+    <flexcomp name="q_s" type="grid" dim="3" count="5 4 4" cellcount="1 1 1" spacing=".05 .05 .05" pos="-0.6 0.6 .12" radius=".005" mass=".5" dof="quadratic">
+      <contact selfcollide="none"/>
+      <elasticity young="1e4" poisson=".3" damping=".005" yield=".004"/>
+    </flexcomp>
+    <flexcomp name="h_s" type="grid" dim="3" count="5 4 4" cellcount="2 2 2" spacing=".05 .05 .05" pos="-0.6 0 .12" radius=".005" mass=".5" dof="trilinear">
+      <contact selfcollide="none"/>
+      <elasticity young="3e5" poisson=".3" damping=".002" thickness=".01" elastic2d="both" yield=".003 .003"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

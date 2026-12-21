@@ -18,7 +18,7 @@ pub use hemisphere::HemisphereLight;
 pub use ies::{IesError, IesProfile};
 pub use point::PointLight;
 pub use rect_area::{AreaShape, RectAreaLight};
-pub use shadow::{ShadowSettings, ShadowType};
+pub use shadow::{ShadowSettings, ShadowType, VirtualShadow};
 pub use spot::SpotLight;
 
 use crate::math::Color;

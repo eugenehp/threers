@@ -68,43 +68,269 @@ pub fn mj_norm(a: &[f64]) -> f64 {
     mj_dot(a, a, a.len()).sqrt()
 }
 
-/// MuJoCo's dense Cholesky (`mju_cholFactor`), in place on the lower
-/// triangle, diagonals below `mindiag` raised to it; the rank.
-pub fn chol_factor(mat: &mut [f64], n: usize, mindiag: f64) -> usize {
-    let mut rank = n;
-    for j in 0..n {
-        let mut tmp = mat[j * (n + 1)];
-        if j > 0 {
-            tmp -= mj_dot(&mat[j * n..], &mat[j * n..], j);
+/// One column of the dense Cholesky factorization (`cholFactorCol`);
+/// whether the pivot was deficient (its column below is then cleared).
+fn chol_factor_col(mat: &mut [f64], n: usize, j: usize, mindiag: f64) -> bool {
+    let mut tmp = mat[j * (n + 1)];
+    if j > 0 {
+        tmp -= mj_dot(&mat[j * n..], &mat[j * n..], j);
+    }
+    let deficient = !(tmp >= mindiag);
+    if deficient {
+        tmp = mindiag;
+    }
+    mat[j * (n + 1)] = tmp.sqrt();
+    if deficient {
+        for i in j + 1..n {
+            mat[i * n + j] = 0.0;
         }
-        if tmp < mindiag {
-            tmp = mindiag;
-            rank -= 1;
-        }
-        mat[j * (n + 1)] = tmp.sqrt();
-        let inv = 1.0 / mat[j * (n + 1)];
+        return true;
+    }
+    let inv = 1.0 / mat[j * (n + 1)];
+    if j > 0 {
         for i in j + 1..n {
             let dt = mj_dot(&mat[i * n..], &mat[j * n..], j);
             mat[i * n + j] = (mat[i * n + j] - dt) * inv;
         }
+    } else {
+        for i in 1..n {
+            mat[i * n] *= inv;
+        }
+    }
+    false
+}
+
+/// `v4_sum` of the lane-wise products of `a` and `b` over their
+/// first `n4` (a multiple of 4) entries.
+fn lane_dot(a: &[f64], b: &[f64], n4: usize) -> f64 {
+    let mut s = [0.0; 4];
+    let mut k = 0;
+    while k < n4 {
+        for l in 0..4 {
+            s[l] += a[k + l] * b[k + l];
+        }
+        k += 4;
+    }
+    (s[0] + s[2]) + (s[1] + s[3])
+}
+
+/// The dense Cholesky factorization two columns at a time, for
+/// `n >= 12` (`cholFactorPanel2x4`): the columns' prefixes summed in
+/// four lanes, the one or two entries past a multiple of four after.
+fn chol_factor_panel(mat: &mut [f64], n: usize, mindiag: f64) -> usize {
+    let mut rank = n;
+    let n2 = n & !1;
+    let mut j = 0;
+    while j < n2 {
+        let (r0, r1) = (j * n, (j + 1) * n);
+        let j4 = j & !3;
+        let rem2 = j & 2 != 0;
+        let (mut t00, mut t10, mut t11) = (0.0, 0.0, 0.0);
+        if j4 > 0 {
+            t00 = lane_dot(&mat[r0..], &mat[r0..], j4);
+            t10 = lane_dot(&mat[r1..], &mat[r0..], j4);
+            t11 = lane_dot(&mat[r1..], &mat[r1..], j4);
+        }
+        let (mut p0a, mut p0b, mut p1a, mut p1b) = (0.0, 0.0, 0.0, 0.0);
+        let (diag0, d10);
+        if rem2 {
+            p0a = mat[r0 + j4];
+            p0b = mat[r0 + j4 + 1];
+            p1a = mat[r1 + j4];
+            p1b = mat[r1 + j4 + 1];
+            diag0 = mat[r0 + j] - (t00 + (p0a * p0a + p0b * p0b));
+            d10 = t10 + (p1a * p0a + p1b * p0b);
+        } else {
+            diag0 = mat[r0 + j] - t00;
+            d10 = t10;
+        }
+        // A deficient pivot in either column: both by the column code.
+        let deficient2 = |mat: &mut [f64]| {
+            let a = chol_factor_col(mat, n, j, mindiag) as usize;
+            a + chol_factor_col(mat, n, j + 1, mindiag) as usize
+        };
+        if !(diag0 >= mindiag) {
+            rank -= deficient2(mat);
+            j += 2;
+            continue;
+        }
+        let l00 = diag0.sqrt();
+        let inv0 = 1.0 / l00;
+        let l10 = (mat[r1 + j] - d10) * inv0;
+        let tail11 = if rem2 {
+            (p1a * p1a + p1b * p1b) + l10 * l10
+        } else {
+            l10 * l10
+        };
+        let diag1 = mat[r1 + j + 1] - (t11 + tail11);
+        if !(diag1 >= mindiag) {
+            rank -= deficient2(mat);
+            j += 2;
+            continue;
+        }
+        let l11 = diag1.sqrt();
+        let inv1 = 1.0 / l11;
+        mat[r0 + j] = l00;
+        mat[r1 + j] = l10;
+        mat[r1 + j + 1] = l11;
+        if j == 0 {
+            for i in 2..n {
+                let l0 = mat[i * n] * inv0;
+                let l1 = (mat[i * n + 1] - (0.0 + l0 * l10)) * inv1;
+                mat[i * n] = l0;
+                mat[i * n + 1] = l1;
+            }
+        } else {
+            for i in j + 2..n {
+                let ri = i * n;
+                let (mut d0, mut d1) = (0.0, 0.0);
+                if j4 > 0 {
+                    d0 = lane_dot(&mat[ri..], &mat[r0..], j4);
+                    d1 = lane_dot(&mat[ri..], &mat[r1..], j4);
+                }
+                let (l0, l1);
+                if rem2 {
+                    let (x0, x1) = (mat[ri + j4], mat[ri + j4 + 1]);
+                    l0 = (mat[ri + j] - (d0 + (x0 * p0a + x1 * p0b))) * inv0;
+                    l1 = (mat[ri + j + 1] - (d1 + ((x0 * p1a + x1 * p1b) + l0 * l10))) * inv1;
+                } else {
+                    l0 = (mat[ri + j] - d0) * inv0;
+                    l1 = (mat[ri + j + 1] - (d1 + l0 * l10)) * inv1;
+                }
+                mat[ri + j] = l0;
+                mat[ri + j + 1] = l1;
+            }
+        }
+        j += 2;
+    }
+    // An odd last diagonal element.
+    if n & 1 == 1 {
+        let row = (n - 1) * n;
+        let mut tmp = mat[row + n - 1] - mj_dot(&mat[row..], &mat[row..], n - 1);
+        if !(tmp >= mindiag) {
+            tmp = mindiag;
+            rank -= 1;
+        }
+        mat[row + n - 1] = tmp.sqrt();
     }
     rank
 }
 
-/// MuJoCo's dense Cholesky solve (`mju_cholSolve`).
+/// MuJoCo's dense Cholesky (`mju_cholFactor`), in place on the lower
+/// triangle, diagonals below `mindiag` raised to it; the rank. Column
+/// by column below 12 rows, in two-column panels from there.
+pub fn chol_factor(mat: &mut [f64], n: usize, mindiag: f64) -> usize {
+    if n >= 12 {
+        return chol_factor_panel(mat, n, mindiag);
+    }
+    let mut rank = n;
+    for j in 0..n {
+        rank -= chol_factor_col(mat, n, j, mindiag) as usize;
+    }
+    rank
+}
+
+/// MuJoCo's dense Cholesky solve (`mju_cholSolve`): four rows at a
+/// time, the dot products with what is solved summed in four lanes, the
+/// diagonal multiplied by its reciprocal.
 pub fn chol_solve(mat: &[f64], vec: &[f64], n: usize) -> Vec<f64> {
     let mut res = vec.to_vec();
-    for i in 0..n {
-        if i > 0 {
-            res[i] -= mj_dot(&mat[i * n..], &res, i);
-        }
-        res[i] /= mat[i * (n + 1)];
+    if n == 0 {
+        return res;
     }
-    for i in (0..n).rev() {
-        for j in i + 1..n {
-            res[i] -= mat[j * n + i] * res[j];
+    let n4 = n & !3;
+    let rem = n - n4;
+    // Forward substitution, L·res = vec.
+    let mut i = 0;
+    while i < n4 {
+        let r: [usize; 4] = std::array::from_fn(|l| (i + l) * n);
+        let inv: [f64; 4] = std::array::from_fn(|l| 1.0 / mat[r[l] + i + l]);
+        let mut b: [f64; 4] = std::array::from_fn(|l| res[i + l]);
+        if i > 0 {
+            for l in 0..4 {
+                b[l] = res[i + l] - lane_dot(&mat[r[l]..], &res, i);
+            }
         }
-        res[i] /= mat[i * (n + 1)];
+        let x0 = b[0] * inv[0];
+        let x1 = (b[1] - mat[r[1] + i] * x0) * inv[1];
+        let x2 = (b[2] - mat[r[2] + i] * x0 - mat[r[2] + i + 1] * x1) * inv[2];
+        let x3 = (b[3] - mat[r[3] + i] * x0 - mat[r[3] + i + 1] * x1 - mat[r[3] + i + 2] * x2)
+            * inv[3];
+        res[i] = x0;
+        res[i + 1] = x1;
+        res[i + 2] = x2;
+        res[i + 3] = x3;
+        i += 4;
+    }
+    // The last one to three rows, forward then backward.
+    if rem > 0 {
+        let r: [usize; 3] = std::array::from_fn(|l| (n4 + l) * n);
+        let inv: [f64; 3] =
+            std::array::from_fn(|l| if l < rem { 1.0 / mat[r[l] + n4 + l] } else { 1.0 });
+        let mut b: [f64; 3] = std::array::from_fn(|l| if l < rem { res[n4 + l] } else { 0.0 });
+        if n4 > 0 {
+            for l in 0..rem {
+                b[l] -= lane_dot(&mat[r[l]..], &res, n4);
+            }
+        }
+        let x0 = b[0] * inv[0];
+        res[n4] = x0;
+        if rem > 1 {
+            let x1 = (b[1] - mat[r[1] + n4] * x0) * inv[1];
+            res[n4 + 1] = x1;
+            if rem > 2 {
+                res[n4 + 2] = (b[2] - mat[r[2] + n4] * x0 - mat[r[2] + n4 + 1] * x1) * inv[2];
+            }
+        }
+        // Backward substitution, Lᵀ·res = res.
+        let (mut x2, mut x1) = (0.0, 0.0);
+        if rem > 2 {
+            x2 = res[n4 + 2] * inv[2];
+            res[n4 + 2] = x2;
+        }
+        if rem > 1 {
+            x1 = (res[n4 + 1] - if rem > 2 { mat[r[2] + n4 + 1] * x2 } else { 0.0 }) * inv[1];
+            res[n4 + 1] = x1;
+        }
+        let x0 = (res[n4]
+            - if rem > 2 { mat[r[2] + n4] * x2 } else { 0.0 }
+            - if rem > 1 { mat[r[1] + n4] * x1 } else { 0.0 })
+            * inv[0];
+        res[n4] = x0;
+        if n4 > 0 && (x0 != 0.0 || x1 != 0.0 || x2 != 0.0) {
+            for k in 0..n4 {
+                let mut v = res[k];
+                if rem > 2 {
+                    v -= mat[r[2] + k] * x2;
+                }
+                if rem > 1 {
+                    v -= mat[r[1] + k] * x1;
+                }
+                v -= mat[r[0] + k] * x0;
+                res[k] = v;
+            }
+        }
+    }
+    let mut i = n4;
+    while i >= 4 {
+        i -= 4;
+        let r: [usize; 4] = std::array::from_fn(|l| (i + l) * n);
+        let inv: [f64; 4] = std::array::from_fn(|l| 1.0 / mat[r[l] + i + l]);
+        let x3 = res[i + 3] * inv[3];
+        let x2 = (res[i + 2] - mat[r[3] + i + 2] * x3) * inv[2];
+        let x1 = (res[i + 1] - mat[r[3] + i + 1] * x3 - mat[r[2] + i + 1] * x2) * inv[1];
+        let x0 = (res[i] - mat[r[3] + i] * x3 - mat[r[2] + i] * x2 - mat[r[1] + i] * x1) * inv[0];
+        res[i] = x0;
+        res[i + 1] = x1;
+        res[i + 2] = x2;
+        res[i + 3] = x3;
+        if i > 0 && (x0 != 0.0 || x1 != 0.0 || x2 != 0.0 || x3 != 0.0) {
+            for k in 0..i {
+                let t32 = mat[r[3] + k] * x3 + mat[r[2] + k] * x2;
+                let t10 = mat[r[1] + k] * x1 + mat[r[0] + k] * x0;
+                res[k] -= t32 + t10;
+            }
+        }
     }
     res
 }
@@ -230,10 +456,14 @@ pub fn normalize(a: &mut V3) -> f64 {
     n
 }
 
-/// MuJoCo's `mju_normalize4`: times `1/norm`, left alone within `MINVAL`
-/// of unit length.
+/// MuJoCo's `mju_normalize4`: the squared norm summed in pairs, times
+/// `1/norm`, left alone within `MINVAL` of unit length.
 pub fn quat_normalize(q: &mut Q4) -> f64 {
-    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    let norm2 = (q[0] * q[0] + q[1] * q[1]) + (q[2] * q[2] + q[3] * q[3]);
+    if (norm2 - 1.0).abs() <= 1.5 * MINVAL {
+        return norm2.sqrt();
+    }
+    let n = norm2.sqrt();
     if n < MINVAL {
         *q = [1.0, 0.0, 0.0, 0.0];
     } else if (n - 1.0).abs() > MINVAL {
@@ -245,7 +475,20 @@ pub fn quat_normalize(q: &mut Q4) -> f64 {
     n
 }
 
+/// MuJoCo's `mju_mulQuat`: the four products of each component summed in
+/// pairs, as its 4-lane code adds them.
 pub fn quat_mul(a: Q4, b: Q4) -> Q4 {
+    [
+        (a[0] * b[0] + -a[1] * b[1]) + (-a[2] * b[2] + -a[3] * b[3]),
+        (a[0] * b[1] + a[1] * b[0]) + (a[2] * b[3] + -a[3] * b[2]),
+        (a[0] * b[2] + -a[1] * b[3]) + (a[2] * b[0] + a[3] * b[1]),
+        (a[0] * b[3] + a[1] * b[2]) + (-a[2] * b[1] + a[3] * b[0]),
+    ]
+}
+
+/// The compiler's quaternion product before its normalization
+/// (`mjuu_mulquat`), summed left to right.
+pub fn user_quat_mul_raw(a: Q4, b: Q4) -> Q4 {
     [
         a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
         a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
@@ -258,13 +501,14 @@ pub fn quat_neg(q: Q4) -> Q4 {
     [q[0], -q[1], -q[2], -q[3]]
 }
 
-/// `quat · (0, axis)`.
+/// `quat · (0, axis)` (`mju_mulQuatAxis`): per component, the terms of
+/// the axis' first two coordinates, then the third's.
 pub fn quat_mul_axis(q: Q4, a: V3) -> Q4 {
     [
-        -q[1] * a[0] - q[2] * a[1] - q[3] * a[2],
-        q[0] * a[0] + q[2] * a[2] - q[3] * a[1],
-        q[0] * a[1] + q[3] * a[0] - q[1] * a[2],
-        q[0] * a[2] + q[1] * a[1] - q[2] * a[0],
+        (-q[1] * a[0] + -q[2] * a[1]) + -q[3] * a[2],
+        (q[0] * a[0] + -q[3] * a[1]) + q[2] * a[2],
+        (q[3] * a[0] + q[0] * a[1]) + -q[1] * a[2],
+        (-q[2] * a[0] + q[1] * a[1]) + q[0] * a[2],
     ]
 }
 
@@ -332,13 +576,43 @@ pub fn quat_integrate(q: &mut Q4, vel: V3, scale: f64) {
     *q = quat_mul(*q, r);
 }
 
-/// `0.5 · q · (0, w)`.
+/// The quaternion's rate of change under the angular velocity `w`, which
+/// is in the world frame (`mju_derivQuat`).
 pub fn deriv_quat(q: Q4, w: V3) -> Q4 {
-    let r = quat_mul_axis(q, w);
-    [0.5 * r[0], 0.5 * r[1], 0.5 * r[2], 0.5 * r[3]]
+    [
+        (-w[0] * q[1] - w[1] * q[2] - w[2] * q[3]) / 2.0,
+        (w[0] * q[0] + w[1] * q[3] - w[2] * q[2]) / 2.0,
+        (-w[0] * q[3] + w[1] * q[0] + w[2] * q[1]) / 2.0,
+        (w[0] * q[2] - w[1] * q[1] + w[2] * q[0]) / 2.0,
+    ]
 }
 
+/// MuJoCo's `mju_quat2Mat` (`mji_quat2Mat`): the diagonal from the
+/// squares' pairwise sums and differences.
 pub fn quat_to_mat(q: Q4) -> M3 {
+    let (q0, q1, q2, q3) = (q[0], q[1], q[2], q[3]);
+    let (q00, q11, q22, q33) = (q0 * q0, q1 * q1, q2 * q2, q3 * q3);
+    let d02 = q00 - q22;
+    let d13 = q11 - q33;
+    let h = |a: f64, b: f64, c: f64, d: f64| {
+        let h = a * b + c * d;
+        h + h
+    };
+    [
+        d02 + d13,
+        h(q1, q2, -q0, q3),
+        h(q1, q3, q0, q2),
+        h(q1, q2, q0, q3),
+        (q00 + q22) - (q11 + q33),
+        h(q3, q2, -q0, q1),
+        h(q3, q1, -q0, q2),
+        h(q3, q2, q0, q1),
+        d02 - d13,
+    ]
+}
+
+/// The compiler's `mjuu_quat2mat`.
+pub fn user_quat_to_mat(q: Q4) -> M3 {
     if q == [1.0, 0.0, 0.0, 0.0] {
         return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     }
@@ -529,9 +803,34 @@ pub fn make_frame(frame: &mut [f64; 9]) {
             [0.0, 0.0, 1.0]
         };
     }
-    y = sub(y, scl(x, dot(x, y)));
-    normalize(&mut y);
-    let z = cross(x, y);
+    // The y axis made orthogonal to x by a double cross product, which
+    // does not cancel along x.
+    const EPS_SQR: f64 = MINVAL * MINVAL;
+    let tmp = cross(x, y);
+    let z;
+    if dot(tmp, tmp) < EPS_SQR {
+        // z = x × (1,0,0), or x × (0,1,0) when x is along (1,0,0).
+        let mut norm2 = x[1] * x[1] + x[2] * x[2];
+        let mut zz = if norm2 >= EPS_SQR {
+            [0.0, x[2], -x[1]]
+        } else {
+            norm2 = x[0] * x[0] + x[2] * x[2];
+            [-x[2], 0.0, x[0]]
+        };
+        let inv = 1.0 / norm2.sqrt();
+        zz[0] *= inv;
+        zz[1] *= inv;
+        zz[2] *= inv;
+        y = cross(zz, x);
+        z = zz;
+    } else {
+        y = cross(tmp, x);
+        let inv = 1.0 / dot(y, y).sqrt();
+        y[0] *= inv;
+        y[1] *= inv;
+        y[2] *= inv;
+        z = cross(x, y);
+    }
     *frame = [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
 }
 
@@ -556,20 +855,50 @@ pub fn normvec<const N: usize>(v: &mut [f64; N]) -> f64 {
 
 /// The compiler's quaternion product (`mjuu_mulquat`), normalized.
 pub fn user_mul_quat(a: Q4, b: Q4) -> Q4 {
-    let mut q = quat_mul(a, b);
+    let mut q = user_quat_mul_raw(a, b);
     normvec(&mut q);
     q
 }
 
 /// Eigen-decomposition of a symmetric 3×3 matrix by Jacobi rotations, as
-/// MuJoCo's compiler's `mjuu_eig3` does it: eigenvalues in decreasing order and the
-/// quaternion whose matrix's columns are the eigenvectors.
+/// MuJoCo's compiler's `mjuu_eig3` does it with its default tolerance:
+/// eigenvalues in decreasing order and the quaternion whose matrix's
+/// columns are the eigenvectors.
 pub fn eig3(mat: &M3) -> (V3, Q4) {
-    const EPS: f64 = 1e-12;
+    eig3_tol(mat, 0.0)
+}
+
+/// `mjuu_eig3` with a relative tolerance: the iteration stops when the
+/// largest off-diagonal element is within `reltol` (at least roundoff) of
+/// the matrix's largest element, and eigenvalues closer than that
+/// (at least `1e-12`) are not reordered.
+pub fn eig3_tol(mat: &M3, reltol: f64) -> (V3, Q4) {
+    let normalize = |q: &mut Q4| {
+        normvec(q);
+    };
+    eig3_by(mat, reltol, user_quat_to_mat, user_mul_quat, normalize)
+}
+
+/// The engine's `mju_eig3`: the same, by the engine's quaternions.
+pub fn mju_eig3(mat: &M3) -> (V3, Q4) {
+    let normalize = |q: &mut Q4| {
+        quat_normalize(q);
+    };
+    eig3_by(mat, 0.0, quat_to_mat, quat_mul, normalize)
+}
+
+fn eig3_by(mat: &M3, reltol: f64, to_mat: fn(Q4) -> M3, mul: fn(Q4, Q4) -> Q4, normalize: fn(&mut Q4)) -> (V3, Q4) {
+    const EIG_TOL: f64 = 4e-15;
+    const EIG_EPS: f64 = 1e-12;
+    let mut scale = 0.0f64;
+    for x in mat {
+        scale = scale.max(x.abs());
+    }
+    let tol = scale * reltol.max(EIG_TOL);
     let mut quat: Q4 = [1.0, 0.0, 0.0, 0.0];
     let mut eigval = [0.0; 3];
     for _ in 0..500 {
-        let v = quat_to_mat(quat);
+        let v = to_mat(quat);
         let d = mat_mul(&mat_t_mul(&v, mat), &v);
         eigval = [d[0], d[4], d[8]];
         let (rk, ck, rotk) = if d[1].abs() > d[2].abs() && d[1].abs() > d[5].abs() {
@@ -579,43 +908,35 @@ pub fn eig3(mat: &M3) -> (V3, Q4) {
         } else {
             (1, 2, 0)
         };
-        if d[3 * rk + ck].abs() < EPS {
+        if d[3 * rk + ck].abs() <= tol {
             break;
         }
+        // The 2×2 symmetric Schur decomposition: t is the angle's tangent.
         let tau = (d[4 * ck] - d[4 * rk]) / (2.0 * d[3 * rk + ck]);
         let t = if tau >= 0.0 {
             1.0 / (tau + (1.0 + tau * tau).sqrt())
         } else {
             -1.0 / (-tau + (1.0 + tau * tau).sqrt())
         };
-        let c = 1.0 / (1.0 + t * t).sqrt();
-        if c > 1.0 - EPS {
-            break;
-        }
+        // The rotation as a quaternion, from the half angle's tangent.
+        let h = t / (1.0 + (1.0 + t * t).sqrt());
         let mut tmp = [0.0; 4];
-        tmp[rotk + 1] = if tau >= 0.0 {
-            -(0.5 - 0.5 * c).sqrt()
-        } else {
-            (0.5 - 0.5 * c).sqrt()
-        };
-        if rotk == 1 {
-            tmp[rotk + 1] = -tmp[rotk + 1];
-        }
-        tmp[0] = (1.0 - tmp[rotk + 1] * tmp[rotk + 1]).sqrt();
-        normvec(&mut tmp);
-        quat = user_mul_quat(quat, tmp);
-        normvec(&mut quat);
+        tmp[0] = 1.0 / (1.0 + h * h).sqrt();
+        tmp[rotk + 1] = (if rotk == 1 { h } else { -h }) * tmp[0];
+        quat = mul(quat, tmp);
+        normalize(&mut quat);
     }
+    let eps = scale * reltol.max(EIG_EPS);
     for j in 0..3 {
         let j1 = j % 2;
-        if eigval[j1] + EPS < eigval[j1 + 1] {
+        if eigval[j1] + eps < eigval[j1 + 1] {
             eigval.swap(j1, j1 + 1);
             // MuJoCo's literal, a few ulp off 1/√2.
             #[allow(clippy::approx_constant)]
             let mut tmp = [0.707106781186548, 0.0, 0.0, 0.0];
             tmp[(j1 + 2) % 3 + 1] = tmp[0];
-            quat = user_mul_quat(quat, tmp);
-            normvec(&mut quat);
+            quat = mul(quat, tmp);
+            normalize(&mut quat);
         }
     }
     (eigval, quat)

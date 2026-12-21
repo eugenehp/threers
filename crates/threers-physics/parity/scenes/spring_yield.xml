@@ -1,0 +1,30 @@
+<mujoco model="spring_yield">
+  <!-- Springs that yield, on hinge, slide and ball joints and on tendons. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <body name="hinge" pos="0 0 1">
+      <joint name="hinge" type="hinge" axis="0 1 0" stiffness="3" springyield="12" damping=".02"/>
+      <geom type="capsule" fromto="0 0 0 .3 0 0" size=".02" mass=".5"/>
+      <body name="slide" pos=".3 0 0">
+        <joint name="slide" type="slide" axis="1 0 0" stiffness="200" springyield=".01" damping=".5"/>
+        <geom type="sphere" size=".03" mass=".4"/>
+      </body>
+    </body>
+    <body name="ball" pos="0 .5 1">
+      <joint name="ball" type="ball" stiffness="2" springyield="10" damping=".02"/>
+      <geom type="capsule" fromto="0 0 0 .2 .1 0" size=".02" mass=".5"/>
+    </body>
+    <site name="top" pos="0 1 1"/>
+    <body name="drop" pos="0 1 .8">
+      <joint name="drop" type="slide" axis="0 0 1" damping=".2"/>
+      <geom type="sphere" size=".03" mass=".4"/>
+      <site name="bob"/>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="wire" stiffness="80" springlength=".15 .2" springyield=".02" damping=".3">
+      <site site="top"/>
+      <site site="bob"/>
+    </spatial>
+  </tendon>
+</mujoco>

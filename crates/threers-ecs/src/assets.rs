@@ -125,7 +125,9 @@ impl Asset for FontAsset {
 
 /// Many files as one, so a level costs one request rather than dozens.
 ///
-/// A pack is a count, then each file's name and length, then the bytes.
+/// A pack is a count, then each file's name and length, then the bytes. With the
+/// `cook` feature, one made by `threers-cook` is read as well: compressed, checked
+/// against its hashes, and rebuilt only where its sources changed.
 pub struct Pack(HashMap<String, Vec<u8>>);
 
 impl Pack {
@@ -160,6 +162,10 @@ impl Asset for Pack {
             let head = take(bytes, 4)?;
             Ok(u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize)
         }
+        #[cfg(feature = "cook")]
+        if bytes.starts_with(&threers_cook::format::MAGIC) {
+            return cooked(bytes).map_err(|e| e.to_string());
+        }
         let mut rest = bytes;
         if take(&mut rest, 4)? != b"THPK" {
             return Err("not a pack".to_owned());
@@ -177,6 +183,19 @@ impl Asset for Pack {
         }
         Ok(Pack(files))
     }
+}
+
+/// Everything in a pack `threers-cook` made.
+#[cfg(feature = "cook")]
+fn cooked(bytes: &[u8]) -> Result<Pack, threers_cook::PackError> {
+    let mut pack = threers_cook::Pack::from_bytes(bytes)?;
+    let paths: Vec<String> = pack.assets().iter().map(|a| a.path.clone()).collect();
+    let mut files = HashMap::new();
+    for path in paths {
+        let bytes = pack.read(&path)?;
+        files.insert(path, bytes);
+    }
+    Ok(Pack(files))
 }
 
 type Parsed = Arc<dyn Any + Send + Sync>;

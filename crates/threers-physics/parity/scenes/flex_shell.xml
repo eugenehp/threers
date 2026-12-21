@@ -1,14 +1,15 @@
 <mujoco model="flex_shell">
-  <!-- Interpolated shells (elastic2d with trilinear or quadratic dofs):
-       a surface mesh moved by its box's boundary nodes only, the interior
-       ones carried along by transfinite interpolation; each face quad a
-       membrane in its corotated frame, bending across the quads' edges.
-       Dropped on the floor. -->
+  <!-- Interpolated shells (elastic2d with trilinear dofs): a surface mesh
+       bound to a coarse cage, the box's boundary nodes shrink-wrapped onto
+       the mesh and triangulated; the cage's triangles stretch as a cloth's
+       do and bend across their edges. Dropped on the floor.
+       (MuJoCo 4.2.1 has no quadratic shells: "q" is trilinear over the
+       same 3x3x3 nodes its one quadratic cell had.) -->
   <compiler meshdir="assets"/>
   <option solver="CG" tolerance="1e-10" timestep="0.001"/>
   <worldbody>
     <geom type="plane" size="3 3 .1"/>
-    <flexcomp name="q" type="mesh" file="octa.obj" dim="2" dof="quadratic" scale="2 2 2"
+    <flexcomp name="q" type="mesh" file="octa.obj" dim="2" dof="trilinear" cellcount="2 2 2" scale="2 2 2"
               pos="0 0 0.2" euler="10 20 0" mass="0.3" radius="0.003">
       <elasticity young="2e3" poisson="0.2" thickness="0.01" damping="0" elastic2d="both"/>
       <contact selfcollide="none"/>

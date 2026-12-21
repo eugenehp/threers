@@ -1,0 +1,15 @@
+<mujoco model="flex_gap_override">
+  <!-- The same reach with every margin overridden: the gaps stay the geoms'
+       and the flex's own. -->
+  <option o_margin=".03"><flag override="enable"/></option>
+  <worldbody>
+    <body name="b1" pos="0 0 .66"><freejoint/>
+      <geom type="box" size=".05 .05 .05" gap=".1"/>
+      <geom pos=".3 0 0" size=".05"/>
+    </body>
+    <flexcomp name="c" type="grid" count="5 5 1" spacing=".15 .15 .15" pos="0 0 .5" dim="2" radius=".01" mass="1">
+      <contact selfcollide="none" margin=".02" gap=".1"/>
+      <edge equality="true"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

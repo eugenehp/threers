@@ -1266,7 +1266,9 @@ impl SpawnedRobot {
                 SensorKind::Clock => v[0] = world.time() as f32,
                 // Taxels need signed-distance queries; only the joint-space
                 // engine reads them.
-                SensorKind::Tactile { .. } => {}
+                SensorKind::Tactile { .. }
+                | SensorKind::Rays { .. }
+                | SensorKind::TouchGrid { .. } => {}
             }
 
             let sensor = &self.sensors[k];
@@ -1368,8 +1370,16 @@ impl SpawnedRobot {
             Some((world_pose(world, id)?.compose(&local).inverse(), zone))
         });
         // Each matched contact: (position, normal from the first to the
-        // second, force on the second in the world, distance).
-        let mut matched: Vec<(Vector3, Vector3, Vector3, f32)> = Vec::new();
+        // second, force on the second in the world, distance, the second's
+        // linear and angular velocity there less the first's).
+        type Matched = (Vector3, Vector3, Vector3, f32, [Vector3; 2]);
+        let mut matched: Vec<Matched> = Vec::new();
+        let moves = spec.data[7] || spec.data[8];
+        let motion = |id, at: Vector3| {
+            world
+                .body(id)
+                .map_or([Vector3::ZERO; 2], |b| [b.velocity_at_point(at), b.angular_velocity])
+        };
         for m in world
             .contacts()
             .iter()
@@ -1406,7 +1416,13 @@ impl SpawnedRobot {
                 } else {
                     (m.normal, on_a)
                 };
-                matched.push((at, normal, force, -p.depth));
+                let mut velocity = [Vector3::ZERO; 2];
+                if moves {
+                    let (a, b) = (motion(m.key.body_a, at), motion(m.key.body_b, at));
+                    let sign = if a_first { 1.0 } else { -1.0 };
+                    velocity = [0, 1].map(|k| (b[k] - a[k]) * sign);
+                }
+                matched.push((at, normal, force, -p.depth, velocity));
             }
         }
         let size = spec.slot_size();
@@ -1420,7 +1436,8 @@ impl SpawnedRobot {
                    normal: Vector3,
                    tangent: Vector3,
                    force: [f32; 3],
-                   dist: f32| {
+                   dist: f32,
+                   velocity: [[f32; 3]; 2]| {
             let mut i = 0;
             let mut push = |x: &[f32]| {
                 slot[i..i + x.len()].copy_from_slice(x);
@@ -1448,6 +1465,12 @@ impl SpawnedRobot {
             if spec.data[6] {
                 push(&v3(tangent));
             }
+            if spec.data[7] {
+                push(&velocity[0]);
+            }
+            if spec.data[8] {
+                push(&velocity[1]);
+            }
         };
         if spec.reduce == ContactReduce::NetForce {
             // One synthetic contact: all the force and its moment, at the
@@ -1473,6 +1496,7 @@ impl SpawnedRobot {
                     Vector3::new(0.0, 1.0, 0.0),
                     [f.x, f.y, f.z],
                     0.0,
+                    [[0.0; 3]; 2],
                 );
                 if spec.data[2] {
                     let start = usize::from(spec.data[0]) + if spec.data[1] { 3 } else { 0 };
@@ -1488,20 +1512,22 @@ impl SpawnedRobot {
             }
             _ => {}
         }
-        for (slot, (at, normal, force, dist)) in
+        for (slot, (at, normal, force, dist, velocity)) in
             out.chunks_mut(size.max(1)).zip(&matched).take(spec.num)
         {
-            // The force in the contact's frame: along the normal, then its tangents.
+            // The force and the velocities in the contact's frame: along the
+            // normal, then its tangents.
             let n = to_model.transform_vector(*normal);
             let (t1, t2) = orthonormal_basis(*normal);
-            let components = [force.dot(*normal), force.dot(t1), force.dot(t2)];
+            let local = |v: Vector3| [v.dot(*normal), v.dot(t1), v.dot(t2)];
             put(
                 slot,
                 *at,
                 n,
                 to_model.transform_vector(t1),
-                components,
+                local(*force),
                 *dist,
+                velocity.map(local),
             );
         }
         out
@@ -1672,6 +1698,8 @@ impl SpawnedRobot {
                         None => node,
                     }
                 }
+                // Winding on a drum is the joint-space engine's.
+                TendonStep::Spool { .. } => return None,
                 TendonStep::Pulley { divisor } => TendonNode::pulley(*divisor),
             });
         }
@@ -1741,6 +1769,8 @@ impl SpawnedRobot {
                 SensorKind::TendonPos(t) | SensorKind::TendonVel(t) => {
                     self.frames.tendons.contains_key(t)
                 }
+                // Read by the joint-space engine only.
+                SensorKind::Rays { .. } | SensorKind::TouchGrid { .. } => false,
                 SensorKind::User { .. }
                 | SensorKind::EnergyKinetic
                 | SensorKind::EnergyPotential => true,

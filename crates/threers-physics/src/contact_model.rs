@@ -1,7 +1,7 @@
 //! MuJoCo's contact model, for colliders that ask for it: contact
 //! dimensionality (frictionless, sliding, torsional and rolling friction),
 //! soft contacts by `solref` and `solimp`, and how two colliders' settings
-//! combine (`priority`, `solmix`).
+//! combine (`priority`).
 //!
 //! A soft contact does not stop penetration outright. Each step, MuJoCo
 //! drives the contact's normal velocity toward a reference — a damped spring
@@ -12,7 +12,7 @@
 //! Catto's soft step: `Δλ = d·m·(v_ref − v) − (1 − d)·λ`.
 
 /// One collider's contact settings (MuJoCo's geom `condim`, `friction`,
-/// `solref`, `solimp`, `priority` and `solmix`).
+/// `solref`, `solimp` and `priority`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactModel {
     /// 1 frictionless; 3 sliding friction; 4 and torsional; 6 and rolling.
@@ -26,7 +26,6 @@ pub struct ContactModel {
     /// midpoint and power of the curve between.
     pub solimp: [f32; 5],
     pub priority: i32,
-    pub solmix: f32,
 }
 
 impl Default for ContactModel {
@@ -38,7 +37,6 @@ impl Default for ContactModel {
             solref: [0.02, 1.0],
             solimp: [0.9, 0.95, 0.001, 0.5, 2.0],
             priority: 0,
-            solmix: 1.0,
         }
     }
 }
@@ -57,27 +55,19 @@ pub struct ContactParams {
 impl ContactModel {
     /// MuJoCo's `mj_contactParam`: the higher priority's settings; at equal
     /// priority the larger `condim` and frictions, `solref` and `solimp`
-    /// mixed by `solmix` (the smaller of each for direct `solref`s).
+    /// averaged (the smaller of each for direct `solref`s).
     pub fn combine(&self, other: &Self) -> ContactParams {
         let (condim, fri, solref, solimp) = if self.priority > other.priority {
             (self.condim, self.friction, self.solref, self.solimp)
         } else if self.priority < other.priority {
             (other.condim, other.friction, other.solref, other.solimp)
         } else {
-            let tiny = f32::MIN_POSITIVE;
-            let mix = match (self.solmix >= tiny, other.solmix >= tiny) {
-                (true, true) => self.solmix / (self.solmix + other.solmix),
-                (false, false) => 0.5,
-                (false, true) => 0.0,
-                (true, false) => 1.0,
-            };
             let solref = if self.solref[0] > 0.0 && other.solref[0] > 0.0 {
-                [0, 1].map(|i| mix * self.solref[i] + (1.0 - mix) * other.solref[i])
+                [0, 1].map(|i| (self.solref[i] + other.solref[i]) / 2.0)
             } else {
                 [0, 1].map(|i| self.solref[i].min(other.solref[i]))
             };
-            let solimp =
-                [0, 1, 2, 3, 4].map(|i| mix * self.solimp[i] + (1.0 - mix) * other.solimp[i]);
+            let solimp = [0, 1, 2, 3, 4].map(|i| (self.solimp[i] + other.solimp[i]) / 2.0);
             let fri = [0, 1, 2].map(|i| self.friction[i].max(other.friction[i]));
             (self.condim.max(other.condim), fri, solref, solimp)
         };
@@ -165,22 +155,20 @@ mod tests {
         let a = ContactModel {
             friction: [0.5, 0.01, 0.0],
             solref: [0.02, 1.0],
-            solmix: 3.0,
             ..Default::default()
         };
         let b = ContactModel {
             condim: 6,
             friction: [0.8, 0.0, 0.002],
             solref: [0.06, 0.5],
-            solmix: 1.0,
             ..Default::default()
         };
         let p = a.combine(&b);
         assert_eq!(p.condim, 6);
         assert_eq!(p.friction, [0.8, 0.8, 0.01, 0.002, 0.002]);
-        // Mixed 3 : 1.
+        // Averaged: MuJoCo has no per-geom weight since 4.1.
         assert!(
-            (p.solref[0] - 0.03).abs() < 1e-6 && (p.solref[1] - 0.875).abs() < 1e-6,
+            (p.solref[0] - 0.04).abs() < 1e-6 && (p.solref[1] - 0.75).abs() < 1e-6,
             "{:?}",
             p.solref
         );

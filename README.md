@@ -219,6 +219,7 @@ methods nothing else beats on both speed and error.
 | [Embedding](docs/embedding.md) | Viewports on an app's own windows (Tauri, Wry, tao, winit, raw handles), lazy pipelines warmed on worker threads, a pipeline cache kept between runs |
 | [Deploying](docs/deploying.md) | A static site for Vercel, GitHub Pages, Netlify or Cloudflare: hashed wasm, preloading, caching headers, sizes |
 | [Metal and visionOS](docs/apple-platforms.md) (`metal`, `visionos`) | A second renderer on Metal, and the CompositorServices loop |
+| [Android](docs/android.md) (`android`) | The window, the game layer, touch controls and scripts on a phone, through winit's NativeActivity; surfaces made again when the app comes back from the background; [`threers-android-demo`](crates/threers-android-demo) as a template app. Compile-checked, not yet run on a device |
 | [XR](docs/xr.md) (`xr`, `xr-visionos`) | Headsets: any scene per eye, a UI on a panel, controllers, hands and look-and-pinch, on WebXR and natively on Apple Vision Pro; new Vision Pro apps from `scripts/new-visionos-app.sh` |
 | [Games](docs/ecs.md) · [tutorial](docs/ecs-tutorial.md) | `threers-ecs`: entities, components and systems over the scene graph, parallel systems, input, sound, physics and cars, dev tools, rewind and replays; in a window (wgpu or Metal), a browser or a Tauri app |
 

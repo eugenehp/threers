@@ -1,0 +1,93 @@
+<mujoco model="discrete_metric">
+  <!-- The discrete integrator's implicit metric over everything but flexes:
+       springs and dampers on every kind of joint, tendons tying separate
+       trees, servos on joints, tendons, sites and a ball, a muscle and a DC
+       motor, drag in a fluid by both models, a free body tumbling on its
+       own, and contacts. -->
+  <option timestep="0.004" integrator="discrete" density="5" viscosity="0.02" wind="0.5 0 0"/>
+  <worldbody>
+    <geom type="plane" size="4 4 .1"/>
+    <site name="anchor" pos="0 0 1.2"/>
+    <body name="a" pos="0 0 1">
+      <joint name="ja" type="hinge" axis="0 1 0" stiffness="50 2 4" springref="17" damping="0.05"/>
+      <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.03" mass="0.3"/>
+      <site name="tip" pos="0.3 0 0"/>
+      <body name="b" pos="0.3 0 0">
+        <joint name="jb" type="hinge" axis="0 1 0" damping="0.01 0.05 0.2"/>
+        <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.025" mass="0.2" fluidshape="ellipsoid"/>
+        <site name="end" pos="0.25 0 0"/>
+      </body>
+    </body>
+    <body name="c" pos="0.9 0 1">
+      <joint name="jc" type="slide" axis="0 0 1" stiffness="200 0 30" damping="3"/>
+      <geom type="box" size="0.05 0.05 0.05" mass="0.5"/>
+      <site name="seat"/>
+    </body>
+    <body name="ball" pos="0 0.8 1">
+      <joint name="ballj" type="ball" stiffness="30" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0.2 0.05 -0.2" size="0.03" mass="0.3"/>
+    </body>
+    <body name="wrist" pos="0.6 0.8 1">
+      <joint name="wristj" type="ball"/>
+      <geom type="box" size="0.1 0.06 0.03" mass="0.3"/>
+    </body>
+    <body name="float" pos="-0.6 0 0.8">
+      <joint name="floatj" type="free" stiffness="40" damping="0.5"/>
+      <geom type="box" size="0.08 0.05 0.03" mass="0.4"/>
+      <site name="grip"/>
+    </body>
+    <body name="arm" pos="1.5 0 0.6">
+      <joint name="armj" type="hinge" axis="0 1 0" damping="0.2"/>
+      <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.03" mass="0.3"/>
+      <site name="hand" pos="0.25 0 0"/>
+      <body name="fore" pos="0.25 0 0">
+        <joint name="forej" type="hinge" axis="0 1 0" armature="0.01"/>
+        <geom type="capsule" fromto="0 0 0 0.2 0 0" size="0.02" mass="0.1"/>
+      </body>
+    </body>
+    <body name="wheel" pos="1.5 0.8 0.6">
+      <joint name="wheelj" type="hinge" axis="1 0 0"/>
+      <geom type="box" size="0.05 0.2 0.02" mass="0.4"/>
+    </body>
+    <body name="plate" pos="-0.5 1 2" euler="20 30 0">
+      <freejoint/>
+      <geom type="box" size="0.15 0.08 0.01" mass="0.2" fluidshape="ellipsoid"/>
+      <body name="knob" pos="0.1 0.05 0.03"><geom type="sphere" size="0.03" mass="0.1"/></body>
+    </body>
+    <body name="box" pos="-1.2 0 0.12"><freejoint/><geom type="box" size="0.1 0.1 0.1" mass="1"/></body>
+    <body name="top" pos="-1.17 0.02 0.36" euler="0 10 0"><freejoint/><geom type="box" size="0.07 0.08 0.1" mass="0.5"/></body>
+  </worldbody>
+  <tendon>
+    <spatial name="rope" stiffness="200 50 300" damping="2 1 3" springlength="0.25">
+      <site site="anchor"/>
+      <site site="end"/>
+    </spatial>
+    <spatial name="link" stiffness="300" damping="1">
+      <site site="end"/>
+      <site site="seat"/>
+    </spatial>
+    <fixed name="couple" damping="0.05 0 0.4">
+      <joint joint="armj" coef="1"/>
+      <joint joint="wheelj" coef="-0.5"/>
+    </fixed>
+    <spatial name="pull" limited="true" range="0 1.8">
+      <site site="anchor"/>
+      <site site="hand"/>
+    </spatial>
+  </tendon>
+  <actuator>
+    <position name="servo" joint="forej" kp="60" kv="1" ctrlrange="-1 1"/>
+    <position name="tug" tendon="couple" kp="5" kv="0.3" ctrlrange="-1 1"/>
+    <position name="hold" site="grip" refsite="anchor" kp="30" kv="2" gear="0 0 1 0 0 0" ctrlrange="-1 1"/>
+    <velocity name="spin" joint="jb" kv="0.3" ctrlrange="-1 1"/>
+    <muscle name="muscle" tendon="pull" lengthrange="1.2 2" force="5"/>
+    <dcmotor name="dc" joint="wheelj" motorconst="0.05" resistance="2" cogging="0.01 6 0.2" ctrlrange="-1 1"/>
+  </actuator>
+  <sensor>
+    <framelinacc objtype="body" objname="plate"/>
+    <tendonpos tendon="link"/>
+    <actuatorfrc actuator="muscle"/>
+    <actuatorfrc actuator="tug"/>
+    <jointactuatorfrc joint="wheelj"/>
+  </sensor>
+</mujoco>

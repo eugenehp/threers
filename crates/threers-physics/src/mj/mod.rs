@@ -26,11 +26,16 @@
 
 pub mod api;
 pub mod collision;
+mod collision_flex;
 pub mod constraint;
 pub mod derivative;
 pub mod efm;
+mod efm_flex;
 pub mod mjb;
 pub mod flex;
+mod flex_cage;
+mod flex_fcm;
+pub mod flex_plastic;
 pub mod forward;
 pub mod gjk;
 pub mod history;
@@ -39,16 +44,29 @@ pub mod island;
 pub mod math;
 pub mod mesh;
 pub mod model;
+pub mod nonconvex;
+mod qhull;
+pub mod rod;
 pub mod rollout;
 pub mod sdf;
 pub mod sdf_build;
 pub mod sensor;
 mod setconst;
 pub mod sleep;
+mod snh;
 pub mod smooth;
 pub mod solver;
 pub mod sparse;
 pub mod spawn;
+mod capstan;
+mod ccd;
+mod ipc;
+mod lengthrange;
+mod libccd;
+mod broadphase;
+pub mod ray;
+mod speculative;
+pub mod tendon;
 
 pub use constraint::Contact;
 pub use model::Model;
@@ -79,6 +97,11 @@ pub struct Data {
     /// Flexes' vertex positions, edge lengths and velocities, and edge
     /// Jacobian rows (`nv` each).
     pub flexvert_xpos: Vec<Vec<V3>>,
+    /// What the IPC contacts of the last step pressed each vertex of all
+    /// flexes with (below zero: pulled), and for how many steps it has been
+    /// in or out of touch (`flexvert_lambda`, `flexvert_conage`).
+    pub flexvert_lambda: Vec<f64>,
+    pub flexvert_conage: Vec<i32>,
     /// Each flex element's box and the flex hierarchy's boxes, `[center,
     /// half-size]` (`flexelem_aabb`, `bvh_aabb_dyn`).
     pub flexelem_aabb: Vec<Vec<[f64; 6]>>,
@@ -90,6 +113,14 @@ pub struct Data {
     pub flexvert_j: Vec<Vec<f64>>,
     pub flexedge_velocity: Vec<Vec<f64>>,
     pub flexedge_j: Vec<Vec<f64>>,
+    /// Each flex's part of `mjData.plastic`: a twisting 1D rod's per chain
+    /// edge its tangent and reference director, then each hinge's unwrapped
+    /// reference twist, zero until the first step carries them; then what
+    /// has yielded of a flex that yields (see [`flex_plastic`]).
+    pub rod_state: Vec<Vec<f64>>,
+    /// The joints' and tendons' part of `mjData.plastic`: the rests of
+    /// springs that yield, at `plasticadr`.
+    pub plastic: Vec<f64>,
     /// Bad states `step` found and reset from (`mj_checkPos`, …).
     pub warnings: Vec<api::BadState>,
     pub sensor_fresh: Vec<f64>,
@@ -103,8 +134,8 @@ pub struct Data {
     pub islands: Option<island::Islands>,
     /// The implicit effective metric of this step (`efm_*`), when on.
     pub efm: Option<Box<efm::Efm>>,
-    /// Equalities, dofs and joints whose rows sleep this step.
-    pub(crate) sleep_skip: [Vec<bool>; 3],
+    /// Equalities, dofs, joints and tendons whose rows sleep this step.
+    pub(crate) sleep_skip: [Vec<bool>; 4],
     pub sensordata: Vec<f64>,
     /// Potential and kinetic energy (`energy`), and whether each is this
     /// step's (`flg_energypos`, `flg_energyvel`): worked out lazily, as
@@ -149,6 +180,19 @@ pub struct Data {
     pub ten_velocity: Vec<f64>,
     /// Tendon Jacobians, `ntendon × nv`.
     pub ten_j: Vec<f64>,
+    /// Frictional bends (`cap_beta`, `cap_weight`, `ten_Jslip`): each one's
+    /// exponent, the share of the tendon past it, and how the tendon slips
+    /// over it, `ncap × nv`; and each tendon's reference tension
+    /// (`ten_tref`).
+    pub cap_beta: Vec<f64>,
+    /// The tendon of each (`cap_tendonid`).
+    pub cap_tendonid: Vec<usize>,
+    pub cap_weight: Vec<f64>,
+    pub ten_jslip: Vec<f64>,
+    pub ten_tref: Vec<f64>,
+    /// Each spatial tendon's path (`wrap_xpos`, `wrap_obj`: a geom, −1 a
+    /// site, −2 a pulley).
+    pub ten_path: Vec<Vec<(V3, i32)>>,
     pub actuator_length: Vec<f64>,
     pub actuator_velocity: Vec<f64>,
     pub actuator_force: Vec<f64>,
@@ -176,9 +220,10 @@ pub struct Data {
     pub efc_id: Vec<usize>,
     /// Constraint Jacobian, `nefc × nv`.
     pub efc_j: Vec<f64>,
+    /// Whether the Jacobian is sparse (`mj_isSparse`).
+    pub(crate) jac_sparse: bool,
     /// Each row's columns as MuJoCo's sparse Jacobian holds them (its
-    /// dof chain, zeros included), when the model is sparse (`nv >= 60`);
-    /// empty when dense.
+    /// dof chain, zeros included); empty when dense.
     pub efc_cols: Vec<Vec<usize>>,
     pub efc_pos: Vec<f64>,
     pub efc_margin: Vec<f64>,
@@ -231,6 +276,8 @@ impl Data {
             xfrc_applied: vec![[0.0; 6]; nb],
             eq_active: m.equalities.iter().map(|e| e.active0).collect(),
             history: Vec::new(),
+            flexvert_lambda: vec![0.0; m.flexes.iter().map(|f| f.vert0.len()).sum()],
+            flexvert_conage: vec![0; m.flexes.iter().map(|f| f.vert0.len()).sum()],
             flexvert_xpos: m
                 .flexes
                 .iter()
@@ -239,9 +286,11 @@ impl Data {
             flexelem_aabb: vec![Vec::new(); m.flexes.len()],
             flexvert_length: vec![Vec::new(); m.flexes.len()],
             flexvert_j: vec![Vec::new(); m.flexes.len()],
-            flex_bvh: vec![Vec::new(); m.flexes.len()],
+            flex_bvh: m.flexes.iter().map(|f| vec![[0.0; 6]; f.bvh.nodeid.len()]).collect(),
             flexedge_length: m.flexes.iter().map(|f| vec![0.0; f.edges.len()]).collect(),
             flexedge_velocity: m.flexes.iter().map(|f| vec![0.0; f.edges.len()]).collect(),
+            rod_state: m.flexes.iter().map(|f| vec![0.0; flex_plastic::state_size(f)]).collect(),
+            plastic: tendon::reset_plastic(m),
             flexedge_j: m
                 .flexes
                 .iter()
@@ -290,6 +339,17 @@ impl Data {
             ten_length: vec![0.0; nt],
             ten_velocity: vec![0.0; nt],
             ten_j: vec![0.0; nt * nv],
+            cap_beta: vec![0.0; m.ncap],
+            cap_tendonid: m
+                .tendons
+                .iter()
+                .enumerate()
+                .flat_map(|(t, ten)| std::iter::repeat_n(t, ten.capnum))
+                .collect(),
+            cap_weight: vec![0.0; m.ncap],
+            ten_jslip: vec![0.0; m.ncap * nv],
+            ten_tref: vec![0.0; nt],
+            ten_path: vec![Vec::new(); nt],
             actuator_length: vec![0.0; m.nout],
             actuator_velocity: vec![0.0; m.nout],
             actuator_force: vec![0.0; m.nout],
@@ -314,6 +374,7 @@ impl Data {
             efc_id: Vec::new(),
             efc_j: Vec::new(),
             efc_cols: Vec::new(),
+            jac_sparse: constraint::is_sparse(m),
             efm: None,
             efc_pos: Vec::new(),
             efc_margin: Vec::new(),
@@ -356,6 +417,7 @@ impl Data {
             self.act[..m.na].copy_from_slice(&key.act[..m.na]);
             let nu = self.ctrl.len().min(key.ctrl.len());
             self.ctrl[..nu].copy_from_slice(&key.ctrl[..nu]);
+            tendon::plastic_from(m, self, &key.plastic);
             for i in 0..m.nmocap {
                 self.mocap_pos[i] = [key.mpos[3 * i], key.mpos[3 * i + 1], key.mpos[3 * i + 2]];
                 self.mocap_quat[i] =
@@ -397,6 +459,7 @@ impl Data {
         for (i, x) in key.act.iter().enumerate().take(m.na) {
             self.act[i] = ff(*x);
         }
+        tendon::plastic_from(m, self, &key.plastic);
         for (k, p) in key.mpos.chunks_exact(3).enumerate().take(m.nmocap) {
             self.mocap_pos[k] = [ff(p[0]), ff(p[1]), ff(p[2])];
         }
@@ -541,5 +604,318 @@ mod tests {
         let i: f64 = 1.0 + 0.4 * 1e-4;
         let want = 2.0 * std::f64::consts::PI * (i / 9.81f64).sqrt();
         assert!((period - want).abs() < 2e-3, "{period} vs {want}");
+    }
+
+    /// Steps a model as `scripts/parity-reference.sh`'s harness does, its
+    /// controls sweeping their ranges, and compares the first coordinates with
+    /// MuJoCo 4.2.1's.
+    fn against_mujoco(xml: &str, steps: usize, ncon: usize, want: &[f64]) {
+        let m = load(xml);
+        let mut d = Data::new(&m);
+        if !m.keyframes.is_empty() {
+            d.reset_to_keyframe(&m, 0);
+        }
+        d.forward(&m);
+        for _ in 0..steps {
+            for a in &m.actuators {
+                for (j, range) in a.ctrlranges.iter().enumerate() {
+                    let k = a.ctrladr + j;
+                    let w = (2.0 * std::f64::consts::PI * 0.5 * (k + 1) as f64 * d.time).sin();
+                    d.ctrl[k] = match range {
+                        Some([lo, hi]) => 0.5 * (lo + hi) + 0.5 * (hi - lo) * w,
+                        None => w,
+                    };
+                }
+            }
+            d.step(&m);
+        }
+        assert_eq!(d.contacts.len(), ncon);
+        for (i, (got, want)) in d.qpos.iter().zip(want).enumerate() {
+            assert!((got - want).abs() < 1e-12, "qpos[{i}] {got} vs {want}");
+        }
+    }
+
+    /// `<dcmotor>` inputs, controllers, inductance, LuGre, cogging, thermal and saturation.
+    #[test]
+    fn dc_motor_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option integrator="implicit"/>
+            <worldbody>
+            <body pos="0 0 1"><joint name="j0" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            <body pos="0 0.3 1"><joint name="j1" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            <body pos="0 0.6 1"><joint name="j2" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            <body pos="0 0.8999999999999999 1"><joint name="j3" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            <body pos="0 1.2 1"><joint name="j4" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            <body pos="0 1.5 1"><joint name="j5" axis="0 1 0" damping=".05" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .2 0 0" size=".02" mass=".3"/></body>
+            </worldbody>
+            <actuator><dcmotor joint="j0" motorconst="2 2.1" resistance=".5"/><dcmotor joint="j1" motorconst="1" resistance="1" input="pos vel" controller="10 2 5 4 1 8"/><dcmotor joint="j2" motorconst="1" resistance="1" input="pos vel ff" inductance="0 .003" controller="10 1 5 0 1"/><dcmotor joint="j3" motorconst=".05" resistance="2" damping=".001" lugre="1e4 100 .005 .008 .1" cogging=".1 6 .3"/><dcmotor joint="j4" motorconst=".5" resistance="1" inductance=".01" thermal="10 5 .004 25 25 60" saturation=".8 3 12"/><dcmotor joint="j5" motorconst=".5" resistance="1" input="vel ff" controller="0 0 3" saturation=".5 0 0"/></actuator></mujoco>"#,
+            100,
+            0,
+            &[
+                0.03563293478528344, 0.26319051367049434, 0.37259373659693507, 0.036110715380029537,
+                0.3303951835742352, 0.10009958040555965,
+            ],
+        );
+    }
+
+    /// The `<orientation>` servo driven by a quaternion.
+    #[test]
+    fn orientation_servo_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco>
+            <worldbody>
+            <body pos="0 0 1"><joint name="b" type="ball" damping=".05"/>
+            <geom type="box" size=".1 .15 .05" mass="1" contype="0" conaffinity="0"/><site name="s" pos=".1 0 0" euler="20 30 0"/></body><site name="w" pos="0 0 1"/>
+            </worldbody>
+            <actuator><orientation joint="b" kp="9" kv="1" input="quat"/></actuator></mujoco>"#,
+            100,
+            0,
+            &[
+                0.47317422780962581, 0.42005917105784557, 0.52811929906541022, 0.56634481449168428,
+            ],
+        );
+    }
+
+    /// Tendons' `actuatorfrcrange`, under `implicit`.
+    #[test]
+    fn tendon_force_range_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option integrator="implicit"/>
+            <worldbody><site name="w0" pos="-.1 0 1.2"/>
+            <body pos="0 0 1"><joint name="j1" axis="0 1 0" />
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass="1" contype="0"/><site name="s1" pos=".2 0 .05"/>
+<body pos=".3 0 0"><joint name="j2" axis="0 1 .2" />
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass=".5" contype="0"/><site name="s2" pos=".25 0 .04"/></body></body>
+            </worldbody>
+            <tendon><spatial name="t" actuatorfrcrange="-5 7" damping=".2"><site site="w0"/><site site="s1"/><site site="s2"/></spatial><fixed name="f" actuatorfrcrange="-5 7" damping=".2"><joint joint="j1" coef="1"/><joint joint="j2" coef="-.7"/></fixed></tendon>
+            <actuator><motor tendon="t" gear="20" ctrlrange="-1 1"/><position tendon="f" kp="60" kv="2"/><motor joint="j2" gear="3"/></actuator>
+            <keyframe><key ctrl=".9 1.2 -.6"/></keyframe></mujoco>"#,
+            100,
+            0,
+            &[
+                0.80269997916830194, 0.015460173466221246,
+            ],
+        );
+    }
+
+    /// Muscles' force by velocity, in `implicit`'s derivative.
+    #[test]
+    fn muscle_implicit_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option integrator="implicit"/>
+            <worldbody><site name="w0" pos="-.1 0 1.2"/>
+            <body pos="0 0 1"><joint name="j1" axis="0 1 0" damping=".1"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass="1" contype="0"/><site name="s1" pos=".2 0 .05"/>
+<body pos=".3 0 0"><joint name="j2" axis="0 1 .2" damping=".1"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass=".5" contype="0"/><site name="s2" pos=".25 0 .04"/></body></body>
+            </worldbody>
+            <tendon><spatial name="t" ><site site="w0"/><site site="s1"/><site site="s2"/></spatial><fixed name="f" ><joint joint="j1" coef="1"/><joint joint="j2" coef="-.7"/></fixed></tendon>
+            <actuator><muscle tendon="t" lengthrange=".1 .6" force="50" ctrllimited="true" ctrlrange="0 1"/><muscle joint="j2" lengthrange="-2 2" force="20"/></actuator>
+            <keyframe><key ctrl=".9 .6"/></keyframe></mujoco>"#,
+            100,
+            0,
+            &[
+                0.6270175266283613, -2.2156359093271036,
+            ],
+        );
+    }
+
+    /// `fricmix`, `solmix` and elliptic friction of condim 3, 4 and 6.
+    #[test]
+    fn mixed_contacts_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option fricmix="min" solmix="series" cone="elliptic"/><default>
+            <geom solref=".01 .8" solimp=".8 .95 .002"/></default>
+            <worldbody>
+            <geom type="plane" size="3 3 .1" friction=".6 .01 .001"/>
+<body name="a" pos="0 0 .2"><freejoint/>
+            <geom type="box" size=".1 .12 .08" condim="4" friction=".5 .02 .001" mass="1"/></body>
+<body name="b" pos=".05 .03 .45" euler="10 20 5"><freejoint/>
+            <geom type="box" size=".1 .1 .1" condim="6" friction=".8 .03 .002" mass="2"/></body>
+<body name="c" pos=".5 0 .2"><freejoint/>
+            <geom type="capsule" size=".05 .1" condim="3" friction=".3" mass=".5"/></body>
+<body name="arm" pos="-.6 0 .5"><joint name="j1" axis="0 1 0" range="-40 40" limited="true" frictionloss=".2" damping=".1"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass="1"/>
+<body pos=".3 0 0"><joint name="j2" axis="0 1 0" range="-90 90" limited="true" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass=".5" friction=".9"/></body></body>
+            </worldbody></mujoco>"#,
+            200,
+            4,
+            &[
+                0.0, 0.0, 0.079955781047467728, 1.0,
+                0.0, 0.0, 0.0, 0.84475530488859651,
+                0.36667264787730708, 0.15225663918771906, -0.95786514056385219, -0.025110272417826911,
+                0.064163090314994814, -0.2788313909030411, 0.64110329607418226, -0.17232425784166669,
+                0.054323069089305315, 0.52584283192592574, 0.27529740117091034, 0.63537927316966758,
+                -0.49395732229318312, 0.69974197538462979, -1.3931043605924289,
+            ],
+        );
+    }
+
+    /// A geom's `surfacevel` under elliptic contacts.
+    #[test]
+    fn surface_velocity_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option cone="elliptic"/>
+            <worldbody>
+            <geom type="box" pos="0 0 0" surfacevel=".4 .1 0 0 0 .5" size="3 3 .02" friction=".6 .01 .001"/>
+<body name="a" pos="0 0 .2"><freejoint/>
+            <geom type="box" size=".1 .12 .08" condim="4" friction=".5 .02 .001" mass="1"/></body>
+<body name="b" pos=".05 .03 .45" euler="10 20 5"><freejoint/>
+            <geom type="box" size=".1 .1 .1" condim="6" friction=".8 .03 .002" mass="2"/></body>
+<body name="c" pos=".5 0 .2"><freejoint/>
+            <geom type="capsule" size=".05 .1" condim="3" friction=".3" mass=".5"/></body>
+<body name="arm" pos="-.6 0 .5"><joint name="j1" axis="0 1 0" range="-40 40" limited="true" frictionloss=".2" damping=".1"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass="1"/>
+<body pos=".3 0 0"><joint name="j2" axis="0 1 0" range="-90 90" limited="true" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass=".5" friction=".9"/></body></body>
+            </worldbody></mujoco>"#,
+            200,
+            6,
+            &[
+                0.094378582738386077, 0.032793815675166683, 0.099889743770474396, 0.99748294024302564,
+                4.1813306620342173e-06, 5.9927789553479472e-06, 0.070906867585108238, 0.3348631852892488,
+                0.1656247084216996, 0.12628253580125937, 0.70669325556930174, 0.03817131491598378,
+                0.70643988854087891, 0.0083831455192822438, 0.49144978216283175, -0.0063697259848335798,
+                0.079946880884489771, 0.74152929594650241, 0.46435737004674377, -0.4842275785593973,
+                -0.0054943879422300265, 0.68788974605220998, 0.40381807222549043,
+            ],
+        );
+    }
+
+    /// `primalnoslip` after the elliptic Newton solver, with `impratio`.
+    #[test]
+    fn primal_noslip_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option solver="Newton" cone="elliptic" noslip_iterations="5" impratio="3"><flag primalnoslip="enable"/></option>
+            <worldbody>
+            <geom type="plane" size="3 3 .1" friction=".6 .01 .001"/>
+<body name="a" pos="0 0 .2"><freejoint/>
+            <geom type="box" size=".1 .12 .08" condim="4" friction=".5 .02 .001" mass="1"/></body>
+<body name="b" pos=".05 .03 .45" euler="10 20 5"><freejoint/>
+            <geom type="box" size=".1 .1 .1" condim="6" friction=".8 .03 .002" mass="2"/></body>
+<body name="c" pos=".5 0 .2"><freejoint/>
+            <geom type="capsule" size=".05 .1" condim="3" friction=".3" mass=".5"/></body>
+<body name="arm" pos="-.6 0 .5"><joint name="j1" axis="0 1 0" range="-40 40" limited="true" frictionloss=".2" damping=".1"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass="1"/>
+<body pos=".3 0 0"><joint name="j2" axis="0 1 0" range="-90 90" limited="true" armature=".01"/>
+            <geom type="capsule" fromto="0 0 0 .3 0 0" size=".03" mass=".5" friction=".9"/></body></body>
+            </worldbody></mujoco>"#,
+            200,
+            7,
+            &[
+                0.009592073785046477, -1.958028667801015e-18, 0.07977872006766, 0.99999984488037752,
+                -6.56741946965085e-18, 0.00055699122194156165, -1.7070701632736689e-17, 0.22676580297449134,
+                0.12315366678656746, 0.11297208154743341, 0.70677154085084559, -0.12377952478283283,
+                0.69616172595609704, 0.022615693703389912, 0.5, 0.0,
+                0.14963281329361461, 1.0, 0.0, 0.0,
+                0.0, 0.69904883669835649, -0.29779232987795529,
+            ],
+        );
+    }
+
+    /// A mesh's `refpos`, `refquat` and `scale`.
+    #[test]
+    fn mesh_reference_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><asset><mesh name="m" vertex="0 0 0 1 0 0 0 1 0 0 0 1 1 1 .3" refpos=".2 .1 -.1" refquat="1 .3 .2 -.4" scale=".2 .3 .25"/></asset>
+            <worldbody>
+            <geom type="plane" size="3 3 .1"/>
+            <body pos="0 0 .6"><freejoint/>
+            <geom type="mesh" mesh="m"/></body>
+            </worldbody></mujoco>"#,
+            200,
+            2,
+            &[
+                0.056034041683987679, -0.0087318248547131154, 0.018370788232375427, 0.94093363434208421,
+                -0.013472761047183894, 0.33729447313254135, -0.026359417061139617,
+            ],
+        );
+    }
+
+    /// Boxes, capsules and spheres on tetrahedra.
+    #[test]
+    fn tetrahedra_on_geoms_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option solver="Newton"/>
+            <worldbody>
+            <flexcomp name="b" type="grid" dim="3" count="4 4 3" spacing=".1 .1 .1" pos="0 0 .3" radius=".01" mass="2"><edge equality="true"/><contact selfcollide="none" condim="3"/></flexcomp>
+            <geom type="plane" size="3 3 .1"/>
+            <body pos="0 0 .75"><freejoint/>
+            <geom type="box" size=".08 .1 .05" mass=".4"/></body>
+            <body pos=".15 .1 1" euler="20 30 10"><freejoint/>
+            <geom type="capsule" size=".04 .1" mass=".3"/></body>
+            <body pos="-.12 -.1 .9" euler="15 35 60"><freejoint/>
+            <geom type="box" size=".06 .05 .07" mass=".3"/></body>
+            <body pos="-.1 .1 1.2"><freejoint/>
+            <geom type="sphere" size=".05" mass=".3"/></body>
+            </worldbody></mujoco>"#,
+            200,
+            35,
+            &[
+                0.00031902613440789305, -0.00024171280067158564, -0.19278978252029255, -0.0014913314317629635,
+                0.00084381412151497725, -0.19547797334120781, -0.0035719281841999377, -2.848193962554202e-05,
+                -0.19863303865698509,
+            ],
+        );
+    }
+
+    /// An L-shaped shell's empty cells, by winding number.
+    #[test]
+    fn winding_cells_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option solver="Newton" timestep=".0005"/>
+            <worldbody>
+            <geom type="plane" size="3 3 .1"/>
+            <geom type="sphere" size=".06" pos=".05 .04 .1"/>
+            <flexcomp name="f" type="direct" dim="2" dof="trilinear" cellcount="3 3 2" point="0 0 0 0 0.003 0.09 0.004 0.103 0.09 0 0.1 0 0.11 0 0 0.11 0.003 0.09 0.11 0.1 0.002 0.114 0.103 0.092
+                0.224 0.103 0.094 0.22 0.1 0.004 0.22 0 0 0.22 0.003 0.09 0.33 0 0 0.33 0.1 0.006 0.334 0.103 0.096 0.33 0.003 0.09
+                0.11 0.2 0.004 0.118 0.203 0.094 0.008 0.203 0.09 0 0.2 0 0.11 0.3 0.006 0.122 0.303 0.096 0.012 0.303 0.09 0 0.3 0
+                0.118 0.106 0.182 0.11 0.006 0.18 0 0.006 0.18 0.008 0.106 0.18 0.134 0.306 0.186 0.126 0.206 0.184 0.016 0.206 0.18 0.024 0.306 0.18" element="0 1 2 0 2 3 0 4 5 0 5 1 0 3 6 0 6 4 6 7 8 6 8 9
+                4 10 11 4 11 5 5 11 8 5 8 7 4 6 9 4 9 10 12 13 14 12 14 15
+                9 8 14 9 14 13 10 12 15 10 15 11 11 15 14 11 14 8 10 9 13 10 13 12
+                6 16 17 6 17 7 3 2 18 3 18 19 2 7 17 2 17 18 3 19 16 3 16 6
+                16 20 21 16 21 17 19 18 22 19 22 23 23 22 21 23 21 20 19 23 20 19 20 16
+                5 7 24 5 24 25 1 26 27 1 27 2 2 27 24 2 24 7 1 5 25 1 25 26
+                26 25 24 26 24 27 17 21 28 17 28 29 18 30 31 18 31 22 22 31 28 22 28 21
+                18 17 29 18 29 30 30 29 28 30 28 31" pos="0 0 .25" radius=".005" mass=".5">
+            <elasticity young="2e3" poisson=".2" damping=".01" elastic2d="none"/><contact selfcollide="none"/></flexcomp>
+            </worldbody></mujoco>"#,
+            300,
+            2,
+            &[
+                -0.00050192731354570524, -0.00036627685794800448, -0.083046323776147471, -4.9186335133227227e-05,
+                8.3002740401537365e-05, -0.10677871059405711, 3.2649174538638308e-05, 6.744548319685456e-05,
+                -0.10978808586538362,
+            ],
+        );
+    }
+
+    /// An interpolated shell against itself, by its hierarchy.
+    #[test]
+    fn shell_self_collision_as_mujoco() {
+        against_mujoco(
+            r#"<mujoco><option timestep="0.001" tolerance="1e-10" solver="CG"/><size memory="200M"/>
+            <worldbody>
+            <geom type="plane" size="3 3 .1"/>
+            <flexcomp name="a" dim="2" dof="trilinear" mass="0.3" radius="0.003" type="box" count="7 7 5" spacing=".05 .05 .03" cellcount="4 4 3" pos="0 0 .07">
+            <elasticity young="2e2" poisson="0.2" thickness="0.005" damping="0.01" elastic2d="both"/><contact selfcollide="bvh"/></flexcomp>
+            <body pos="0 0 .25"><freejoint/>
+            <geom type="sphere" size=".06" mass="1.5"/></body>
+            </worldbody></mujoco>"#,
+            150,
+            100,
+            &[
+                0.0013533697642135135, 0.0017145522795100243, -0.0044006505676327272, -0.0026350773264481337,
+                -0.0019189072913046537, -0.031218664652372524, -0.00084336100255698342, -0.0031997794063083652,
+                -0.089346301332586017,
+            ],
+        );
     }
 }

@@ -15,6 +15,12 @@
 pub mod caps;
 // Point and spot lights binned into a grid of the view (no GPU types).
 pub mod light_clusters;
+// The renderer as a pass of a threers-rendergraph graph.
+#[cfg(feature = "graph")]
+pub mod graph;
+// Which pages of a virtual shadow map a view needs (no GPU types).
+pub(crate) mod virtual_shadow;
+pub use virtual_shadow::VirtualShadowStats;
 pub use light_clusters::{LightClusterConfig, LightClusterError, LightClustering, LightStats};
 // No outer doc comments on these three: each carries `//!` docs of its own,
 // and an outer `///` here makes the intra-doc links inside them resolve in

@@ -55,6 +55,7 @@
 //! | Text and UI over the game | [`hud`] |
 //! | Play a game from a test | [`testing`] |
 //! | Look inside a running game | [`dev`] |
+//! | Where a frame's time goes, as a timeline for Perfetto | [`threers::profiler`]: every system and frame is timed into it |
 //! | Draw lines to see what code thinks | [`gizmos`] |
 //! | Countdowns, delays, things that glide | [`timer`] |
 //! | Tune numbers without rebuilding | [`tuning`] |
@@ -66,6 +67,10 @@
 //! | Work that takes longer than a frame | [`tasks`] |
 //! | Rigid bodies, characters, collisions | `physics` module (`physics` feature) |
 //! | Drive a car | `car` module (`physics` feature) |
+//! | Walk somewhere, round the walls | `nav` module (`nav` feature) |
+//! | Fire, smoke, sparks | `particles` module (`particles` feature) |
+//! | Blend trees, layers, root motion | `anim_graph` module (`anim-graph` feature) |
+//! | Behaviour in scripts, reloaded while the game runs | `script` module (`script` feature) |
 //! | Follow something with the camera | [`camera`] |
 //! | A camera's picture on a monitor in the scene | [`offscreen`] |
 //! | The game over the camera, on iOS (ARKit) | [`ar`] |
@@ -93,9 +98,11 @@
 #![recursion_limit = "512"]
 #![warn(missing_docs)]
 
+#[cfg(feature = "anim-graph")]
+pub mod anim_graph;
 pub mod animator;
-pub mod ar;
 mod app;
+pub mod ar;
 pub mod assets;
 #[cfg(feature = "audio")]
 pub mod audio;
@@ -115,10 +122,14 @@ pub mod gizmos;
 pub mod hot;
 pub mod hud;
 mod input;
+#[cfg(feature = "nav")]
+pub mod nav;
 #[cfg(feature = "nearby")]
 pub mod nearby;
 pub mod offscreen;
 pub mod params;
+#[cfg(feature = "particles")]
+pub mod particles;
 #[cfg(feature = "physics")]
 // Its own `World` and `Easing` hide the physics prelude's, on purpose.
 #[allow(hidden_glob_reexports)]
@@ -129,8 +140,10 @@ mod query;
 pub mod registry;
 pub mod replay;
 pub mod saves;
-pub mod share;
+#[cfg(feature = "script")]
+pub mod script;
 mod schedule;
+pub mod share;
 mod spawn;
 mod states;
 mod store;
@@ -151,8 +164,8 @@ pub use app::{App, Exit, MainCamera, Plugin, Time};
 pub use commands::Commands;
 pub use events::EVENT_FRAMES;
 pub use input::{
-    TOUCH_STICKS,
     Button, Input, Key, MouseButton, PadAxis, PadButton, PadEvent, PadTracker, Rumble, Touch,
+    TOUCH_STICKS,
 };
 pub use query::{
     Added, Changed, Node, NodeRef, Parallel, QueryIter, ReadOnly, Term, With, Without,
@@ -172,8 +185,8 @@ pub use world::{Bundle, Component, Entity, World};
 pub mod prelude {
     pub use threers::prelude::*;
 
-    pub use crate::batch::Static;
     pub use crate::ar::{Ar, ArCamera, ArData, ArPin};
+    pub use crate::batch::Static;
     pub use crate::camera::{CameraTarget, ChaseCamera};
     pub use crate::gizmos::Gizmos;
     pub use crate::hud::{with_hud, Hud};

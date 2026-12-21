@@ -10,6 +10,8 @@
 # (MuJoCo again, every qpos nudged by up to 1e-9: the scene's noise floor),
 # and parity/mjb/<scene>.mjb (the scene saved as MuJoCo's binary model, for
 # the MJB reader's test; version-locked, so not kept in the repository).
+# A scene this MuJoCo cannot load or run keeps its old references and makes
+# the script exit 1 once the others are written.
 #
 # MuJoCo is built with -ffp-contract=off: left to itself the compiler fuses
 # `a*b + c` into one rounding where the target has fused multiply-add
@@ -29,26 +31,57 @@ if [ ! -e "$build/lib/libmujoco.dylib" ] && [ ! -e "$build/lib/libmujoco.so" ]; 
     -DMUJOCO_BUILD_TESTS=OFF -DMUJOCO_TEST_PYTHON_UTIL=OFF
   ninja -C "$build" mujoco
 fi
-# MuJoCo's first-party plugins, which some scenes use.
-ninja -C "$build" elasticity actuator sensor sdf_plugin >/dev/null 2>&1 || true
-export MUJOCO_PLUGIN_DIR="$build/lib"
+# MuJoCo's first-party plugins, which some scenes use. Each is its own
+# target, built on its own: one a checkout does not have (elasticity went
+# with MuJoCo 4) must not keep the others from being built. Since MuJoCo 4
+# they land in lib/mujoco_plugin.
+for plugin in elasticity actuator sensor sdf_plugin; do
+  ninja -C "$build" "$plugin" >/dev/null 2>&1 || true
+done
+if [ -d "$build/lib/mujoco_plugin" ]; then
+  export MUJOCO_PLUGIN_DIR="$build/lib/mujoco_plugin"
+else
+  export MUJOCO_PLUGIN_DIR="$build/lib"
+fi
 cc -O2 -Wall -ffp-contract=off -I"$mujoco/include" "$parity/mjref.c" -L"$build/lib" -lmujoco \
   -Wl,-rpath,"$build/lib" -lm -o "$build/mjref"
 
-grep -v '^#' "$parity/manifest.txt" | while read -r scene steps every _; do
+# A scene MuJoCo cannot load (or run) is reported and its old references are
+# left as they were; the others are still written, and the script fails at
+# the end naming the scenes it could not do.
+failed=()
+mkdir -p "$parity/mjb"
+new=$(mktemp -d)
+trap 'rm -rf "$new"' EXIT
+while read -r scene steps every _; do
   [ -n "$scene" ] || continue
-  "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$parity/golden/$scene.txt"
-  "$build/mjref" "$parity/scenes/$scene.xml" bodies "$parity/golden/$scene.bodies.txt"
-  "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$parity/golden/$scene.floor.txt" 1e-9
-  mkdir -p "$parity/mjb"
-  "$build/mjref" "$parity/scenes/$scene.xml" mjb "$parity/mjb/$scene.mjb"
-  echo "$scene: $(($(wc -l < "$parity/golden/$scene.txt") - 1)) frames"
-done
+  if "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$new/$scene.txt" </dev/null \
+    && "$build/mjref" "$parity/scenes/$scene.xml" bodies "$new/$scene.bodies.txt" </dev/null \
+    && "$build/mjref" "$parity/scenes/$scene.xml" "$steps" "$every" "$new/$scene.floor.txt" 1e-9 </dev/null \
+    && "$build/mjref" "$parity/scenes/$scene.xml" mjb "$new/$scene.mjb" </dev/null; then
+    mv "$new/$scene.txt" "$new/$scene.bodies.txt" "$new/$scene.floor.txt" "$parity/golden/"
+    mv "$new/$scene.mjb" "$parity/mjb/"
+    echo "$scene: $(($(wc -l < "$parity/golden/$scene.txt") - 1)) frames"
+  else
+    echo "$scene: FAILED" >&2
+    failed+=("$scene")
+  fi
+done < <(grep -v '^#' "$parity/manifest.txt")
 
 # Inverse dynamics on a few scenes (parity/inverse.txt): qfrc_inverse after
 # each step.
-grep -v '^#' "$parity/inverse.txt" | while read -r scene steps _; do
+while read -r scene steps _; do
   [ -n "$scene" ] || continue
-  "$build/mjref" "$parity/scenes/$scene.xml" inverse "$steps" "$parity/golden/$scene.inverse.txt"
-  echo "$scene: inverse dynamics"
-done
+  if "$build/mjref" "$parity/scenes/$scene.xml" inverse "$steps" "$new/$scene.inverse.txt" </dev/null; then
+    mv "$new/$scene.inverse.txt" "$parity/golden/"
+    echo "$scene: inverse dynamics"
+  else
+    echo "$scene: inverse dynamics FAILED" >&2
+    failed+=("$scene (inverse)")
+  fi
+done < <(grep -v '^#' "$parity/inverse.txt")
+
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "parity-reference: ${#failed[@]} failed: ${failed[*]}" >&2
+  exit 1
+fi

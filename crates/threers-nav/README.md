@@ -48,3 +48,7 @@ polygons that know their neighbours. On the mesh there are nearest-point,
 A*, funnel string pulling, surface raycasts and random points; off-mesh links
 add jumps and ladders to the graph; and `Crowd` steers many agents along
 their paths with reciprocal collision avoidance.
+
+## Example
+
+`cargo run -p threers-nav --example guards` sends three guards across a walled yard and draws their tracks in the terminal.

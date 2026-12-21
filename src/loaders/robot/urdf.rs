@@ -7,8 +7,7 @@ use std::collections::HashMap;
 /// Parse a URDF document. Meshes are fetched through `assets` by the
 /// filename the file gives (`package://…` or a relative path).
 pub fn parse_urdf(text: &str, assets: &dyn AssetResolver) -> Result<RobotModel, RobotLoadError> {
-    let root =
-        crate::loaders::xml::parse(text).map_err(|e| RobotLoadError::Xml(format!("{e:?}")))?;
+    let root = super::document::parse(text)?;
     from_element(&root, assets)
 }
 
@@ -161,6 +160,8 @@ fn read_transmission(
     model.actuators.push(RobotActuator {
         delay: Default::default(),
         native: None,
+        prm_exact: None,
+        exact: Default::default(),
         actearly: false,
         damping: [0.0; 3],
         armature: 0.0,
@@ -348,6 +349,7 @@ fn link_body(
             body.geoms.push(RobotGeom {
                 contact: GeomContact::default(),
                 fluid: None,
+                surfacevel: [0.0; 6],
                 material,
                 name: g
                     .attributes
@@ -362,6 +364,9 @@ fn link_body(
                 density: None,
                 mass: None,
                 fromto: None,
+                exact: None,
+                numbers: Default::default(),
+                fit: None,
                 shell_inertia: false,
                 counts_for_mass: true,
                 mesh: None,

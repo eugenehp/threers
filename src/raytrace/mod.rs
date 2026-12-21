@@ -108,74 +108,80 @@ mod bsdf;
 mod bvh;
 mod camera;
 mod checkpoint;
-mod data_passes;
 pub mod cryptomatte;
+mod data_passes;
+pub mod deep;
 mod denoise;
-pub mod denoise_net;
 pub mod denoise_gpu;
+pub mod denoise_net;
 mod distribution;
 mod film;
 mod fingerprint;
 mod glare;
-mod lens;
 mod hybrid;
 mod integrator;
-pub mod light_tree;
 #[cfg(all(feature = "learned-denoise", not(target_arch = "wasm32")))]
 pub mod learned;
+mod lens;
+pub mod light_tree;
 mod lights;
+pub mod photons;
 pub mod primitives;
+mod probe_bake;
 mod render;
 mod sampler;
 mod scene;
 mod settings;
 mod temporal;
-pub mod deep;
-pub mod photons;
-mod probe_bake;
 pub mod volumes;
 
 pub mod gpu;
 
+pub use crate::scene::Medium;
+pub use crate::textures::{CpuTexture, TextureCache};
 pub use backend::{
     intersect_box, probe_focus_distance, CpuBackend, RaytraceBackend, RaytraceError, RenderRect,
 };
 pub use bsdf::{Bsdf, BsdfSample, Surface};
 pub use bvh::{RtBvh, RtHit};
 pub use camera::RtCamera;
+pub use checkpoint::{
+    encode_exr_channels, encode_exr_layers, encode_exr_rgba, ExrChannel, FilmCheckpoint,
+};
 pub use data_passes::{DataPass, DataPassOptions, DataPasses, MistFalloff};
-pub use checkpoint::{encode_exr_channels, encode_exr_layers, encode_exr_rgba, ExrChannel, FilmCheckpoint};
 pub use denoise::{denoise, DenoiseExample, DenoiseGuides, DenoiseParams};
 pub use denoise_net::{DenoiseError, Denoiser as NetDenoiser, Widths as NetWidths};
 pub use distribution::{
     direction_from_uv, uv_from_direction, EnvDistribution, ENV_HEIGHT, ENV_WIDTH,
 };
-pub use film::{encode_frame, tone_map, Film, Pixel};
-pub use render::render_tiled;
-pub use probe_bake::bake_probe_volume;
-pub use fingerprint::SceneFingerprint;
-pub use hybrid::{HybridCompositor, HybridError, HybridParams};
-pub use integrator::{FirstHit, Integrator, PathResult, Scratch};
-pub use lights::{
-    cookie_tint, distance_attenuation, emissive_pdf, sample_analytic, sample_emissive, sample_world,
-    world_pdf, EmitterSample, LightSample,
-};
-pub use integrator::sss_single_scatter_albedo;
 pub use film::ExtraLayout;
-pub use render::{ProgressiveFrame, ProgressiveOptions, RaytraceRenderer, RenderStats, UtilityPasses};
+pub use film::{encode_frame, tone_map, Film, Pixel};
+pub use fingerprint::SceneFingerprint;
+pub use glare::Glare;
+pub use hybrid::{HybridCompositor, HybridError, HybridParams};
+pub use integrator::sss_single_scatter_albedo;
+pub use integrator::{FirstHit, Integrator, PathResult, Scratch};
+pub use lens::LensEffects;
+pub use lights::{
+    cookie_tint, distance_attenuation, emissive_pdf, sample_analytic, sample_emissive,
+    sample_world, world_pdf, EmitterSample, LightSample,
+};
+pub use probe_bake::{bake_probe_volume, ProbeUpdater};
+pub use render::render_tiled;
+pub use render::{
+    ProgressiveFrame, ProgressiveOptions, RaytraceRenderer, RenderStats, UtilityPasses,
+};
 pub use sampler::{
     cosine_hemisphere, cosine_hemisphere_pdf, power_heuristic, uniform_cone, uniform_cone_pdf,
     uniform_sphere, Onb, Rng,
 };
-pub use glare::Glare;
-pub use lens::LensEffects;
-pub use temporal::{positions_of, TemporalFilter};
 pub use scene::{
-    spread_falloff, BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter, RaytraceScene,
-    RtCookie, RtHemisphere, RtLight, RtLightLink, RtMaterial, COPY_ENTRY, MAX_LINK_SETS, NO_LINK, VIS_ALL, VIS_CAMERA,
-    VIS_DIFFUSE, VIS_GLOSSY, VIS_SHADOW, VIS_TRANSMISSION,
-    TriShading, World,
+    spread_falloff, BuildReport, CopyEmitters, EmissiveSet, EmissiveTri, EmitterPick, LocalEmitter,
+    RaytraceScene, RtCookie, RtHemisphere, RtLight, RtLightLink, RtMaterial, TriShading, World,
+    COPY_ENTRY, MAX_LINK_SETS, NO_LINK, VIS_ALL, VIS_CAMERA, VIS_DIFFUSE, VIS_GLOSSY, VIS_SHADOW,
+    VIS_TRANSMISSION,
 };
-pub use settings::{Aov, BackgroundMode, LightAov, RaytraceSettings, ViewTransform, MAX_LIGHT_GROUPS, MAX_MATTES};
-pub use crate::scene::Medium;
-pub use crate::textures::{CpuTexture, TextureCache};
+pub use settings::{
+    Aov, BackgroundMode, LightAov, RaytraceSettings, ViewTransform, MAX_LIGHT_GROUPS, MAX_MATTES,
+};
+pub use temporal::{positions_of, TemporalFilter};

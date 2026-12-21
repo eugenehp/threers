@@ -1,0 +1,25 @@
+<mujoco model="implicit_tendon">
+  <!-- A damped tendon and one with armature down the same chain, in the
+       unsymmetric matrix of the implicit integrator. -->
+  <option integrator="implicit"/>
+  <worldbody>
+    <body name="b1" pos="0 0 1">
+      <joint name="j1" axis="0 1 0" stiffness="3" damping=".2" frictionloss=".1" armature=".02"/>
+      <geom name="ga" type="cylinder" fromto="0 -.1 0 0 .1 0" size=".06"/><site name="sa" pos=".2 0 .05"/>
+      <body name="b2" pos=".4 0 0">
+        <joint name="j2" axis="0 1 .2" range="-60 60"/>
+        <joint name="j3" type="slide" axis="1 0 0" range="-.05 .1"/>
+        <geom name="gb" type="box" size=".1 .03 .05" pos=".1 0 0"/><site name="sb" pos=".2 0 0"/>
+      </body>
+    </body>
+    <site name="w" pos="0 .1 1.5"/>
+  </worldbody>
+  <tendon>
+    <spatial name="t1" range="0 .8" frictionloss=".3" stiffness="20" damping="1" springlength=".2 .4">
+      <site site="w"/><geom geom="ga"/><site site="sb"/>
+    </spatial>
+    <spatial name="t2" armature=".05" stiffness="3">
+      <site site="w"/><site site="sa"/><pulley divisor="2"/><site site="w"/><site site="sb"/>
+    </spatial>
+  </tendon>
+</mujoco>

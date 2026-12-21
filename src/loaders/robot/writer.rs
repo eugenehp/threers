@@ -33,6 +33,27 @@ impl Tag {
         self.attrs.push((k.into(), v.to_string()));
         self
     }
+    /// Its numbers that stand for ones beyond single precision, as those.
+    fn exact(mut self, e: &Exact) -> Self {
+        for (k, v) in &mut self.attrs {
+            let mut turned = false;
+            let words: Vec<String> = v
+                .split(' ')
+                .map(|w| match w.parse::<f32>().ok().and_then(|x| e.get(x)) {
+                    Some(x) if k != "name" => {
+                        turned = true;
+                        x.to_string()
+                    }
+                    _ => w.to_string(),
+                })
+                .collect();
+            if turned {
+                *v = words.join(" ");
+            }
+        }
+        self.children = self.children.into_iter().map(|c| c.exact(e)).collect();
+        self
+    }
     fn opt(self, k: &str, v: Option<impl ToString>) -> Self {
         match v {
             Some(v) => self.attr(k, v),
@@ -66,6 +87,13 @@ impl Tag {
     }
 }
 
+fn nums64(v: &[f64]) -> String {
+    v.iter()
+        .map(|x| x.to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn nums(v: &[f32]) -> String {
     v.iter()
         .map(|x| x.to_string())
@@ -84,6 +112,17 @@ fn srgba(c: [f32; 4]) -> String {
     nums(&[e(c[0]), e(c[1]), e(c[2]), c[3]])
 }
 fn placed(t: Tag, p: &Pose) -> Tag {
+    // In double precision while that is still the pose.
+    if let Some(e) = p.exact
+        && [p.position.x, p.position.y, p.position.z] == [0, 1, 2].map(|k| e[k] as f32)
+        && [p.rotation.w, p.rotation.x, p.rotation.y, p.rotation.z]
+            .iter()
+            .zip(&e[3..])
+            .all(|(a, b)| (a - *b as f32).abs() < 1e-6)
+    {
+        let t = if e[..3] == [0.0; 3] { t } else { t.attr("pos", nums64(&e[..3])) };
+        return if e[3..] == [1.0, 0.0, 0.0, 0.0] { t } else { t.attr("quat", nums64(&e[3..])) };
+    }
     let t = if p.position == Vector3::ZERO {
         t
     } else {
@@ -117,14 +156,68 @@ fn contact(t: Tag, c: &GeomContact) -> Tag {
     if c.priority != 0 {
         t = t.attr("priority", c.priority);
     }
-    if c.solmix != d.solmix {
-        t = t.attr("solmix", c.solmix);
+    if c.adhesion != 0.0 {
+        t = t.attr("adhesion", c.adhesion);
     }
     if c.solref != d.solref {
         t = t.attr("solref", nums(&c.solref));
     }
     if c.solimp != d.solimp {
         t = t.attr("solimp", nums(&c.solimp));
+    }
+    t
+}
+
+/// A cloth's texture coordinates.
+fn texcoord(f: &super::RobotFlex) -> Option<String> {
+    let uv = &f.exact.as_ref()?.texcoord;
+    (!uv.is_empty()).then(|| nums(uv.as_flattened()))
+}
+
+/// A flex's `<elasticity>`, its shear modulus and a rod's cross-section in it.
+fn elasticity(f: &super::RobotFlex) -> Option<Tag> {
+    let rod = f
+        .exact
+        .as_ref()
+        .filter(|x| f.dim == 1 && (x.shear != 0.0 || x.section != 0 || x.sectionsize != [0.0; 2]));
+    let stressyield = f.exact.as_ref().map_or([0.0; 2], |x| x.stressyield);
+    if f.young <= 0.0 && rod.is_none() && stressyield == [0.0; 2] {
+        return None;
+    }
+    let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
+    let mut t = Tag::new("elasticity")
+        .attr("young", f.young)
+        .attr("poisson", f.poisson)
+        .attr("thickness", f.thickness)
+        .attr("damping", f.damping)
+        .attr("elastic2d", mode);
+    if let Some(x) = f.exact.as_ref().filter(|x| x.shear != 0.0) {
+        t = t.attr("shear", x.shear);
+    }
+    if let Some(x) = rod {
+        if x.section != 0 {
+            t = t.attr("section", "box");
+        }
+        if x.sectionsize != [0.0; 2] {
+            t = t.attr("sectionsize", format!("{} {}", x.sectionsize[0], x.sectionsize[1]));
+        }
+    }
+    if stressyield != [0.0; 2] {
+        t = t.attr("yield", format!("{} {}", stressyield[0], stressyield[1]));
+    }
+    Some(t)
+}
+
+/// A flex's own contact attributes: its sides' adhesion and IPC.
+fn flex_sticking(mut t: Tag, x: &super::FlexExact) -> Tag {
+    if x.adhesion != 0.0 {
+        t = t.attr("adhesion", x.adhesion);
+    }
+    if x.adhesionside != 0 {
+        t = t.attr("adhesionside", ["both", "pos", "neg"][x.adhesionside.min(2) as usize]);
+    }
+    if x.ipc {
+        t = t.attr("ipc", "true");
     }
     t
 }
@@ -164,19 +257,47 @@ fn delay(t: Tag, d: &Delay) -> Tag {
 pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
     let mut files = Vec::new();
     let mut root = Tag::new("mujoco").attr("model", &model.name);
-    root = root.child(
-        Tag::new("compiler")
-            .attr("angle", "radian")
-            .attr("autolimits", "true"),
-    );
+    let o = &model.options;
+    let mut compiler = Tag::new("compiler")
+        .attr("angle", "radian")
+        .attr("autolimits", "true");
+    if model.settotalmass > 0.0 {
+        compiler = compiler.attr("settotalmass", model.settotalmass);
+    }
+    if model.discardvisual {
+        compiler = compiler.attr("discardvisual", "true");
+    }
+    if o.length_range != LengthRangeOptions::default() {
+        let l = &o.length_range;
+        let mode = match l.mode {
+            LengthRangeMode::None => "none",
+            LengthRangeMode::Muscle => "muscle",
+            LengthRangeMode::MuscleUser => "muscleuser",
+            LengthRangeMode::All => "all",
+        };
+        compiler = compiler.child(
+            Tag::new("lengthrange")
+                .attr("mode", mode)
+                .attr("useexisting", l.useexisting)
+                .attr("uselimit", l.uselimit)
+                .attr("accel", l.accel)
+                .attr("maxforce", l.maxforce)
+                .attr("timeconst", l.timeconst)
+                .attr("timestep", l.timestep)
+                .attr("inttotal", l.inttotal)
+                .attr("interval", l.interval)
+                .attr("tolrange", l.tolrange),
+        );
+    }
+    root = root.child(compiler);
 
     // <option> and its flags.
-    let o = &model.options;
     let integrator = match o.integrator {
         Integrator::Euler => "Euler",
         Integrator::RK4 => "RK4",
         Integrator::Implicit => "implicit",
         Integrator::ImplicitFast => "implicitfast",
+        Integrator::Discrete => "discrete",
     };
     let mut option = Tag::new("option")
         .attr("timestep", o.timestep)
@@ -202,7 +323,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         }
         option = option.child(flag);
     }
-    root = root.child(option);
+    root = root.child(option.exact(&o.exact));
     let h = &model.headlight;
     root = root.child(
         Tag::new("visual").child(
@@ -310,7 +431,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                         Tag::new("hfield")
                             .attr("name", &field.name)
                             .attr("file", file)
-                            .attr("size", nums(&field.size)),
+                            .attr("size", nums(&field.size))
+                            .exact(&field.exact),
                     );
                     fields.push(field.name.clone());
                 }
@@ -377,11 +499,15 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("fluidshape", "ellipsoid")
                 .attr("fluidcoef", nums(&f));
         }
+        if g.surfacevel != [0.0; 6] {
+            t = t.attr("surfacevel", g.surfacevel.map(|x| x.to_string()).join(" "));
+        }
         match (g.mass, g.density) {
             (Some(m), _) => t.attr("mass", m),
             (None, Some(d)) => t.attr("density", d),
             _ => t,
         }
+        .exact(&g.numbers)
     };
     let camlight_mode = |t: Tag, mode: &CamLightMode| match mode {
         CamLightMode::Fixed => t,
@@ -396,7 +522,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         for j in &b.joints {
             let jt = match j.kind {
                 RobotJointKind::Free => {
-                    t = t.child(Tag::new("freejoint").attr("name", &j.name));
+                    let align = if b.compile.align { "true" } else { "auto" };
+                    t = t.child(Tag::new("freejoint").attr("name", &j.name).attr("align", align));
                     continue;
                 }
                 RobotJointKind::Ball => "ball",
@@ -423,15 +550,41 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     jt = jt.attr(k, v);
                 }
             }
-            t = t.child(jt);
+            if j.spring_yield != 0.0 {
+                jt = jt.attr("springyield", j.spring_yield);
+            }
+            if let Some((time, ratio)) = j.spring_damper {
+                jt = jt.attr("springdamper", nums(&[time, ratio]));
+            }
+            if j.actuator_gravcomp {
+                jt = jt.attr("actuatorgravcomp", "true");
+            }
+            if let Some((lo, hi)) = j.actuator_force_range {
+                jt = jt
+                    .attr("actuatorfrclimited", "true")
+                    .attr("actuatorfrcrange", nums(&[lo, hi]));
+            }
+            if j.kind == RobotJointKind::Ball && j.range == Some((0.0, 0.0)) {
+                jt = jt.attr("limited", "true");
+            }
+            t = t.child(jt.exact(&j.exact));
         }
         if let Some(m) = b.inertial {
-            t = t.child(
-                Tag::new("inertial")
+            let exact = b.inertial_exact.as_deref().filter(|e| e.of == m);
+            t = t.child(match exact {
+                Some(e) => Tag::new("inertial")
+                    .attr("pos", nums64(&e.pose[..3]))
+                    .attr("quat", nums64(&e.pose[3..]))
+                    .attr("mass", e.mass)
+                    .attr(
+                        if e.full { "fullinertia" } else { "diaginertia" },
+                        nums64(&e.inertia[..if e.full { 6 } else { 3 }]),
+                    ),
+                None => Tag::new("inertial")
                     .attr("pos", vec3s(m.center))
                     .attr("mass", m.mass)
                     .attr("fullinertia", nums(&m.inertia)),
-            );
+            });
         }
         for g in &b.geoms {
             t = t.child(geom(g));
@@ -460,7 +613,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     .attr("type", "ellipsoid")
                     .attr("size", vec3s(radii)),
             };
-            t = t.child(placed(st.attr("name", &s.name), &s.pose));
+            t = t.child(placed(st.exact(&s.exact).attr("name", &s.name), &s.pose));
         }
         for c in model.cameras.iter().filter(|c| c.body == i) {
             let mut ct = placed(Tag::new("camera").attr("name", &c.name), &c.pose)
@@ -517,7 +670,8 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             .attr("mass", f.mass)
             .attr("radius", f.radius)
             .opt("rgba", f.rgba.map(srgba))
-            .opt("material", f.material.as_ref());
+            .opt("material", f.material.as_ref())
+            .opt("texcoord", texcoord(f));
         if !f.pinned.is_empty() {
             ft = ft.child(
                 Tag::new("pin").attr(
@@ -538,29 +692,18 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     .attr("damping", f.edge_damping),
             );
         }
-        if f.young > 0.0 {
-            let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
-            ft = ft.child(
-                Tag::new("elasticity")
-                    .attr("young", f.young)
-                    .attr("poisson", f.poisson)
-                    .attr("thickness", f.thickness)
-                    .attr("damping", f.damping)
-                    .attr("elastic2d", mode),
-            );
+        if let Some(t) = elasticity(f) {
+            ft = ft.child(t);
         }
         let c = f.contact;
         ft = ft.child({
-            let mut ct = contact(Tag::new("contact"), &c)
-                .attr("contype", c.contype)
-                .attr("conaffinity", c.conaffinity);
+            let mut ct = contact(Tag::new("contact"), &c);
             if let Some(ex) = &f.exact {
                 let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
                 ct = ct
                     .attr("selfcollide", mode)
-                    .attr("internal", ex.internal)
-                    .attr("activelayers", ex.activelayers)
-                    .attr("passive", ex.passive);
+                    .attr("activelayers", ex.activelayers);
+                ct = flex_sticking(ct, ex);
             }
             ct
         });
@@ -657,9 +800,11 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("friction", nums(&p.friction))
                 .attr("margin", p.margin)
                 .attr("gap", p.gap)
+                .attr("adhesion", p.adhesion)
                 .attr("solref", nums(&p.solref))
                 .attr("solimp", nums(&p.solimp))
-                .attr("solreffriction", nums(&p.solreffriction)),
+                .attr("solreffriction", nums(&p.solreffriction))
+                .exact(&p.exact),
         );
     }
     if !contact_tag.children.is_empty() {
@@ -672,16 +817,21 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         let mut tag = match &t.path {
             TendonPath::Spatial(steps) => {
                 let mut tag = Tag::new("spatial");
-                for s in steps {
-                    tag = tag.child(match s {
+                for (k, s) in steps.iter().enumerate() {
+                    let step = match s {
                         TendonStep::Site(n) => Tag::new("site").attr("site", n),
                         TendonStep::Geom { geom, side_site } => Tag::new("geom")
                             .attr("geom", geom)
                             .opt("sidesite", side_site.as_ref()),
+                        TendonStep::Spool { geom, turns } => {
+                            Tag::new("geom").attr("geom", geom).attr("turns", turns)
+                        }
                         TendonStep::Pulley { divisor } => {
                             Tag::new("pulley").attr("divisor", divisor)
                         }
-                    });
+                    };
+                    let mu = t.capstan.get(k).copied().unwrap_or(0.0);
+                    tag = tag.child(if mu != 0.0 { step.attr("capstan", mu) } else { step });
                 }
                 tag
             }
@@ -697,16 +847,36 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         if let Some((lo, hi)) = t.range {
             tag = tag.attr("range", nums(&[lo, hi]));
         }
+        if let Some((lo, hi)) = t.actuator_force_range {
+            tag = tag
+                .attr("actuatorfrclimited", "true")
+                .attr("actuatorfrcrange", nums(&[lo, hi]));
+        }
+        for (k, v, p) in [
+            ("stiffness", t.stiffness, t.stiffness_poly),
+            ("damping", t.damping, t.damping_poly),
+        ] {
+            if v != 0.0 || p != [0.0; 2] {
+                tag = tag.attr(k, nums(&[v, p[0], p[1]]));
+            }
+        }
         for (k, v) in [
-            ("stiffness", t.stiffness),
-            ("damping", t.damping),
             ("frictionloss", t.friction),
+            ("armature", t.armature),
+            ("margin", t.margin),
         ] {
             if v != 0.0 {
                 tag = tag.attr(k, v);
             }
         }
-        tendons = tendons.child(tag.opt("springlength", t.spring_length));
+        if t.spring_yield != 0.0 {
+            tag = tag.attr("springyield", t.spring_yield);
+        }
+        if t.tension_ref != 0 {
+            tag = tag.attr("tensionref", if t.tension_ref == 1 { "first" } else { "last" });
+        }
+        tag = tag.opt("springlength", t.spring_length.map(|l| nums(&l)));
+        tendons = tendons.child(tag.exact(&t.exact));
     }
     if !tendons.children.is_empty() {
         root = root.child(tendons);
@@ -728,7 +898,12 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             .attr("element", nums(&elements))
             .attr("radius", f.radius)
             .opt("rgba", f.rgba.map(srgba))
-            .opt("material", f.material.as_ref());
+            .opt("material", f.material.as_ref())
+            .opt("texcoord", texcoord(f));
+        if !ex.texcoord.is_empty() && !ex.elemtexcoord.iter().eq(f.elements.iter().flatten()) {
+            let v: Vec<String> = ex.elemtexcoord.iter().map(|k| k.to_string()).collect();
+            t = t.attr("elemtexcoord", v.join(" "));
+        }
         if ex.points.iter().any(|p| *p != [0.0; 3]) {
             let v: Vec<String> = ex.points.iter().flatten().map(|x| x.to_string()).collect();
             t = t.attr("vertex", v.join(" "));
@@ -740,28 +915,17 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     .attr("damping", f.edge_damping),
             );
         }
-        if f.young > 0.0 {
-            let mode = ["none", "bend", "stretch", "both"][f.elastic2d.min(3) as usize];
-            t = t.child(
-                Tag::new("elasticity")
-                    .attr("young", f.young)
-                    .attr("poisson", f.poisson)
-                    .attr("thickness", f.thickness)
-                    .attr("damping", f.damping)
-                    .attr("elastic2d", mode),
-            );
+        if let Some(e) = elasticity(f) {
+            t = t.child(e);
         }
         let c = f.contact;
         let mode = ["none", "narrow", "bvh", "sap", "auto"][ex.selfcollide.min(4) as usize];
-        t = t.child(
+        t = t.child(flex_sticking(
             contact(Tag::new("contact"), &c)
-                .attr("contype", c.contype)
-                .attr("conaffinity", c.conaffinity)
                 .attr("selfcollide", mode)
-                .attr("internal", ex.internal)
-                .attr("activelayers", ex.activelayers)
-                .attr("passive", ex.passive),
-        );
+                .attr("activelayers", ex.activelayers),
+            ex,
+        ));
         deformable = deformable.child(t);
     }
     if !deformable.children.is_empty() {
@@ -788,10 +952,13 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             } => Tag::new("weld")
                 .attr("body1", body1)
                 .opt("body2", body2.as_ref())
-                .attr("anchor", vec3s(*anchor)),
-            EqualityKind::WeldSites { site1, site2 } => {
-                Tag::new("weld").attr("site1", site1).attr("site2", site2)
-            }
+                .attr("anchor", vec3s(*anchor))
+                .opt("relpose", (e.relpose != [0.0; 7]).then(|| nums(&e.relpose)))
+                .opt("torquescale", (e.torque_scale != 1.0).then_some(e.torque_scale)),
+            EqualityKind::WeldSites { site1, site2 } => Tag::new("weld")
+                .attr("site1", site1)
+                .attr("site2", site2)
+                .opt("torquescale", (e.torque_scale != 1.0).then_some(e.torque_scale)),
             EqualityKind::Joint {
                 joint1,
                 joint2,
@@ -823,7 +990,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         } else {
             t.attr("name", &e.name)
         };
-        eq = eq.child(t.attr("active", e.active));
+        eq = eq.child(t.attr("active", e.active).exact(&e.exact));
     }
     if !eq.children.is_empty() {
         root = root.child(eq);
@@ -832,7 +999,19 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
     // Actuators: as <general> when not one of the plain kinds.
     let mut acts = Tag::new("actuator");
     for a in &model.actuators {
+        // Numbers single precision cannot hold, as the file gave them.
+        let prm = |k: usize, or: String| match a.prm_exact.as_deref() {
+            Some(p) if !p[k].is_empty() => nums64(&p[k]),
+            _ => or,
+        };
         let mut t = match &a.kind {
+            ActuatorKind::Motor { gain } if a.prm_exact.is_some() => {
+                Tag::new("general").attr("gainprm", prm(1, gain.to_string()))
+            }
+            ActuatorKind::Position { kp, kv } if a.prm_exact.is_some() => Tag::new("general")
+                .attr("gainprm", prm(1, kp.to_string()))
+                .attr("biastype", "affine")
+                .attr("biasprm", prm(2, nums(&[0.0, -kp, -kv]))),
             ActuatorKind::Motor { gain } if *gain == 1.0 => Tag::new("motor"),
             ActuatorKind::Motor { gain } => Tag::new("general").attr("gainprm", gain),
             ActuatorKind::Position { kp, kv } => Tag::new("position").attr("kp", kp).attr("kv", kv),
@@ -843,10 +1022,10 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     ActuatorDynamics::None => t,
                     ActuatorDynamics::Integrator => t.attr("dyntype", "integrator"),
                     ActuatorDynamics::Filter { tau } => {
-                        t.attr("dyntype", "filter").attr("dynprm", tau)
+                        t.attr("dyntype", "filter").attr("dynprm", prm(0, tau.to_string()))
                     }
                     ActuatorDynamics::FilterExact { tau } => {
-                        t.attr("dyntype", "filterexact").attr("dynprm", tau)
+                        t.attr("dyntype", "filterexact").attr("dynprm", prm(0, tau.to_string()))
                     }
                     ActuatorDynamics::Muscle {
                         tau_act,
@@ -854,7 +1033,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                         smoothing,
                     } => t
                         .attr("dyntype", "muscle")
-                        .attr("dynprm", nums(&[tau_act, tau_deact, smoothing])),
+                        .attr("dynprm", prm(0, nums(&[tau_act, tau_deact, smoothing]))),
                 };
                 let muscle = |p: &MuscleParams| {
                     nums(&[
@@ -863,21 +1042,21 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     ])
                 };
                 t = match &g.gain {
-                    ActuatorGain::Fixed(k) => t.attr("gaintype", "fixed").attr("gainprm", k),
+                    ActuatorGain::Fixed(k) => t.attr("gaintype", "fixed").attr("gainprm", prm(1, k.to_string())),
                     ActuatorGain::Affine(k) => {
-                        t.attr("gaintype", "affine").attr("gainprm", nums(k))
+                        t.attr("gaintype", "affine").attr("gainprm", prm(1, nums(k)))
                     }
                     ActuatorGain::Muscle(p) => {
-                        t.attr("gaintype", "muscle").attr("gainprm", muscle(p))
+                        t.attr("gaintype", "muscle").attr("gainprm", prm(1, muscle(p)))
                     }
                 };
                 t = match &g.bias {
                     ActuatorBias::None => t.attr("biastype", "none"),
                     ActuatorBias::Affine(k) => {
-                        t.attr("biastype", "affine").attr("biasprm", nums(k))
+                        t.attr("biastype", "affine").attr("biasprm", prm(2, nums(k)))
                     }
                     ActuatorBias::Muscle(p) => {
-                        t.attr("biastype", "muscle").attr("biasprm", muscle(p))
+                        t.attr("biastype", "muscle").attr("biasprm", prm(2, muscle(p)))
                     }
                 };
                 if let Some((lo, hi)) = g.act_range {
@@ -923,7 +1102,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                 .attr("forcelimited", "true")
                 .attr("forcerange", nums(&[lo, hi]));
         }
-        acts = acts.child(delay(t, &a.delay));
+        acts = acts.child(delay(t, &a.delay).exact(&a.exact));
     }
     if !acts.children.is_empty() {
         root = root.child(acts);
@@ -971,6 +1150,26 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             SensorKind::Force(n) => Tag::new("force").attr("site", n),
             SensorKind::Torque(n) => Tag::new("torque").attr("site", n),
             SensorKind::Rangefinder(n) => Tag::new("rangefinder").attr("site", n),
+            SensorKind::Rays { object: o, fields } => {
+                let data: Vec<&str> = super::RAY_FIELDS
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| fields & (1 << k) != 0)
+                    .map(|(_, f)| f.0)
+                    .collect();
+                Tag::new("rangefinder").attr(object(o).0, object(o).1).attr("data", data.join(" "))
+            }
+            SensorKind::TouchGrid { site, size, fov, gamma, channels } => {
+                let config = |k: &str, v: String| Tag::new("config").attr("key", k).attr("value", v);
+                Tag::new("plugin")
+                    .attr("plugin", "mujoco.sensor.touch_grid")
+                    .attr("objtype", "site")
+                    .attr("objname", site)
+                    .child(config("size", format!("{} {}", size[0], size[1])))
+                    .child(config("fov", nums64(fov)))
+                    .child(config("gamma", gamma.to_string()))
+                    .child(config("nchannel", channels.to_string()))
+            }
             SensorKind::Magnetometer(n) => Tag::new("magnetometer").attr("site", n),
             SensorKind::CamProjection { site, camera } => Tag::new("camprojection")
                 .attr("site", site)
@@ -986,13 +1185,13 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
                     .attr("site", site)
             }
             SensorKind::GeomDist { from, to } => {
-                geom_set(geom_set(Tag::new("geomdist"), 1, from), 2, to)
+                geom_set(geom_set(Tag::new("distance"), 1, from), 2, to)
             }
             SensorKind::GeomNormal { from, to } => {
-                geom_set(geom_set(Tag::new("geomnormal"), 1, from), 2, to)
+                geom_set(geom_set(Tag::new("normal"), 1, from), 2, to)
             }
             SensorKind::GeomFromTo { from, to } => {
-                geom_set(geom_set(Tag::new("geomfromto"), 1, from), 2, to)
+                geom_set(geom_set(Tag::new("fromto"), 1, from), 2, to)
             }
             SensorKind::EnergyPotential => Tag::new("e_potential"),
             SensorKind::EnergyKinetic => Tag::new("e_kinetic"),
@@ -1002,7 +1201,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             }
             SensorKind::Contact(c) => {
                 let names = [
-                    "found", "force", "torque", "dist", "pos", "normal", "tangent",
+                    "found", "force", "torque", "dist", "pos", "normal", "tangent", "linvel", "angvel",
                 ];
                 let data: Vec<&str> = names
                     .iter()
@@ -1037,7 +1236,7 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
         if s.cutoff > 0.0 {
             t = t.attr("cutoff", s.cutoff);
         }
-        sensors = sensors.child(delay(t, &s.delay));
+        sensors = sensors.child(delay(t, &s.delay).exact(&s.exact));
     }
     if !sensors.children.is_empty() {
         root = root.child(sensors);
@@ -1058,6 +1257,9 @@ pub fn write_mjcf(model: &RobotModel) -> MjcfExport {
             if !v.is_empty() {
                 t = t.attr(n, nums(v));
             }
+        }
+        if !k.plastic.is_empty() {
+            t = t.attr("plastic", nums64(&k.plastic));
         }
         keys = keys.child(t);
     }

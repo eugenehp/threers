@@ -1,8 +1,8 @@
 <mujoco model="flex_implicit_bend">
-  <!-- The implicit flex path with bending as the only stiffness: the
-       preconditioner is the constant factor of M + (h²+h·d)·K_bend worked
-       out once (setEfm0Factor). A cloth hung by two corners. -->
-  <option solver="CG" integrator="implicit" tolerance="1e-10" timestep="0.002"/>
+  <!-- The discrete integrator's flex metric with bending as the only
+       stiffness, in one solve without islands, under an edge equality. A
+       cloth hung by two corners. -->
+  <option solver="CG" integrator="discrete" tolerance="1e-10" timestep="0.002"/>
   <worldbody>
     <flexcomp name="drape" type="grid" dim="2" count="5 5 1" spacing="0.05 0.05 0.05"
               pos="0 0 0.3" mass="0.2" radius="0.004">

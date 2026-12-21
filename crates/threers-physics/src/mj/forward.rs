@@ -13,9 +13,6 @@ pub fn fwd_position(m: &Model, d: &mut Data) {
     // The kinetic energy depends on M, and its sensor is read at the
     // position stage.
     d.flg_energyvel = false;
-    if sleep::wake(m, d) {
-        sleep::update(m, d, false);
-    }
     smooth::kinematics(m, d);
     smooth::com_pos(m, d);
     smooth::camlight(m, d, false);
@@ -35,8 +32,14 @@ pub fn fwd_position(m: &Model, d: &mut Data) {
     }
     constraint::make_constraint(m, d);
     smooth::transmission(m, d);
-    // The implicit flex metric for this step (`mjd_effBuild`).
+    // The discrete integrator's metric for this step (`mj_effBuild`).
     super::efm::build(m, d);
+}
+
+/// A dense row times a vector over the row's columns (`mju_dotSparse`).
+fn dot_cols(row: &[f64], v: &[f64], cols: &[usize]) -> f64 {
+    let packed: Vec<f64> = cols.iter().map(|&k| row[k]).collect();
+    mj_dot_sparse(&packed, v, cols)
 }
 
 /// Velocity-dependent stages (`mj_fwdVelocity`).
@@ -45,48 +48,137 @@ pub fn fwd_velocity(m: &Model, d: &mut Data) {
     let nv = m.nv;
     super::flex::velocity(m, d);
     for t in 0..m.tendons.len() {
-        d.ten_velocity[t] = (0..nv).map(|k| d.ten_j[t * nv + k] * d.qvel[k]).sum();
+        d.ten_velocity[t] = dot_cols(&d.ten_j[t * nv..(t + 1) * nv], &d.qvel, &m.ten_cols[t]);
     }
     for o in 0..m.nout {
         d.actuator_velocity[o] = if m.opt.actuation {
-            (0..nv)
-                .map(|k| d.actuator_moment[o * nv + k] * d.qvel[k])
-                .sum()
+            let cols = smooth::moment_cols(m, d, o);
+            dot_cols(&d.actuator_moment[o * nv..(o + 1) * nv], &d.qvel, &cols)
         } else {
             0.0
         };
     }
     smooth::com_vel(m, d);
     passive(m, d);
-    constraint::reference(m, d);
-    d.qfrc_bias = smooth::rne(m, d, false);
-    // Tendon armature's bias: the Jacobian's rate times velocity.
-    for (t, ten) in m.tendons.iter().enumerate() {
-        if ten.armature != 0.0 {
-            let jdotv = tendon_dot(m, d, t);
-            for k in 0..nv {
-                d.qfrc_bias[k] += ten.armature * d.ten_j[t * nv + k] * jdotv;
-            }
-        }
+    // (Under the discrete integrator the reference waits for the metric.)
+    if super::efm::is_metric(m) {
+        constraint::velocity(m, d);
+    } else {
+        constraint::reference(m, d);
     }
+    d.qfrc_bias = smooth::rne(m, d, false);
+    tendon_bias(m, d);
     super::efm::shift(m, d);
 }
 
-/// `J̇·v` of a tendon, by differencing its Jacobian along the velocity.
-fn tendon_dot(m: &Model, d: &Data, t: usize) -> f64 {
+/// The bias force of tendon armature (`mj_tendonBias`; the actuators'
+/// armature is already in the tendon's). Sleeping tendons and dofs are
+/// left alone.
+fn tendon_bias(m: &Model, d: &mut Data) {
     let nv = m.nv;
-    if !m.tendons[t].spatial {
+    let filter = sleep::filtering(m, d);
+    for (t, ten) in m.tendons.iter().enumerate() {
+        if ten.armature == 0.0 || (filter && sleep::tendon(m, d, t) == sleep::State::Asleep) {
+            continue;
+        }
+        let coef = ten.armature * tendon_dot(m, d, t);
+        if coef == 0.0 {
+            continue;
+        }
+        for k in derivative::tendon_j_colind(m, t) {
+            if filter && !d.tree_awake[m.dof_treeid[k]] {
+                continue;
+            }
+            d.qfrc_bias[k] += coef * d.ten_j[t * nv + k];
+        }
+    }
+}
+
+/// A tendon's Jacobian's time derivative times the velocity
+/// (`mj_tendonDot`): zero for a fixed tendon; for a spatial one, the
+/// product rule over each pair of sites on different bodies. (A tendon
+/// with armature does not wrap: the compiler refuses it.)
+pub(super) fn tendon_dot(m: &Model, d: &Data, t: usize) -> f64 {
+    let nv = m.nv;
+    let ten = &m.tendons[t];
+    if !ten.spatial {
         return 0.0;
     }
-    let h = 1e-7;
-    let mut d2 = d.clone();
-    super::integrate_pos(m, &mut d2.qpos, &d.qvel, h);
-    smooth::kinematics(m, &mut d2);
-    smooth::com_pos(m, &mut d2);
-    smooth::tendon(m, &mut d2);
-    (0..nv)
-        .map(|k| (d2.ten_j[t * nv + k] - d.ten_j[t * nv + k]) / h * d.qvel[k])
-        .sum()
+    // `tmp = difᵀ·v3` on a chain's columns (`mju_mulMatTVec`: rows whose
+    // factor is zero are passed over).
+    let mul_t = |a: &[f64], b: &[f64], v: V3, chain: &[usize]| -> Vec<f64> {
+        let mut out = vec![0.0; chain.len()];
+        for r in 0..3 {
+            if v[r] != 0.0 {
+                for (o, &k) in out.iter_mut().zip(chain) {
+                    *o += (b[r * nv + k] - a[r * nv + k]) * v[r];
+                }
+            }
+        }
+        out
+    };
+    // A site's velocity (`mj_objectVelocity`, linear part).
+    let site_vel = |s: usize| -> V3 {
+        let b = m.sites[s].body;
+        if m.bodies[m.bodies[b].weldid].dofnum == 0 {
+            return [0.0; 3];
+        }
+        let com = d.subtree_com[m.bodies[b].rootid];
+        let v = smooth::transform_motion(&d.cvel[b], d.site_xpos[s], com, None);
+        [v[3], v[4], v[5]]
+    };
+    let sparse = constraint::is_sparse(m);
+    let mut res = 0.0;
+    let mut divisor = 1.0;
+    for w in ten.wraps.windows(2) {
+        let (s0, s1) = match (&w[0], &w[1]) {
+            (Wrap::Pulley(x), _) => {
+                divisor = *x;
+                continue;
+            }
+            (Wrap::Site(a), Wrap::Site(b)) => (*a, *b),
+            _ => continue,
+        };
+        let (b0, b1) = (m.sites[s0].body, m.sites[s1].body);
+        if b0 == b1 {
+            continue;
+        }
+        let (p0, p1) = (d.site_xpos[s0], d.site_xpos[s1]);
+        let mut dpnt = sub(p1, p0);
+        let len = normalize(&mut dpnt);
+        let mut dvel = sub(site_vel(s1), site_vel(s0));
+        let along = dot(dpnt, dvel);
+        dvel = add_scl(dvel, dpnt, -along);
+        dvel = scl(dvel, if len > MINVAL { 1.0 / len } else { 0.0 });
+        let (jd0, _) = smooth::jac_dot(m, d, p0, b0);
+        let (jd1, _) = smooth::jac_dot(m, d, p1, b1);
+        let (j0, _) = smooth::jac(m, d, p0, b0);
+        let (j1, _) = smooth::jac(m, d, p1, b1);
+        if sparse {
+            // The dofs the two bodies share cancel: left out of the chain.
+            let chain = constraint::merge_chain(m, b0, b1, true);
+            for tmp in [mul_t(&jd0, &jd1, dpnt, &chain), mul_t(&j0, &j1, dvel, &chain)] {
+                for (x, &k) in tmp.iter().zip(&chain) {
+                    res += (x / divisor) * d.qvel[k];
+                }
+            }
+        } else {
+            let all: Vec<usize> = (0..nv).collect();
+            let mut tmp = mul_t(&jd0, &jd1, dpnt, &all);
+            // With no second term to cancel them, shared dofs are cleared.
+            if len <= MINVAL {
+                for (k, shared) in constraint::shared_dofs(m, b0, b1).into_iter().enumerate() {
+                    if shared {
+                        tmp[k] = 0.0;
+                    }
+                }
+            }
+            res += mj_dot(&tmp, &d.qvel, nv) / divisor;
+            let tmp = mul_t(&j0, &j1, dvel, &all);
+            res += mj_dot(&tmp, &d.qvel, nv) / divisor;
+        }
+    }
+    res
 }
 
 /// Springs, dampers, gravity compensation and the fluid (`mj_passive`).
@@ -101,20 +193,22 @@ pub fn passive(m: &Model, d: &mut Data) {
         return;
     }
     if m.opt.spring {
-        for j in &m.joints {
+        for (jid, j) in m.joints.iter().enumerate() {
             let sp = j.stiffness_poly;
             if j.stiffness == 0.0 && sp == [0.0; 2] {
                 continue;
             }
             let (p, v) = (j.qposadr, j.dofadr);
+            // The spring's rest, where it has yielded to if it yields.
+            let rest = super::tendon::joint_spring(m, d, jid).to_vec();
             match j.ty {
                 JointType::Free | JointType::Ball => {
-                    let (mut p, mut v) = (p, v);
+                    let (mut p, mut v, mut r) = (p, v, 0);
                     if j.ty == JointType::Free {
                         let dif = [
-                            d.qpos[p] - m.qpos_spring[p],
-                            d.qpos[p + 1] - m.qpos_spring[p + 1],
-                            d.qpos[p + 2] - m.qpos_spring[p + 2],
+                            d.qpos[p] - rest[0],
+                            d.qpos[p + 1] - rest[1],
+                            d.qpos[p + 2] - rest[2],
                         ];
                         let k = poly_force(j.stiffness, sp, norm(dif), false);
                         for c in 0..3 {
@@ -122,15 +216,11 @@ pub fn passive(m: &Model, d: &mut Data) {
                         }
                         p += 3;
                         v += 3;
+                        r += 3;
                     }
                     let mut q = [d.qpos[p], d.qpos[p + 1], d.qpos[p + 2], d.qpos[p + 3]];
                     quat_normalize(&mut q);
-                    let s = [
-                        m.qpos_spring[p],
-                        m.qpos_spring[p + 1],
-                        m.qpos_spring[p + 2],
-                        m.qpos_spring[p + 3],
-                    ];
+                    let s = [rest[r], rest[r + 1], rest[r + 2], rest[r + 3]];
                     let dif = sub_quat(q, s);
                     let k = poly_force(j.stiffness, sp, norm(dif), false);
                     for c in 0..3 {
@@ -138,7 +228,7 @@ pub fn passive(m: &Model, d: &mut Data) {
                     }
                 }
                 JointType::Slide | JointType::Hinge => {
-                    let x = d.qpos[p] - m.qpos_spring[p];
+                    let x = d.qpos[p] - rest[0];
                     d.qfrc_spring[v] = -x * poly_force(j.stiffness, sp, x, false);
                 }
             }
@@ -154,33 +244,25 @@ pub fn passive(m: &Model, d: &mut Data) {
         }
     }
     super::flex::passive(m, d, m.opt.spring, m.opt.damper);
-    for (t, ten) in m.tendons.iter().enumerate() {
-        let (k, kp) = if m.opt.spring { (ten.stiffness, ten.stiffness_poly) } else { (0.0, [0.0; 2]) };
-        let (b, bp) = if m.opt.damper { (ten.damping, ten.damping_poly) } else { (0.0, [0.0; 2]) };
-        if k == 0.0 && kp == [0.0; 2] && b == 0.0 && bp == [0.0; 2] {
+    let filter = sleep::filtering(m, d);
+    for t in 0..m.tendons.len() {
+        if filter && sleep::tendon(m, d, t) != sleep::State::Awake {
             continue;
         }
-        let len = d.ten_length[t];
-        let [lo, hi] = ten.lengthspring;
-        let x = if len > hi {
-            len - hi
-        } else if len < lo {
-            len - lo
-        } else {
-            0.0
-        };
-        let fs = if m.opt.spring { -x * poly_force(k, kp, x, false) } else { 0.0 };
-        let v = d.ten_velocity[t];
-        let fd = if m.opt.damper { -v * poly_force(b, bp, v, true) } else { 0.0 };
+        let (fs, fd) = super::tendon::spring_damper(m, d, t);
+        if fs == 0.0 && fd == 0.0 {
+            continue;
+        }
         for c in 0..nv {
             let jv = d.ten_j[t * nv + c];
             d.qfrc_spring[c] += jv * fs;
             d.qfrc_damper[c] += jv * fd;
         }
     }
-    // Gravity compensation: a force against each body's weight share.
+    // Gravity compensation: a force against each body's weight share
+    // (`mj_gravcomp`), when some body compensates (`flg_gravcomp`).
     let mut gravcomp = false;
-    if m.opt.gravity_on && norm(m.opt.gravity) > 0.0 {
+    if flg_gravcomp(m) && m.opt.gravity_on && norm(m.opt.gravity) != 0.0 {
         for (i, b) in m.bodies.iter().enumerate().skip(1) {
             if b.gravcomp != 0.0 {
                 gravcomp = true;
@@ -192,66 +274,51 @@ pub fn passive(m: &Model, d: &mut Data) {
         }
     }
     let fluid = fluid(m, d);
-    super::efm::contact_passive(m, d);
     let adhesion = constraint::adhesion_force(m, d);
-    let mut plugin = vec![0.0; nv];
-    cable_forces(m, d, &mut plugin);
     for i in 0..nv {
-        d.qfrc_passive[i] = d.qfrc_spring[i] + d.qfrc_damper[i] + plugin[i];
+        d.qfrc_passive[i] = d.qfrc_spring[i] + d.qfrc_damper[i];
         if fluid {
             d.qfrc_passive[i] += d.qfrc_fluid[i];
         }
         if let Some(a) = &adhesion {
             d.qfrc_passive[i] += a[i];
         }
-        if gravcomp {
+        // Unless the joint takes it through the actuators.
+        if gravcomp && !m.joints[m.dofs[i].jnt].actgravcomp {
             d.qfrc_passive[i] += d.qfrc_gravcomp[i];
         }
     }
 }
 
-/// The cable plugin's bending and twisting torques (`Cable::Compute`).
-fn cable_forces(m: &Model, d: &Data, out: &mut [f64]) {
-    for c in &m.cables {
-        let n = c.bodies.len();
-        let stress = |k: usize, pullback: bool| -> V3 {
-            let b = &m.bodies[c.bodies[k]];
-            let j = &m.joints[b.jntadr + b.jntnum - 1];
-            let q = [
-                d.qpos[j.qposadr],
-                d.qpos[j.qposadr + 1],
-                d.qpos[j.qposadr + 2],
-                d.qpos[j.qposadr + 3],
-            ];
-            let quat = quat_mul(b.quat, q);
-            let omega = quat_to_vel(quat, 1.0);
-            let s = c.stiffness[k];
-            let t = [
-                -s[0] * (omega[0] - c.omega0[k][0]) / s[3],
-                -s[1] * (omega[1] - c.omega0[k][1]) / s[3],
-                -s[2] * (omega[2] - c.omega0[k][2]) / s[3],
-            ];
-            if pullback {
-                rot_vec_quat(t, quat_neg(quat))
-            } else {
-                t
-            }
-        };
-        for k in 0..n {
-            let s = c.stiffness[k];
-            if s[0] == 0.0 && s[1] == 0.0 && s[2] == 0.0 {
+/// Whether any body has gravity compensation (`mjModel.flg_gravcomp`).
+fn flg_gravcomp(m: &Model) -> bool {
+    m.bodies.iter().any(|b| b.gravcomp > 0.0)
+}
+
+/// Actuator-level gravity compensation added to `qfrc_actuator`, which is
+/// then clamped to the joints' actuator force ranges (`actGravcomp`).
+fn act_gravcomp(m: &Model, d: &mut Data) {
+    if flg_gravcomp(m) && m.opt.gravity_on && norm(m.opt.gravity) != 0.0 {
+        for j in &m.joints {
+            // Else it went in as a passive force.
+            if !j.actgravcomp {
                 continue;
             }
-            let mut lfrc = [0.0; 3];
-            if k > 0 {
-                lfrc = add(lfrc, stress(k, true));
+            for k in j.dofadr..j.dofadr + j.ty.nv() {
+                d.qfrc_actuator[k] += d.qfrc_gravcomp[k];
             }
-            if k + 1 < n {
-                lfrc = sub(lfrc, stress(k + 1, false));
-            }
-            let b = c.bodies[k];
-            let xfrc = rot_vec_quat(lfrc, d.xquat[b]);
-            smooth::apply_ft(m, d, [0.0; 3], xfrc, d.xpos[b], b, out);
+        }
+    }
+    for j in &m.joints {
+        if j.actfrclimited {
+            let x = d.qfrc_actuator[j.dofadr];
+            d.qfrc_actuator[j.dofadr] = if x < j.actfrcrange[0] {
+                j.actfrcrange[0]
+            } else if x > j.actfrcrange[1] {
+                j.actfrcrange[1]
+            } else {
+                x
+            };
         }
     }
 }
@@ -320,13 +387,7 @@ fn fluid(m: &Model, d: &mut Data) -> bool {
             for g in ellipsoid {
                 let geom = &m.geoms[g];
                 let c = geom.fluid.unwrap();
-                let s = geom.size;
-                let semi = match geom.ty {
-                    GeomType::Sphere => [s[0]; 3],
-                    GeomType::Capsule => [s[0], s[0], s[1] + s[0]],
-                    GeomType::Cylinder => [s[0], s[0], s[1]],
-                    _ => s,
-                };
+                let semi = geom.semi_axes();
                 let (vmass, vinertia) = crate::robot::passive::virtual_mass_and_inertia_f64(semi);
                 let com = d.subtree_com[b.rootid];
                 let mut lvel = if m.bodies[b.weldid].dofnum == 0 {
@@ -411,20 +472,32 @@ fn viscous(
     let amax = PI * dmax * dmid;
     let mf = scl(cross(ang, lin), magnus * rho * volume);
     let p2 = |x: f64| x * x;
-    let p4 = |x: f64| x * x * x * x;
-    let proj_denom = p4(size[1] * size[2]) * p2(lin[0])
-        + p4(size[2] * size[0]) * p2(lin[1])
-        + p4(size[0] * size[1]) * p2(lin[2]);
-    let proj_num = p2(size[1] * size[2] * lin[0])
-        + p2(size[2] * size[0] * lin[1])
-        + p2(size[0] * size[1] * lin[2]);
-    let aproj = PI * (proj_denom / proj_num.max(MINVAL)).sqrt();
-    let nrm = [
-        p2(size[1] * size[2]) * lin[0],
-        p2(size[2] * size[0]) * lin[1],
-        p2(size[0] * size[1]) * lin[2],
-    ];
-    let cos_alpha = proj_num / (norm(lin) * proj_denom).max(MINVAL);
+    let p4 = |x: f64| (x * x) * (x * x);
+    // Unit velocity and semi-axes normalized by the largest.
+    let speed = norm(lin);
+    let inv_speed = if speed > MINVAL { 1.0 / speed } else { 0.0 };
+    let u = [lin[0] * inv_speed, lin[1] * inv_speed, lin[2] * inv_speed];
+    let inv_dmax = if dmax > MINVAL { 1.0 / dmax } else { 0.0 };
+    let s = [size[0] * inv_dmax, size[1] * inv_dmax, size[2] * inv_dmax];
+    // The dot product between the velocity and the normal to the
+    // cross-section of the projection along it is
+    // `proj_num / sqrt(proj_denom)`.
+    let a_raw = p2(s[1] * s[2]);
+    let b_raw = p2(s[2] * s[0]);
+    let c_raw = p2(s[0] * s[1]);
+    let proj_num = a_raw * u[0] * u[0] + b_raw * u[1] * u[1] + c_raw * u[2] * u[2];
+    let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
+    let a = a_raw * inv_proj_num;
+    let b = b_raw * inv_proj_num;
+    let c = c_raw * inv_proj_num;
+    let proj_denom = a * a * u[0] * u[0] + b * b * u[1] * u[1] + c * c * u[2] * u[2];
+    // The surface projected along the velocity.
+    let aproj = PI * dmax * dmax * (proj_num * proj_denom).sqrt();
+    // The (not unit) normal to that projected area.
+    let nrm = [a * u[0], b * u[1], c * u[2]];
+    // The cosine between the velocity and the surface normal, over
+    // `proj_denom` for the normalization `nrm` skipped.
+    let cos_alpha = if proj_denom > MINVAL { 1.0 / proj_denom } else { 0.0 };
     let circ = scl(cross(nrm, lin), kutta * rho * cos_alpha * aproj);
     let kf = cross(circ, lin);
     let eq_d = 2.0 / 3.0 * (size[0] + size[1] + size[2]);
@@ -442,7 +515,7 @@ fn viscous(
         ang[2] * (angular * ii[2] + slender * (imax - ii[2])),
     ];
     let drag_lin =
-        beta * lin_visc_force + rho * norm(lin) * (aproj * blunt + slender * (amax - aproj));
+        beta * lin_visc_force + rho * speed * (aproj * blunt + slender * (amax - aproj));
     let drag_ang = beta * lin_visc_torque + rho * norm(mv);
     for k in 0..3 {
         lf[k] -= drag_ang * ang[k];
@@ -495,6 +568,30 @@ fn muscle_gain(len: f64, vel: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64
     -force * fl * fv
 }
 
+/// `muscle_gain`'s derivative by velocity (`mjd_muscleGain_vel`).
+fn muscle_gain_vel(len: f64, vel: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
+    let force = if p[2] < 0.0 {
+        p[3] / acc0.max(MINVAL)
+    } else {
+        p[2]
+    };
+    let l0 = (lr[1] - lr[0]) / (p[1] - p[0]).max(MINVAL);
+    let l = p[0] + (len - lr[0]) / l0.max(MINVAL);
+    let v = vel / (l0 * p[6]).max(MINVAL);
+    let fl = muscle_gain_length(l, p[4], p[5]);
+    let y = p[8] - 1.0;
+    let dfv = if v <= -1.0 {
+        0.0
+    } else if v <= 0.0 {
+        2.0 * v + 2.0
+    } else if v <= y {
+        (-2.0 * v + 2.0 * y) / y.max(MINVAL)
+    } else {
+        0.0
+    };
+    -force * fl * dfv / (l0 * p[6]).max(MINVAL)
+}
+
 fn muscle_bias(len: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
     let force = if p[2] < 0.0 {
         p[3] / acc0.max(MINVAL)
@@ -513,6 +610,57 @@ fn muscle_bias(len: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
         let x = (l - b) / (b - 1.0).max(MINVAL);
         -force * p[7] * (0.5 + x)
     }
+}
+
+/// `muscle_gain`'s derivative by length (`mjd_muscleGain_len`).
+fn muscle_gain_len(len: f64, vel: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
+    let force = if p[2] < 0.0 { p[3] / acc0.max(MINVAL) } else { p[2] };
+    let l0 = (lr[1] - lr[0]) / (p[1] - p[0]).max(MINVAL);
+    let l = p[0] + (len - lr[0]) / l0.max(MINVAL);
+    let v = vel / (l0 * p[6]).max(MINVAL);
+    // `mjd_muscleGainLength`
+    let (lmin, lmax) = (p[4], p[5]);
+    let (a, b) = ((lmin + 1.0) / 2.0, (1.0 + lmax) / 2.0);
+    let slope = |x: f64, w: f64| x / w.max(MINVAL) / w.max(MINVAL);
+    let dfl = if !(lmin..=lmax).contains(&l) {
+        0.0
+    } else if l <= a {
+        slope(l - lmin, a - lmin)
+    } else if l <= 1.0 {
+        slope(1.0 - l, 1.0 - a)
+    } else if l <= b {
+        -slope(l - 1.0, b - 1.0)
+    } else {
+        -slope(lmax - l, lmax - b)
+    };
+    let y = p[8] - 1.0;
+    let fv = if v <= -1.0 {
+        0.0
+    } else if v <= 0.0 {
+        (v + 1.0) * (v + 1.0)
+    } else if v <= y {
+        p[8] - (y - v) * (y - v) / y.max(MINVAL)
+    } else {
+        p[8]
+    };
+    -force * dfl * fv / l0.max(MINVAL)
+}
+
+/// `muscle_bias`'s derivative by length (`mjd_muscleBias_len`).
+fn muscle_bias_len(len: f64, lr: [f64; 2], acc0: f64, p: &[f64; 9]) -> f64 {
+    let force = if p[2] < 0.0 { p[3] / acc0.max(MINVAL) } else { p[2] };
+    let l0 = (lr[1] - lr[0]) / (p[1] - p[0]).max(MINVAL);
+    let l = p[0] + (len - lr[0]) / l0.max(MINVAL);
+    let b = (1.0 + p[5]) / 2.0;
+    let w = (b - 1.0).max(MINVAL);
+    let dfp = if l <= 1.0 {
+        0.0
+    } else if l <= b {
+        (l - 1.0) / w / w
+    } else {
+        1.0 / w
+    };
+    -force * p[7] * dfp / l0.max(MINVAL)
 }
 
 fn muscle_dynamics(ctrl: f64, act: f64, p: [f64; 3]) -> f64 {
@@ -572,13 +720,17 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
     d.actuator_force.iter_mut().for_each(|x| *x = 0.0);
     if m.actuators.is_empty() || !m.opt.actuation {
         d.qfrc_actuator.iter_mut().for_each(|x| *x = 0.0);
+        // Actuator-level gravity compensation applies without actuators.
+        if m.opt.actuation {
+            act_gravcomp(m, d);
+        }
         return;
     }
     // The controls each actuator reads: now, or `delay` ago.
     let mut ctrl: Vec<f64> = d.ctrl.clone();
     for (i, a) in m.actuators.iter().enumerate() {
         if let Some(c) = d.delayed_ctrl(m, i) {
-            ctrl[a.ctrladr] = c;
+            ctrl[a.ctrladr..a.ctrladr + a.ctrlnum].copy_from_slice(&c);
         }
     }
     if m.opt.clampctrl {
@@ -613,9 +765,23 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
         let (u, o) = (a.ctrladr, a.outadr);
         let last = first + a.actnum - 1;
         match a.dynamics {
-            Dyn::Integrator => d.act_dot[last] = ctrl[u],
+            // One integrator per control.
+            Dyn::Integrator => {
+                let n = a.ctrlnum;
+                for j in 0..n {
+                    d.act_dot[last + 1 - n + j] = ctrl[u + j];
+                }
+            }
+            // Toward a rotational setpoint by the turn nearest the
+            // activation.
             Dyn::Filter(tau) | Dyn::FilterExact(tau) => {
-                d.act_dot[last] = (ctrl[u] - d.act[last]) / tau.max(MINVAL);
+                let period = wrap_period(m, i);
+                let target = if period > 0.0 {
+                    wrap_setpoint(ctrl[u], d.act[last], period)
+                } else {
+                    ctrl[u]
+                };
+                d.act_dot[last] = (target - d.act[last]) / tau.max(MINVAL);
             }
             Dyn::Muscle(p) => d.act_dot[last] = muscle_dynamics(ctrl[u], d.act[last], p),
             Dyn::Pid(dynprm) => {
@@ -635,16 +801,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                     if period > 0.0 {
                         err -= period * (err / period).round();
                     }
-                    let imax = dynprm[0];
-                    if imax > 0.0 {
-                        let z = d.act[adr];
-                        if z >= imax {
-                            err = err.min(0.0);
-                        } else if z <= -imax {
-                            err = err.max(0.0);
-                        }
-                    }
-                    d.act_dot[adr] = err;
+                    d.act_dot[adr] = clamp_integral_dot(err, d.act[adr], dynprm[0]);
                 }
             }
             Dyn::DcMotor(dynprm) => {
@@ -656,32 +813,22 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                 let (mut r, k, ki, te) = (gainprm[0], gainprm[1], gainprm[5], dynprm[0]);
                 let slew = dynprm[7];
                 if slew > 0.0 {
-                    let prev = d.act[adr];
-                    let step = slew * h;
-                    let eff = ctrl[u].clamp(prev - step, prev + step);
-                    d.act_dot[adr] = (eff - prev) / h;
-                    ctrl[u] = eff;
-                    adr += 1;
-                }
-                let mut x_i = 0.0;
-                if ki > 0.0 {
-                    x_i = d.act[adr];
-                    let imax = dynprm[8];
-                    let mut rate = ctrl[u];
-                    if gainprm[8] as i32 == 1 {
-                        rate = ctrl[u] - d.actuator_length[o];
-                    }
-                    if imax > 0.0 {
-                        if x_i >= imax {
-                            rate = rate.min(0.0);
-                        } else if x_i <= -imax {
-                            rate = rate.max(0.0);
-                        }
-                    }
+                    let (v, rate) = slew_limit(ctrl[u], d.act[adr], slew, h, 0.0);
+                    ctrl[u] = v;
                     d.act_dot[adr] = rate;
                     adr += 1;
                 }
-                let volt = dcmotor_voltage(ctrl[u], d.actuator_length[o], velocity, x_i, &gainprm);
+                // The integral of the position error.
+                let mut x_i = 0.0;
+                if ki > 0.0 {
+                    x_i = d.act[adr];
+                    let err = ctrl[u] - d.actuator_length[o];
+                    d.act_dot[adr] = clamp_integral_dot(err, x_i, dynprm[8]);
+                    adr += 1;
+                }
+                let block = &ctrl[u..u + a.ctrlnum];
+                let volt =
+                    dcmotor_voltage(block, a.ctrlspec, d.actuator_length[o], velocity, x_i, &gainprm);
                 let rt = dynprm[2];
                 if rt > 0.0 {
                     let (cap, ta, alpha, t0) = (dynprm[3], dynprm[4], gainprm[2], gainprm[3]);
@@ -742,6 +889,15 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                 let mut q = [ctrl[u], ctrl[u + 1], ctrl[u + 2], ctrl[u + 3]];
                 quat_normalize(&mut q);
                 q
+            } else if let (Some(first), false) = (a.actadr, a.dynamics == Dyn::None) {
+                // An integrated setpoint: its activations.
+                expmap_to_quat([0, 1, 2].map(|k| {
+                    if a.actearly {
+                        next_activation(m, d, i, first + k, d.act_dot[first + k])
+                    } else {
+                        d.act[first + k]
+                    }
+                }))
             } else {
                 expmap_to_quat([ctrl[u], ctrl[u + 1], ctrl[u + 2]])
             };
@@ -774,23 +930,17 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                 let Dyn::DcMotor(dynprm) = a.dynamics else {
                     unreachable!()
                 };
-                let slots = dcmotor_slots(&dynprm, &g);
-                let mut r = g[0];
-                if let (Some(t), Some(first)) = (slots.temperature, a.actadr) {
-                    let temp = d.act[first + t];
-                    r *= 1.0 + g[2] * (temp + dynprm[4] - g[3]);
-                }
-                let gain = if dynprm[0] > 0.0 {
-                    g[1]
-                } else {
-                    g[1] / r.max(MINVAL)
-                };
-                if g[8] as i32 > 0 {
-                    let x_i = match (slots.integral, a.actadr) {
+                let r = dcmotor_resistance(d, a, &dynprm, &g);
+                let gain = if dynprm[0] > 0.0 { g[1] } else { g[1] / r };
+                // The controller's voltage takes the first control's place (a
+                // raw voltage is read as it is, no inputs as zero).
+                if a.ctrlspec != INPUT_VOLTAGE && a.ctrlnum > 0 {
+                    let x_i = match (dcmotor_slots(&dynprm, &g).integral, a.actadr) {
                         (Some(s), Some(first)) => d.act[first + s],
                         _ => 0.0,
                     };
-                    ctrl[u] = dcmotor_voltage(ctrl[u], len, vel, x_i, &g);
+                    let block = &ctrl[u..u + a.ctrlnum];
+                    ctrl[u] = dcmotor_voltage(block, a.ctrlspec, len, vel, x_i, &g);
                 }
                 gain
             }
@@ -801,16 +951,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
             let Bias::Affine(prm) = a.bias else {
                 unreachable!()
             };
-            let mut k = u;
-            let mut take = |bit: u8| {
-                if a.ctrlspec & bit != 0 {
-                    k += 1;
-                    ctrl[k - 1]
-                } else {
-                    0.0
-                }
-            };
-            let (mut qref, vref, ff) = (take(1), take(2), take(4));
+            let [mut qref, vref, ff, _] = servo_inputs(&ctrl[u..u + a.ctrlnum], a.ctrlspec);
             let period = wrap_period(m, i);
             if period > 0.0 {
                 qref = wrap_setpoint(qref, len, period);
@@ -821,7 +962,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
                 d.actuator_force[o] += g[0] * next(d, k);
             }
         } else if a.actnum == 0 || no_current {
-            let mut input = ctrl[u];
+            let mut input = if a.ctrlnum > 0 { ctrl[u] } else { 0.0 };
             let period = wrap_period(m, i);
             if period > 0.0 {
                 input = wrap_setpoint(input, len, period);
@@ -873,6 +1014,7 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
         let integral = if p.ki != 0.0 { integral } else { 0.0 };
         d.actuator_force[o] = p.kp * error + p.kd * error_dot + p.ki * integral;
     }
+    clamp_tendon_force(m, d);
     for a in &m.actuators {
         let Some([lo, hi]) = a.forcerange else {
             continue;
@@ -931,6 +1073,8 @@ pub fn fwd_actuation(m: &Model, d: &mut Data) {
             }
         }
     }
+    // Actuator-level gravity compensation, and the joints' force limits.
+    act_gravcomp(m, d);
 }
 
 /// The rotation of an exponential map (`expmap2Quat`).
@@ -973,24 +1117,95 @@ fn dcmotor_slots(dynprm: &[f64; 10], gainprm: &[f64; 10]) -> DcSlots {
     }
 }
 
-/// The voltage a DC motor's controller puts out (`dcmotorVoltage`).
-fn dcmotor_voltage(ctrl: f64, length: f64, velocity: f64, x_i: f64, g: &[f64; 10]) -> f64 {
-    let mode = g[8] as i32;
-    let vmax = g[7];
-    let mut v = if mode > 0 {
-        let (kp, ki, kd) = (g[4], g[5], g[6]);
-        if mode == 1 {
-            kp * (ctrl - length) + ki * x_i - kd * velocity
-        } else {
-            kp * (ctrl - velocity) + ki * (x_i - length)
+/// The servo family's inputs (`mjtCtrlInput`).
+pub(crate) const INPUT_VOLTAGE: u8 = 8;
+/// The inputs that engage a DC motor's controller: position, velocity,
+/// feed-forward torque.
+const INPUT_CONTROLLER: u8 = 1 | 2 | 4;
+
+/// A servo's inputs from its control block, `[pos, vel, ff, voltage]`, zero
+/// where it has none (`unpackServoInputs`).
+fn servo_inputs(u: &[f64], spec: u8) -> [f64; 4] {
+    let mut k = 0;
+    [1, 2, 4, 8].map(|bit| {
+        if spec & bit == 0 {
+            return 0.0;
         }
-    } else {
-        ctrl
-    };
-    if vmax > 0.0 {
-        v = v.clamp(-vmax, vmax);
+        k += 1;
+        u[k - 1]
+    })
+}
+
+/// The voltage at a DC motor's terminals (`dcmotorVoltage`): the on-board
+/// torque controller's, through current control and within the supply, plus
+/// the raw voltage input.
+fn dcmotor_voltage(u: &[f64], spec: u8, length: f64, velocity: f64, x_i: f64, g: &[f64; 10]) -> f64 {
+    let u4 = servo_inputs(u, spec);
+    let mut voltage = 0.0;
+    if spec & INPUT_CONTROLLER != 0 {
+        let (kp, ki, kd) = (g[4], g[5], g[6]);
+        let torque = kp * (u4[0] - length) + kd * (u4[1] - velocity) + ki * x_i + u4[2];
+        let (r, k) = (g[0], g[1]);
+        voltage = r / k * torque + k * velocity;
+        let vmax = g[7];
+        if vmax > 0.0 {
+            voltage = voltage.clamp(-vmax, vmax);
+        }
     }
-    v
+    voltage + u4[3]
+}
+
+/// A DC motor's winding resistance at its temperature (`mj_dcmotorResistance`).
+fn dcmotor_resistance(d: &Data, a: &Actuator, dynprm: &[f64; 10], g: &[f64; 10]) -> f64 {
+    let mut r = g[0];
+    if let (Some(t), Some(first)) = (dcmotor_slots(dynprm, g).temperature, a.actadr) {
+        let temp = d.act[first + t];
+        r *= 1.0 + g[2] * (temp + dynprm[4] - g[3]);
+    }
+    r.max(MINVAL)
+}
+
+/// An integral state's rate, stopped at the anti-windup limit
+/// (`clampIntegralDot`).
+fn clamp_integral_dot(err: f64, z: f64, imax: f64) -> f64 {
+    if imax > 0.0 {
+        if z >= imax {
+            return err.min(0.0);
+        } else if z <= -imax {
+            return err.max(0.0);
+        }
+    }
+    err
+}
+
+/// Scale the forces on each limited tendon so their total stays in its
+/// range (`clampTendonActForce`).
+fn clamp_tendon_force(m: &Model, d: &mut Data) {
+    if m.tendons.iter().all(|t| t.actfrcrange.is_none()) {
+        return;
+    }
+    let mut total = vec![0.0; m.tendons.len()];
+    for a in &m.actuators {
+        if let Trn::Tendon(t) = a.trn
+            && m.tendons[t].actfrcrange.is_some()
+        {
+            total[t] += d.actuator_force[a.outadr];
+        }
+    }
+    for a in &m.actuators {
+        let Trn::Tendon(t) = a.trn else { continue };
+        let Some([lo, hi]) = m.tendons[t].actfrcrange else {
+            continue;
+        };
+        let force = total[t];
+        if force != 0.0 {
+            if force < lo {
+                d.actuator_force[a.outadr] *= lo / force;
+            } else if force > hi {
+                d.actuator_force[a.outadr] *= hi / force;
+            }
+        }
+    }
 }
 
 /// LuGre's Stribeck curve (`mj_lugreStribeck`).
@@ -1004,7 +1219,10 @@ fn lugre_stribeck(velocity: f64, fc: f64, fs: f64, vs: f64) -> f64 {
 fn wrap_period(m: &Model, i: usize) -> f64 {
     let a = &m.actuators[i];
     let servo = matches!((a.gain, a.bias), (Gain::Fixed(g), Bias::Affine(b)) if g == -b[1])
-        && matches!(a.dynamics, Dyn::None | Dyn::Integrator);
+        && matches!(
+            a.dynamics,
+            Dyn::None | Dyn::Integrator | Dyn::Filter(_) | Dyn::FilterExact(_)
+        );
     let pid = matches!(a.gain, Gain::Pid(_));
     if !servo && !pid {
         return 0.0;
@@ -1077,9 +1295,15 @@ fn pid_terms(m: &Model, d: &Data, i: usize, p: &threers::loaders::robot::PidPlug
     (ctrl, integral)
 }
 
-/// The unconstrained acceleration (`mj_fwdAcceleration`).
+/// The unconstrained acceleration (`mj_fwdAcceleration`), and under the
+/// discrete integrator the constraint rows' impedance and reference before
+/// it (`mj_fwdMetricAcc`).
 pub fn fwd_acceleration(m: &Model, d: &mut Data) {
     let nv = m.nv;
+    if super::efm::is_metric(m) {
+        super::efm::actuation(m, d);
+        constraint::regularize(m, d);
+    }
     // Sleeping dofs keep their last smooth force and acceleration.
     let awake: Vec<bool> = if super::sleep::filtering(m, d) {
         (0..nv).map(|i| d.tree_awake[m.dof_treeid[i]]).collect()
@@ -1114,15 +1338,26 @@ pub fn fwd_acceleration(m: &Model, d: &mut Data) {
             d.qfrc_smooth[i] = old_frc[i];
         }
     }
-    // With the implicit flex metric: `(M + K)·a = f + c`.
-    if d.efm.is_some() {
-        let c = d.efm.as_ref().unwrap().c.clone();
-        let f: Vec<f64> = (0..nv).map(|i| d.qfrc_smooth[i] + c[i]).collect();
-        d.qacc_smooth = super::efm::solve(m, d, &f);
-        return;
-    }
-    let mut x = d.qfrc_smooth.clone();
-    smooth::solve_m(m, d, &mut x);
+    // With the discrete integrator's metric: `M̃·a = f + c`.
+    let skip = super::efm::skip_smooth(m, d);
+    let mut x = if let Some(e) = &mut d.efm {
+        e.skip = skip;
+        match skip {
+            super::efm::Skip::All => vec![0.0; nv],
+            super::efm::Skip::Constrained => super::efm::solve_unconstrained(m, d),
+            super::efm::Skip::None => {
+                let mut f = super::efm::smooth_force(d);
+                for i in (0..nv).filter(|&i| !awake[i]) {
+                    f[i] = 0.0;
+                }
+                super::efm::solve(m, d, &f)
+            }
+        }
+    } else {
+        let mut x = d.qfrc_smooth.clone();
+        smooth::solve_m(m, d, &mut x);
+        x
+    };
     for i in 0..nv {
         if !awake[i] {
             x[i] = old_acc[i];
@@ -1163,9 +1398,27 @@ pub fn forward(m: &Model, d: &mut Data) {
     stage_vel(m, d);
     fwd_actuation(m, d);
     fwd_acceleration(m, d);
-    solver::fwd_constraint(m, d);
+    constraint_stage(m, d);
     if m.opt.sensor {
         sensor::sensor_acc(m, d);
+    }
+}
+
+/// The constraint stage (`mj_fwdConstraintStage`): none where the IPC step
+/// will solve for the flexes' contacts and everything else at once; the
+/// acceleration is then free flight's until it has.
+fn constraint_stage(m: &Model, d: &mut Data) {
+    if !super::ipc::owns_constraints(m) {
+        return solver::fwd_constraint(m, d);
+    }
+    d.qacc = d.qacc_smooth.clone();
+    d.qfrc_constraint = vec![0.0; m.nv];
+    d.solver_niter = 0;
+    d.efc_b = vec![0.0; d.efc_pos.len()];
+    d.efc_force.fill(0.0);
+    d.efc_state.fill(constraint::EfcState::Satisfied);
+    if m.ncap > 0 {
+        d.ten_tref.fill(0.0);
     }
 }
 
@@ -1227,55 +1480,11 @@ fn next_activation(m: &Model, d: &Data, i: usize, k: usize, act_dot: f64) -> f64
 }
 
 /// Advance the state by a step with `qacc` (`mj_advance`).
-fn advance(m: &Model, d: &mut Data, act_dot: &[f64], qacc: &[f64], qvel: Option<&[f64]>) {
-    if m.nhistory > 0 {
-        super::history::advance(m, d);
-    }
-    for (i, a) in m.actuators.iter().enumerate() {
-        // A switched-off group's activations hold.
-        let rate = |k: usize| if m.actuator_disabled(i) { 0.0 } else { act_dot[k] };
-        if let Some(p) = &a.pid {
-            let n = (p.ki != 0.0) as usize + p.slewmax.is_some() as usize;
-            for k in a.pid_adr..a.pid_adr + n {
-                d.act[k] = next_activation(m, d, i, k, rate(k));
-            }
-        }
-        if let Some(first) = a.actadr {
-            for k in first..first + a.actnum {
-                d.act[k] = next_activation(m, d, i, k, rate(k));
-            }
-        }
-    }
-    // A rotational setpoint held in `act` is kept to the turn nearest the
-    // length.
-    for (i, a) in m.actuators.iter().enumerate() {
-        if a.dynamics != Dyn::Integrator {
-            continue;
-        }
-        let period = wrap_period(m, i);
-        if period > 0.0
-            && let Some(first) = a.actadr
-        {
-            let k = first + a.actnum - 1;
-            d.act[k] = wrap_setpoint(d.act[k], d.actuator_length[a.outadr], period);
-        }
-    }
-    // Islands that have rested long enough fall asleep; what depends on
-    // velocity is worked out again for them (`mj_advance`).
-    if sleep::sleep(m, d) > 0 {
-        fwd_velocity(m, d);
-        if m.opt.sensor {
-            sensor::sensor_vel(m, d);
-        }
-        fwd_actuation(m, d);
-        fwd_acceleration(m, d);
-        solver::fwd_constraint(m, d);
-        if m.opt.sensor {
-            sensor::sensor_acc(m, d);
-        }
-        sleep::update(m, d, false);
-    }
+fn advance(m: &Model, d: &mut Data, act_dot: &[f64], qacc: Option<&[f64]>, qvel: Option<&[f64]>) {
+    advance_start(m, d, act_dot);
     let h = m.opt.timestep;
+    // (None: `d.qacc`, as worked out again if islands just fell asleep.)
+    let qacc = qacc.map(|a| a.to_vec()).unwrap_or_else(|| d.qacc.clone());
     let filter = sleep::filtering(m, d);
     for i in 0..m.nv {
         if filter && d.body_awake[m.dofs[i].body] != sleep::State::Awake {
@@ -1298,22 +1507,125 @@ fn advance(m: &Model, d: &mut Data, act_dot: &[f64], qacc: &[f64], qvel: Option<
     } else {
         super::integrate_pos(m, &mut d.qpos, &v, h);
     }
-    d.time += h;
+    advance_finish(m, d, &v);
     d.qacc_warmstart = d.qacc.clone();
+}
+
+/// A step whose end is known (`mj_commit`).
+pub fn commit(m: &Model, d: &mut Data, qpos: Vec<f64>, qvel: Vec<f64>, qacc: Vec<f64>) {
+    d.qacc = qacc;
+    let act_dot = d.act_dot.clone();
+    advance_start(m, d, &act_dot);
+    d.qpos = qpos;
+    d.qvel = qvel;
+    let v = d.qvel.clone();
+    advance_finish(m, d, &v);
+}
+
+/// Time, and what follows the configuration (`advanceFinish`).
+fn advance_finish(m: &Model, d: &mut Data, v: &[f64]) {
+    d.time += m.opt.timestep;
+    // 1D rods' twist references follow to this step's configuration.
+    super::rod::advance(m, d);
+    super::tendon::advance_plastic(m, d, v);
+    super::flex_plastic::advance(m, d, v);
+}
+
+/// Delays' samples, activations and sleep (`advanceStart`).
+fn advance_start(m: &Model, d: &mut Data, act_dot: &[f64]) {
+    if m.nhistory > 0 {
+        super::history::advance(m, d);
+    }
+    for (i, a) in m.actuators.iter().enumerate().filter(|_| m.opt.actuation) {
+        // A switched-off group's activations hold.
+        let rate = |k: usize| if m.actuator_disabled(i) { 0.0 } else { act_dot[k] };
+        if let Some(p) = &a.pid {
+            let n = (p.ki != 0.0) as usize + p.slewmax.is_some() as usize;
+            for k in a.pid_adr..a.pid_adr + n {
+                d.act[k] = next_activation(m, d, i, k, rate(k));
+            }
+        }
+        if let Some(first) = a.actadr {
+            for k in first..first + a.actnum {
+                d.act[k] = next_activation(m, d, i, k, rate(k));
+            }
+        }
+    }
+    // A rotational setpoint held in `act` is kept to the turn nearest the
+    // length; an orientation servo's, within half a turn.
+    for (i, a) in m.actuators.iter().enumerate() {
+        if !m.opt.actuation
+            || !matches!(
+                a.dynamics,
+                Dyn::Integrator | Dyn::Filter(_) | Dyn::FilterExact(_)
+            )
+        {
+            continue;
+        }
+        let Some(first) = a.actadr else { continue };
+        let period = wrap_period(m, i);
+        if period > 0.0 {
+            let k = first + a.actnum - 1;
+            d.act[k] = wrap_setpoint(d.act[k], d.actuator_length[a.outadr], period);
+        } else if matches!(a.gain, Gain::So3(_)) {
+            let pi = std::f64::consts::PI;
+            let angle = norm([d.act[first], d.act[first + 1], d.act[first + 2]]);
+            if angle > pi {
+                let scale = (angle - 2.0 * pi * (angle / (2.0 * pi)).round()) / angle;
+                for k in 0..3 {
+                    d.act[first + k] *= scale;
+                }
+            }
+        }
+    }
+    // Islands that have rested long enough fall asleep; what depends on
+    // velocity is worked out again for them (`mj_advance`).
+    if sleep::sleep(m, d) > 0 {
+        fwd_velocity(m, d);
+        if m.opt.sensor {
+            sensor::sensor_vel(m, d);
+        }
+        fwd_actuation(m, d);
+        fwd_acceleration(m, d);
+        solver::fwd_constraint(m, d);
+        if m.opt.sensor {
+            sensor::sensor_acc(m, d);
+        }
+        // The newly slept trees' accelerations stay zero (the sensors
+        // keep their reading from before).
+        for t in 0..m.tree_dofadr.len() {
+            if d.tree_asleep[t] >= 0 && d.tree_awake[t] {
+                let (adr, num) = (m.tree_dofadr[t], m.tree_dofnum[t]);
+                for i in adr..adr + num {
+                    d.qacc[i] = 0.0;
+                    d.qacc_smooth[i] = 0.0;
+                }
+            }
+        }
+        sleep::update(m, d, false);
+    }
+}
+
+/// Whether Euler's step is implicit in the joints' damping
+/// (`mj_hasEulerDamping`), over the dofs `on` picks.
+fn has_euler_damping(m: &Model, on: impl Fn(&super::model::Dof) -> bool) -> bool {
+    m.opt.eulerdamp
+        && m.opt.damper
+        && m.dofs.iter().any(|f| {
+            on(f)
+                && (f.damping > 0.0
+                    || f.damping_poly != [0.0; 2]
+                    || m.joints[f.jnt].actuator_passive)
+        })
 }
 
 /// MuJoCo's semi-implicit Euler: velocities first, with joint damping
 /// implicit when there is any (`mj_Euler`).
 fn euler(m: &Model, d: &mut Data) {
     let nv = m.nv;
-    let damped = m.opt.eulerdamp
-        && m.opt.damper
-        && (m
-            .dofs
-            .iter()
-            .any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2])
-            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_) | Trn::JointInParent(_))));
-    let qacc = if !damped {
+    let filter = sleep::filtering(m, d);
+    let awake = |f: &super::model::Dof| !filter || d.body_awake[f.body] == sleep::State::Awake;
+    let qacc = if !has_euler_damping(m, awake) {
         d.qacc.clone()
     } else {
         // MuJoCo factors M + h·B as it does M (`mj_EulerSkip`).
@@ -1332,7 +1644,7 @@ fn euler(m: &Model, d: &mut Data) {
         x
     };
     let act_dot = d.act_dot.clone();
-    advance(m, d, &act_dot, &qacc, None);
+    advance(m, d, &act_dot, Some(&qacc), None);
 }
 
 /// `qderiv += Jᵀ B J`, `J` 6 rows (`[rotation; translation]`, local axes).
@@ -1373,9 +1685,53 @@ fn quadrant(b: &mut [f64; 36], dm: &[f64; 9], row: usize, col: usize) {
     }
 }
 
+/// The nearest symmetric matrix with no eigenvalue above zero
+/// (`dragDissipative`): a slender shape's drag derivative can have one.
+fn drag_dissipative(m: &mut [f64; 9]) {
+    for (r, c) in [(0, 1), (0, 2), (1, 2)] {
+        let s = 0.5 * (m[3 * r + c] + m[3 * c + r]);
+        m[3 * r + c] = s;
+        m[3 * c + r] = s;
+    }
+    // Pivots of −m, with a margin for rounding: all positive, nothing to do.
+    let (a00, a01, a02) = (-m[0], -m[1], -m[2]);
+    let (a11, a12, a22) = (-m[4], -m[5], -m[8]);
+    let trace = a00 + a11 + a22;
+    if trace > 0.0 {
+        let tol = trace * 1e-12;
+        let b00 = a00 - tol;
+        if b00 > 0.0 {
+            let l10 = a01 / b00;
+            let p1 = (a11 - tol) - l10 * a01;
+            if p1 > 0.0 {
+                let l20 = a02 / b00;
+                let s21 = a12 - l20 * a01;
+                if (a22 - tol) - l20 * a02 - (s21 / p1) * s21 > 0.0 {
+                    return;
+                }
+            }
+        }
+    }
+    let (val, quat) = mju_eig3(m);
+    if val[0] <= 0.0 {
+        return;
+    }
+    let vec = quat_to_mat(quat);
+    *m = [0.0; 9];
+    for e in 0..3 {
+        let value = val[e].min(0.0);
+        for i in 0..3 {
+            for j in 0..3 {
+                m[3 * i + j] += value * vec[3 * i + e] * vec[3 * j + e];
+            }
+        }
+    }
+}
+
 /// The fluid forces' velocity derivative, MuJoCo's analytic one
-/// (`mjd_inertiaBoxFluid`, `mjd_ellipsoidFluid`).
-fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
+/// (`mjd_inertiaBoxFluid`, `mjd_ellipsoidFluid`); `drag_only`, the
+/// dissipative part alone, which a metric can hold.
+pub(super) fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64], drag_only: bool) {
     use std::f64::consts::PI;
     let o = &m.opt;
     if o.viscosity == 0.0 && o.density == 0.0 {
@@ -1397,7 +1753,7 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
     };
     let wind6 = [0.0, 0.0, 0.0, o.wind[0], o.wind[1], o.wind[2]];
     for (i, body) in m.bodies.iter().enumerate() {
-        if body.mass < MINVAL {
+        if body.mass < MINVAL || d.body_awake.get(i) == Some(&sleep::State::Asleep) {
             continue;
         }
         let ellipsoids: Vec<usize> = (0..m.geoms.len())
@@ -1422,39 +1778,37 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 lvel[k] -= lw[k];
             }
             let j = local_jac(d.xipos[i], i, &d.ximat[i]);
-            let mut b = [0.0; 36];
+            // Each term on its own.
+            let mut add = |k: usize, v: f64| {
+                let mut b = [0.0; 36];
+                b[7 * k] = v;
+                add_jtbj(nv, &j, &b, qderiv);
+            };
             if o.viscosity > 0.0 {
                 let diam = (bx[0] + bx[1] + bx[2]) / 3.0;
                 for k in 0..3 {
-                    b[k * 7] += -PI * diam * diam * diam * o.viscosity;
-                    b[(3 + k) * 7] += -3.0 * PI * diam * o.viscosity;
+                    add(k, -PI * diam * diam * diam * o.viscosity);
+                }
+                for k in 3..6 {
+                    add(k, -3.0 * PI * diam * o.viscosity);
                 }
             }
             if o.density > 0.0 {
                 let p4 = |x: f64| x * x * x * x;
-                b[0] += -o.density * bx[0] * (p4(bx[1]) + p4(bx[2])) * 2.0 * lvel[0].abs() / 64.0;
-                b[7] += -o.density * bx[1] * (p4(bx[0]) + p4(bx[2])) * 2.0 * lvel[1].abs() / 64.0;
-                b[14] += -o.density * bx[2] * (p4(bx[0]) + p4(bx[1])) * 2.0 * lvel[2].abs() / 64.0;
-                b[21] += -0.5 * o.density * bx[1] * bx[2] * 2.0 * lvel[3].abs();
-                b[28] += -0.5 * o.density * bx[0] * bx[2] * 2.0 * lvel[4].abs();
-                b[35] += -0.5 * o.density * bx[0] * bx[1] * 2.0 * lvel[5].abs();
+                add(0, -o.density * bx[0] * (p4(bx[1]) + p4(bx[2])) * 2.0 * lvel[0].abs() / 64.0);
+                add(1, -o.density * bx[1] * (p4(bx[0]) + p4(bx[2])) * 2.0 * lvel[1].abs() / 64.0);
+                add(2, -o.density * bx[2] * (p4(bx[0]) + p4(bx[1])) * 2.0 * lvel[2].abs() / 64.0);
+                add(3, -o.density * bx[1] * bx[2] * lvel[3].abs());
+                add(4, -o.density * bx[0] * bx[2] * lvel[4].abs());
+                add(5, -o.density * bx[0] * bx[1] * lvel[5].abs());
             }
-            add_jtbj(nv, &j, &b, qderiv);
             continue;
         }
-        let free_body = body.jntnum == 1
-            && m.joints[body.jntadr].ty == JointType::Free
-            && m.bodies.iter().all(|c| c.parent != i);
+        let free_body = derivative::is_free_body(m, body.rootid);
         for g in ellipsoids {
             let geom = &m.geoms[g];
             let c = geom.fluid.unwrap();
-            let s = geom.size;
-            let size = match geom.ty {
-                GeomType::Sphere => [s[0]; 3],
-                GeomType::Capsule => [s[0], s[0], s[1] + s[0]],
-                GeomType::Cylinder => [s[0], s[0], s[1]],
-                _ => s,
-            };
+            let size = geom.semi_axes();
             let (vmass, vinertia) = crate::robot::passive::virtual_mass_and_inertia_f64(size);
             let (blunt, slender, angular, kutta, magnus) = (c[0], c[1], c[2], c[3], c[4]);
             let mut lvel = if m.bodies[body.weldid].dofnum == 0 {
@@ -1469,6 +1823,8 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
             let j = local_jac(d.geom_xpos[g], i, &d.geom_xmat[g]);
             let mut b = [0.0; 36];
             let rho = o.density;
+            // Lift is asymmetric: no part of a metric.
+            if !drag_only {
             // Magnus.
             let volume = 4.0 / 3.0 * PI * size[0] * size[1] * size[2];
             let mc = magnus * rho * volume;
@@ -1478,27 +1834,34 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
             );
             quadrant(&mut b, &da, 1, 0);
             quadrant(&mut b, &db, 1, 1);
-            // Kutta lift.
+            // Kutta lift (`mjd_kutta_lift`), on the unit velocity and the
+            // semi-axes normalized by the largest.
             {
                 let p2 = |v: f64| v * v;
-                let (a, bb, cc) = (
-                    p2(size[1] * size[2]),
-                    p2(size[2] * size[0]),
-                    p2(size[0] * size[1]),
-                );
-                let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
-                let (x, y, z) = (lvel[3], lvel[4], lvel[5]);
+                let dmax = size[0].max(size[1]).max(size[2]);
+                let inv_dmax = if dmax > MINVAL { 1.0 / dmax } else { 0.0 };
+                let (s0, s1, s2) = (size[0] * inv_dmax, size[1] * inv_dmax, size[2] * inv_dmax);
+                let nrm = norm([lvel[3], lvel[4], lvel[5]]);
+                let inv_norm = if nrm > MINVAL { 1.0 / nrm } else { 0.0 };
+                let (x, y, z) = (lvel[3] * inv_norm, lvel[4] * inv_norm, lvel[5] * inv_norm);
                 let (xx, yy, zz, xy, yz, xz) = (x * x, y * y, z * z, x * y, y * z, x * z);
+                let (a_raw, b_raw, c_raw) = (p2(s1 * s2), p2(s2 * s0), p2(s0 * s1));
+                let proj_num = a_raw * xx + b_raw * yy + c_raw * zz;
+                let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
+                let (a, bb, cc) = (a_raw * inv_proj_num, b_raw * inv_proj_num, c_raw * inv_proj_num);
+                let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
                 let proj_denom = aa * xx + b2 * yy + c2 * zz;
-                let proj_num = a * xx + bb * yy + cc * zz;
-                let norm2 = xx + yy + zz;
-                let df_denom =
-                    PI * kutta * rho / (proj_denom * proj_num * norm2).sqrt().max(MINVAL);
+                let area_scale = dmax * dmax * proj_num.sqrt();
+                let df_denom = if proj_denom > MINVAL {
+                    PI * kutta * rho * area_scale * nrm / proj_denom.sqrt()
+                } else {
+                    0.0
+                };
                 let dfx = yy * (a - bb) + zz * (a - cc);
                 let dfy = xx * (bb - a) + zz * (bb - cc);
                 let dfz = xx * (cc - a) + yy * (cc - bb);
-                let proj_term = proj_num / proj_denom.max(MINVAL);
-                let cos_term = proj_num / norm2.max(MINVAL);
+                let proj_term = if proj_denom > MINVAL { 1.0 / proj_denom } else { 0.0 };
+                let cos_term = 1.0;
                 let mut dm = [
                     a - a,
                     bb - a,
@@ -1511,7 +1874,7 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                     cc - cc,
                 ];
                 for v in dm.iter_mut() {
-                    *v *= 2.0 * proj_num;
+                    *v *= 2.0;
                 }
                 let inner = [
                     aa * proj_term - a + cos_term,
@@ -1527,15 +1890,16 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 for k in 0..9 {
                     dm[k] *= w[k];
                 }
-                dm[0] -= dfx * proj_num;
-                dm[4] -= dfy * proj_num;
-                dm[8] -= dfz * proj_num;
+                dm[0] -= dfx;
+                dm[4] -= dfy;
+                dm[8] -= dfz;
                 for v in dm.iter_mut() {
                     *v *= df_denom;
                 }
                 quadrant(&mut b, &dm, 1, 1);
             }
-            // Viscous drag.
+            }
+            // Viscous drag (`mjd_viscous_drag`), normalized the same way.
             {
                 let dmax = size[0].max(size[1]).max(size[2]);
                 let dmin = size[0].min(size[1]).min(size[2]);
@@ -1543,23 +1907,25 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 let eq_d = 2.0 / 3.0 * (size[0] + size[1] + size[2]);
                 let amax = PI * dmax * dmid;
                 let p2 = |v: f64| v * v;
-                let (a, bb, cc) = (
-                    p2(size[1] * size[2]),
-                    p2(size[2] * size[0]),
-                    p2(size[0] * size[1]),
-                );
-                let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
-                let (x, y, z) = (lvel[3], lvel[4], lvel[5]);
+                let inv_dmax = if dmax > MINVAL { 1.0 / dmax } else { 0.0 };
+                let (s0, s1, s2) = (size[0] * inv_dmax, size[1] * inv_dmax, size[2] * inv_dmax);
+                let nrm = norm([lvel[3], lvel[4], lvel[5]]);
+                let inv_norm = if nrm > MINVAL { 1.0 / nrm } else { 0.0 };
+                let (x, y, z) = (lvel[3] * inv_norm, lvel[4] * inv_norm, lvel[5] * inv_norm);
                 let (xx, yy, zz, xy, yz, xz) = (x * x, y * y, z * z, x * y, y * z, x * z);
+                let (a_raw, b_raw, c_raw) = (p2(s1 * s2), p2(s2 * s0), p2(s0 * s1));
+                let proj_num = a_raw * xx + b_raw * yy + c_raw * zz;
+                let inv_proj_num = if proj_num > MINVAL { 1.0 / proj_num } else { 0.0 };
+                let (a, bb, cc) = (a_raw * inv_proj_num, b_raw * inv_proj_num, c_raw * inv_proj_num);
+                let (aa, b2, c2) = (a * a, bb * bb, cc * cc);
                 let proj_denom = aa * xx + b2 * yy + c2 * zz;
-                let proj_num = a * xx + bb * yy + cc * zz;
-                let da_coef = PI
-                    / (proj_num * proj_num * proj_num * proj_denom)
-                        .sqrt()
-                        .max(MINVAL);
-                let aproj = PI * (proj_denom / proj_num.max(MINVAL)).sqrt();
-                let nrm = (xx + yy + zz).sqrt();
-                let inv = 1.0 / nrm.max(MINVAL);
+                let area_scale = dmax * dmax * proj_num.sqrt();
+                let da_coef = if proj_denom > MINVAL {
+                    PI * area_scale / proj_denom.sqrt()
+                } else {
+                    0.0
+                };
+                let aproj = PI * area_scale * proj_denom.sqrt();
                 let lin = o.viscosity * 3.0 * PI * eq_d;
                 let quad = rho * (aproj * blunt + slender * (amax - aproj));
                 let ac = rho * nrm * (blunt - slender);
@@ -1574,7 +1940,7 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 dm[4] += inner;
                 dm[8] += inner;
                 for v in dm.iter_mut() {
-                    *v *= -quad * inv;
+                    *v *= -quad * nrm;
                 }
                 let lv = [x, y, z];
                 for r in 0..3 {
@@ -1585,6 +1951,9 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 dm[0] -= lin;
                 dm[4] -= lin;
                 dm[8] -= lin;
+                if drag_only {
+                    drag_dissipative(&mut dm);
+                }
                 quadrant(&mut b, &dm, 1, 1);
             }
             // Viscous torque.
@@ -1594,7 +1963,7 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 let dmid = size[0] + size[1] + size[2] - dmax - dmin;
                 let eq_d = 2.0 / 3.0 * (size[0] + size[1] + size[2]);
                 let lin_torq = PI * eq_d * eq_d * eq_d;
-                let p4 = |v: f64| v * v * v * v;
+                let p4 = |v: f64| (v * v) * (v * v);
                 let imax = 8.0 / 15.0 * PI * dmid * p4(dmax);
                 let mom = |dir: usize| {
                     let (d0, d1, d2) = (size[dir], size[(dir + 1) % 3], size[(dir + 2) % 3]);
@@ -1622,10 +1991,13 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                         dm[3 * r + c] += sq[c] * w[r];
                     }
                 }
+                if drag_only {
+                    drag_dissipative(&mut dm);
+                }
                 quadrant(&mut b, &dm, 0, 0);
             }
             // Added mass.
-            {
+            if !drag_only {
                 let ang = [lvel[0], lvel[1], lvel[2]];
                 let lin = [lvel[3], lvel[4], lvel[5]];
                 let vlm = [
@@ -1657,7 +2029,7 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
                 }
                 quadrant(&mut b, &da, 1, 1);
             }
-            if m.opt.integrator == Integrator::ImplicitFast && !free_body {
+            if !drag_only && m.opt.integrator == Integrator::ImplicitFast && !free_body {
                 for r in 0..6 {
                     for c in r + 1..6 {
                         let s = 0.5 * (b[r * 6 + c] + b[c * 6 + r]);
@@ -1671,93 +2043,329 @@ fn fluid_derivative(m: &Model, d: &Data, qderiv: &mut [f64]) {
     }
 }
 
-/// MuJoCo's implicit integrators (`mj_implicitSkip`): `(M − h·∂f/∂v)
-/// qacc = f` with MuJoCo's analytic `∂f/∂v` (`mjd_smooth_vel`).
-/// `implicit` adds the bias forces' derivative and solves by sparse LU;
-/// `implicitfast` drops it, factors the symmetric part as M is factored,
-/// and solves each free body's 6×6 block, with its bias derivative, on
-/// its own.
-fn implicit(m: &Model, d: &mut Data) {
-    // The implicit flex metric: the constraint solver's acceleration already
-    // carries the implicit flex force (`mj_implicitSkip`'s `flexcg`).
-    if super::efm::flex_cg(m) {
-        let qacc = d.qacc.clone();
-        let act_dot = d.act_dot.clone();
-        advance(m, d, &act_dot, &qacc, None);
-        return;
+/// MuJoCo's discrete integrator (`mj_discrete`): the constraint solver's
+/// acceleration already is the step's.
+fn discrete(m: &Model, d: &mut Data) {
+    let act_dot = d.act_dot.clone();
+    advance(m, d, &act_dot, None, None);
+}
+
+/// Which of a DC motor's limits are active (`dcmotorSaturation`): its
+/// electrical force's, its supply voltage's, its current rate's.
+#[derive(Default, Clone, Copy)]
+struct DcSaturation {
+    force: bool,
+    volt: bool,
+    dimax: bool,
+}
+
+/// The terminal voltage behind a DC motor's last forces, from its control
+/// as `fwd_actuation` read it — delayed, clamped, slew-limited — and
+/// whether the supply limits it (`dcmotorVoltage` of `engine_derivative.c`).
+fn dcmotor_terminal(m: &Model, d: &Data, i: usize, dynprm: &[f64; 10], g: &[f64; 10]) -> (f64, bool) {
+    let a = &m.actuators[i];
+    let mut u = actuator_ctrl(m, d, i);
+    if a.ctrlnum > 0
+        && dynprm[7] > 0.0
+        && let Some(first) = a.actadr
+    {
+        let (prev, slew) = (d.act[first], dynprm[7] * m.opt.timestep);
+        u[0] = u[0].clamp(prev - slew, prev + slew);
     }
+    let u4 = servo_inputs(&u, a.ctrlspec);
+    let mut voltage = 0.0;
+    let mut clamped = false;
+    if a.ctrlnum > 0 && a.ctrlspec & INPUT_CONTROLLER != 0 {
+        let x_i = match (dcmotor_slots(dynprm, g).integral, a.actadr) {
+            (Some(s), Some(first)) => d.act[first + s],
+            _ => 0.0,
+        };
+        let (len, vel) = (d.actuator_length[a.outadr], d.actuator_velocity[a.outadr]);
+        let torque = g[4] * (u4[0] - len) + g[6] * (u4[1] - vel) + g[5] * x_i + u4[2];
+        voltage = g[0] / g[1] * torque + g[1] * vel;
+        let vmax = g[7];
+        if vmax > 0.0 && voltage.abs() >= vmax {
+            clamped = true;
+            voltage = voltage.clamp(-vmax, vmax);
+        }
+    }
+    (voltage + u4[3], clamped)
+}
+
+/// An actuator's controls as its force read them: now or `delay` ago,
+/// clamped to their ranges.
+fn actuator_ctrl(m: &Model, d: &Data, i: usize) -> Vec<f64> {
+    let a = &m.actuators[i];
+    let mut u = d
+        .delayed_ctrl(m, i)
+        .unwrap_or_else(|| d.ctrl[a.ctrladr..a.ctrladr + a.ctrlnum].to_vec());
+    if m.opt.clampctrl {
+        for (x, r) in u.iter_mut().zip(&a.ctrlranges) {
+            if let Some([lo, hi]) = *r {
+                *x = x.clamp(lo, hi);
+            }
+        }
+    }
+    u
+}
+
+/// A DC motor's force before its cogging and friction (`dcmotorPreMechForce`).
+fn dcmotor_premech_force(m: &Model, d: &Data, i: usize) -> f64 {
+    let a = &m.actuators[i];
+    let o = a.outadr;
+    let mut f = d.actuator_force[o];
+    let (Bias::DcMotor(b), Dyn::DcMotor(dynprm), Gain::DcMotor(g)) = (a.bias, a.dynamics, a.gain)
+    else {
+        return f;
+    };
+    if m.actuator_disabled(i)
+        || (m.opt.sleep && sleep::actuator(m, d, i) == sleep::State::Asleep)
+    {
+        return f;
+    }
+    if b[0] != 0.0 {
+        f -= b[0] * (b[1] * d.actuator_length[o] + b[2]).sin();
+    }
+    if dynprm[5] > 0.0
+        && let (Some(s), Some(first)) = (dcmotor_slots(&dynprm, &g).bristle, a.actadr)
+    {
+        f += dynprm[5] * d.act[first + s] + dynprm[6] * d.act_dot[first + s];
+    }
+    f
+}
+
+/// Whether a tendon's total actuator force is at its limit
+/// (`tendonActFrcClamped`).
+fn tendon_force_clamped(m: &Model, d: &Data, t: usize) -> bool {
+    let Some([lo, hi]) = m.tendons[t].actfrcrange else {
+        return false;
+    };
+    let mut total = 0.0;
+    for (j, a) in m.actuators.iter().enumerate() {
+        if a.trn == Trn::Tendon(t) {
+            total += dcmotor_premech_force(m, d, j);
+        }
+    }
+    // A relative tolerance for the proportional scaling's rounding.
+    const TOL: f64 = 1e-10;
+    total <= lo + TOL * lo.abs() || total >= hi - TOL * hi.abs()
+}
+
+/// Which of DC motor `i`'s limits are active (`dcmotorSaturation`).
+fn dcmotor_saturation(m: &Model, d: &Data, i: usize) -> DcSaturation {
+    let a = &m.actuators[i];
+    let (Dyn::DcMotor(dynprm), Gain::DcMotor(g)) = (a.dynamics, a.gain) else {
+        return DcSaturation::default();
+    };
+    let (v, volt) = dcmotor_terminal(m, d, i, &dynprm, &g);
+    let k = g[1];
+    let last = a.actadr.map(|first| first + a.actnum - 1);
+    let f_elec = match last {
+        Some(n) if dynprm[0] > 0.0 => {
+            let act = if a.actearly {
+                next_activation(m, d, i, n, d.act_dot[n])
+            } else {
+                d.act[n]
+            };
+            k * act
+        }
+        _ => {
+            let r = dcmotor_resistance(d, a, &dynprm, &g);
+            (k / r) * (v - k * d.actuator_velocity[a.outadr])
+        }
+    };
+    let mut force = a.forcerange.is_some_and(|[lo, hi]| f_elec <= lo || f_elec >= hi);
+    if !force && let Trn::Tendon(t) = a.trn {
+        force = tendon_force_clamped(m, d, t);
+    }
+    let dimax = dynprm[0] > 0.0
+        && dynprm[1] > 0.0
+        && last.is_some_and(|n| d.act_dot[n].abs() >= dynprm[1]);
+    DcSaturation { force, volt, dimax }
+}
+
+/// Whether an actuator adds nothing to the velocity derivative: switched
+/// off, or its force at a limit (`mjd_actuatorDerivSkip`).
+pub(super) fn actuator_deriv_skip(m: &Model, d: &Data, i: usize) -> bool {
+    let a = &m.actuators[i];
+    if m.actuator_disabled(i)
+        || (sleep::filtering(m, d) && sleep::actuator(m, d, i) == sleep::State::Asleep)
+    {
+        return true;
+    }
+    let o = a.outadr;
+    if let Bias::DcMotor(b) = a.bias {
+        // Cogging and friction pass the electrical force's limit.
+        let mech = b[0] != 0.0 || matches!(a.dynamics, Dyn::DcMotor(p) if p[6] > 0.0);
+        if !mech && dcmotor_saturation(m, d, i).force {
+            return true;
+        }
+    } else {
+        if let Some([lo, hi]) = a.forcerange {
+            let f = d.actuator_force[o];
+            let clamped = if matches!(a.gain, Gain::So3(_)) {
+                norm([f, d.actuator_force[o + 1], d.actuator_force[o + 2]]) >= hi
+            } else {
+                f <= lo || f >= hi
+            };
+            if clamped {
+                return true;
+            }
+        }
+        if let Trn::Tendon(t) = a.trn
+            && tendon_force_clamped(m, d, t)
+        {
+            return true;
+        }
+    }
+    if let Trn::Joint(j) | Trn::JointInParent(j) = a.trn
+        && m.joints[j].actfrclimited
+    {
+        let [lo, hi] = m.joints[j].actfrcrange;
+        let f = d.qfrc_actuator[m.joints[j].dofadr];
+        return f <= lo || f >= hi;
+    }
+    false
+}
+
+/// An actuator's input: its control, or its activation as its force read
+/// it (`actuatorInput`).
+fn actuator_input(m: &Model, d: &Data, i: usize) -> f64 {
+    let a = &m.actuators[i];
+    match a.actadr {
+        None => actuator_ctrl(m, d, i).first().copied().unwrap_or(0.0),
+        Some(first) => {
+            let k = first + a.actnum - 1;
+            if a.actearly {
+                next_activation(m, d, i, k, d.act_dot[k])
+            } else {
+                d.act[k]
+            }
+        }
+    }
+}
+
+/// The derivative of an actuator's force by its velocity
+/// (`mjd_actuatorVelDeriv`).
+pub(super) fn actuator_vel_deriv(m: &Model, d: &Data, i: usize) -> f64 {
+    let a = &m.actuators[i];
+    let o = a.outadr;
+    let mut bias_vel = 0.0;
+    if let Bias::Affine(p) | Bias::So3(p) = a.bias {
+        bias_vel = p[2];
+    }
+    let mut gain_vel = 0.0;
+    match a.gain {
+        Gain::Affine(p) => gain_vel = p[2],
+        Gain::Muscle(p) => {
+            let (len, vel) = (d.actuator_length[o], d.actuator_velocity[o]);
+            gain_vel = muscle_gain_vel(len, vel, a.lengthrange, a.acc0, &p);
+        }
+        // A DC motor: back-EMF, its controller's damping, LuGre's.
+        Gain::DcMotor(g) => {
+            let Dyn::DcMotor(dynprm) = a.dynamics else {
+                unreachable!()
+            };
+            let sat = dcmotor_saturation(m, d, i);
+            let (k, te) = (g[1], dynprm[0]);
+            if !sat.force {
+                let r = dcmotor_resistance(d, a, &dynprm, &g);
+                if te <= 0.0 {
+                    bias_vel -= k * k / r;
+                }
+                // The controller's: its damping through the nameplate
+                // resistance, and the back-EMF it makes up for.
+                let mut dvdw = 0.0;
+                if !sat.volt && a.ctrlspec & INPUT_CONTROLLER != 0 {
+                    dvdw = -g[6] * g[0].max(MINVAL) / k + k;
+                }
+                if te > 0.0 {
+                    if a.actearly && !sat.dimax {
+                        let s = 1.0 - (-m.opt.timestep / te).exp();
+                        bias_vel += k * (dvdw - k) * s / r;
+                    }
+                } else if dvdw != 0.0 {
+                    bias_vel += k * dvdw / r;
+                }
+            }
+            if dynprm[6] > 0.0 {
+                bias_vel -= dynprm[6];
+            }
+        }
+        _ => {}
+    }
+    if gain_vel != 0.0 {
+        bias_vel += gain_vel * actuator_input(m, d, i);
+    }
+    bias_vel
+}
+
+/// The derivative of an actuator's force by its length
+/// (`mjd_actuatorLenDeriv`).
+pub(super) fn actuator_len_deriv(m: &Model, d: &Data, i: usize) -> f64 {
+    let a = &m.actuators[i];
+    let o = a.outadr;
+    let mut bias_len = match a.bias {
+        Bias::Affine(p) | Bias::So3(p) => p[1],
+        Bias::Muscle(p) => muscle_bias_len(d.actuator_length[o], a.lengthrange, a.acc0, &p),
+        // A DC motor's cogging.
+        Bias::DcMotor(b) if b[0] != 0.0 => b[0] * b[1] * (b[1] * d.actuator_length[o] + b[2]).cos(),
+        _ => 0.0,
+    };
+    let mut gain_len = 0.0;
+    match a.gain {
+        Gain::Affine(p) => gain_len = p[1],
+        Gain::Muscle(p) => {
+            let (len, vel) = (d.actuator_length[o], d.actuator_velocity[o]);
+            gain_len = muscle_gain_len(len, vel, a.lengthrange, a.acc0, &p);
+        }
+        // A DC motor's position loop, through the nameplate resistance.
+        Gain::DcMotor(g) => {
+            let Dyn::DcMotor(dynprm) = a.dynamics else {
+                unreachable!()
+            };
+            let sat = dcmotor_saturation(m, d, i);
+            let (k, te) = (g[1], dynprm[0]);
+            if !sat.force && !sat.volt && a.ctrlspec & INPUT_CONTROLLER != 0 {
+                let dvdl = -g[4] * g[0].max(MINVAL) / k;
+                let r = dcmotor_resistance(d, a, &dynprm, &g);
+                if te > 0.0 {
+                    if a.actearly && dvdl != 0.0 && !sat.dimax {
+                        let s = 1.0 - (-m.opt.timestep / te).exp();
+                        bias_len += k * dvdl * s / r;
+                    }
+                } else if dvdl != 0.0 {
+                    bias_len += k * dvdl / r;
+                }
+            }
+        }
+        _ => {}
+    }
+    if gain_len != 0.0 {
+        bias_len += gain_len * actuator_input(m, d, i);
+    }
+    bias_len
+}
+
+/// The smooth forces' velocity derivative, MuJoCo's analytic `∂f/∂v`
+/// (`mjd_smooth_vel`); `bias` takes in the bias forces'.
+fn smooth_vel(m: &Model, d: &Data, bias: bool) -> Vec<f64> {
     let nv = m.nv;
-    let h = m.opt.timestep;
     let mut qderiv = vec![0.0; nv * nv];
     // Actuators (`mjd_actuator_vel`).
     if m.opt.actuation {
         for (ai, a) in m.actuators.iter().enumerate() {
-            if m.actuator_disabled(ai) {
-                continue;
-            }
-            let o = a.outadr;
-            if let Some([lo, hi]) = a.forcerange {
-                if matches!(a.gain, Gain::So3(_)) {
-                    let f = [
-                        d.actuator_force[o],
-                        d.actuator_force[o + 1],
-                        d.actuator_force[o + 2],
-                    ];
-                    if norm(f) >= hi {
-                        continue;
-                    }
-                } else {
-                    let f = d.actuator_force[o];
-                    if f <= lo || f >= hi {
-                        continue;
-                    }
-                }
-            }
             // A transmission spanning several branches is outside
             // qDeriv's sparsity: left out, integrated explicitly.
-            if !derivative::actuator_is_single_chain(m, d, ai) {
+            if a.pid.is_some()
+                || actuator_deriv_skip(m, d, ai)
+                || !derivative::actuator_is_single_chain(m, d, ai)
+            {
                 continue;
             }
-            let mut bias_vel = 0.0;
-            if let Bias::Affine(p) | Bias::So3(p) = a.bias {
-                bias_vel = p[2];
-            }
-            // A DC motor: back-EMF, its controller's damping, LuGre's.
-            if let (Bias::DcMotor(_), Dyn::DcMotor(dynprm), Gain::DcMotor(g)) =
-                (a.bias, a.dynamics, a.gain)
-            {
-                let (r, k, te) = (g[0].max(MINVAL), g[1], dynprm[0]);
-                if te <= 0.0 {
-                    bias_vel -= k * k / r;
-                }
-                let dvdw = match g[8] as i32 {
-                    1 => -g[6],
-                    2 => -g[4],
-                    _ => 0.0,
-                };
-                if te > 0.0 {
-                    let s = 1.0 - (-m.opt.timestep / te).exp();
-                    bias_vel += k * (dvdw - k) * s / r;
-                } else if dvdw != 0.0 {
-                    bias_vel += k * dvdw / r;
-                }
-                if dynprm[6] > 0.0 {
-                    bias_vel -= dynprm[6];
-                }
-            }
-            let gain_vel = match a.gain {
-                Gain::Affine(p) => p[2],
-                _ => 0.0,
-            };
-            if gain_vel != 0.0 {
-                let input = match a.actadr {
-                    Some(k) => d.act[k + a.actnum - 1],
-                    None => d.ctrl[a.ctrladr],
-                };
-                bias_vel += gain_vel * input;
-            }
+            let bias_vel = actuator_vel_deriv(m, d, ai);
             if bias_vel != 0.0 {
-                for r in o..o + a.outnum {
+                for r in a.outadr..a.outadr + a.outnum {
                     let row = d.actuator_moment[r * nv..(r + 1) * nv].to_vec();
                     derivative::add_jtbj_row(m, &row, bias_vel, &mut qderiv);
                 }
@@ -1766,7 +2374,7 @@ fn implicit(m: &Model, d: &mut Data) {
     }
     // Passive forces (`mjd_passive_vel`): fluid, then dampers.
     if m.opt.spring || m.opt.damper {
-        fluid_derivative(m, d, &mut qderiv);
+        fluid_derivative(m, d, &mut qderiv, false);
         if m.opt.damper {
             for i in 0..nv {
                 let dof = &m.dofs[i];
@@ -1778,7 +2386,12 @@ fn implicit(m: &Model, d: &mut Data) {
                 if !derivative::is_single_chain(m, &derivative::tendon_j_colind(m, t)) {
                     continue;
                 }
-                let b = -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true);
+                let b = match super::tendon::cable(m, d, t) {
+                    Some(c) => -c.dtdv,
+                    None => {
+                        -x_poly_force(ten.damping, ten.damping_poly, d.ten_velocity[t], true)
+                    }
+                };
                 if b != 0.0 {
                     let row = d.ten_j[t * nv..(t + 1) * nv].to_vec();
                     derivative::add_jtbj_row(m, &row, b, &mut qderiv);
@@ -1786,28 +2399,58 @@ fn implicit(m: &Model, d: &mut Data) {
             }
         }
     }
+    if bias {
+        derivative::rne_vel(m, d, &mut qderiv);
+    }
+    qderiv
+}
+
+/// `M − h·∂f/∂v` on the full sparsity, as `implicit` factors it
+/// (`mj_implicitMatrix`).
+fn implicit_lu(m: &Model, d: &Data, qderiv: &[f64]) -> Vec<f64> {
+    let (nv, h) = (m.nv, m.opt.timestep);
+    let mut lu = vec![0.0; nv * nv];
+    for i in 0..nv {
+        for &c in &m.dof_d_rows[i] {
+            lu[i * nv + c] = d.m[i * nv + c] + qderiv[i * nv + c] * -h;
+        }
+    }
+    lu
+}
+
+/// The same on M's sparsity, its lower triangle, for `implicitfast`.
+fn implicit_h(m: &Model, d: &Data, qderiv: &[f64]) -> Vec<f64> {
+    let (nv, h) = (m.nv, m.opt.timestep);
+    let mut qh = d.m.clone();
+    for i in 0..nv {
+        for c in m.dof_ancestors[i].iter().copied().chain([i]) {
+            qh[i * nv + c] = d.m[i * nv + c] + qderiv[i * nv + c] * -h;
+        }
+    }
+    qh
+}
+
+/// MuJoCo's implicit integrators (`mj_implicitSkip`): `(M − h·∂f/∂v)
+/// qacc = f` with MuJoCo's analytic `∂f/∂v` (`mjd_smooth_vel`).
+/// `implicit` adds the bias forces' derivative and solves by sparse LU;
+/// `implicitfast` drops it, factors the symmetric part as M is factored,
+/// and solves each free body's 6×6 block, with its bias derivative, on
+/// its own.
+fn implicit(m: &Model, d: &mut Data) {
+    let nv = m.nv;
+    let h = m.opt.timestep;
+    let full = m.opt.integrator == Integrator::Implicit;
+    let qderiv = smooth_vel(m, d, full);
     let f: Vec<f64> = (0..nv)
         .map(|i| d.qfrc_smooth[i] + d.qfrc_constraint[i])
         .collect();
-    let qacc = if m.opt.integrator == Integrator::Implicit {
-        derivative::rne_vel(m, d, &mut qderiv);
-        // qLU = M (both triangles) − h·qDeriv, on qDeriv's sparsity.
-        let mut lu = vec![0.0; nv * nv];
-        for i in 0..nv {
-            for &c in &m.dof_d_rows[i] {
-                lu[i * nv + c] = d.m[i * nv + c] + qderiv[i * nv + c] * -h;
-            }
-        }
+    let qacc = if full {
+        let mut lu = implicit_lu(m, d, &qderiv);
         derivative::factor_lu_sparse(&mut lu, &m.dof_d_rows);
         derivative::solve_lu_sparse(&lu, &m.dof_d_rows, &f)
     } else {
         // qH = M − h·qDeriv on M's sparsity; free bodies' rows left M.
-        let mut qh = d.m.clone();
-        for i in 0..nv {
-            for c in m.dof_ancestors[i].iter().copied().chain([i]) {
-                qh[i * nv + c] = d.m[i * nv + c] + qderiv[i * nv + c] * -h;
-            }
-        }
+        let mut qh = implicit_h(m, d, &qderiv);
         let free: Vec<usize> = (1..m.bodies.len())
             .filter(|&b| derivative::is_free_body(m, b))
             .collect();
@@ -1833,7 +2476,62 @@ fn implicit(m: &Model, d: &mut Data) {
         qacc
     };
     let act_dot = d.act_dot.clone();
-    advance(m, d, &act_dot, &qacc, None);
+    advance(m, d, &act_dot, Some(&qacc), None);
+}
+
+/// The coefficient of `rot × (rot × vel)` in a rotation vector's rate, by
+/// its squared angle (`bortzCoef`).
+fn bortz_coef(xx: f64) -> f64 {
+    const K: [f64; 9] = [
+        0.083333333333333384,
+        0.0013888888888859755,
+        3.3068783094433201e-05,
+        8.2671949071520734e-07,
+        2.0876900642039142e-08,
+        5.2828494303844588e-10,
+        1.3455485951057888e-11,
+        3.1615515500778219e-13,
+        1.230313397310169e-14,
+    ];
+    if xx < 1.75 * 1.75 {
+        return K[..8].iter().rev().fold(K[8], |r, k| k + xx * r);
+    }
+    let x = xx.sqrt();
+    (1.0 - x / (2.0 * (x / 2.0).tan())) / xx
+}
+
+/// The rate of the rotation vector `rot` under the angular velocity `vel`
+/// in the rotated frame (`mju_derivExpmap`).
+fn deriv_expmap(rot: V3, vel: V3) -> V3 {
+    let pi = std::f64::consts::PI;
+    let mut r = rot;
+    let mut xx = dot(r, r);
+    if xx > pi * pi {
+        let x = xx.sqrt();
+        let s = (x - 2.0 * pi * (x / (2.0 * pi) + 0.5).floor()) / x;
+        r = r.map(|v| v * s);
+        xx = dot(r, r);
+    }
+    let c = bortz_coef(xx);
+    let rxv = cross(r, vel);
+    let rxrxv = cross(r, rxv);
+    [0, 1, 2].map(|k| vel[k] + rxv[k] / 2.0 + c * rxrxv[k])
+}
+
+/// A stage's velocities as position rates: ball and free joints' angular
+/// velocities become the rates of their rotation vectors `h·dqvel` from
+/// the step's start (`rkCorrectVel`).
+fn rk_correct_vel(m: &Model, vel: &mut [f64], dqvel: &[f64], h: f64) {
+    for j in &m.joints {
+        let v = match j.ty {
+            JointType::Free => j.dofadr + 3,
+            JointType::Ball => j.dofadr,
+            _ => continue,
+        };
+        let rot = [h * dqvel[v], h * dqvel[v + 1], h * dqvel[v + 2]];
+        let rate = deriv_expmap(rot, [vel[v], vel[v + 1], vel[v + 2]]);
+        vel[v..v + 3].copy_from_slice(&rate);
+    }
 }
 
 /// Classic fourth-order Runge-Kutta (`mj_RungeKutta`, N = 4).
@@ -1847,6 +2545,24 @@ fn runge_kutta(m: &Model, d: &mut Data) {
     let qvel0 = d.qvel.clone();
     let act0 = d.act.clone();
     let time0 = d.time;
+    // What the return mappings of yielding springs and flexes read, as the
+    // step began: the stages write over it.
+    let yields = m.nplastic > 0 || d.rod_state.iter().any(|s| !s.is_empty());
+    let began = yields.then(|| {
+        (
+            (d.ten_length.clone(), d.ten_j.clone(), d.flexvert_xpos.clone(), d.cdof.clone()),
+            (d.subtree_com.clone(), d.xpos.clone(), d.xquat.clone(), d.xmat.clone()),
+        )
+    });
+    // What advancing the activations reads as the step began.
+    let stateful = m.opt.actuation && na > 0;
+    let wraps = |i: usize| {
+        matches!(m.actuators[i].dynamics, Dyn::Integrator | Dyn::Filter(_) | Dyn::FilterExact(_))
+            && wrap_period(m, i) > 0.0
+    };
+    let length0 = (stateful && (0..m.actuators.len()).any(wraps)).then(|| d.actuator_length.clone());
+    let dc = m.actuators.iter().any(|a| matches!(a.dynamics, Dyn::DcMotor(_)));
+    let velocity0 = (stateful && dc).then(|| d.actuator_velocity.clone());
     let mut x_vel = vec![d.qvel.clone()];
     let mut x_acc = vec![d.qacc.clone()];
     let mut x_act = vec![d.act_dot.clone()];
@@ -1873,8 +2589,10 @@ fn runge_kutta(m: &Model, d: &mut Data) {
             d.act[k] = act0[k] + h * dx_act[k];
         }
         d.time = time0 + h * C[i - 1];
+        let mut rate = d.qvel.clone();
+        rk_correct_vel(m, &mut rate, &dx_vel, h);
         forward_skip_sensor(m, d);
-        x_vel.push(d.qvel.clone());
+        x_vel.push(rate);
         x_acc.push(d.qacc.clone());
         x_act.push(d.act_dot.clone());
     }
@@ -1890,11 +2608,23 @@ fn runge_kutta(m: &Model, d: &mut Data) {
             dx_act[k] += B[j] * x_act[j][k];
         }
     }
+    if let Some((paths, bodies)) = began {
+        (d.ten_length, d.ten_j, d.flexvert_xpos, d.cdof) = paths;
+        (d.subtree_com, d.xpos, d.xquat, d.xmat) = bodies;
+    }
     d.qpos = qpos0;
     d.qvel = qvel0;
     d.act = act0;
     d.time = time0;
-    advance(m, d, &dx_act, &dx_acc, Some(&dx_vel));
+    if let Some(l) = length0 {
+        d.actuator_length = l;
+    }
+    if let Some(v) = velocity0 {
+        d.actuator_velocity = v;
+    }
+    advance(m, d, &dx_act, Some(&dx_acc), Some(&dx_vel));
+    // The step's effective acceleration; the last stage's warm starts.
+    d.qacc = dx_acc;
 }
 
 fn forward_skip_sensor(m: &Model, d: &mut Data) {
@@ -1902,18 +2632,29 @@ fn forward_skip_sensor(m: &Model, d: &mut Data) {
     fwd_velocity(m, d);
     fwd_actuation(m, d);
     fwd_acceleration(m, d);
-    solver::fwd_constraint(m, d);
+    constraint_stage(m, d);
 }
 
 /// One step (`mj_step`).
 pub fn step(m: &Model, d: &mut Data) {
     super::api::check_pos_vel(m, d);
     forward(m, d);
-    super::api::check_acc(m, d);
+    let bad = super::api::check_acc(m, d);
     match m.opt.integrator {
         Integrator::Euler => euler(m, d),
         Integrator::RK4 => runge_kutta(m, d),
         Integrator::Implicit | Integrator::ImplicitFast => implicit(m, d),
+        Integrator::Discrete if super::ipc::is_ipc(m) => ipc(m, d, bad),
+        Integrator::Discrete => discrete(m, d),
+    }
+}
+
+/// The discrete integrator's step with IPC contacts; what it made of the
+/// acceleration is looked at if the pass before it was sound.
+fn ipc(m: &Model, d: &mut Data, bad: bool) {
+    super::ipc::step(m, d);
+    if !bad {
+        super::api::check_acc(m, d);
     }
 }
 
@@ -1921,6 +2662,7 @@ pub fn step(m: &Model, d: &mut Data) {
 /// position and velocity, so controls can be set from it before
 /// [`step2`].
 pub fn step1(m: &Model, d: &mut Data) {
+    super::api::check_pos_vel(m, d);
     stage_pos(m, d);
     stage_vel(m, d);
 }
@@ -1931,24 +2673,34 @@ pub fn step1(m: &Model, d: &mut Data) {
 pub fn step2(m: &Model, d: &mut Data) {
     fwd_actuation(m, d);
     fwd_acceleration(m, d);
-    solver::fwd_constraint(m, d);
+    constraint_stage(m, d);
     if m.opt.sensor {
         sensor::sensor_acc(m, d);
     }
+    super::api::check_acc(m, d);
     match m.opt.integrator {
         Integrator::Euler | Integrator::RK4 => euler(m, d),
         Integrator::Implicit | Integrator::ImplicitFast => implicit(m, d),
+        Integrator::Discrete if super::ipc::is_ipc(m) => {
+            let bad = super::api::check_acc(m, d);
+            ipc(m, d, bad);
+        }
+        Integrator::Discrete => discrete(m, d),
     }
 }
 
 /// Inverse dynamics (`mj_inverse`): the generalized force that produces
 /// the current `qacc` from the current state, in `qfrc_inverse`, with the
 /// constraint forces that `qacc` implies. With `invdiscrete` on, `qacc`
-/// is read as the discrete-time acceleration of an Euler step.
+/// is read as the integrator's discrete-time acceleration.
 pub fn inverse(m: &Model, d: &mut Data) {
     let nv = m.nv;
     stage_pos(m, d);
     stage_vel(m, d);
+    if super::efm::is_metric(m) {
+        super::efm::actuation(m, d);
+        constraint::regularize(m, d);
+    }
     let saved = m.opt.invdiscrete.then(|| d.qacc.clone());
     if m.opt.invdiscrete {
         discrete_acc(m, d);
@@ -1958,13 +2710,19 @@ pub fn inverse(m: &Model, d: &mut Data) {
         sensor::sensor_acc(m, d);
     }
     let mut ma = smooth::mul_m(m, d, &d.qacc);
-    // The implicit flex metric: forward solved `(M + K)·a = f + c + Jᵀλ`.
-    if d.efm.is_some() {
-        let qacc = d.qacc.clone();
-        super::efm::mul_add(m, d, &mut ma, &qacc);
-        let c = &d.efm.as_ref().unwrap().c;
+    // The discrete integrator's metric: forward solved `M̃·a = f + c + Jᵀλ`.
+    if let Some(e) = &d.efm {
+        super::efm::mul_add(d, &mut ma, &d.qacc);
+        for (adr, a) in super::efm::gyro_blocks(m, d) {
+            for r in 0..6 {
+                ma[adr + r] = mj_dot(&a[6 * r..6 * r + 6], &d.qacc[adr..adr + 6], 6);
+            }
+        }
         for i in 0..nv {
-            ma[i] -= c[i];
+            ma[i] -= e.c[i];
+            if let Some(ca) = &e.ca {
+                ma[i] -= ca[i];
+            }
         }
     }
     d.qfrc_inverse = (0..nv)
@@ -1978,37 +2736,68 @@ pub fn inverse(m: &Model, d: &mut Data) {
 /// The constraint forces `qacc` implies (`mj_invConstraint`).
 fn inv_constraint(m: &Model, d: &mut Data) {
     let nv = m.nv;
+    super::tendon::refresh_tref(m, d);
     if d.efc_pos.is_empty() {
         d.qfrc_constraint = vec![0.0; nv];
         return;
     }
     let ja = constraint::mul_jac(d, nv, &d.qacc);
     let jar: Vec<f64> = (0..ja.len()).map(|i| ja[i] - d.efc_aref[i]).collect();
-    constraint::update(d, &jar, false);
+    constraint::update(d, &jar);
     d.qfrc_constraint = constraint::mul_jac_t(d, nv, &d.efc_force);
 }
 
-/// The continuous-time acceleration an Euler step's discrete one stands
-/// for (`mj_discreteAcc`): `qacc ← M⁻¹ (M + h·B) qacc` with joint damping.
+/// The continuous-time acceleration the integrator's discrete one stands
+/// for (`discreteAcc`): `qacc ← M⁻¹ A qacc`, `A` the matrix its step
+/// solved — `M + h·B` with Euler's joint damping, `M − h·∂f/∂v` for the
+/// implicit two. Not defined for RK4.
 fn discrete_acc(m: &Model, d: &mut Data) {
     let nv = m.nv;
-    let damped = m.opt.eulerdamp
-        && m.opt.damper
-        && (m
-            .dofs
-            .iter()
-            .any(|f| f.damping > 0.0 || f.damping_poly != [0.0; 2])
-            || m.actuators.iter().any(|a| matches!(a.trn, Trn::Joint(_) | Trn::JointInParent(_))));
-    if !matches!(m.opt.integrator, Integrator::Euler) || !damped {
-        return;
-    }
-    let mut qfrc = smooth::mul_m(m, d, &d.qacc);
-    for i in 0..nv {
-        let dof = &m.dofs[i];
-        qfrc[i] += m.opt.timestep
-            * x_poly_force(dof.damping, dof.damping_poly, d.qvel[i], true)
-            * d.qacc[i];
-    }
+    let mut qfrc = match m.opt.integrator {
+        // The metric's own terms are the inverse's.
+        Integrator::Discrete => return,
+        Integrator::RK4 => {
+            panic!("discrete inverse dynamics is not supported by RK4 integrator")
+        }
+        Integrator::Euler => {
+            if !has_euler_damping(m, |_| true) {
+                return;
+            }
+            let mut qfrc = smooth::mul_m(m, d, &d.qacc);
+            for i in 0..nv {
+                let dof = &m.dofs[i];
+                qfrc[i] += m.opt.timestep
+                    * x_poly_force(dof.damping, dof.damping_poly, d.qvel[i], true)
+                    * d.qacc[i];
+            }
+            qfrc
+        }
+        Integrator::Implicit => {
+            let lu = implicit_lu(m, d, &smooth_vel(m, d, true));
+            (0..nv)
+                .map(|i| {
+                    let cols = &m.dof_d_rows[i];
+                    let row: Vec<f64> = cols.iter().map(|&c| lu[i * nv + c]).collect();
+                    mj_dot_sparse(&row, &d.qacc, cols)
+                })
+                .collect()
+        }
+        Integrator::ImplicitFast => {
+            let qderiv = smooth_vel(m, d, false);
+            let qh = implicit_h(m, d, &qderiv);
+            let mut qfrc = smooth::mul_sym(&qh, &m.dof_ancestors, &d.qacc);
+            // Free bodies' rows from their own 6×6 block, with its bias
+            // derivative, as the step solved them.
+            for b in (1..m.bodies.len()).filter(|&b| derivative::is_free_body(m, b)) {
+                let adr = m.bodies[b].dofadr;
+                let a = derivative::free_mhat(m, d, b, m.opt.timestep, &qderiv);
+                for r in 0..6 {
+                    qfrc[adr + r] = mj_dot(&a[6 * r..6 * r + 6], &d.qacc[adr..adr + 6], 6);
+                }
+            }
+            qfrc
+        }
+    };
     smooth::solve_m(m, d, &mut qfrc);
     d.qacc = qfrc;
 }

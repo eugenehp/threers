@@ -1,10 +1,10 @@
 <mujoco model="flex_implicit">
-  <!-- MuJoCo's implicit flex path (CG with an implicit integrator): flex
-       stiffness folded into the solver's metric M + (h²+h·d)·K, the
-       metric preconditioned by its 3x3 vertex blocks, the smooth
-       acceleration a PCG solve. A stiff cloth hung by two corners and a
+  <!-- The discrete integrator's flex metric: flex stiffness folded into
+       the solver's metric M + (h²+h·d)·K, its diagonal the
+       preconditioner, the smooth acceleration a conjugate gradient solve
+       by symmetric Gauss-Seidel sweeps. A stiff cloth hung by two corners and a
        trilinear solid dropped on the floor. -->
-  <option solver="CG" integrator="implicitfast" tolerance="1e-10" timestep="0.002"/>
+  <option solver="CG" integrator="discrete" tolerance="1e-10" timestep="0.002"/>
   <worldbody>
     <geom type="plane" size="3 3 .1"/>
     <flexcomp name="sheet" type="grid" dim="2" count="5 5 1" spacing="0.05 0.05 0.05"

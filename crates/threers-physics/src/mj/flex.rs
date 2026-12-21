@@ -36,6 +36,9 @@ pub struct Flex {
     /// coefficients per edge (`flex_bending`).
     pub stiffness: Vec<f64>,
     pub bending: Vec<f64>,
+    /// A 1D rod's `flex_bending`: the record count, then
+    /// `mjROD_HINGE_SIZE` numbers per hinge (see [`super::rod`]).
+    pub rod: Vec<f64>,
     pub edge_stiffness: f64,
     pub edge_damping: f64,
     pub damping: f64,
@@ -55,6 +58,8 @@ pub struct Flex {
     /// element-vertex pairs that collide inside the flex (`flex_evpair`).
     pub elemlayer: Vec<usize>,
     pub evpair: Vec<[usize; 2]>,
+    /// A solid's boundary triangles (`flex_shell`).
+    pub shell_tri: Vec<[usize; 3]>,
     /// The vertices in the reference box's unit coordinates and the box's
     /// half-size less the radius (`flex_vert0`, `flex_size`); for the
     /// vertex constraint each vertex's edges, inverse metric and dofs
@@ -74,12 +79,24 @@ pub struct Flex {
     pub node: Vec<V3>,
     pub node0: Vec<V3>,
     pub cell_empty: Vec<bool>,
+    /// The FCM multipliers of each cut cell's composite Gauss points
+    /// (`cell_alphas`; none for a full cell), and what the flexcomp's own
+    /// `ComputeCellEmpty` left in MuJoCo's cache for the compile to find.
+    pub cell_alphas: Vec<Vec<f64>>,
+    pub fcm_cache: super::flex_fcm::Cache,
+    /// Each vertex's active cell (`flex_vertcell`; volume mode).
+    pub vertcell: Vec<usize>,
     pub cell_stiffness: Vec<Vec<f64>>,
     /// An interpolated shell (`flex_interp < 0`): boundary nodes only,
-    /// its elements the box's face quads, with bending across their
-    /// edges (`flex_bending`: count, then 10 per edge).
+    /// shrink-wrapped onto the mesh and triangulated into a cage whose
+    /// triangles carry `stiffness` (21 each) and `bending` (the cage
+    /// edges' rest angles, then 6 per triangle).
     pub shell: bool,
+    pub cage: Option<super::flex_cage::Cage>,
     pub shell_bending: Vec<f64>,
+    /// `flex_plasticmode`: 1 bending yields, 2 stretching does (see
+    /// [`super::flex_plastic`]).
+    pub plastic_mode: u8,
     /// What MuJoCo's compiler would reject the flex for, found while
     /// finishing it (reported by `Model::compile`).
     pub error: Option<String>,
@@ -89,6 +106,35 @@ pub struct Flex {
 }
 
 impl Flex {
+    /// Its tetrahedra are stable neo-Hookean: the first one's record has the
+    /// cubic coefficient.
+    pub fn neo_hookean(&self) -> bool {
+        self.dim == 3 && self.order == 0 && self.cage.is_none() && self.stiffness.get(21).is_some_and(|k| *k != 0.0)
+    }
+
+    /// `mj_effFlexStiffPossible`: the flex is a rod that bends, carries
+    /// stretch stiffness (the strain equality keeps its eigenmodes there
+    /// instead) or a bending record that is not all zero.
+    pub fn stiff_possible(&self) -> bool {
+        if self.rigid {
+            return false;
+        }
+        if self.dim == 1 {
+            return !self.rod.is_empty();
+        }
+        if let Some(c) = &self.cage {
+            return (self.edge_equality != 3 && self.stiffness.chunks_exact(21).any(|k| k[0] != 0.0))
+                || self.bending.iter().skip(c.edges.len()).any(|x| *x != 0.0);
+        }
+        if self.order > 0 {
+            return self.edge_equality != 3 && self.cell_stiffness.iter().any(|k| k.first().is_some_and(|x| *x != 0.0));
+        }
+        if self.edge_equality != 3 && self.stiffness.first().is_some_and(|k| *k != 0.0) {
+            return true;
+        }
+        self.dim == 2 && self.bending.len() > self.edges.len() && self.bending[self.edges.len()..].iter().any(|x| *x != 0.0)
+    }
+
     /// `mj_isElemActive`: a solid's element within its active layers.
     pub fn elem_active(&self, e: usize) -> bool {
         self.dim < 3 || (self.elemlayer[e] as i64) < self.exact.activelayers as i64
@@ -120,7 +166,11 @@ pub struct Plan {
     pub nodebody: Vec<usize>,
     pub node: Vec<V3>,
     pub cell_empty: Vec<bool>,
+    /// What this flexcomp's `ComputeCellEmpty` put in MuJoCo's cache.
+    pub fcm_cache: super::flex_fcm::Cache,
     pub shell: bool,
+    /// What `mjCFlexcomp::Make` would reject the flexcomp for.
+    pub error: Option<String>,
     pub rigid: bool,
     pub centered: bool,
     /// The vertex bodies' mass and moment of inertia (`mass / npnt`,
@@ -129,6 +179,10 @@ pub struct Plan {
     pub bodyinertia: f64,
     pub first_body: usize,
     pub nbody: usize,
+    /// A 1D elastic rod's per-edge twist bodies (robot body indices), the
+    /// world's children, and their moment of inertia.
+    pub twist: Vec<usize>,
+    pub twist_inertia: f64,
 }
 
 /// Insert each flexcomp's vertex bodies — `name_i`, three slide joints —
@@ -140,6 +194,9 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
     let nb = robot.bodies.len();
     let mut map = vec![0usize; nb];
     let mut plans: Vec<Plan> = Vec::new();
+    if nb == 0 {
+        return (out, plans);
+    }
     let mut children = vec![Vec::new(); nb];
     // The world's children have no parent set.
     for (i, b) in robot.bodies.iter().enumerate().skip(1) {
@@ -151,11 +208,17 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
             .as_deref()
             .is_some_and(|ex| ex.dof <= 4 && ex.raw_bodies.is_empty())
     };
-    let add_flex = |fi: usize, out: &mut RobotModel, map: &[usize], plans: &mut Vec<Plan>| {
+    // (MuJoCo's cache of FCM results, as far as one model fills it.)
+    let fcm_cache = std::cell::RefCell::new(super::flex_fcm::Cache::new());
+    let add_flex = |fi: usize,
+                    out: &mut RobotModel,
+                    map: &[usize],
+                    plans: &mut Vec<Plan>,
+                    twists: &mut Vec<(usize, RobotBody)>| {
         let f = &robot.flexes[fi];
         let ex = f.exact.as_deref().unwrap();
         if ex.dof >= 3 {
-            plans.push(expand_interp(f, ex, out, map));
+            plans.push(expand_interp(f, ex, out, map, &mut fcm_cache.borrow_mut()));
             plans.last_mut().unwrap().flex = fi;
             return;
         }
@@ -251,6 +314,47 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
             vert.push([0.0; 3]);
             out.bodies.push(nb);
         }
+        // Per-edge twist bodies, each a hinge, for an open elastic rod:
+        // the world's children, added once the flexcomp's own bodies are
+        // (`mjCFlexcomp::Make`). A clamped first edge (both points
+        // pinned) has none, nor a clamped last edge of a rod of three
+        // edges or more.
+        let mut twist_inertia = 0.0;
+        if f.dim == 1 && !rigid && ex.dof == 0 && ex.young > 0.0 {
+            if let Some(chain) = super::rod::open_chain_elem(npnt, &elements) {
+                let nedge = chain.len() - 1;
+                let root_clamped = pinned[chain[0]] && pinned[chain[1]];
+                let tail_clamped = nedge >= 3 && pinned[chain[nedge - 1]] && pinned[chain[nedge]];
+                let polar = if ex.section == 1 {
+                    (ex.sectionsize[0] * ex.sectionsize[0] + ex.sectionsize[1] * ex.sectionsize[1]) / 3.0
+                } else {
+                    ex.radius * ex.radius / 2.0
+                };
+                let edgemass = ex.mass / nedge as f64;
+                let inertia = if edgemass * polar > MINVAL { edgemass * polar } else { bodymass };
+                twist_inertia = f64::max(1e-9, inertia);
+                let e_start = if root_clamped { 1 } else { 0 };
+                let e_end = if tail_clamped { nedge - 1 } else { nedge };
+                for e in e_start..e_end {
+                    let name = if e < nedge - 1 {
+                        format!("{}_twist_{e}", f.name)
+                    } else {
+                        format!("{}_twist", f.name)
+                    };
+                    let mut tb = RobotBody {
+                        name: name.clone(),
+                        parent: Some(0),
+                        ..Default::default()
+                    };
+                    tb.pose.exact = Some([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+                    let mut j = RobotJoint::new(name, RobotJointKind::Hinge);
+                    j.axis = threers::math::Vector3::new(1.0, 0.0, 0.0);
+                    j.axis_exact = Some([1.0, 0.0, 0.0]);
+                    tb.joints.push(j);
+                    twists.push((fi, tb));
+                }
+            }
+        }
         plans.push(Plan {
             flex: fi,
             vertbody,
@@ -262,13 +366,17 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
             nodebody: Vec::new(),
             node: Vec::new(),
             cell_empty: Vec::new(),
+            fcm_cache: Vec::new(),
             shell: false,
+            error: None,
             rigid,
             centered,
             bodymass,
             bodyinertia,
             first_body: first,
             nbody: out.bodies.len() - first,
+            twist: Vec::new(),
+            twist_inertia,
         });
     };
     // Depth first, as the bodies are listed: each body, then its children
@@ -276,14 +384,30 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
     let mut stack: Vec<(usize, usize)> = vec![(0, 0)];
     map[0] = 0;
     out.bodies.push(robot.bodies[0].clone());
+    // Twist bodies wait until the walk is back at the world, whose
+    // children they are: after the subtree their flexcomp stood in.
+    let mut twists: Vec<(usize, RobotBody)> = Vec::new();
+    let flush = |out: &mut RobotModel, plans: &mut Vec<Plan>, twists: &mut Vec<(usize, RobotBody)>| {
+        for (fi, body) in twists.drain(..) {
+            let plan = plans.iter_mut().find(|p| p.flex == fi).unwrap();
+            plan.twist.push(out.bodies.len());
+            out.bodies.push(body);
+        }
+    };
     while let Some((i, slot)) = stack.pop() {
         let kids = &children[i];
+        if i == 0 {
+            flush(&mut out, &mut plans, &mut twists);
+        }
         for fi in 0..robot.flexes.len() {
             let f = &robot.flexes[fi];
             if f.body == i && expanded(fi) {
                 let at = f.exact.as_deref().unwrap().bodies_before.min(kids.len());
                 if at == slot {
-                    add_flex(fi, &mut out, &map, &mut plans);
+                    add_flex(fi, &mut out, &map, &mut plans, &mut twists);
+                    if i == 0 {
+                        flush(&mut out, &mut plans, &mut twists);
+                    }
                 }
             }
         }
@@ -299,7 +423,7 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
     }
     debug_assert_eq!(
         out.bodies.len(),
-        nb + plans.iter().map(|p| p.nbody).sum::<usize>(),
+        nb + plans.iter().map(|p| p.nbody + p.twist.len()).sum::<usize>(),
         "every body is reached from the world"
     );
     // Raw flexes: their vertices on the model's own bodies
@@ -338,13 +462,17 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
                 ex.raw_node.clone()
             },
             cell_empty: Vec::new(),
+            fcm_cache: Vec::new(),
             shell: interp && f.elastic2d != 0,
+            error: None,
             rigid,
             centered,
             bodymass: 0.0,
             bodyinertia: 0.0,
             first_body: out.bodies.len(),
             nbody: 0,
+            twist: Vec::new(),
+            twist_inertia: 0.0,
         });
     }
     plans.sort_by_key(|p| p.flex);
@@ -368,14 +496,16 @@ pub fn expand(robot: &RobotModel) -> (RobotModel, Vec<Plan>) {
 
 /// An interpolated flexcomp (`dof="trilinear"` or `"quadratic"`, volume):
 /// a grid of node bodies over the points' box (`mjCFlexcomp::Make`),
-/// each three slides, their masses by node (Simpson's weights for
-/// quadratic) scaled to the flex's; the vertices stay on the parent,
+/// each three slides, their masses by node (`NodeMassWeight`: the
+/// lumped weights, a cut cell's by its FCM quadrature) scaled to the
+/// flex's; the vertices stay on the parent,
 /// moved by the nodes through the shape functions.
 fn expand_interp(
     f: &threers::loaders::robot::RobotFlex,
     ex: &threers::loaders::robot::FlexExact,
     out: &mut RobotModel,
     map: &[usize],
+    cache: &mut super::flex_fcm::Cache,
 ) -> Plan {
     let order = if ex.dof == 3 { 1 } else { 2 };
     let points = &ex.points;
@@ -395,69 +525,59 @@ fn expand_interp(
         cell[2] * order + 1,
     );
     let nnode = nx * ny * nz;
-    // The flexcomp's own count for its pins: one cell unless direct.
-    let fc_cells = if ex.direct { cell } else { [1, 1, 1] };
-    let fc_nnode =
-        (fc_cells[0] * order + 1) * (fc_cells[1] * order + 1) * (fc_cells[2] * order + 1);
-    let mut pinned = vec![ex.rigid; npnt.max(fc_nnode).max(nnode)];
+    // The pins are of nodes.
+    let mut pinned = vec![ex.rigid; npnt.max(nnode)];
     if !ex.rigid {
         for &p in &f.pinned {
-            if p < npnt {
+            if p < nnode {
                 pinned[p] = true;
             }
         }
     }
-    let nopin = !pinned[..npnt].iter().any(|&p| p);
+    let nopin = !pinned[..nnode].iter().any(|&p| p);
     let mut centered = !ex.rigid && nopin;
-    // A shell (`elastic2d`) keeps only its boundary nodes: the interior
-    // ones are pinned, then carried along by transfinite interpolation.
+    // A shell (`elastic2d`) is a cage: the box's boundary nodes alone,
+    // shrink-wrapped onto the mesh's surface, each with the mass of its
+    // share of the wrapped quads' area.
     let shell = f.elastic2d != 0;
-    let mut cell_empty: Vec<bool> = Vec::new();
-    if shell {
-        for gi in 0..nx {
-            for gj in 0..ny {
-                for gk in 0..nz {
-                    let boundary = gi == 0 || gi == nx - 1 || gj == 0 || gj == ny - 1 || gk == 0 || gk == nz - 1;
-                    if !boundary {
-                        pinned[gi * ny * nz + gj * nz + gk] = true;
-                    }
-                }
-            }
-        }
-    } else {
-    // Empty cells (`ComputeCellEmpty`): those no element's box reaches.
-    let ncells = cell[0] * cell[1] * cell[2];
-    let mut has = vec![false; ncells];
-    let dim = f.dim;
-    let (dx, dy, dz) = (
-        minmax[3] - minmax[0],
-        minmax[4] - minmax[1],
-        minmax[5] - minmax[2],
-    );
-    let idx = |coord: f64, lo: f64, d: f64, nc: usize| -> usize {
-        if d <= 0.0 {
-            return 0;
-        }
-        let c = ((coord - lo) / d * nc as f64) as i64;
-        c.clamp(0, nc as i64 - 1) as usize
-    };
-    for e in elements.chunks(dim + 1) {
-        let (mut lo, mut hi) = ([1e30; 3], [-1e30; 3]);
-        for &v in e {
-            for j in 0..3 {
-                lo[j] = f64::min(lo[j], points[v][j]);
-                hi[j] = f64::max(hi[j], points[v][j]);
-            }
-        }
-        for ci in idx(lo[0], minmax[0], dx, cell[0])..=idx(hi[0], minmax[0], dx, cell[0]) {
-            for cj in idx(lo[1], minmax[1], dy, cell[1])..=idx(hi[1], minmax[1], dy, cell[1]) {
-                for ck in idx(lo[2], minmax[2], dz, cell[2])..=idx(hi[2], minmax[2], dz, cell[2]) {
-                    has[ci * cell[1] * cell[2] + cj * cell[2] + ck] = true;
-                }
-            }
-        }
+    let mut error = None;
+    if shell && order == 2 {
+        error = Some(
+            "dof='quadratic' is not supported with elastic2d; use dof='trilinear' with a finer cellcount".to_string(),
+        );
+    } else if shell && ex.edge_equality == 3 {
+        error = Some(
+            "equality='strain' is not supported for interpolated shells (elastic2d != 'none'); use elastic2d='both' instead"
+                .to_string(),
+        );
     }
-    cell_empty = has.iter().map(|h| !h).collect();
+    let mut cell_empty: Vec<bool> = Vec::new();
+    let mut fcm = super::flex_fcm::Fcm::default();
+    let mut fcm_added = super::flex_fcm::Cache::new();
+    let mut cage_pos: Vec<V3> = Vec::new();
+    let mut grid_to_cage: Vec<i64> = Vec::new();
+    let mut node_area: Vec<f64> = Vec::new();
+    if shell {
+        let surf_tris = super::flex_cage::boundary_triangles(f.dim, &elements);
+        let (pos, cage_quads, g2c) = super::flex_cage::shrink_wrap(nx, ny, nz, &minmax, points, &surf_tris);
+        node_area = vec![0.0; pos.len()];
+        for q in &cage_quads {
+            let (p0, p1, p2, p3) = (pos[q[0]], pos[q[1]], pos[q[2]], pos[q[3]]);
+            let cr = cross(sub(p2, p0), sub(p3, p1));
+            let qa = 0.5 * dot(cr, cr).sqrt();
+            for k in 0..4 {
+                node_area[q[k]] += 0.25 * qa;
+            }
+        }
+        cage_pos = pos;
+        grid_to_cage = g2c;
+    } else {
+    // Empty cells and the cut cells' quadrature (`MarkEmptyCells`:
+    // `ComputeCellEmpty` on the points in the box that carries the nodes).
+    let ncached = cache.len();
+    fcm = super::flex_fcm::cached(cache, points, &elements, f.dim, &minmax, cell, order);
+    fcm_added = cache[ncached..].to_vec();
+    cell_empty = fcm.empty.clone();
     // Nodes only in empty cells are pinned (`MarkEmptyCells`).
     for gi in 0..nx {
         for gj in 0..ny {
@@ -486,12 +606,12 @@ fn expand_interp(
         }
     }
     }
-    if centered && pinned[..nnode].iter().any(|&p| p) {
+    // (a shell's grid index counts where a boundary node is pinned)
+    if centered && (0..nnode).any(|k| pinned[k] && (!shell || grid_to_cage[k] >= 0)) {
         centered = false;
     }
     let parent = map[f.body];
     let first = out.bodies.len();
-    let mass_p2 = [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0];
     let (mut nodebody, mut node, mut masses) = (Vec::new(), Vec::new(), Vec::new());
     let mut k = 0;
     for gi in 0..nx {
@@ -500,30 +620,34 @@ fn expand_interp(
                 let s = gi as f64 / (cell[0] * order) as f64;
                 let t = gj as f64 / (cell[1] * order) as f64;
                 let u = gk as f64 / (cell[2] * order) as f64;
-                let p = [
+                let mut p = [
                     minmax[0] + s * (minmax[3] - minmax[0]),
                     minmax[1] + t * (minmax[4] - minmax[1]),
                     minmax[2] + u * (minmax[5] - minmax[2]),
                 ];
+                // A shell has no interior nodes; its boundary ones stand
+                // where the cage was wrapped.
+                let mut cage_node = None;
+                if shell {
+                    let c = grid_to_cage[k];
+                    if c < 0 {
+                        k += 1;
+                        continue;
+                    }
+                    cage_node = Some(c as usize);
+                    p = cage_pos[c as usize];
+                }
                 if pinned[k] {
                     nodebody.push(parent);
                     node.push(p);
                     k += 1;
                     continue;
                 }
-                let mass = if order == 1 {
-                    1.0
-                } else {
-                    let (li, lj, lk) = (gi % order, gj % order, gk % order);
-                    let nc = |g: usize, l: usize, n: usize| {
-                        if g > 0 && g < n - 1 && l == 0 {
-                            2.0
-                        } else {
-                            1.0
-                        }
-                    };
-                    let w = |l: usize| mass_p2[l];
-                    w(li) * w(lj) * w(lk) * nc(gi, li, nx) * nc(gj, lj, ny) * nc(gk, lk, nz)
+                // `NodeMassWeight` (volume); a cage node's wrapped area.
+                let mass = match cage_node {
+                    None => super::flex_fcm::node_mass_weight(&fcm, cell, order, [gi, gj, gk]),
+                    Some(c) if node_area[c] > MINVAL => node_area[c],
+                    Some(_) => 1.0,
                 };
                 let mut nb = RobotBody {
                     name: format!("{}_{gi}_{gj}_{gk}", f.name),
@@ -575,13 +699,17 @@ fn expand_interp(
         nodebody,
         node,
         cell_empty,
+        fcm_cache: fcm_added,
         shell,
+        error,
         rigid: false,
         centered,
         bodymass: 0.0,
         bodyinertia: 0.0,
         first_body: first,
         nbody: out.bodies.len() - first,
+        twist: Vec::new(),
+        twist_inertia: 0.0,
     }
 }
 
@@ -613,6 +741,7 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             flaps: Vec::new(),
             stiffness: Vec::new(),
             bending: Vec::new(),
+            rod: Vec::new(),
             edge_stiffness: ex.edge_stiffness,
             edge_damping: ex.edge_damping,
             damping: ex.damping,
@@ -626,6 +755,7 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             bvh: Default::default(),
             elemlayer: Vec::new(),
             evpair: Vec::new(),
+            shell_tri: Vec::new(),
             vert0: Vec::new(),
             size: [0.0; 3],
             vertedge: Vec::new(),
@@ -637,10 +767,15 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
             node: p.node.clone(),
             node0: Vec::new(),
             cell_empty: p.cell_empty.clone(),
+            cell_alphas: Vec::new(),
+            fcm_cache: p.fcm_cache.clone(),
+            vertcell: Vec::new(),
             cell_stiffness: Vec::new(),
             shell: p.shell,
+            cage: None,
             shell_bending: Vec::new(),
-            error: None,
+            plastic_mode: 0,
+            error: p.error.clone(),
             compiled: false,
         });
     }
@@ -650,8 +785,263 @@ pub fn compile(robot: &RobotModel, plans: &[Plan], body_of: &[usize]) -> Vec<Fle
 /// The vertices' positions at the model's pose; the elements turned
 /// outward, the edges, flaps, stiffness and bending (`mjCFlex::Compile`).
 pub fn finish(m: &mut Model, d: &Data) {
+    for f in &mut m.flexes {
+        if f.error.is_none() && !f.compiled {
+            f.error = refusal(f);
+        }
+    }
     finish_shape(m, d);
+    finish_rods(m, d);
     vert_metric(m);
+    for f in &mut m.flexes {
+        if !f.compiled {
+            f.plastic_mode = super::flex_plastic::mode(f);
+        }
+    }
+}
+
+/// What `mjCFlex::Compile` rejects a flex's numbers for, and what is not
+/// modelled here.
+fn refusal(f: &Flex) -> Option<String> {
+    let ex = &f.exact;
+    let name = &f.name;
+    let interpolated = f.order > 0;
+    if !ex.adhesion.is_finite() || ex.adhesion < 0.0 {
+        return Some(format!("flex {name:?}: flex adhesion must be finite and non-negative"));
+    }
+    if ex.stressyield[0] < 0.0 || ex.stressyield[1] < 0.0 {
+        return Some(format!("flex {name:?}: yield cannot be negative"));
+    }
+    if ex.stressyield[1] > 0.0 && f.elastic2d == 0 && (interpolated || (f.dim != 1 && f.dim != 2)) {
+        return Some(format!("flex {name:?}: bending yield requires a 1d rod or 2d shell flex"));
+    }
+    if ex.shear < 0.0 {
+        return Some(format!("flex {name:?}: shear modulus must be non-negative"));
+    }
+    if ex.young > 0.0 && ex.shear > 0.0 && f.elastic2d >= 2 && (f.dim == 2 || f.shell) {
+        if ex.stressyield[0] > 0.0 {
+            return Some(format!("flex {name:?}: shear modulus of a 2d flex is not supported with stretching yield"));
+        }
+        // The axes a given shear modulus is in: a cage has its own quads'.
+        if !interpolated && ex.texcoord.is_empty() {
+            return Some(format!(
+                "flex {name:?}: shear modulus of a 2d flex requires texcoord, which defines the material axes"
+            ));
+        }
+    }
+    if ex.ipc {
+        let circle = f.dim == 1 && ex.radius > 0.0 && ex.section == 0;
+        if !interpolated && f.dim != 2 && !circle {
+            return Some(format!(
+                "flex {name:?}: ipc=\"true\" is only supported for dim=\"2\", interpolated dim=\"3\", \
+                 and positive-radius circular dim=\"1\" flexes"
+            ));
+        }
+    }
+    None
+}
+
+/// A 1D flex's rod bending and torsion stiffness (`mjCFlex::Compile`):
+/// the section's second moments and torsion constant, a hinge at every
+/// vertex between two edges (`ComputeRodBending`), and the per-edge twist
+/// hinges `<name>_twist_<e>` (`<name>_twist` the last edge's) bound by
+/// name.
+fn finish_rods(m: &mut Model, d: &Data) {
+    for fi in 0..m.flexes.len() {
+        let f = &m.flexes[fi];
+        if f.compiled || f.dim != 1 || f.order > 0 || f.rigid || f.exact.young <= 0.0 {
+            continue;
+        }
+        let ex = f.exact.clone();
+        let name = f.name.clone();
+        let pos = vert_xpos(m, d, fi);
+        let (i1, i2, jj, psi0);
+        if ex.section == 0 {
+            if f.radius <= 0.0 {
+                m.flexes[fi].error =
+                    Some("1D flex elasticity with circle section requires positive radius".into());
+                continue;
+            }
+            i1 = std::f64::consts::PI * f.radius.powf(4.0) / 4.0;
+            i2 = i1;
+            jj = 2.0 * i1;
+            psi0 = 0.0;
+        } else {
+            if ex.sectionsize[0] <= 0.0 || ex.sectionsize[1] <= 0.0 {
+                m.flexes[fi].error =
+                    Some("1D flex elasticity with box section requires positive sectionsize".into());
+                continue;
+            }
+            // Half-sizes a >= b: I1 the weak axis, I2 the strong one; the
+            // record keeps +b (psi0 = 0) or -b (psi0 = pi/2).
+            let a = f64::max(ex.sectionsize[0], ex.sectionsize[1]);
+            let b = f64::min(ex.sectionsize[0], ex.sectionsize[1]);
+            i1 = 4.0 * a * b * b * b / 3.0;
+            i2 = 4.0 * b * a * a * a / 3.0;
+            jj = a * b * b * b * (16.0 / 3.0 - 3.36 * (b / a) * (1.0 - (b / a).powf(4.0) / 12.0));
+            psi0 = if ex.sectionsize[0] < ex.sectionsize[1] { -b } else { b };
+            // (`finish_shape` gave it its radius, b)
+            let radius = ex.radius;
+            if radius != 0.005 && (radius - b).abs() > 1e-6 * b.abs() {
+                m.flexes[fi].error = Some(format!(
+                    "flex {name:?}: 1D flex with box section uses the minor half-size of sectionsize as \
+                     radius; remove radius or set it to that value ({b}, got {radius})"
+                ));
+                continue;
+            }
+        }
+        // A twist body: a child of the world with that one joint, no
+        // geoms and no children.
+        let twist_joint = |jname: &str| -> Option<usize> {
+            let j = m.joints.iter().position(|j| j.name == jname)?;
+            let body = m.joints[j].body;
+            (m.bodies[body].parent == 0
+                && body != 0
+                && m.bodies[body].jntnum == 1
+                && !m.geoms.iter().any(|g| g.body == body)
+                && !m.bodies.iter().skip(1).any(|c| c.parent == body))
+            .then_some(j)
+        };
+        let has_twist = ["_twist", "_twist_0", "_twist_1"]
+            .iter()
+            .any(|s| twist_joint(&format!("{name}{s}")).is_some());
+        let der_chain = ex.section == 1 || has_twist;
+        let f = &m.flexes[fi];
+        let g = if ex.shear > 0.0 { ex.shear } else { ex.young / (2.0 * (1.0 + ex.poisson)) };
+        let mut rod = Vec::new();
+        match super::rod::compute_bending(
+            &mut rod,
+            &pos,
+            &f.edges,
+            ex.young * i1,
+            ex.young * i2,
+            g * jj,
+            psi0,
+            der_chain,
+            f.elem.first().copied(),
+        ) {
+            Err(bad) => {
+                m.flexes[fi].error = Some(format!("degenerate 1D flex hinge at vertex {bad}"));
+                continue;
+            }
+            Ok(()) => {}
+        }
+        if rod[0] == 0.0 {
+            rod.clear();
+        }
+        // The open chain's twist hinges, bound by name: every unclamped
+        // edge has one or none does, and a free first edge's comes right
+        // before the second's.
+        let mut error = None;
+        if der_chain {
+            const H: usize = super::rod::HINGE;
+            let nhinge = if rod.is_empty() { 0 } else { rod[0] as usize };
+            let mut open_chain = nhinge > 0 && f.edges.len() == nhinge + 1;
+            for h in 0..nhinge {
+                if !open_chain {
+                    break;
+                }
+                let hinge = &rod[1 + H * h..];
+                if hinge[3] >= 0.0 {
+                    open_chain = false;
+                }
+                if h > 0 {
+                    let prev = &rod[1 + H * (h - 1)..];
+                    if hinge[0] as i64 != prev[1] as i64 || hinge[1] as i64 != prev[2] as i64 {
+                        open_chain = false;
+                    }
+                }
+            }
+            if open_chain {
+                let last = &rod[1 + H * (nhinge - 1)..];
+                if last[1] as i64 == rod[1] as i64 || last[2] as i64 == rod[1] as i64 {
+                    open_chain = false;
+                }
+            }
+            if ex.section == 1 && !open_chain {
+                error = Some("1D flex elasticity with box section requires an open chain".to_string());
+            }
+            let mut nbound = 0;
+            if open_chain && error.is_none() {
+                let last = &rod[1 + H * (nhinge - 1)..];
+                let root_clamped = f.vertbody[rod[1] as usize] == f.vertbody[rod[2] as usize];
+                let tail_clamped =
+                    nhinge >= 2 && f.vertbody[last[1] as usize] == f.vertbody[last[2] as usize];
+                let e_start = if root_clamped { 1 } else { 0 };
+                let e_end = if tail_clamped { nhinge - 1 } else { nhinge };
+                let twist_name = |e: usize| {
+                    if e < nhinge { format!("{name}_twist_{e}") } else { format!("{name}_twist") }
+                };
+                let mut twist_id: Vec<Option<usize>> = vec![None; nhinge + 1];
+                for e in 0..=nhinge {
+                    let jname = twist_name(e);
+                    let Some(j) = twist_joint(&jname) else { continue };
+                    if m.joints[j].ty != JointType::Hinge {
+                        error = Some(format!("1D flex twist joint '{jname}' must be a hinge"));
+                        break;
+                    }
+                    if e < e_start || e > e_end {
+                        error = Some(format!(
+                            "1D flex twist joint '{jname}' given for an edge clamped by its pinned vertices"
+                        ));
+                        break;
+                    }
+                    twist_id[e] = Some(j);
+                    nbound += 1;
+                }
+                if nbound > 0 && error.is_none() {
+                    for e in e_start..=e_end {
+                        if twist_id[e].is_none() {
+                            error = Some(format!(
+                                "1D flex with per-edge twist joints is missing joint '{}'",
+                                twist_name(e)
+                            ));
+                            break;
+                        }
+                    }
+                    if error.is_none()
+                        && e_start == 0
+                        && twist_id[0].map(|j| j as i64) != twist_id[1].map(|j| j as i64 - 1)
+                    {
+                        error = Some(format!(
+                            "1D flex twist joint '{}' must immediately precede the twist joint of the second edge",
+                            twist_name(0)
+                        ));
+                    }
+                    if error.is_none() {
+                        for e in 1..=nhinge {
+                            rod[1 + H * (e - 1) + 7] = twist_id[e].map_or(-1.0, |j| j as f64);
+                        }
+                    }
+                }
+                if ex.section == 1 && nbound == 0 && error.is_none() {
+                    error = Some(format!(
+                        "1D flex elasticity with box section requires per-edge twist joints {} (created by flexcomp with dof='full' for named open rods)",
+                        twist_name(e_start)
+                    ));
+                }
+            }
+        }
+        // Flex elasticity is not integrated implicitly under `implicit`
+        // and `implicitfast` any more: MuJoCo's step raises an error there
+        // (`mj_checkDiscrete`), and so does compiling here.
+        if !rod.is_empty()
+            && matches!(
+                m.opt.integrator,
+                threers::loaders::robot::Integrator::Implicit | threers::loaders::robot::Integrator::ImplicitFast
+            )
+        {
+            error = Some(
+                "flex elasticity is no longer integrated implicitly under integrator='implicit' and 'implicitfast'"
+                    .into(),
+            );
+        }
+        let f = &mut m.flexes[fi];
+        f.rod = rod;
+        if error.is_some() {
+            f.error = error;
+        }
+    }
 }
 
 /// The vertex constraint's set-up (`mj_setConst`): each vertex's edges in
@@ -807,89 +1197,10 @@ fn vert_strain(m: &Model, d: &mut Data, fi: usize) {
     d.flexvert_j[fi] = jac;
 }
 
-/// An interpolated flex's rest data (`mjCFlex::Compile`): `R0` from the
-/// first non-empty cell's edges, every node and vertex in that frame, the
-/// vertices' coordinates in the nodes' box, and each cell's linear
-/// stiffness (`ComputeLinearStiffness`).
-/// `mjCFlex::ComputeCellEmpty`: the cells no element's box reaches; a
-/// triangle surface's empty cells are those reached from the border
-/// through cells without elements.
-fn cell_empty_of(vpos: &[V3], elem: &[usize], dim: usize, cell: [usize; 3]) -> Vec<bool> {
-    let [cx, cy, cz] = cell;
-    let ncells = cx * cy * cz;
-    let (mut lo, mut hi) = ([1e30; 3], [-1e30; 3]);
-    for p in vpos {
-        for j in 0..3 {
-            lo[j] = f64::min(lo[j], p[j]);
-            hi[j] = f64::max(hi[j], p[j]);
-        }
-    }
-    let d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-    let idx = |coord: f64, j: usize, nc: usize| -> usize {
-        if d[j] <= 0.0 {
-            return 0;
-        }
-        let c = ((coord - lo[j]) / d[j] * nc as f64) as i64;
-        c.clamp(0, nc as i64 - 1) as usize
-    };
-    let nvpe = dim + 1;
-    let mut has = vec![false; ncells];
-    for e in elem.chunks(nvpe) {
-        let (mut elo, mut ehi) = ([1e30; 3], [-1e30; 3]);
-        for &v in e {
-            for j in 0..3 {
-                elo[j] = f64::min(elo[j], vpos[v][j]);
-                ehi[j] = f64::max(ehi[j], vpos[v][j]);
-            }
-        }
-        for ci in idx(elo[0], 0, cx)..=idx(ehi[0], 0, cx) {
-            for cj in idx(elo[1], 1, cy)..=idx(ehi[1], 1, cy) {
-                for ck in idx(elo[2], 2, cz)..=idx(ehi[2], 2, cz) {
-                    has[ci * cy * cz + cj * cz + ck] = true;
-                }
-            }
-        }
-    }
-    let mut empty = vec![false; ncells];
-    if dim == 2 && !elem.is_empty() {
-        let mut visited = vec![false; ncells];
-        let mut bfs = std::collections::VecDeque::new();
-        for ci in 0..cx {
-            for cj in 0..cy {
-                for ck in 0..cz {
-                    let border = ci == 0 || ci == cx - 1 || cj == 0 || cj == cy - 1 || ck == 0 || ck == cz - 1;
-                    let i = ci * cy * cz + cj * cz + ck;
-                    if border && !has[i] && !visited[i] {
-                        visited[i] = true;
-                        empty[i] = true;
-                        bfs.push_back([ci as i64, cj as i64, ck as i64]);
-                    }
-                }
-            }
-        }
-        while let Some([ci, cj, ck]) = bfs.pop_front() {
-            for dd in [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] {
-                let (ni, nj, nk) = (ci + dd[0], cj + dd[1], ck + dd[2]);
-                if ni < 0 || ni >= cx as i64 || nj < 0 || nj >= cy as i64 || nk < 0 || nk >= cz as i64 {
-                    continue;
-                }
-                let i = ni as usize * cy * cz + nj as usize * cz + nk as usize;
-                if !visited[i] && !has[i] {
-                    visited[i] = true;
-                    empty[i] = true;
-                    bfs.push_back([ni, nj, nk]);
-                }
-            }
-        }
-    } else {
-        for c in 0..ncells {
-            empty[c] = !has[c];
-        }
-    }
-    empty
-}
 
-fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
+/// `ComputeUnrotatedNodePositions`: the grid's rotation `R0`, measured
+/// on the first non-empty cell's edges, and the nodes in that frame.
+fn unrotated_nodes(f: &mut Flex, nodexpos: &[V3]) -> ([f64; 9], Vec<V3>) {
     let order = f.order;
     let [cx, cy, cz] = f.cellnum;
     let (ny, nz) = (cy * order + 1, cz * order + 1);
@@ -927,15 +1238,31 @@ fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
             }
         }
     }
-    // `mjuu_mulvecmat`: each row dotted with the point.
-    let local = |p: V3| {
-        [
-            r0[0] * p[0] + r0[1] * p[1] + r0[2] * p[2],
-            r0[3] * p[0] + r0[4] * p[1] + r0[5] * p[2],
-            r0[6] * p[0] + r0[7] * p[1] + r0[8] * p[2],
-        ]
-    };
-    f.node0 = nodexpos.iter().map(|p| local(*p)).collect();
+    let local = nodexpos.iter().map(|p| mulvecmat(&r0, *p)).collect();
+    (r0, local)
+}
+
+/// `mjuu_mulvecmat`: each row dotted with the point.
+fn mulvecmat(r0: &[f64; 9], p: V3) -> V3 {
+    [
+        r0[0] * p[0] + r0[1] * p[1] + r0[2] * p[2],
+        r0[3] * p[0] + r0[4] * p[1] + r0[5] * p[2],
+        r0[6] * p[0] + r0[7] * p[1] + r0[8] * p[2],
+    ]
+}
+
+/// An interpolated flex's rest data (`mjCFlex::Compile`): `R0` from the
+/// first non-empty cell's edges, every node and vertex in that frame, the
+/// vertices' coordinates in the nodes' box, and each cell's linear
+/// stiffness (`ComputeLinearStiffness`).
+fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
+    let order = f.order;
+    let [cx, cy, cz] = f.cellnum;
+    let (ny, nz) = (cy * order + 1, cz * order + 1);
+    let g = |i: usize, j: usize, k: usize| i * ny * nz + j * nz + k;
+    let (r0, node0) = unrotated_nodes(f, nodexpos);
+    let local = |p: V3| mulvecmat(&r0, p);
+    f.node0 = node0;
     let (mut lo, mut hi) = ([1e30; 3], [-1e30; 3]);
     for p in &f.node0 {
         for k in 0..3 {
@@ -958,6 +1285,11 @@ fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
             })
         })
         .collect();
+    f.vertcell = if f.shell {
+        Vec::new()
+    } else {
+        f.vert0.iter().map(|c| active_cell(*c, f.cellnum, &f.cell_empty)).collect()
+    };
     let ex = f.exact.clone();
     f.cell_stiffness.clear();
     // A strain equality wants the stiffness's modes (of `E = 10`,
@@ -997,6 +1329,9 @@ fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
     }
     if ex.young > 0.0 || strain {
         let npe = (order + 1).pow(3);
+        // (every full cell takes the first one's matrix, as MuJoCo's loop does)
+        let mut k_full_cell: Option<Vec<f64>> = None;
+        let mut out_full_cell: Option<Vec<f64>> = None;
         for fe in 0..cx * cy * cz {
             let ndof = 3 * npe;
             if !f.cell_empty.is_empty() && f.cell_empty[fe] {
@@ -1012,8 +1347,18 @@ fn interp_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
                     }
                 }
             }
-            let k = linear_stiffness(&pos, ky, kp, order);
-            f.cell_stiffness.push(if strain { eigen_modes(&k, 3 * npe) } else { k });
+            let alphas = f.cell_alphas.get(fe).filter(|a| !a.is_empty());
+            let k = match alphas {
+                None => k_full_cell.get_or_insert_with(|| linear_stiffness(&pos, ky, kp, order, None)).clone(),
+                Some(a) => linear_stiffness(&pos, ky, kp, order, Some(a)),
+            };
+            f.cell_stiffness.push(if !strain {
+                k
+            } else if alphas.is_none() {
+                out_full_cell.get_or_insert_with(|| eigen_modes(&k, 3 * npe)).clone()
+            } else {
+                eigen_modes(&k, 3 * npe)
+            });
         }
     }
 }
@@ -1223,30 +1568,10 @@ pub fn strain_rows(m: &Model, d: &Data, fi: usize, data: &[f64]) -> Vec<(f64, Ve
         let c = [data[0] as usize, data[1] as usize, data[2] as usize];
         let g = cell_nodes(order, f.cellnum, c);
         let xc: Vec<V3> = g.iter().map(|&k| all[k]).collect();
-        let p = [0.5; 3];
-        let mut mat = [0.0; 9];
-        let mut idx = 0;
-        for i in 0..=order {
-            for j in 0..=order {
-                for kk in 0..=order {
-                    let gr = [
-                        dphi(p[0], i, order) * phi(p[1], j, order) * phi(p[2], kk, order),
-                        phi(p[0], i, order) * dphi(p[1], j, order) * phi(p[2], kk, order),
-                        phi(p[0], i, order) * phi(p[1], j, order) * dphi(p[2], kk, order),
-                    ];
-                    for r in 0..3 {
-                        for cc in 0..3 {
-                            mat[3 * r + cc] += xc[idx][r] * gr[cc];
-                        }
-                    }
-                    idx += 1;
-                }
-            }
-        }
-        let mut q = [1.0, 0.0, 0.0, 0.0];
-        mat2rot(&mut q, &mat);
+        // the corotation, each column of the gradient over the cell's rest extent
+        let q = cell_rotation(order, &xc, cell_dref(f, c[0], c[1], c[2]));
         let [_, cy, cz] = f.cellnum;
-        (g, quat_neg(q), c[0] * cy * cz + c[1] * cz + c[2])
+        (g, q, c[0] * cy * cz + c[1] * cz + c[2])
     };
     let xpos: Vec<V3> = gidx.iter().map(|&k| all[k]).collect();
     let npe = gidx.len();
@@ -1501,28 +1826,11 @@ fn face_frame_uu(order: usize, x: &[V3], local: [f64; 2]) -> (V3, V3, V3) {
 
 /// `ComputeLinearStiffness`: a cell's small-strain stiffness by Gauss
 /// quadrature, as the compiler sums it.
-fn linear_stiffness(pos: &[V3], e: f64, nu: f64, order: usize) -> Vec<f64> {
+fn linear_stiffness(pos: &[V3], e: f64, nu: f64, order: usize, alphas: Option<&Vec<f64>>) -> Vec<f64> {
     let nb = order + 1;
     let n = nb * nb * nb;
     let ndof = 3 * n;
     let mut k = vec![0.0; ndof * ndof];
-    // `quadratureGaussLegendre` on [0, 1].
-    let (p0, dpdx) = (0.5, 0.5);
-    let (points, weight): (Vec<f64>, Vec<f64>) = if nb == 2 {
-        (
-            vec![-dpdx / 3f64.sqrt() + p0, dpdx / 3f64.sqrt() + p0],
-            vec![dpdx, dpdx],
-        )
-    } else {
-        (
-            vec![
-                p0,
-                -dpdx / (3.0f64 / 5.0).sqrt() + p0,
-                dpdx / (3.0f64 / 5.0).sqrt() + p0,
-            ],
-            vec![8.0 / 9.0 * dpdx, 5.0 / 9.0 * dpdx, 5.0 / 9.0 * dpdx],
-        )
-    };
     let dx = pos[n - 1][0] - pos[0][0];
     let dy = pos[n - 1][1] - pos[0][1];
     let dz = pos[n - 1][2] - pos[0][2];
@@ -1531,6 +1839,94 @@ fn linear_stiffness(pos: &[V3], e: f64, nu: f64, order: usize) -> Vec<f64> {
     let la = e * nu / (1.0 + nu) / (1.0 - 2.0 * nu);
     let mu = e / (2.0 * (1.0 + nu));
     type M = [[f64; 3]; 3];
+    // A cut cell: the composite rule with the FCM multipliers, the
+    // gradients' outer products summed first.
+    if let Some(alphas) = alphas.filter(|a| !a.is_empty()) {
+        let nq_axis = super::flex_fcm::FCM_SUBDIV * nb;
+        let (points, weight) = super::flex_fcm::composite_gauss_legendre(order);
+        let mut phi_tab = vec![0.0; nb * nq_axis];
+        let mut dphi_tab = vec![0.0; nb * nq_axis];
+        for b in 0..nb {
+            for p in 0..nq_axis {
+                phi_tab[b * nq_axis + p] = phi(points[p], b, order);
+                dphi_tab[b * nq_axis + p] = dphi(points[p], b, order);
+            }
+        }
+        let mut g: Vec<M> = vec![[[0.0; 3]; 3]; n * n];
+        let mut grad = vec![[0.0; 3]; n];
+        let mut q_idx = 0;
+        for ps in 0..nq_axis {
+            for pt in 0..nq_axis {
+                for pu in 0..nq_axis {
+                    let alpha = alphas[q_idx];
+                    q_idx += 1;
+                    let dvol = weight[ps] * weight[pt] * weight[pu] * det_j * alpha;
+                    let mut dof = 0;
+                    for bx in 0..nb {
+                        let ph_s = phi_tab[bx * nq_axis + ps];
+                        let dph_s = inv_j[0] * dphi_tab[bx * nq_axis + ps];
+                        for by in 0..nb {
+                            let ph_t = phi_tab[by * nq_axis + pt];
+                            let dph_t = inv_j[1] * dphi_tab[by * nq_axis + pt];
+                            let st_x = dph_s * ph_t;
+                            let st_y = ph_s * dph_t;
+                            let st_z = ph_s * ph_t * inv_j[2];
+                            for bz in 0..nb {
+                                let ph_u = phi_tab[bz * nq_axis + pu];
+                                let dph_u = dphi_tab[bz * nq_axis + pu];
+                                grad[dof] = [st_x * ph_u, st_y * ph_u, st_z * dph_u];
+                                dof += 1;
+                            }
+                        }
+                    }
+                    for i in 0..n {
+                        let f0 = dvol * grad[i][0];
+                        let f1 = dvol * grad[i][1];
+                        let f2 = dvol * grad[i][2];
+                        for j in i..n {
+                            let gij = &mut g[i * n + j];
+                            gij[0][0] += f0 * grad[j][0];
+                            gij[0][1] += f0 * grad[j][1];
+                            gij[0][2] += f0 * grad[j][2];
+                            gij[1][0] += f1 * grad[j][0];
+                            gij[1][1] += f1 * grad[j][1];
+                            gij[1][2] += f1 * grad[j][2];
+                            gij[2][0] += f2 * grad[j][0];
+                            gij[2][1] += f2 * grad[j][1];
+                            gij[2][2] += f2 * grad[j][2];
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            for j in i + 1..n {
+                let gij = g[i * n + j];
+                for a in 0..3 {
+                    for b in 0..3 {
+                        g[j * n + i][a][b] = gij[b][a];
+                    }
+                }
+            }
+        }
+        for i in 0..n {
+            for j in 0..n {
+                let gij = &g[i * n + j];
+                let dot_g = mu * (gij[0][0] + gij[1][1] + gij[2][2]);
+                for kk in 0..3 {
+                    for l in 0..3 {
+                        let val = la * gij[kk][l] + mu * gij[l][kk] + if kk == l { dot_g } else { 0.0 };
+                        k[ndof * (3 * i + kk) + 3 * j + l] -= val;
+                    }
+                }
+            }
+        }
+        return k;
+    }
+    // A full cell: `quadratureGaussLegendre` on [0, 1].
+    let mut points = vec![0.0; nb];
+    let mut weight = vec![0.0; nb];
+    super::flex_fcm::gauss_legendre(&mut points, &mut weight, nb, 0.0, 1.0);
     let trace = |a: &M| a[0][0] + a[1][1] + a[2][2];
     let sym = |a: &M| {
         let mut r = [[0.0; 3]; 3];
@@ -1585,7 +1981,7 @@ fn linear_stiffness(pos: &[V3], e: f64, nu: f64, order: usize) -> Vec<f64> {
                                 ];
                                 let at = ndof * (3 * i + kk) + 3 * j + l;
                                 k[at] -= la * trace(&du) * trace(&dv) * dvol;
-                                k[at] -= mu * trace(&inner(&sym(&du), &sym(&dv))) * dvol;
+                                k[at] -= 2.0 * mu * trace(&inner(&sym(&du), &sym(&dv))) * dvol;
                             }
                         }
                     }
@@ -1760,12 +2156,12 @@ pub fn element_rotation(f: &Flex, x: &[V3], fe: usize) -> Q4 {
     quat_neg(q)
 }
 
-/// The nodes' world positions and velocities, a shell's interior from
-/// its boundary (`mju_flexGatherState`).
+/// The nodes' world positions and velocities (`mju_flexGatherState`; a
+/// shell's cage has no interior nodes).
 pub fn node_state(m: &Model, d: &Data, fi: usize, vel: bool) -> (Vec<V3>, Vec<V3>) {
     let f = &m.flexes[fi];
-    let mut x = node_xpos(m, d, fi);
-    let mut v: Vec<V3> = if vel {
+    let x = node_xpos(m, d, fi);
+    let v: Vec<V3> = if vel {
         (0..x.len())
             .map(|i| {
                 let b = f.nodebody[i];
@@ -1776,14 +2172,6 @@ pub fn node_state(m: &Model, d: &Data, fi: usize, vel: bool) -> (Vec<V3>, Vec<V3
     } else {
         Vec::new()
     };
-    if f.shell {
-        let o = f.order;
-        let (nx, ny, nz) = (f.cellnum[0] * o + 1, f.cellnum[1] * o + 1, f.cellnum[2] * o + 1);
-        tfi_interior(&mut x, nx, ny, nz);
-        if vel {
-            tfi_interior(&mut v, nx, ny, nz);
-        }
-    }
     (x, v)
 }
 
@@ -1827,16 +2215,71 @@ pub fn dphi(s: f64, i: usize, order: usize) -> f64 {
     }
 }
 
+/// `mju_flexActiveCell`: a point's (clamped) natural cell if it is not
+/// empty, otherwise the nearest non-empty cell (distance to the cell's
+/// box in cell units, the first minimum in cell order).
+pub fn active_cell(coord: V3, cellnum: [usize; 3], cellempty: &[bool]) -> usize {
+    let [cx, cy, cz] = cellnum;
+    if cx == 1 && cy == 1 && cz == 1 {
+        return 0;
+    }
+    let nat = |k: usize| ((coord[k] * cellnum[k] as f64).floor() as i64).min(cellnum[k] as i64 - 1).max(0) as usize;
+    let mut cell = nat(0) * cy * cz + nat(1) * cz + nat(2);
+    if cellempty.is_empty() || !cellempty[cell] {
+        return cell;
+    }
+    let u = [coord[0] * cx as f64, coord[1] * cy as f64, coord[2] * cz as f64];
+    // `mju_clip`
+    let clip = |x: f64, lo: f64, hi: f64| f64::max(lo, f64::min(hi, x));
+    let mut best = 1e10;
+    for i in 0..cx {
+        let dx = u[0] - clip(u[0], i as f64, (i + 1) as f64);
+        for j in 0..cy {
+            let dy = u[1] - clip(u[1], j as f64, (j + 1) as f64);
+            for k in 0..cz {
+                let c = i * cy * cz + j * cz + k;
+                if cellempty[c] {
+                    continue;
+                }
+                let dz = u[2] - clip(u[2], k as f64, (k + 1) as f64);
+                let dist2 = dx * dx + dy * dy + dz * dz;
+                if dist2 < best {
+                    best = dist2;
+                    cell = c;
+                }
+            }
+        }
+    }
+    cell
+}
+
 /// `mju_cellLookup`: a point's cell-local coordinates and its cell's
-/// nodes.
-pub fn cell_lookup(coord: V3, cellnum: [usize; 3], order: usize) -> (V3, Vec<usize>) {
+/// nodes; in `cell`, when that is given and is not the point's natural
+/// cell, the coordinates extrapolated within [-0.02, 1.02]
+/// (`mju_flexCellLocal`).
+pub fn cell_lookup(coord: V3, cellnum: [usize; 3], order: usize, cell: Option<usize>) -> (V3, Vec<usize>) {
     let mut c = [0usize; 3];
     let mut local = [0.0; 3];
     for k in 0..3 {
         let n = cellnum[k] as i64;
-        let ci = ((coord[k] * n as f64).floor() as i64).min(n - 1).max(0);
-        c[k] = ci as usize;
-        local[k] = (coord[k] * n as f64 - ci as f64).clamp(0.0, 1.0);
+        c[k] = ((coord[k] * n as f64).floor() as i64).min(n - 1).max(0) as usize;
+    }
+    // `mju_flexClip`
+    let clip = |x: f64, lo: f64, hi: f64| if x < lo { lo } else if x > hi { hi } else { x };
+    let [_, cy, cz] = cellnum;
+    match cell {
+        Some(cell) if cell != c[0] * cy * cz + c[1] * cz + c[2] => {
+            c = [cell / (cy * cz), (cell / cz) % cy, cell % cz];
+            const MAX_EXTRAP: f64 = 0.02;
+            for k in 0..3 {
+                local[k] = clip(coord[k] * cellnum[k] as f64 - c[k] as f64, -MAX_EXTRAP, 1.0 + MAX_EXTRAP);
+            }
+        }
+        _ => {
+            for k in 0..3 {
+                local[k] = clip(coord[k] * cellnum[k] as f64 - c[k] as f64, 0.0, 1.0);
+            }
+        }
     }
     let (ny, nz) = (cellnum[1] * order + 1, cellnum[2] * order + 1);
     let mut idx = Vec::with_capacity((order + 1).pow(3));
@@ -1850,6 +2293,14 @@ pub fn cell_lookup(coord: V3, cellnum: [usize; 3], order: usize) -> (V3, Vec<usi
         }
     }
     (local, idx)
+}
+
+/// A vertex's `flex_vertcell` (its active cell where the model carries none).
+fn vertcell_of(f: &Flex, v: usize, coord: V3) -> usize {
+    match f.vertcell.get(v) {
+        Some(&c) => c,
+        None => active_cell(coord, f.cellnum, &f.cell_empty),
+    }
 }
 
 /// `mju_evalBasisArray`: every node's shape function at `x`.
@@ -1889,11 +2340,76 @@ pub fn basis_array(x: V3, order: usize) -> Vec<f64> {
 /// vertices' (by absolute weight), the shape functions of its cell's
 /// nodes there, those under `1e-5` left out, a body met twice summed.
 pub fn node_weights(f: &Flex, verts: &[(usize, f64)]) -> Vec<(usize, f64)> {
+    // A shell's cage (`mj_contactBodyWeight`, shell cage mode): each
+    // vertex's four cage weights (`mj_flexVertWeights`: zeros left out, a
+    // node met twice summed) scaled by the vertex's own.
+    if let Some(cage) = &f.cage {
+        let mut out: Vec<(usize, f64)> = Vec::new();
+        for &(v, vw) in verts {
+            let (ni, wi) = (&cage.vertnode[v], &cage.vertweight[v]);
+            let mut nodes: Vec<(usize, f64)> = Vec::with_capacity(4);
+            for k in 0..4 {
+                if wi[k] == 0.0 {
+                    continue;
+                }
+                if let Some(e) = nodes.iter_mut().find(|e| e.0 == ni[k]) {
+                    e.1 += wi[k];
+                } else {
+                    nodes.push((ni[k], wi[k]));
+                }
+            }
+            for (n, nw) in nodes {
+                let wq = vw * nw;
+                if wq == 0.0 {
+                    continue;
+                }
+                if let Some(e) = out.iter_mut().find(|e| e.0 == f.nodebody[n]) {
+                    e.1 += wq;
+                } else {
+                    out.push((f.nodebody[n], wq));
+                }
+            }
+        }
+        return out;
+    }
     let mut coord = [0.0; 3];
     for &(v, w) in verts {
         coord = add_scl(coord, f.vert0[v], w.abs());
     }
-    let (local, idx) = cell_lookup(coord, f.cellnum, f.order);
+    // Volume mode (`mj_contactBodyWeight`): one vertex in its own cell;
+    // a blend clipped to the box of its vertices, in its active cell;
+    // every node of the cell with a weight that is not zero.
+    if !f.shell {
+        let cell = if verts.len() == 1 {
+            coord = f.vert0[verts[0].0];
+            vertcell_of(f, verts[0].0, coord)
+        } else {
+            for k in 0..3 {
+                let (mut lo, mut hi) = (f.vert0[verts[0].0][k], f.vert0[verts[0].0][k]);
+                for &(v, _) in &verts[1..] {
+                    lo = f64::min(lo, f.vert0[v][k]);
+                    hi = f64::max(hi, f.vert0[v][k]);
+                }
+                coord[k] = f64::max(lo, f64::min(hi, coord[k]));
+            }
+            active_cell(coord, f.cellnum, &f.cell_empty)
+        };
+        let (local, idx) = cell_lookup(coord, f.cellnum, f.order, Some(cell));
+        let basis = basis_array(local, f.order);
+        let mut out: Vec<(usize, f64)> = Vec::new();
+        for (j, &n) in idx.iter().enumerate() {
+            if basis[j] == 0.0 {
+                continue;
+            }
+            if let Some(e) = out.iter_mut().find(|e| e.0 == f.nodebody[n]) {
+                e.1 += basis[j];
+            } else {
+                out.push((f.nodebody[n], basis[j]));
+            }
+        }
+        return out;
+    }
+    let (local, idx) = cell_lookup(coord, f.cellnum, f.order, None);
     let basis = basis_array(local, f.order);
     let mut out: Vec<(usize, f64)> = Vec::new();
     let add_w = |out: &mut Vec<(usize, f64)>, b: usize, w: f64| {
@@ -1972,6 +2488,11 @@ fn mul322(a: &[f64; 6], b: &[f64; 4]) -> [f64; 6] {
 /// The shapes: elements turned outward, edges, flaps, layers, hierarchy,
 /// stiffness and bending (`mjCFlex::Compile`).
 fn finish_shape(m: &mut Model, d: &Data) {
+    // What the flexcomps left in MuJoCo's FCM cache, in their order.
+    let mut fcm_cache = super::flex_fcm::Cache::new();
+    for f in &m.flexes {
+        fcm_cache.extend(f.fcm_cache.iter().cloned());
+    }
     for fi in 0..m.flexes.len() {
         if m.flexes[fi].compiled {
             continue;
@@ -1989,6 +2510,10 @@ fn finish_shape(m: &mut Model, d: &Data) {
             .collect();
         let f = &mut m.flexes[fi];
         let dim = f.dim;
+        // A box-section rod's radius is its minor half-size.
+        if dim == 1 && f.order == 0 && !f.rigid && f.exact.young > 0.0 && f.exact.section == 1 {
+            f.radius = f64::min(f.exact.sectionsize[0], f.exact.sectionsize[1]);
+        }
         let nelem = f.elem.len() / (dim + 1);
         // Tetrahedra with right-handed faces outward.
         if dim == 3 {
@@ -2006,7 +2531,8 @@ fn finish_shape(m: &mut Model, d: &Data) {
         let mut index = std::collections::HashMap::new();
         f.edges.clear();
         f.elemedge.clear();
-        for e in 0..nelem {
+        // (None between particles.)
+        for e in 0..if dim == 0 { 0 } else { nelem } {
             let v = &f.elem[(dim + 1) * e..(dim + 1) * (e + 1)];
             for le in ELEDGE[dim - 1] {
                 let (a, b) = (v[le[0]], v[le[1]]);
@@ -2020,9 +2546,7 @@ fn finish_shape(m: &mut Model, d: &Data) {
         }
         // Cloth flaps (`CreateFlapStencil`): each edge's two opposite
         // vertices.
-        // The stencil keeps the edge's ends in its first triangle's order.
         f.flaps = vec![[-1, -1]; f.edges.len()];
-        let mut flap_edge = f.edges.clone();
         if dim == 2 {
             let mut seen = vec![false; f.edges.len()];
             for e in 0..nelem {
@@ -2032,7 +2556,6 @@ fn finish_shape(m: &mut Model, d: &Data) {
                     let opposite = v[(le[1] + 1) % 3] as i64;
                     if !seen[id] {
                         seen[id] = true;
-                        flap_edge[id] = [v[le[0]], v[le[1]]];
                         f.flaps[id][0] = opposite;
                     } else {
                         f.flaps[id][1] = opposite;
@@ -2046,7 +2569,8 @@ fn finish_shape(m: &mut Model, d: &Data) {
             .map(|e| f.rigid || weld[e[0]] == weld[e[1]])
             .collect();
         // Border, layers and element-vertex pairs (`CreateShellPair`).
-        let (elemlayer, evpair) = shell_pairs(&f.elem, dim, nelem);
+        let (elemlayer, evpair, shell_tri) = shell_pairs(&f.elem, dim, nelem);
+        f.shell_tri = shell_tri;
         f.elemlayer = elemlayer;
         f.evpair = evpair;
         // The active elements' hierarchy (`mjCFlex::CreateBVH`).
@@ -2063,14 +2587,28 @@ fn finish_shape(m: &mut Model, d: &Data) {
                 *n = active[*n as usize] as i32;
             }
         }
-        // Interpolated: the grid's own frame (`ComputeUnrotatedNodePositions`),
+        // Interpolated (volume): the grid's own frame (`ComputeUnrotatedNodePositions`),
         // the vertices' coordinates in its box, each cell's stiffness.
-        if f.order > 0 {
+        if f.order > 0 && !f.shell {
             // A raw flex's empty cells come from its vertices
             // (`ComputeCellEmpty`, volume mode only).
+            // The empty cells and the FCM quadrature come from the vertices
+            // again (`ComputeCellEmpty`, volume mode only): the vertices in
+            // the frame of the grid, the cells dividing the box of the nodes.
             let [cx, cy, cz] = f.cellnum;
-            if !f.exact.raw_bodies.is_empty() && !f.shell && f.cell_empty.is_empty() && cx * cy * cz > 1 {
-                f.cell_empty = cell_empty_of(&pos, &f.elem, dim, f.cellnum);
+            if !f.shell && cx * cy * cz >= 1 {
+                let (r0, node_local) = unrotated_nodes(f, &nodexpos);
+                let vert_local: Vec<V3> = pos.iter().map(|p| mulvecmat(&r0, *p)).collect();
+                let mut minmax = [1e10, 1e10, 1e10, -1e10, -1e10, -1e10];
+                for p in &node_local {
+                    for k in 0..3 {
+                        minmax[k] = f64::min(minmax[k], p[k]);
+                        minmax[k + 3] = f64::max(minmax[k + 3], p[k]);
+                    }
+                }
+                let fcm = super::flex_fcm::cached(&mut fcm_cache, &vert_local, &f.elem, dim, &minmax, f.cellnum, f.order);
+                f.cell_empty = fcm.empty;
+                f.cell_alphas = fcm.alphas;
             }
             interp_rest(f, &nodexpos, &pos);
         }
@@ -2095,10 +2633,27 @@ fn finish_shape(m: &mut Model, d: &Data) {
         f.stiffness.clear();
         f.bending.clear();
         if ex.young > 0.0 && f.order == 0 {
-            f.stiffness = vec![0.0; 21 * nelem];
+            // Per-element stretching stiffness: 21 numbers a triangle, 24
+            // a tetrahedron.
+            if dim > 1 {
+                f.stiffness = vec![0.0; (if dim == 3 { 24 } else { 21 }) * nelem];
+            }
             for t in 0..nelem {
                 let v: Vec<usize> = f.elem[(dim + 1) * t..(dim + 1) * (t + 1)].to_vec();
                 if dim == 2 && f.elastic2d >= 2 && ex.thickness > 0.0 {
+                    let mut shear = None;
+                    if ex.shear > 0.0 {
+                        let uv = [0, 1, 2].map(|i| ex.texcoord[ex.elemtexcoord[3 * t + i]]);
+                        let Some((d1, d2)) = material_frame([0, 1, 2].map(|i| pos[v[i]]), uv) else {
+                            f.error = Some(format!(
+                                "flex {:?}: degenerate triangle or texcoord in element {t}, cannot define the \
+                                 material axes",
+                                f.name
+                            ));
+                            break;
+                        };
+                        shear = Some((ex.shear, d1, d2));
+                    }
                     stiffness_2d(
                         &mut f.stiffness,
                         &pos,
@@ -2107,88 +2662,95 @@ fn finish_shape(m: &mut Model, d: &Data) {
                         ex.young,
                         ex.poisson,
                         ex.thickness,
+                        shear,
                     );
                 } else if dim == 3 {
                     stiffness_3d(&mut f.stiffness, &pos, &v, t, ex.young, ex.poisson);
                 }
             }
-            // Cloth bending, per interior edge (`ComputeBending`).
+            // Cloth bending (`ComputeShellBending`), from the plate's
+            // bending rigidity.
             if dim == 2 && (f.elastic2d == 1 || f.elastic2d == 3) {
-                f.bending = vec![0.0; 17 * f.edges.len()];
-                let mu = ex.young / (2.0 * (1.0 + ex.poisson));
-                for e in 0..f.edges.len() {
-                    let v = [
-                        flap_edge[e][0] as i64,
-                        flap_edge[e][1] as i64,
-                        f.flaps[e][0],
-                        f.flaps[e][1],
-                    ];
-                    bending(
-                        &mut f.bending[17 * e..17 * e + 17],
-                        &pos,
-                        v,
-                        mu,
-                        ex.thickness,
-                    );
+                let rigidity = ex.young * ex.thickness * ex.thickness * ex.thickness
+                    / (12.0 * (1.0 - ex.poisson * ex.poisson));
+                let flaps: Vec<[i64; 4]> = (0..f.edges.len())
+                    .map(|e| [f.edges[e][0] as i64, f.edges[e][1] as i64, f.flaps[e][0], f.flaps[e][1]])
+                    .collect();
+                f.bending = cr1_bending(&pos, &f.elem, &f.elemedge, &flaps, rigidity, ex.poisson);
+                // The thickness goes in a number the stretch metric leaves.
+                if ex.stressyield[1] > 0.0 && !f.stiffness.is_empty() {
+                    f.stiffness[6] = ex.thickness;
                 }
             }
         }
-    }
-}
-
-fn cot(x: &[V3], v0: usize, v1: usize, v2: usize) -> f64 {
-    let e1 = sub(x[v1], x[v0]);
-    let e2 = sub(x[v2], x[v0]);
-    let n = cross(e1, e2);
-    (e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2])
-        / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
-}
-
-fn area(x: &[V3], v: [usize; 3]) -> f64 {
-    let n = cross(sub(x[v[1]], x[v[0]]), sub(x[v[2]], x[v[0]]));
-    (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() / 2.0
-}
-
-/// `ComputeBending`: Wardetzky et al.'s cotangent operator with Garg et
-/// al.'s curved-reference term.
-fn bending(out: &mut [f64], pos: &[V3], v: [i64; 4], mu: f64, thickness: f64) {
-    if v[3] == -1 {
-        return;
-    }
-    let [v0, v1, v2, v3] = v.map(|x| x as usize);
-    let a01 = cot(pos, v0, v1, v2);
-    let a02 = cot(pos, v0, v3, v1);
-    let a03 = cot(pos, v1, v2, v0);
-    let a04 = cot(pos, v1, v0, v3);
-    let c = [a03 + a04, a01 + a02, -(a01 + a03), -(a02 + a04)];
-    let volume = area(pos, [v0, v1, v2]) + area(pos, [v1, v0, v3]);
-    let stiffness = 3.0 * mu * thickness.powf(3.0) / (24.0 * volume);
-    let (p0, p1, p2, p3) = (pos[v0], pos[v1], pos[v2], pos[v3]);
-    let e0 = sub(p1, p0);
-    let e1 = sub(p2, p0);
-    let e2 = sub(p3, p0);
-    let e3 = sub(p2, p1);
-    let e4 = sub(p3, p1);
-    let t0 = [
-        -(a03 * e1[0] + a01 * e3[0]),
-        -(a03 * e1[1] + a01 * e3[1]),
-        -(a03 * e1[2] + a01 * e3[2]),
-    ];
-    let t1 = [
-        -(a04 * e2[0] + a02 * e4[0]),
-        -(a04 * e2[1] + a02 * e4[1]),
-        -(a04 * e2[2] + a02 * e4[2]),
-    ];
-    let d3 = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let sqr = d3(e0, e0);
-    let cos_theta = -d3(t0, t1) / sqr;
-    for i in 0..4 {
-        for j in 0..4 {
-            out[4 * i + j] += c[i] * c[j] * cos_theta * stiffness;
+        // A shell's cage, its elasticity and the vertices' binding.
+        if f.shell && f.order == 1 && f.error.is_none() {
+            cage_rest(f, &nodexpos, &pos);
         }
     }
-    let n = cross(e0, e1);
-    out[16] = d3(n, e2) * (a01 - a03) * (a04 - a02) * stiffness / (sqr * sqr.sqrt());
+}
+
+/// An interpolated shell (`mjCFlex::Compile`, shell mode): the box's
+/// surface quads over the wrapped nodes split into the cage's triangles
+/// (`TriangulateCage`); those stretch as a cloth's elements do (21 numbers
+/// each, a degenerate triangle none) and bend across their edges
+/// (`ComputeShellBending` on the cage); every vertex bound to four nodes
+/// (`BindVerticesToCage`). The nodes rest where they are (`flex_node0`).
+fn cage_rest(f: &mut Flex, nodexpos: &[V3], vertxpos: &[V3]) {
+    let ex = f.exact.clone();
+    let [cx, cy, cz] = f.cellnum;
+    f.node0 = nodexpos.to_vec();
+    f.cell_stiffness.clear();
+    let (_, quads) = super::flex_cage::box_surface_quads(cx + 1, cy + 1, cz + 1);
+    let mut cage = super::flex_cage::triangulate(f.cellnum, nodexpos, &quads);
+    let nctri = cage.elem.len() / 3;
+    f.stiffness.clear();
+    f.bending.clear();
+    if ex.young > 0.0 && ex.thickness > 0.0 {
+        if f.elastic2d & 2 != 0 {
+            f.stiffness = vec![0.0; 21 * nctri];
+            for t in 0..nctri {
+                let v = &cage.elem[3 * t..3 * t + 3];
+                if volume_2d(nodexpos, v).abs() <= MINVAL {
+                    continue;
+                }
+                let shear = if ex.shear > 0.0 { quad_frame(nodexpos, &quads[t / 2]) } else { None };
+                let shear = shear.map(|(d1, d2)| (ex.shear, d1, d2));
+                stiffness_2d(&mut f.stiffness, nodexpos, v, t, ex.young, ex.poisson, ex.thickness, shear);
+                if f.stiffness[21 * t..21 * (t + 1)].iter().any(|k| !k.is_finite()) {
+                    f.stiffness[21 * t..21 * (t + 1)].fill(0.0);
+                }
+            }
+        }
+        if f.elastic2d & 1 != 0 {
+            let rigidity =
+                ex.young * ex.thickness * ex.thickness * ex.thickness / (12.0 * (1.0 - ex.poisson * ex.poisson));
+            let flaps: Vec<[i64; 4]> = (0..cage.edges.len())
+                .map(|e| [cage.edges[e][0] as i64, cage.edges[e][1] as i64, cage.flaps[e][0], cage.flaps[e][1]])
+                .collect();
+            f.bending = cr1_bending(nodexpos, &cage.elem, &cage.elemedge, &flaps, rigidity, ex.poisson);
+            if ex.stressyield[1] > 0.0 {
+                if f.stiffness.is_empty() {
+                    f.stiffness = vec![0.0; 21 * nctri];
+                }
+                f.stiffness[6] = ex.thickness;
+            }
+        }
+    }
+    let (vertnode, vertweight, vertcell) = super::flex_cage::bind_vertices(vertxpos, nodexpos, &cage.elem);
+    cage.vertnode = vertnode;
+    cage.vertweight = vertweight;
+    f.vertcell = vertcell;
+    // (mj_flexCageEdgeLen0)
+    cage.len0 = cage
+        .edges
+        .iter()
+        .map(|e| {
+            let dif = sub(nodexpos[e[0]], nodexpos[e[1]]);
+            (dif[0] * dif[0] + dif[1] * dif[1] + dif[2] * dif[2]).sqrt()
+        })
+        .collect();
+    f.cage = Some(cage);
 }
 
 /// Flex state each step (`mj_flex`): vertex positions, edge lengths, and
@@ -2209,7 +2771,7 @@ pub fn kinematics(m: &Model, d: &mut Data) {
         if f.rigid || f.order > 0 {
             continue;
         }
-        let skip = f.edge_equality == 0
+        let skip = f.edge_equality != 1
             && f.edge_damping == 0.0
             && f.edge_stiffness == 0.0
             && f.damping == 0.0;
@@ -2272,44 +2834,659 @@ pub fn velocity(m: &Model, d: &mut Data) {
     }
 }
 
-/// A force on a vertex, as generalized forces: straight onto a vertex
-/// body's slides, through `mj_applyFT` for a pinned vertex.
-fn apply(m: &Model, d: &Data, fi: usize, v: usize, frc: V3, out: &mut [f64]) {
-    let b = m.flexes[fi].vertbody[v];
-    if m.body_simple[b] != 2 {
-        super::smooth::apply_ft(m, d, frc, [0.0; 3], d.flexvert_xpos[fi][v], b, out);
-    } else {
-        let loc = mat_t_vec(&d.xmat[b], frc);
-        let (adr, num) = (m.bodies[b].dofadr, m.bodies[b].dofnum);
-        for x in 0..num {
-            out[adr + x] += loc[x];
+/// `flexPointMap`, gathering: a generalized vector at a world point on
+/// `body` (`J_p·vec`). A body of slides alone takes its axes from cdof;
+/// any other walks the dofs moving it, as `mj_jac` does.
+fn point_gather(m: &Model, d: &Data, body: usize, point: V3, vec: &[f64]) -> V3 {
+    let w = m.bodies[body].weldid;
+    let wb = &m.bodies[w];
+    let mut res = [0.0; 3];
+    if wb.dofnum == 0 {
+        return res;
+    }
+    let da = wb.dofadr;
+    if m.body_simple[w] == 2 {
+        for j in 0..wb.dofnum {
+            let c = &d.cdof[da + j];
+            for k in 0..3 {
+                res[k] += c[3 + k] * vec[da + j];
+            }
         }
+        return res;
+    }
+    let offset = sub(point, d.subtree_com[wb.rootid]);
+    let mut i = Some(da + wb.dofnum - 1);
+    while let Some(k) = i {
+        let c = &d.cdof[k];
+        let mut column = cross([c[0], c[1], c[2]], offset);
+        column[0] += c[3];
+        column[1] += c[4];
+        column[2] += c[5];
+        for x in 0..3 {
+            res[x] += column[x] * vec[k];
+        }
+        i = m.dofs[k].parent;
+    }
+    res
+}
+
+/// `flexPointMap`, scattering: a world force at a point on `body` added
+/// to generalized forces (`res += scale·J_pᵀ·vec`).
+fn point_scatter(m: &Model, d: &Data, body: usize, point: V3, res: &mut [f64], vec: V3, scale: f64) {
+    let w = m.bodies[body].weldid;
+    let wb = &m.bodies[w];
+    if wb.dofnum == 0 {
+        return;
+    }
+    let da = wb.dofadr;
+    if m.body_simple[w] == 2 {
+        for j in 0..wb.dofnum {
+            let c = &d.cdof[da + j];
+            res[da + j] += scale * dot([c[3], c[4], c[5]], vec);
+        }
+        return;
+    }
+    let offset = sub(point, d.subtree_com[wb.rootid]);
+    let mut i = Some(da + wb.dofnum - 1);
+    while let Some(k) = i {
+        let c = &d.cdof[k];
+        let mut column = cross([c[0], c[1], c[2]], offset);
+        column[0] += c[3];
+        column[1] += c[4];
+        column[2] += c[5];
+        res[k] += scale * dot(column, vec);
+        i = m.dofs[k].parent;
     }
 }
 
-/// `mju_mat2Rot`: the rotation nearest a matrix, refined from `quat` by
-/// Müller et al.'s iteration.
-fn mat2rot(quat: &mut Q4, mat: &[f64; 9]) {
-    let c1 = [mat[0], mat[3], mat[6]];
-    let c2 = [mat[1], mat[4], mat[7]];
-    let c3 = [mat[2], mat[5], mat[8]];
-    for _ in 0..500 {
-        let rot = quat_to_mat(*quat);
-        let r1 = [rot[0], rot[3], rot[6]];
-        let r2 = [rot[1], rot[4], rot[7]];
-        let r3 = [rot[2], rot[5], rot[8]];
-        let mut omega = add(cross(r1, c1), cross(r2, c2));
-        omega = add(omega, cross(r3, c3));
-        let den = (dot(r1, c1) + dot(r2, c2) + dot(r3, c3)).abs() + MINVAL;
-        omega = scl(omega, 1.0 / den);
-        let w = normalize(&mut omega);
-        if w < 1e-9 {
-            break;
-        }
-        let qrot = axis_angle_quat(omega, w);
-        *quat = quat_mul(qrot, *quat);
-        quat_normalize(quat);
+/// `mj_flexGather` for a flex that is not interpolated: a generalized
+/// vector (qvel, say) at each vertex, in world coordinates.
+pub fn gather(m: &Model, d: &Data, fi: usize, vec: &[f64]) -> Vec<V3> {
+    let f = &m.flexes[fi];
+    (0..d.flexvert_xpos[fi].len())
+        .map(|v| point_gather(m, d, f.vertbody[v], d.flexvert_xpos[fi][v], vec))
+        .collect()
+}
+
+/// `mj_flexScatter` for a flex that is not interpolated: world forces on
+/// the vertices added to generalized forces, pin reactions included.
+pub fn scatter(m: &Model, d: &Data, fi: usize, res: &mut [f64], vec: &[V3], scale: f64) {
+    let f = &m.flexes[fi];
+    for (v, frc) in vec.iter().enumerate() {
+        point_scatter(m, d, f.vertbody[v], d.flexvert_xpos[fi][v], res, *frc, scale);
     }
+}
+
+/// `mj_flexNodeGather`: a generalized vector at each node, in world
+/// coordinates.
+pub(super) fn node_gather(m: &Model, d: &Data, fi: usize, nodes: &[V3], vec: &[f64]) -> Vec<V3> {
+    let f = &m.flexes[fi];
+    (0..nodes.len()).map(|i| point_gather(m, d, f.nodebody[i], nodes[i], vec)).collect()
+}
+
+/// `mj_flexNodeScatter`: world forces on the nodes added to generalized
+/// forces.
+fn node_scatter(m: &Model, d: &Data, fi: usize, nodes: &[V3], res: &mut [f64], vec: &[V3], scale: f64) {
+    let f = &m.flexes[fi];
+    for (i, frc) in vec.iter().enumerate() {
+        if frc[0] == 0.0 && frc[1] == 0.0 && frc[2] == 0.0 {
+            continue;
+        }
+        point_scatter(m, d, f.nodebody[i], nodes[i], res, *frc, scale);
+    }
+}
+
+/// `mj_wrapAngle`: an angle brought into [-pi, pi].
+pub(super) fn wrap_angle(a: f64) -> f64 {
+    let pi = std::f64::consts::PI;
+    if a > pi || a < -pi {
+        a - 2.0 * pi * ((a + pi) / (2.0 * pi)).floor()
+    } else {
+        a
+    }
+}
+
+/// `mj_dihedralAngleGrad`: the signed dihedral angle between triangles
+/// (x0, x1, x2) and (x1, x0, x3) across their edge (x0, x1), when asked
+/// for, and its gradient by the four points; nearly collapsed flaps are
+/// held to an altitude a thousandth of the edge. None when degenerate.
+pub fn dihedral_angle_grad(x0: V3, x1: V3, x2: V3, x3: V3, theta: bool) -> Option<(f64, [V3; 4])> {
+    let e0 = sub(x1, x0);
+    let e1 = sub(x2, x0);
+    let e2 = sub(x3, x0);
+    let e3 = sub(x2, x1);
+    let e4 = sub(x3, x1);
+    let n1 = cross(e0, e1);
+    let n2 = cross(e2, e0);
+    let l2 = dot(e0, e0);
+    let n1_sq = dot(n1, n1);
+    let n2_sq = dot(n2, n2);
+    if l2 <= MINVAL * MINVAL || n1_sq <= MINVAL * MINVAL || n2_sq <= MINVAL * MINVAL {
+        return None;
+    }
+    let l = l2.sqrt();
+    let mut th = 0.0;
+    if theta {
+        let n1xn2 = cross(n1, n2);
+        let s = dot(n1xn2, e0) / l;
+        let c = dot(n1, n2);
+        th = s.atan2(c);
+    }
+    let floor = 1e-6 * l2 * l2;
+    let (inv1, inv2);
+    if n1_sq < floor && n1_sq <= n2_sq {
+        inv1 = 1.0 / (l * floor);
+        inv2 = (n1_sq / n2_sq) / (l * floor);
+    } else if n2_sq < floor {
+        inv1 = (n2_sq / n1_sq) / (l * floor);
+        inv2 = 1.0 / (l * floor);
+    } else {
+        inv1 = 1.0 / (l * n1_sq);
+        inv2 = 1.0 / (l * n2_sq);
+    }
+    let u1 = scl(n1, inv1);
+    let u2 = scl(n2, inv2);
+    let c01 = -dot(e0, e3);
+    let c02 = -dot(e0, e4);
+    let c11 = dot(e0, e1);
+    let c12 = dot(e0, e2);
+    let mut grad = [[0.0; 3]; 4];
+    for j in 0..3 {
+        grad[0][j] = c01 * u1[j] + c02 * u2[j];
+        grad[1][j] = c11 * u1[j] + c12 * u2[j];
+        grad[2][j] = -l2 * u1[j];
+        grad[3][j] = -l2 * u2[j];
+    }
+    Some((th, grad))
+}
+
+/// `mj_flexPassiveBend`: a cloth's bending, area-weighted Crouzeix-Raviart
+/// on the dihedral angles: each interior edge's angle (less its rest
+/// value) and rate, each triangle's 3×3 matrix turning its edges' angles
+/// into torques, each torque spread over the edge's four vertices by the
+/// angle's gradient.
+fn passive_bend(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
+    let f = &m.flexes[fi];
+    let cage = f.cage.as_ref();
+    if (cage.is_none() && f.dim != 2) || f.bending.is_empty() {
+        return;
+    }
+    let damp = if damper { f.damping } else { 0.0 };
+    let damper = damp != 0.0;
+    if !spring && !damper {
+        return;
+    }
+    // A shell's cage stands in for the mesh: its nodes, edges, flaps and
+    // triangles.
+    let node_pos = if cage.is_some() { node_xpos(m, d, fi) } else { Vec::new() };
+    let (xpos, fedges, fflaps, felem, felemedge): (&[V3], &[[usize; 2]], &[[i64; 2]], &[usize], &[usize]) = match cage {
+        Some(c) => (&node_pos, &c.edges, &c.flaps, &c.elem, &c.elemedge),
+        None => (&d.flexvert_xpos[fi], &f.edges, &f.flaps, &f.elem, &f.elemedge),
+    };
+    let nvert = xpos.len();
+    let nedge = fedges.len();
+    let nelem = felem.len() / 3;
+    let b = &f.bending;
+    let mbase = &b[nedge..];
+    let yielded = super::flex_plastic::bend_state(f, d, fi);
+    let vvel = if !damper {
+        Vec::new()
+    } else if cage.is_some() {
+        node_gather(m, d, fi, &node_pos, &d.qvel)
+    } else {
+        gather(m, d, fi, &d.qvel)
+    };
+    let mut sp = vec![[0.0; 3]; nvert];
+    let mut dp = vec![[0.0; 3]; nvert];
+    let mut dtheta = vec![0.0; nedge];
+    let mut dtheta_dot = vec![0.0; nedge];
+    let mut tau_spring = vec![0.0; nedge];
+    let mut tau_damp = vec![0.0; nedge];
+    let mut grads = vec![[[0.0; 3]; 4]; nedge];
+    let mut valid = vec![false; nedge];
+    // Angles, rates and gradients per interior edge.
+    for e in 0..nedge {
+        let fl = fflaps[e];
+        if fl[1] == -1 {
+            continue;
+        }
+        let v = [fedges[e][0], fedges[e][1], fl[0] as usize, fl[1] as usize];
+        let Some((theta, grad)) = dihedral_angle_grad(xpos[v[0]], xpos[v[1]], xpos[v[2]], xpos[v[3]], spring)
+        else {
+            continue;
+        };
+        valid[e] = true;
+        grads[e] = grad;
+        if spring {
+            let rest = b[e] + yielded.map_or(0.0, |p| p[e]);
+            dtheta[e] = wrap_angle(theta - rest);
+        }
+        if damper {
+            let mut rate = 0.0;
+            for i in 0..4 {
+                rate += dot(grad[i], vvel[v[i]]);
+            }
+            dtheta_dot[e] = rate;
+        }
+    }
+    // Edge torques, triangle by triangle.
+    for t in 0..nelem {
+        let mt = &mbase[SHELL_BEND_SIZE * t..SHELL_BEND_SIZE * t + 6];
+        let (e0, e1, e2) = (felemedge[3 * t], felemedge[3 * t + 1], felemedge[3 * t + 2]);
+        if spring {
+            let (q0, q1, q2) = (dtheta[e0], dtheta[e1], dtheta[e2]);
+            tau_spring[e0] += mt[0] * q0 + mt[1] * q1 + mt[2] * q2;
+            tau_spring[e1] += mt[1] * q0 + mt[3] * q1 + mt[4] * q2;
+            tau_spring[e2] += mt[2] * q0 + mt[4] * q1 + mt[5] * q2;
+        }
+        if damper {
+            let (r0, r1, r2) = (dtheta_dot[e0], dtheta_dot[e1], dtheta_dot[e2]);
+            tau_damp[e0] += mt[0] * r0 + mt[1] * r1 + mt[2] * r2;
+            tau_damp[e1] += mt[1] * r0 + mt[3] * r1 + mt[4] * r2;
+            tau_damp[e2] += mt[2] * r0 + mt[4] * r1 + mt[5] * r2;
+        }
+    }
+    // Torques onto the four flap vertices.
+    for e in 0..nedge {
+        if !valid[e] {
+            continue;
+        }
+        let fl = fflaps[e];
+        let v = [fedges[e][0], fedges[e][1], fl[0] as usize, fl[1] as usize];
+        let g = &grads[e];
+        if spring && tau_spring[e] != 0.0 {
+            for i in 0..4 {
+                for x in 0..3 {
+                    sp[v[i]][x] += g[i][x] * tau_spring[e];
+                }
+            }
+        }
+        if damper && tau_damp[e] != 0.0 {
+            for i in 0..4 {
+                for x in 0..3 {
+                    dp[v[i]][x] += g[i][x] * tau_damp[e];
+                }
+            }
+        }
+    }
+    if spring {
+        let mut out = std::mem::take(&mut d.qfrc_spring);
+        if cage.is_some() {
+            node_scatter(m, d, fi, &node_pos, &mut out, &sp, -1.0);
+        } else {
+            scatter(m, d, fi, &mut out, &sp, -1.0);
+        }
+        d.qfrc_spring = out;
+    }
+    if damper {
+        let mut out = std::mem::take(&mut d.qfrc_damper);
+        if cage.is_some() {
+            node_scatter(m, d, fi, &node_pos, &mut out, &dp, -damp);
+        } else {
+            scatter(m, d, fi, &mut out, &dp, -damp);
+        }
+        d.qfrc_damper = out;
+    }
+}
+
+/// `mj_stretchEdges`: an element's edges by local vertex, in the order
+/// the compiler's stiffness takes them.
+const STRETCH_EDGES: [[[usize; 2]; 6]; 2] = [
+    [[1, 2], [2, 0], [0, 1], [0, 0], [0, 0], [0, 0]],
+    [[0, 1], [1, 2], [2, 0], [2, 3], [0, 3], [1, 3]],
+];
+
+/// `mj_stretchTension3`, `mj_stretchTension6`: the packed symmetric edge
+/// metric times the edges' elongations.
+pub(super) fn stretch_tension(p: &[f64], s: &[f64; 6], nedge: usize) -> [f64; 6] {
+    let mut t = [0.0; 6];
+    if nedge == 3 {
+        let (s0, s1, s2) = (s[0], s[1], s[2]);
+        t[0] = p[0] * s0 + p[1] * s1 + p[2] * s2;
+        t[1] = p[1] * s0 + p[3] * s1 + p[4] * s2;
+        t[2] = p[2] * s0 + p[4] * s1 + p[5] * s2;
+    } else {
+        let (s0, s1, s2, s3, s4, s5) = (s[0], s[1], s[2], s[3], s[4], s[5]);
+        t[0] = p[0] * s0 + p[1] * s1 + p[2] * s2 + p[3] * s3 + p[4] * s4 + p[5] * s5;
+        t[1] = p[1] * s0 + p[6] * s1 + p[7] * s2 + p[8] * s3 + p[9] * s4 + p[10] * s5;
+        t[2] = p[2] * s0 + p[7] * s1 + p[11] * s2 + p[12] * s3 + p[13] * s4 + p[14] * s5;
+        t[3] = p[3] * s0 + p[8] * s1 + p[12] * s2 + p[15] * s3 + p[16] * s4 + p[17] * s5;
+        t[4] = p[4] * s0 + p[9] * s1 + p[13] * s2 + p[16] * s3 + p[18] * s4 + p[19] * s5;
+        t[5] = p[5] * s0 + p[10] * s1 + p[14] * s2 + p[17] * s3 + p[19] * s4 + p[20] * s5;
+    }
+    t
+}
+
+/// `mj_flexPassiveStretch`: stretch forces from the edges' tensions. With
+/// `s = L² - L0²` per edge, an element's tensions are its metric times
+/// its edges' `s`, each pulling its two vertices along the edge. The
+/// damper (generalized Rayleigh, Kharevych et al.) does the same with
+/// `L² - Lprev²`, factored as `dL·(2L - dL)`, `dL` the edge's velocity
+/// times the timestep, into qfrc_damper.
+fn passive_stretch(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool) {
+    let f = &m.flexes[fi];
+    let cage = f.cage.as_ref();
+    // (`mj_flexHasStiffness`: the first element's record; on a cage any
+    // triangle's)
+    let has = match cage {
+        Some(_) => f.stiffness.chunks_exact(21).any(|k| k[0] != 0.0),
+        None => !f.stiffness.is_empty() && f.stiffness[0] != 0.0,
+    };
+    if !has {
+        return;
+    }
+    let h = m.opt.timestep;
+    let kd = if damper && h > 0.0 { f.damping / h } else { 0.0 };
+    if !spring && kd == 0.0 {
+        return;
+    }
+    let dim = if cage.is_some() { 2 } else { f.dim };
+    let (nedge, nvert, stride) = if dim == 2 { (3, 3, 21) } else { (6, 4, 24) };
+    let edges = &STRETCH_EDGES[dim - 2];
+    let k = &f.stiffness;
+    let yielded = super::flex_plastic::stretch_state(f, d, fi);
+    // A shell's cage stands in for the mesh: its nodes and triangles, its
+    // edges' lengths and rates measured here, their rest lengths from
+    // `flex_node0`.
+    let node_pos = if cage.is_some() { node_xpos(m, d, fi) } else { Vec::new() };
+    let (mut cage_len, mut cage_vel) = (Vec::new(), Vec::new());
+    if let Some(c) = cage {
+        let vvel = if kd != 0.0 { node_gather(m, d, fi, &node_pos, &d.qvel) } else { Vec::new() };
+        for e in &c.edges {
+            let (n0, n1) = (e[0], e[1]);
+            let dif = sub(node_pos[n1], node_pos[n0]);
+            let len = (dif[0] * dif[0] + dif[1] * dif[1] + dif[2] * dif[2]).sqrt();
+            cage_len.push(len);
+            if kd != 0.0 {
+                let dv = sub(vvel[n1], vvel[n0]);
+                cage_vel.push(if len > MINVAL { dot(dif, dv) / len } else { 0.0 });
+            }
+        }
+    }
+    let (xpos, felem, felemedge, deformed, velocity, reference): (&[V3], &[usize], &[usize], &[f64], &[f64], &[f64]) =
+        match cage {
+            Some(c) => (&node_pos, &c.elem, &c.elemedge, &cage_len, &cage_vel, &c.len0),
+            None => (
+                &d.flexvert_xpos[fi],
+                &f.elem,
+                &f.elemedge,
+                &d.flexedge_length[fi],
+                &d.flexedge_velocity[fi],
+                &f.edge_length0,
+            ),
+        };
+    let n = deformed.len();
+    let mut frc = vec![[0.0; 3]; xpos.len()];
+    let mut dmp = vec![[0.0; 3]; xpos.len()];
+    // Per edge, once: the squared-length difference and the damper's
+    // elongation.
+    let snh = f.neo_hookean();
+    let mut edge_dsq = vec![0.0; n];
+    let mut edge_damp = vec![0.0; n];
+    if spring {
+        for e in 0..n {
+            let (def, r) = (deformed[e], reference[e]);
+            edge_dsq[e] = def * def - r * r;
+        }
+    }
+    if kd != 0.0 && !snh {
+        for e in 0..n {
+            let dl = velocity[e] * h;
+            edge_damp[e] = dl * (2.0 * deformed[e] - dl) * kd;
+        }
+    }
+    let force = |out: &mut [V3], vert: &[usize], tension: &[f64; 6], edgevec: &[[f64; 3]; 6]| {
+        for e in 0..nedge {
+            for i in 0..2 {
+                for x in 0..3 {
+                    let gradient = if i == 0 { edgevec[e][x] } else { -edgevec[e][x] };
+                    out[vert[edges[e][i]]][x] -= tension[e] * gradient;
+                }
+            }
+        }
+    };
+    for t in 0..felem.len() / (dim + 1) {
+        let vert = &felem[(dim + 1) * t..(dim + 1) * t + nvert];
+        let te = &felemedge[nedge * t..nedge * (t + 1)];
+        let packed = &k[stride * t..stride * (t + 1)];
+        let mut edgevec = [[0.0; 3]; 6];
+        for e in 0..nedge {
+            for x in 0..3 {
+                edgevec[e][x] = xpos[vert[edges[e][0]]][x] - xpos[vert[edges[e][1]]][x];
+            }
+        }
+        if spring {
+            let mut elongation = [0.0; 6];
+            for e in 0..nedge {
+                elongation[e] = edge_dsq[te[e]];
+                if let Some(p) = yielded {
+                    elongation[e] -= p[nedge * t + e];
+                }
+            }
+            let mut tension = stretch_tension(packed, &elongation, nedge);
+            if snh {
+                super::snh::cubic(&mut tension, &elongation, packed[21]);
+                let (ratio, grad) = super::snh::volume(&edgevec, packed);
+                let pressure = 2.0 * packed[22] * (ratio - 1.0);
+                force(&mut frc, vert, &tension, &edgevec);
+                for v in 0..4 {
+                    frc[vert[v]] = add_scl(frc[vert[v]], grad[v], -pressure);
+                }
+            } else {
+                force(&mut frc, vert, &tension, &edgevec);
+            }
+        }
+        if kd != 0.0 && !snh {
+            let mut elongation = [0.0; 6];
+            for e in 0..nedge {
+                elongation[e] = edge_damp[te[e]];
+            }
+            let tension = stretch_tension(packed, &elongation, nedge);
+            force(&mut dmp, vert, &tension, &edgevec);
+        }
+    }
+    // A neo-Hookean solid's damper is its projected Hessian's, so it never
+    // adds energy.
+    if snh && kd != 0.0 {
+        let vel = gather(m, d, fi, &d.qvel);
+        super::efm_flex::stretch_mul(d, f, fi, &mut dmp, &vel, -f.damping);
+    }
+    if spring {
+        let mut out = std::mem::take(&mut d.qfrc_spring);
+        if cage.is_some() {
+            node_scatter(m, d, fi, &node_pos, &mut out, &frc, 1.0);
+        } else {
+            scatter(m, d, fi, &mut out, &frc, 1.0);
+        }
+        d.qfrc_spring = out;
+    }
+    if kd != 0.0 {
+        let mut out = std::mem::take(&mut d.qfrc_damper);
+        if cage.is_some() {
+            node_scatter(m, d, fi, &node_pos, &mut out, &dmp, 1.0);
+        } else {
+            scatter(m, d, fi, &mut out, &dmp, 1.0);
+        }
+        d.qfrc_damper = out;
+    }
+}
+
+/// `mju_mat2Rot`: the rotation nearest a matrix, refined from `quat`
+/// (Müller et al.'s iteration, with exact Riemannian Newton steps on SO(3)
+/// where `tr(S)·I − S` is positive definite).
+fn mat2rot(quat: &mut Q4, mat: &[f64; 9]) {
+    const ROT_EPS: f64 = 1e-9;
+    const MAX_NEWTON_ANGLE: f64 = 1.5;
+    const TAYLOR_ANGLE: f64 = 0.2;
+    const EIG_EPS: f64 = 1e-9;
+    // mat2Rot_mulQuatNorm: q times (r0, r1, r2, r3), normalised.
+    fn mul_quat_norm(q: &mut Q4, r0: f64, r1: f64, r2: f64, r3: f64) {
+        let n0 = q[0] * r0 - q[1] * r1 - q[2] * r2 - q[3] * r3;
+        let n1 = q[0] * r1 + q[1] * r0 + q[2] * r3 - q[3] * r2;
+        let n2 = q[0] * r2 - q[1] * r3 + q[2] * r0 + q[3] * r1;
+        let n3 = q[0] * r3 + q[1] * r2 - q[2] * r1 + q[3] * r0;
+        let inv = 1.0 / (n0 * n0 + n1 * n1 + n2 * n2 + n3 * n3).sqrt();
+        *q = [n0 * inv, n1 * inv, n2 * inv, n3 * inv];
+    }
+    // mat2Rot_solveSPD3: (tr(S)·I − S)·w = g by the adjugate, if positive definite.
+    fn solve_spd3(s: &[f64; 6], g: &[f64; 3], eps: f64) -> Option<[f64; 3]> {
+        let (h00, h11, h22) = (s[1] + s[2], s[0] + s[2], s[0] + s[1]);
+        let (h01, h02, h12) = (-s[3], -s[4], -s[5]);
+        let c00 = h11 * h22 - h12 * h12;
+        let c01 = h02 * h12 - h01 * h22;
+        let c02 = h01 * h12 - h02 * h11;
+        let det = h00 * c00 + h01 * c01 + h02 * c02;
+        let scale = s[0].abs() + s[1].abs() + s[2].abs() + MINVAL;
+        let tol = eps * scale;
+        let tol2 = tol * scale;
+        let tol3 = tol2 * scale;
+        if !(h00 > tol && (h00 * h11 - h01 * h01) > tol2 && det > tol3) {
+            return None;
+        }
+        let c11 = h00 * h22 - h02 * h02;
+        let c12 = h01 * h02 - h00 * h12;
+        let c22 = h00 * h11 - h01 * h01;
+        let inv_det = 1.0 / det;
+        Some([
+            (c00 * g[0] + c01 * g[1] + c02 * g[2]) * inv_det,
+            (c01 * g[0] + c11 * g[1] + c12 * g[2]) * inv_det,
+            (c02 * g[0] + c12 * g[1] + c22 * g[2]) * inv_det,
+        ])
+    }
+    let mut q = *quat;
+    let m = mat;
+    let qn = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if qn < MINVAL {
+        q = [1.0, 0.0, 0.0, 0.0];
+    } else {
+        let inv = 1.0 / qn;
+        q = [q[0] * inv, q[1] * inv, q[2] * inv, q[3] * inv];
+    }
+    for _ in 0..500 {
+        // mat2Rot_quat2Mat
+        let (q00, q01, q02, q03) = (q[0] * q[0], q[0] * q[1], q[0] * q[2], q[0] * q[3]);
+        let (q11, q12, q13) = (q[1] * q[1], q[1] * q[2], q[1] * q[3]);
+        let (q22, q23, q33) = (q[2] * q[2], q[2] * q[3], q[3] * q[3]);
+        let r = [
+            q00 + q11 - q22 - q33,
+            2.0 * (q12 - q03),
+            2.0 * (q13 + q02),
+            2.0 * (q12 + q03),
+            q00 - q11 + q22 - q33,
+            2.0 * (q23 - q01),
+            2.0 * (q13 - q02),
+            2.0 * (q23 + q01),
+            q00 - q11 - q22 + q33,
+        ];
+        // A = R' M
+        let mut a = [0.0; 9];
+        for i in 0..3 {
+            for j in 0..3 {
+                a[3 * i + j] = r[i] * m[j] + r[3 + i] * m[3 + j] + r[6 + i] * m[6 + j];
+            }
+        }
+        // the body-frame gradient skew(A) and the symmetric part S
+        let g = [a[7] - a[5], a[2] - a[6], a[3] - a[1]];
+        let sy = [a[0], a[4], a[8], 0.5 * (a[1] + a[3]), 0.5 * (a[2] + a[6]), 0.5 * (a[5] + a[7])];
+        let trace = sy[0] + sy[1] + sy[2];
+        let inv_tr = 1.0 / (trace.abs() + MINVAL);
+        let mut w;
+        let mut w2;
+        if let Some(ws) = solve_spd3(&sy, &g, ROT_EPS) {
+            w = ws;
+            w2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+            if w2 < ROT_EPS * ROT_EPS {
+                // polish with the Newton step already at hand
+                if w2 > 0.0 {
+                    mul_quat_norm(&mut q, 1.0, 0.5 * w[0], 0.5 * w[1], 0.5 * w[2]);
+                }
+                break;
+            }
+            if w2 > MAX_NEWTON_ANGLE * MAX_NEWTON_ANGLE {
+                w = [g[0] * inv_tr, g[1] * inv_tr, g[2] * inv_tr];
+                w2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+            }
+        } else {
+            w = [g[0] * inv_tr, g[1] * inv_tr, g[2] * inv_tr];
+            w2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+            if w2 < ROT_EPS * ROT_EPS {
+                let sym = [sy[0], sy[3], sy[4], sy[3], sy[1], sy[5], sy[4], sy[5], sy[2]];
+                let (eigval, eq) = eig3(&sym);
+                let eigvec = quat_to_mat(eq);
+                let e0 = eigval[0];
+                if e0 <= trace + EIG_EPS * (e0.abs() + trace.abs() + MINVAL) {
+                    break;
+                }
+                // a stationary point (minimum or saddle): half a turn about S's top eigenvector
+                mul_quat_norm(&mut q, 0.0, eigvec[0], eigvec[3], eigvec[6]);
+                continue;
+            }
+        }
+        // the body-frame quaternion update (degree-6 Taylor for small angles)
+        let (cw, sw);
+        if w2 < TAYLOR_ANGLE * TAYLOR_ANGLE {
+            cw = 1.0 - w2 * (0.125 - w2 * ((1.0 / 384.0) - w2 * (1.0 / 46080.0)));
+            sw = 0.5 - w2 * ((1.0 / 48.0) - w2 * ((1.0 / 3840.0) - w2 * (1.0 / 645120.0)));
+        } else {
+            let wn = w2.sqrt();
+            cw = (0.5 * wn).cos();
+            sw = (0.5 * wn).sin() / wn;
+        }
+        mul_quat_norm(&mut q, cw, w[0] * sw, w[1] * sw, w[2] * sw);
+    }
+    *quat = q;
+}
+
+/// `flexInterpRotation` as `mju_flexGatherCellState` calls it: the
+/// corotation of a cell from its deformation gradient at the centre, each
+/// column divided by the cell's rest extent `dref` along it.
+pub(super) fn cell_rotation(order: usize, xc: &[V3], dref: V3) -> Q4 {
+    let mut mat = def_gradient([0.5; 3], xc, order);
+    for col in 0..3 {
+        if dref[col] > MINVAL {
+            let inv = 1.0 / dref[col];
+            mat[col] *= inv;
+            mat[3 + col] *= inv;
+            mat[6 + col] *= inv;
+        }
+    }
+    let mut quat = [1.0, 0.0, 0.0, 0.0];
+    mat2rot(&mut quat, &mat);
+    quat_neg(quat)
+}
+
+/// `mju_defGradient`: the gradient at unit coordinates `p` of what the
+/// nodes' values `xc` interpolate.
+pub(super) fn def_gradient(p: V3, xc: &[V3], order: usize) -> [f64; 9] {
+    let mut mat = [0.0; 9];
+    let mut idx = 0;
+    for i in 0..=order {
+        for j in 0..=order {
+            for kk in 0..=order {
+                let g = [
+                    dphi(p[0], i, order) * phi(p[1], j, order) * phi(p[2], kk, order),
+                    phi(p[0], i, order) * dphi(p[1], j, order) * phi(p[2], kk, order),
+                    phi(p[0], i, order) * phi(p[1], j, order) * dphi(p[2], kk, order),
+                ];
+                for r in 0..3 {
+                    for c in 0..3 {
+                        mat[3 * r + c] += xc[idx][r] * g[c];
+                    }
+                }
+                idx += 1;
+            }
+        }
+    }
+    mat
+}
+
+/// A cell's rest extent: its last corner's `flex_node0` less its first's.
+pub(super) fn cell_dref(f: &Flex, ci: usize, cj: usize, ck: usize) -> V3 {
+    let o = f.order;
+    let (ny, nz) = (f.cellnum[1] * o + 1, f.cellnum[2] * o + 1);
+    let g0 = (ci * o) * ny * nz + (cj * o) * nz + ck * o;
+    let g1 = ((ci + 1) * o) * ny * nz + ((cj + 1) * o) * nz + (ck + 1) * o;
+    sub(f.node0[g1], f.node0[g0])
 }
 
 /// An interpolated flex's elastic forces (`mj_flexPassiveInterp`, volume):
@@ -2349,30 +3526,8 @@ fn passive_interp(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool
                 }
             }
             let xc: Vec<V3> = gidx.iter().map(|&g| xpos_g[g]).collect();
-            // The deformation gradient at the centre (`mju_defGradient`).
-            let p = [0.5; 3];
-            let mut mat = [0.0; 9];
-            let mut idx = 0;
-            for i in 0..=order {
-                for j in 0..=order {
-                    for kk in 0..=order {
-                        let g = [
-                            dphi(p[0], i, order) * phi(p[1], j, order) * phi(p[2], kk, order),
-                            phi(p[0], i, order) * dphi(p[1], j, order) * phi(p[2], kk, order),
-                            phi(p[0], i, order) * phi(p[1], j, order) * dphi(p[2], kk, order),
-                        ];
-                        for r in 0..3 {
-                            for c in 0..3 {
-                                mat[3 * r + c] += xc[idx][r] * g[c];
-                            }
-                        }
-                        idx += 1;
-                    }
-                }
-            }
-            let mut quat = [1.0, 0.0, 0.0, 0.0];
-            mat2rot(&mut quat, &mat);
-            (gidx, quat_neg(quat))
+            let quat = cell_rotation(order, &xc, cell_dref(f, ci, cj, ck));
+            (gidx, quat)
         };
         let xc: Vec<V3> = gidx.iter().map(|&g| xpos_g[g]).collect();
         let n3 = 3 * npe;
@@ -2385,6 +3540,17 @@ fn passive_interp(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool
             for c in 0..3 {
                 displ[3 * n + c] = x[c] + x0[c] * -1.0;
                 vel[3 * n + c] = v[c];
+            }
+        }
+        // Less what has yielded, about the cell's first node.
+        if f.plastic_mode != 0 {
+            let sp = &d.rod_state[fi][6 * fe..6 * fe + 6];
+            let first = f.node0[gidx[0]];
+            for n in 0..npe {
+                let dx = sub(f.node0[gidx[n]], first);
+                displ[3 * n] -= sp[0] * dx[0] + sp[3] * dx[1] / 2.0 + sp[4] * dx[2] / 2.0;
+                displ[3 * n + 1] -= sp[3] * dx[0] / 2.0 + sp[1] * dx[1] + sp[5] * dx[2] / 2.0;
+                displ[3 * n + 2] -= sp[4] * dx[0] / 2.0 + sp[5] * dx[1] / 2.0 + sp[2] * dx[2];
             }
         }
         let back = quat_neg(quat);
@@ -2410,7 +3576,9 @@ fn passive_interp(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool
     for i in 0..nnode {
         dmp_g[i] = scl(dmp_g[i], damping);
         let b = f.nodebody[i];
-        if m.bodies[b].dofnum > 0 && f.node[i] == [0.0; 3] {
+        // A node at its own body's origin, on three slides nothing carries;
+        // any other's force reaches the dofs above too.
+        if m.bodies[b].dofnum == 3 && super::efm_flex::body_simple(m, b) && f.node[i] == [0.0; 3] {
             let adr = m.bodies[b].dofadr;
             if spring {
                 let l = mat_t_vec(&d.xmat[b], frc_g[i]);
@@ -2437,273 +3605,25 @@ fn passive_interp(m: &Model, d: &mut Data, fi: usize, spring: bool, damper: bool
     d.qfrc_damper = dm;
 }
 
-/// An interpolated shell's bending (`mj_flexPassiveBendInterp`): at each
-/// edge between face quads, the jump in unit normal against its rest
-/// jump (turned by the two faces' average corotation), pushed back onto
-/// both faces' nodes. (MuJoCo has no bending damping for shells.)
-fn shell_bend(m: &Model, d: &mut Data, fi: usize, spring: bool) {
-    let f = &m.flexes[fi];
-    let b = &f.shell_bending;
-    if b.is_empty() || b[0] == 0.0 {
-        return;
-    }
-    let nedge = b[0] as usize;
-    let order = f.order;
-    let [cx, cy, cz] = f.cellnum;
-    let nfaces = 2 * (cy * cz + cx * cz + cx * cy);
-    let (xpos_g, _) = node_state(m, d, fi, false);
-    let nnode = f.nodebody.len();
-    let mut frc_g = vec![[0.0; 3]; nnode];
-    let faces: Vec<(Vec<usize>, Vec<V3>, Q4)> = (0..nfaces)
-        .map(|fe| {
-            let (g, axes) = face_nodes(order, f.cellnum, fe);
-            let x: Vec<V3> = g.iter().map(|&k| xpos_g[k]).collect();
-            let q = face_rotation(order, &x, axes);
-            (g, x, q)
-        })
-        .collect();
-    let dphi2 = |s0: f64, l0: usize, s1: f64, l1: usize, dir: usize| {
-        if dir == 0 {
-            dphi(s0, l0, order) * phi(s1, l1, order)
-        } else {
-            phi(s0, l0, order) * dphi(s1, l1, order)
-        }
-    };
-    for e in 0..nedge {
-        let ed = &b[1 + 10 * e..1 + 10 * (e + 1)];
-        let (fa, fb) = (ed[0] as usize, ed[1] as usize);
-        let (la, lb) = ([ed[2], ed[3]], [ed[4], ed[5]]);
-        let stiffness = ed[6];
-        let dn0 = [ed[7], ed[8], ed[9]];
-        if stiffness == 0.0 {
-            continue;
-        }
-        let (ga, xa, mut qa) = (&faces[fa].0, &faces[fa].1, faces[fa].2);
-        let (gb, xb, mut qb) = (&faces[fb].0, &faces[fb].1, faces[fb].2);
-        let (mut na, t1a, t2a) = face_frame(order, xa, la);
-        let (mut nb, t1b, t2b) = face_frame(order, xb, lb);
-        let (lna, lnb) = (norm(na), norm(nb));
-        if lna < MINVAL || lnb < MINVAL {
-            continue;
-        }
-        let (ia, ib) = (1.0 / lna, 1.0 / lnb);
-        na = [na[0] * ia, na[1] * ia, na[2] * ia];
-        nb = [nb[0] * ib, nb[1] * ib, nb[2] * ib];
-        if mj_dot(&qa, &qb, 4) < 0.0 {
-            qb = qb.map(|x| x * -1.0);
-        }
-        let _ = &mut qa;
-        let mut qavg = [qa[0] + qb[0], qa[1] + qb[1], qa[2] + qb[2], qa[3] + qb[3]];
-        // `mju_normalize`.
-        let nq = mj_dot(&qavg, &qavg, 4).sqrt();
-        if nq < MINVAL {
-            qavg = [1.0, 0.0, 0.0, 0.0];
-        } else {
-            let inv = 1.0 / nq;
-            qavg = qavg.map(|x| x * inv);
-        }
-        let qavg = quat_neg(qavg);
-        let dn0r = rot_vec_quat(dn0, qavg);
-        let mut r = sub(na, nb);
-        r[0] -= dn0r[0];
-        r[1] -= dn0r[1];
-        r[2] -= dn0r[2];
-        if !spring {
-            continue;
-        }
-        let da = dot(na, r);
-        let wa = [(r[0] - na[0] * da) * ia, (r[1] - na[1] * da) * ia, (r[2] - na[2] * da) * ia];
-        let db = dot(nb, r);
-        let wb = [(r[0] - nb[0] * db) * ib, (r[1] - nb[1] * db) * ib, (r[2] - nb[2] * db) * ib];
-        let (wat2, wat1) = (cross(wa, t2a), cross(wa, t1a));
-        let (wbt2, wbt1) = (cross(wb, t2b), cross(wb, t1b));
-        let mut idx = 0;
-        for l0 in 0..=order {
-            for l1 in 0..=order {
-                let g0 = dphi2(la[0], l0, la[1], l1, 0);
-                let g1 = dphi2(la[0], l0, la[1], l1, 1);
-                let gi = ga[idx];
-                for j in 0..3 {
-                    frc_g[gi][j] += stiffness * (g0 * wat2[j] - g1 * wat1[j]);
-                }
-                idx += 1;
-            }
-        }
-        idx = 0;
-        for l0 in 0..=order {
-            for l1 in 0..=order {
-                let g0 = dphi2(lb[0], l0, lb[1], l1, 0);
-                let g1 = dphi2(lb[0], l0, lb[1], l1, 1);
-                let gi = gb[idx];
-                for j in 0..3 {
-                    frc_g[gi][j] -= stiffness * (g0 * wbt2[j] - g1 * wbt1[j]);
-                }
-                idx += 1;
-            }
-        }
-    }
-    let mut sp = std::mem::take(&mut d.qfrc_spring);
-    for i in 0..nnode {
-        let bd = f.nodebody[i];
-        if m.bodies[bd].dofnum > 0 && f.node[i] == [0.0; 3] {
-            let l = mat_t_vec(&d.xmat[bd], frc_g[i]);
-            let adr = m.bodies[bd].dofadr;
-            for c in 0..3 {
-                sp[adr + c] += l[c];
-            }
-        } else {
-            super::smooth::apply_ft(m, d, frc_g[i], [0.0; 3], xpos_g[i], bd, &mut sp);
-        }
-    }
-    d.qfrc_spring = sp;
-}
-
 /// Passive forces (`mj_springdamper`'s flex parts): bending and stretch
 /// for elastic elements, then edge springs and dampers.
 pub fn passive(m: &Model, d: &mut Data, spring: bool, damper: bool) {
-    let h = m.opt.timestep;
     for fi in 0..m.flexes.len() {
         let f = &m.flexes[fi];
+        // A rod's bending and twist (`mj_flexPassiveBend1D`).
+        if f.dim == 1 && !f.rigid && f.order == 0 {
+            super::rod::passive(m, d, fi, spring, damper);
+        }
         if f.dim == 1 || f.rigid {
             continue;
         }
-        if f.order > 0 {
+        if f.order > 0 && !f.shell {
             passive_interp(m, d, fi, spring, damper);
-            if f.shell {
-                shell_bend(m, d, fi, spring);
-            }
             continue;
         }
-        // Bending (`mj_flexPassiveBend`).
-        if f.dim == 2 && !f.bending.is_empty() {
-            let xpos = &d.flexvert_xpos[fi];
-            let b = &f.bending;
-            for (e, ed) in f.edges.iter().enumerate() {
-                let fl = f.flaps[e];
-                if fl[1] == -1 {
-                    continue;
-                }
-                let v = [ed[0], ed[1], fl[0] as usize, fl[1] as usize];
-                let edv = [
-                    sub(xpos[v[1]], xpos[v[0]]),
-                    sub(xpos[v[2]], xpos[v[0]]),
-                    sub(xpos[v[3]], xpos[v[0]]),
-                ];
-                let mut frc = [[0.0; 3]; 4];
-                frc[1] = cross(edv[1], edv[2]);
-                frc[2] = cross(edv[2], edv[0]);
-                frc[3] = cross(edv[0], edv[1]);
-                for k in 0..3 {
-                    frc[0][k] = -(frc[1][k] + frc[2][k] + frc[3][k]);
-                }
-                let mut vel = [[0.0; 3]; 4];
-                let mut free = [false; 4];
-                for i in 0..4 {
-                    let bid = f.vertbody[v[i]];
-                    free[i] = m.bodies[bid].dofnum == 3;
-                    if free[i] {
-                        let a = m.bodies[bid].dofadr;
-                        vel[i] = [d.qvel[a], d.qvel[a + 1], d.qvel[a + 2]];
-                    }
-                }
-                let mut sp = [0.0; 12];
-                let mut dp = [0.0; 12];
-                for i in 0..4 {
-                    for x in 0..3 {
-                        for j in 0..4 {
-                            if spring {
-                                sp[3 * i + x] += b[17 * e + 4 * i + j] * xpos[v[j]][x];
-                            }
-                            if damper {
-                                dp[3 * i + x] += b[17 * e + 4 * i + j] * vel[j][x];
-                            }
-                        }
-                        if spring {
-                            sp[3 * i + x] += b[17 * e + 16] * frc[i][x];
-                        }
-                    }
-                }
-                for i in 0..4 {
-                    if !free[i] {
-                        continue;
-                    }
-                    let bi = f.vertbody[v[i]];
-                    let adr = m.bodies[bi].dofadr;
-                    let sl = mat_t_vec(&d.xmat[bi], [sp[3 * i], sp[3 * i + 1], sp[3 * i + 2]]);
-                    let dl = mat_t_vec(&d.xmat[bi], [dp[3 * i], dp[3 * i + 1], dp[3 * i + 2]]);
-                    for x in 0..3 {
-                        if spring {
-                            d.qfrc_spring[adr + x] -= sl[x];
-                        }
-                        if damper {
-                            d.qfrc_damper[adr + x] -= dl[x] * f.damping;
-                        }
-                    }
-                }
-            }
-        }
-        // Stretch (`mj_flexPassiveStretch`).
-        if !f.stiffness.is_empty() && f.stiffness[0] != 0.0 && spring {
-            const EDGES: [[[usize; 2]; 6]; 2] = [
-                [[1, 2], [2, 0], [0, 1], [0, 0], [0, 0], [0, 0]],
-                [[0, 1], [1, 2], [2, 0], [2, 3], [0, 3], [1, 3]],
-            ];
-            let dim = f.dim;
-            let (nedge, nvert) = if dim == 2 { (3, 3) } else { (6, 4) };
-            let edges = &EDGES[dim - 2];
-            let k = &f.stiffness;
-            let kd = if h > 0.0 { f.damping / h } else { 0.0 };
-            let xpos = &d.flexvert_xpos[fi];
-            let mut qfrc = vec![[0.0; 3]; f.vertbody.len()];
-            for t in 0..f.elem.len() / (dim + 1) {
-                let vert = &f.elem[(dim + 1) * t..(dim + 1) * (t + 1)];
-                let mut grad = [[[0.0; 3]; 2]; 6];
-                for e in 0..nedge {
-                    for c in 0..3 {
-                        grad[e][0][c] = xpos[vert[edges[e][0]]][c] - xpos[vert[edges[e][1]]][c];
-                        grad[e][1][c] = xpos[vert[edges[e][1]]][c] - xpos[vert[edges[e][0]]][c];
-                    }
-                }
-                let mut elong = [0.0; 6];
-                for e in 0..nedge {
-                    let idx = f.elemedge[t * nedge + e];
-                    let def = d.flexedge_length[fi][idx];
-                    let prev = def - d.flexedge_velocity[fi][idx] * h;
-                    let r = f.edge_length0[idx];
-                    elong[e] = def * def - r * r + (def * def - prev * prev) * kd;
-                }
-                let mut metric = [0.0; 36];
-                let mut id = 0;
-                for a in 0..nedge {
-                    for b in a..nedge {
-                        metric[nedge * a + b] = k[21 * t + id];
-                        metric[nedge * b + a] = k[21 * t + id];
-                        id += 1;
-                    }
-                }
-                let mut force = [0.0; 12];
-                for a in 0..nedge {
-                    for b in 0..nedge {
-                        for i in 0..2 {
-                            for x in 0..3 {
-                                force[3 * edges[b][i] + x] -=
-                                    elong[a] * grad[b][i][x] * metric[nedge * a + b];
-                            }
-                        }
-                    }
-                }
-                for i in 0..nvert {
-                    for x in 0..3 {
-                        qfrc[vert[i]][x] += force[3 * i + x];
-                    }
-                }
-            }
-            let mut out = std::mem::take(&mut d.qfrc_spring);
-            for (v, frc) in qfrc.iter().enumerate() {
-                apply(m, d, fi, v, *frc, &mut out);
-            }
-            d.qfrc_spring = out;
-        }
+        // A cloth, a solid or a shell's cage: bending, then stretch.
+        passive_bend(m, d, fi, spring, damper);
+        passive_stretch(m, d, fi, spring, damper);
     }
     // Edge springs and dampers.
     let nv = m.nv;
@@ -2753,24 +3673,60 @@ pub fn set_const(m: &mut Model, d: &Data, minv_row: &dyn Fn(&[f64]) -> f64) {
     }
 }
 
+/// A quantity of an interpolated flex's nodes at its vertices
+/// (`mj_flexInterpVert`).
+pub fn interp_vert(f: &Flex, nodes: &[V3]) -> Vec<V3> {
+    // A shell: each vertex from its four cage nodes.
+    if let Some(cage) = &f.cage {
+        return (0..cage.vertnode.len())
+            .map(|v| {
+                let (ni, w) = (&cage.vertnode[v], &cage.vertweight[v]);
+                let (x0, x1, x2, x3) = (nodes[ni[0]], nodes[ni[1]], nodes[ni[2]], nodes[ni[3]]);
+                [0, 1, 2].map(|k| w[0] * x0[k] + w[1] * x1[k] + w[2] * x2[k] + w[3] * x3[k])
+            })
+            .collect();
+    }
+    f.vert0
+        .iter()
+        .enumerate()
+        .map(|(vi, c)| {
+            let (local, idx) = cell_lookup(*c, f.cellnum, f.order, Some(vertcell_of(f, vi, *c)));
+            let basis = basis_array(local, f.order);
+            let mut res = [0.0; 3];
+            for (j, &n) in idx.iter().enumerate() {
+                res = add_scl(res, nodes[n], basis[j]);
+            }
+            res
+        })
+        .collect()
+}
+
+/// The nodes a vertex of an interpolated flex moves with, and their weights
+/// (`mj_flexVertWeights`): zeros left out, a node met twice summed.
+pub fn vert_weights(f: &Flex, v: usize) -> Vec<(usize, f64)> {
+    let (idx, w) = match &f.cage {
+        Some(cage) => (cage.vertnode[v].to_vec(), cage.vertweight[v].to_vec()),
+        None => {
+            let c = f.vert0[v];
+            let (local, idx) = cell_lookup(c, f.cellnum, f.order, Some(vertcell_of(f, v, c)));
+            (idx, basis_array(local, f.order))
+        }
+    };
+    let mut out: Vec<(usize, f64)> = Vec::with_capacity(idx.len());
+    for (n, w) in idx.into_iter().zip(w).filter(|x| x.1 != 0.0) {
+        match out.iter_mut().find(|e| e.0 == n) {
+            Some(e) => e.1 += w,
+            None => out.push((n, w)),
+        }
+    }
+    out
+}
+
 /// The vertices' world positions.
 pub fn vert_xpos(m: &Model, d: &Data, fi: usize) -> Vec<V3> {
     let f = &m.flexes[fi];
-    if f.order > 0 && !f.vert0.is_empty() {
-        let nodes = node_state(m, d, fi, false).0;
-        return f
-            .vert0
-            .iter()
-            .map(|c| {
-                let (local, idx) = cell_lookup(*c, f.cellnum, f.order);
-                let basis = basis_array(local, f.order);
-                let mut res = [0.0; 3];
-                for (j, &n) in idx.iter().enumerate() {
-                    res = add_scl(res, nodes[n], basis[j]);
-                }
-                res
-            })
-            .collect();
+    if f.cage.is_some() || (f.order > 0 && !f.shell && !f.vert0.is_empty()) {
+        return interp_vert(f, &node_xpos(m, d, fi));
     }
     (0..f.vertbody.len())
         .map(|i| {
@@ -2790,7 +3746,10 @@ pub fn vert_xpos(m: &Model, d: &Data, fi: usize) -> Vec<V3> {
 /// solid's elements get their layer (steps from a border element); a
 /// cable's or cloth's border elements pair with the far vertex of each
 /// neighbour.
-fn shell_pairs(elem: &[usize], dim: usize, nelem: usize) -> (Vec<usize>, Vec<[usize; 2]>) {
+fn shell_pairs(elem: &[usize], dim: usize, nelem: usize) -> (Vec<usize>, Vec<[usize; 2]>, Vec<[usize; 3]>) {
+    if dim == 0 {
+        return (vec![0; nelem], Vec::new(), Vec::new());
+    }
     let mut frag: Vec<Vec<usize>> = Vec::with_capacity(nelem * (dim + 1));
     frag.resize(nelem * (dim + 1), Vec::new());
     for e in 0..nelem {
@@ -2828,6 +3787,7 @@ fn shell_pairs(elem: &[usize], dim: usize, nelem: usize) -> (Vec<usize>, Vec<[us
     frag.sort();
     let total = nelem * (dim + 1);
     let mut border = vec![false; nelem];
+    let mut borderfrag = vec![false; total];
     let mut connect: Vec<(usize, usize, Vec<usize>)> = Vec::new();
     let mut cnt = 1;
     for n in 1..total {
@@ -2837,13 +3797,21 @@ fn shell_pairs(elem: &[usize], dim: usize, nelem: usize) -> (Vec<usize>, Vec<[us
         } else {
             if cnt == 1 {
                 border[frag[n - 1][dim]] = true;
+                borderfrag[n - 1] = true;
             }
             cnt = 1;
         }
     }
     if cnt == 1 && total > 0 {
         border[frag[total - 1][dim]] = true;
+        borderfrag[total - 1] = true;
     }
+    let shell = if dim == 3 {
+        let of = |f: &Vec<usize>| [f[4], f[5], f[6]];
+        frag.iter().zip(&borderfrag).filter(|x| *x.1).map(|x| of(x.0)).collect()
+    } else {
+        Vec::new()
+    };
     let mut layer = vec![0usize; nelem];
     if dim == 3 {
         layer = (0..nelem)
@@ -2878,7 +3846,7 @@ fn shell_pairs(elem: &[usize], dim: usize, nelem: usize) -> (Vec<usize>, Vec<[us
             }
         }
     }
-    (layer, evpair)
+    (layer, evpair, shell)
 }
 
 /// An element's box, `[center, half-size]`, grown by the radius
@@ -2907,40 +3875,39 @@ fn refit(m: &Model, d: &mut Data, fi: usize) {
     let f = &m.flexes[fi];
     let dim = f.dim;
     let x = &d.flexvert_xpos[fi];
+    let reach = super::rod::reach(f);
     let boxes: Vec<[f64; 6]> = (0..f.elem.len() / (dim + 1))
-        .map(|e| elem_aabb(x, &f.elem[(dim + 1) * e..(dim + 1) * (e + 1)], f.radius))
+        .map(|e| elem_aabb(x, &f.elem[(dim + 1) * e..(dim + 1) * (e + 1)], reach))
         .collect();
+    d.flexelem_aabb[fi] = boxes;
+    // Left as it was when the midphase is off, also for what reads it then
+    // (the IPC step, SDF geoms).
+    if !m.opt.midphase {
+        return;
+    }
+    let boxes = &d.flexelem_aabb[fi];
     let b = &f.bvh;
     let n = b.nodeid.len();
     let mut aabb = vec![[0.0; 6]; n];
-    let mut modified = vec![false; n];
-    for i in 0..n {
-        if b.nodeid[i] >= 0 {
-            aabb[i] = boxes[b.nodeid[i] as usize];
-            modified[i] = true;
-        }
-    }
+    // The corners go up as they are, not through the rounded centres and
+    // half-sizes of the nodes between.
+    let mut corners = vec![([0.0f64; 3], [0.0f64; 3]); n];
     for i in (0..n).rev() {
         if b.nodeid[i] >= 0 {
+            let a = boxes[b.nodeid[i] as usize];
+            aabb[i] = a;
+            corners[i] = ([0, 1, 2].map(|k| a[k] - a[k + 3]), [0, 1, 2].map(|k| a[k] + a[k + 3]));
             continue;
         }
-        let [c1, c2] = b.child[i].map(|c| c as usize);
-        if modified[c1] || modified[c2] {
-            let (a1, a2) = (aabb[c1], aabb[c2]);
-            let mut lo = [0.0; 3];
-            let mut hi = [0.0; 3];
-            for k in 0..3 {
-                lo[k] = (a1[k] - a1[k + 3]).min(a2[k] - a2[k + 3]);
-                hi[k] = (a1[k] + a1[k + 3]).max(a2[k] + a2[k + 3]);
-            }
-            for k in 0..3 {
-                aabb[i][k] = 0.5 * (hi[k] + lo[k]);
-                aabb[i][k + 3] = 0.5 * (hi[k] - lo[k]);
-            }
-            modified[i] = true;
+        let [(lo1, hi1), (lo2, hi2)] = b.child[i].map(|c| corners[c as usize]);
+        let lo = [0, 1, 2].map(|k| lo1[k].min(lo2[k]));
+        let hi = [0, 1, 2].map(|k| hi1[k].max(hi2[k]));
+        for k in 0..3 {
+            aabb[i][k] = 0.5 * (hi[k] + lo[k]);
+            aabb[i][k + 3] = 0.5 * (hi[k] - lo[k]);
         }
+        corners[i] = (lo, hi);
     }
-    d.flexelem_aabb[fi] = boxes;
     d.flex_bvh[fi] = aabb;
 }
 
@@ -2955,8 +3922,9 @@ fn volume_3d(x: &[V3], v: &[usize]) -> f64 {
     (n[0] * e3[0] + n[1] * e3[1] + n[2] * e3[2]) / 6.0
 }
 
-/// `MetricTensor`: the element's 6×6 (or 3×3) metric in triangular form.
-fn metric(out: &mut [f64], t: usize, mu: f64, la: f64, basis: &[[f64; 9]], ne: usize) {
+/// `MetricTensor`: the element's 6×6 (or 3×3) metric in triangular form,
+/// `stride` numbers per element (21 for triangles, 24 for tetrahedra).
+fn metric(out: &mut [f64], t: usize, mu: f64, la: f64, basis: &[[f64; 9]], ne: usize, stride: usize) {
     let mut tr_e = [0.0; 6];
     let mut tr_ee = [0.0; 36];
     for e in 0..ne {
@@ -2976,18 +3944,80 @@ fn metric(out: &mut [f64], t: usize, mu: f64, la: f64, basis: &[[f64; 9]], ne: u
     let mut id = 0;
     for a in 0..ne {
         for b in a..ne {
-            out[21 * t + id] = mu * tr_ee[ne * a + b] + la * tr_e[b] * tr_e[a];
+            out[stride * t + id] = mu * tr_ee[ne * a + b] + la * tr_e[b] * tr_e[a];
             id += 1;
         }
     }
 }
 
-fn stiffness_2d(out: &mut [f64], x: &[V3], v: &[usize], t: usize, e: f64, nu: f64, thickness: f64) {
+/// The material axes of a triangle (`MaterialFrame2D`): along its plane,
+/// where its first texture coordinate grows and the second holds, and
+/// across that. None where the triangle or its texture is degenerate.
+fn material_frame(x: [V3; 3], uv: [[f32; 2]; 3]) -> Option<(V3, V3)> {
+    const MIN_SIN: f64 = 1e-6;
+    let (e1, e2) = (sub(x[1], x[0]), sub(x[2], x[0]));
+    let normal = cross(e1, e2);
+    let area2 = dot(normal, normal).sqrt();
+    if !(area2 > 0.0) {
+        return None;
+    }
+    let t = uv.map(|t| t.map(|c| c as f64));
+    let (du1, dv1) = (t[1][0] - t[0][0], t[1][1] - t[0][1]);
+    let (du2, dv2) = (t[2][0] - t[0][0], t[2][1] - t[0][1]);
+    let det = du1 * dv2 - du2 * dv1;
+    let scale = (du1 * du1 + dv1 * dv1) * (du2 * du2 + dv2 * dv2);
+    if !(det * det > MIN_SIN * MIN_SIN * scale) {
+        return None;
+    }
+    let sign = if det > 0.0 { 1.0 } else { -1.0 };
+    let d1: V3 = std::array::from_fn(|i| sign * (dv2 * e1[i] - dv1 * e2[i]));
+    let norm = dot(d1, d1).sqrt();
+    if !(norm > 0.0) {
+        return None;
+    }
+    let d1 = d1.map(|c| c / norm);
+    Some((d1, cross(normal, d1).map(|c| c / area2)))
+}
+
+/// A cage triangle's: along its quad's first edge, and across it.
+fn quad_frame(x: &[V3], q: &[usize; 4]) -> Option<(V3, V3)> {
+    let mut t1 = sub(x[q[1]], x[q[0]]);
+    let mut normal = cross(t1, sub(x[q[3]], x[q[0]]));
+    let l1 = normvec(&mut t1);
+    if !(l1 > MINVAL && normvec(&mut normal) > MINVAL) {
+        normal = cross(t1, sub(x[q[2]], x[q[0]]));
+        if !(l1 > MINVAL && normvec(&mut normal) > MINVAL) {
+            return None;
+        }
+    }
+    let mut d2 = cross(normal, t1);
+    normvec(&mut d2);
+    Some((t1, d2))
+}
+
+/// `ComputeStiffness<Stencil2D>`: plane-stress Lamé parameters over the
+/// triangle's area times the thickness; with `s = L² - L0²` the energy is
+/// `s'Ks/4`, so Saint Venant-Kirchhoff takes `la = lambda / 2`. A shear
+/// modulus given in the axes (d1, d2) makes the membrane orthotropic.
+#[allow(clippy::too_many_arguments)]
+fn stiffness_2d(
+    out: &mut [f64],
+    x: &[V3],
+    v: &[usize],
+    t: usize,
+    e: f64,
+    nu: f64,
+    thickness: f64,
+    shear: Option<(f64, V3, V3)>,
+) {
     const EDGE2FACE: [[usize; 2]; 3] = [[1, 2], [2, 0], [0, 1]];
     const FACE: [[usize; 2]; 3] = [[1, 2], [2, 0], [0, 1]];
     let volume = volume_2d(x, v);
-    let mu = e / (2.0 * (1.0 + nu)) * volume.abs() / 4.0 * thickness;
-    let la = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)) * volume.abs() / 4.0 * thickness;
+    let measure = volume.abs() * thickness;
+    let mu = e / (2.0 * (1.0 + nu));
+    let lambda = e * nu / (1.0 - nu * nu);
+    let mu_k = mu * measure;
+    let la_k = lambda / 2.0 * measure;
     let mut basis = [[0.0; 9]; 6];
     for (k, b) in basis.iter_mut().take(3).enumerate() {
         let fl = FACE[EDGE2FACE[k][0]];
@@ -3004,16 +4034,41 @@ fn stiffness_2d(out: &mut [f64], x: &[V3], v: &[usize], t: usize, e: f64, nu: f6
             }
         }
     }
-    metric(out, t, mu, la, &basis, 3);
+    metric(out, t, mu_k, la_k, &basis, 3, 21);
+    // 2·(G − mu)·measure·E₁₂² more energy: with q_e = d1'·basis_e·d2, the
+    // metric gains 2·(G − mu)·measure·q·q'.
+    if let Some((g, d1, d2)) = shear {
+        let mut q = [0.0; 3];
+        for k in 0..3 {
+            for i in 0..3 {
+                for j in 0..3 {
+                    q[k] += d1[i] * basis[k][3 * i + j] * d2[j];
+                }
+            }
+        }
+        let delta = 2.0 * (g - mu) * measure;
+        let mut id = 0;
+        for a in 0..3 {
+            for b in a..3 {
+                out[21 * t + id] += delta * q[a] * q[b];
+                id += 1;
+            }
+        }
+    }
 }
 
+/// `ComputeStiffness<Stencil3D>`: the tetrahedron's record is 24 numbers,
+/// the metric in the first 21 (the last three are the stable Neo-Hookean
+/// coefficients, zero for Saint Venant-Kirchhoff).
 fn stiffness_3d(out: &mut [f64], x: &[V3], v: &[usize], t: usize, e: f64, nu: f64) {
     const EDGE2FACE: [[usize; 2]; 6] = [[2, 3], [1, 3], [2, 1], [1, 0], [0, 2], [0, 3]];
     const FACE: [[usize; 3]; 4] = [[2, 1, 0], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
-    let thickness = 4.0;
     let volume = volume_3d(x, v);
-    let mu = e / (2.0 * (1.0 + nu)) * volume.abs() / 4.0 * thickness;
-    let la = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)) * volume.abs() / 4.0 * thickness;
+    let measure = volume.abs();
+    let mu = e / (2.0 * (1.0 + nu));
+    let lambda = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+    let mu_k = mu * measure;
+    let la_k = lambda / 2.0 * measure;
     let mut basis = [[0.0; 9]; 6];
     for (k, b) in basis.iter_mut().enumerate() {
         let fl = FACE[EDGE2FACE[k][0]];
@@ -3026,5 +4081,170 @@ fn stiffness_3d(out: &mut [f64], x: &[V3], v: &[usize], t: usize, e: f64, nu: f6
             }
         }
     }
-    metric(out, t, mu, la, &basis, 6);
+    metric(out, t, mu_k, la_k, &basis, 6, 24);
+}
+
+/// `mjSHELL_BEND_SIZE`: the upper triangle of a triangle's 3×3 bending
+/// matrix.
+pub const SHELL_BEND_SIZE: usize = 6;
+
+/// `ComputeShellBending`: area-weighted Crouzeix-Raviart bending. The
+/// record is each edge's rest dihedral angle (0 on the border), then per
+/// triangle the upper triangle of `M_T = A_T·Bᵀ·C·B`, indexed by the
+/// triangle's edges. `flaps` are each edge's four vertices (the edge's
+/// two, then the opposite ones; -1 none).
+fn cr1_bending(
+    pos: &[V3],
+    elem: &[usize],
+    edgeidx: &[usize],
+    flaps: &[[i64; 4]],
+    rigidity: f64,
+    poisson: f64,
+) -> Vec<f64> {
+    let ntri = elem.len() / 3;
+    let nedge = flaps.len();
+    let mut bending = vec![0.0; nedge + SHELL_BEND_SIZE * ntri];
+    // Rest areas and unit normals.
+    let mut tri_area = vec![0.0; ntri];
+    let mut tri_nrm = vec![[0.0; 3]; ntri];
+    for t in 0..ntri {
+        let (p0, p1, p2) = (pos[elem[3 * t]], pos[elem[3 * t + 1]], pos[elem[3 * t + 2]]);
+        let cr = cross(sub(p1, p0), sub(p2, p0));
+        let len = dot(cr, cr).sqrt();
+        if len > MINVAL {
+            tri_area[t] = 0.5 * len;
+            tri_nrm[t] = [cr[0] / len, cr[1] / len, cr[2] / len];
+        }
+    }
+    // Each edge's two triangles, by its flap vertices.
+    let mut edge_tris = vec![[-1i64; 2]; nedge];
+    for t in 0..ntri {
+        for k in 0..3 {
+            let ei = edgeidx[3 * t + k];
+            let opp = elem[3 * t + k] as i64;
+            if flaps[ei][2] == opp && edge_tris[ei][0] < 0 {
+                edge_tris[ei][0] = t as i64;
+            } else if flaps[ei][3] == opp && edge_tris[ei][1] < 0 {
+                edge_tris[ei][1] = t as i64;
+            }
+        }
+    }
+    // Rest dihedral angles, as `mj_dihedralAngleGrad` measures them.
+    for e in 0..nedge {
+        let v = flaps[e];
+        if v[3] < 0 {
+            continue;
+        }
+        let (x0, x1, x2, x3) = (
+            pos[v[0] as usize],
+            pos[v[1] as usize],
+            pos[v[2] as usize],
+            pos[v[3] as usize],
+        );
+        let e0 = sub(x1, x0);
+        let e1 = sub(x2, x0);
+        let e2 = sub(x3, x0);
+        let n1 = cross(e0, e1);
+        let n2 = cross(e2, e0);
+        let l2 = dot(e0, e0);
+        let n1_sq = dot(n1, n1);
+        let n2_sq = dot(n2, n2);
+        if l2 <= MINVAL * MINVAL || n1_sq <= MINVAL * MINVAL || n2_sq <= MINVAL * MINVAL {
+            continue;
+        }
+        let n1xn2 = cross(n1, n2);
+        let s = dot(n1xn2, e0) / l2.sqrt();
+        let c = dot(n1, n2);
+        let th0 = s.atan2(c);
+        if th0.is_finite() {
+            bending[e] = th0;
+        }
+    }
+    // Per triangle, the shape-operator strain map B and its matrix.
+    for t in 0..ntri {
+        let a_t = tri_area[t];
+        if a_t <= MINVAL {
+            continue;
+        }
+        let (p0, p1, p2) = (pos[elem[3 * t]], pos[elem[3 * t + 1]], pos[elem[3 * t + 2]]);
+        let mut u_hat = sub(p1, p0);
+        let u_len = dot(u_hat, u_hat).sqrt();
+        if u_len <= MINVAL {
+            continue;
+        }
+        u_hat[0] /= u_len;
+        u_hat[1] /= u_len;
+        u_hat[2] /= u_len;
+        let n_hat = tri_nrm[t];
+        let v_hat = cross(n_hat, u_hat);
+        let dp2 = sub(p2, p0);
+        let pts_2d = [[0.0, 0.0], [u_len, 0.0], [dot(dp2, u_hat), dot(dp2, v_hat)]];
+        let mut b = [[0.0; 3]; 3];
+        for k in 0..3 {
+            let ei = edgeidx[3 * t + k];
+            if flaps[ei][3] < 0 {
+                continue;
+            }
+            let side = if edge_tris[ei][0] == t as i64 {
+                0
+            } else if edge_tris[ei][1] == t as i64 {
+                1
+            } else {
+                continue;
+            };
+            let t_other = edge_tris[ei][1 - side];
+            if t_other < 0 {
+                continue;
+            }
+            let area_sum = a_t + tri_area[t_other as usize];
+            if area_sum <= MINVAL {
+                continue;
+            }
+            let [a_l, b_l] = ELEDGE[1][k];
+            let ex = pts_2d[b_l][0] - pts_2d[a_l][0];
+            let ey = pts_2d[b_l][1] - pts_2d[a_l][1];
+            let lk = (ex * ex + ey * ey).sqrt();
+            if lk <= MINVAL {
+                continue;
+            }
+            let nu_u = ey / lk;
+            let nu_v = -ex / lk;
+            // The dihedral's sign in this triangle's convention.
+            let fv = flaps[ei];
+            let fx0 = pos[fv[0] as usize];
+            let fe0 = sub(pos[fv[1] as usize], fx0);
+            let n_flap = if side == 0 {
+                cross(fe0, sub(pos[fv[2] as usize], fx0))
+            } else {
+                cross(sub(pos[fv[3] as usize], fx0), fe0)
+            };
+            let sgn = if dot(n_hat, n_flap) >= 0.0 { 1.0 } else { -1.0 };
+            let coeff = sgn * lk / area_sum;
+            b[0][k] = coeff * nu_u * nu_u;
+            b[1][k] = coeff * nu_v * nu_v;
+            b[2][k] = coeff * nu_u * nu_v;
+        }
+        let mut mt = [0.0; 6];
+        let scale = a_t * rigidity;
+        let mut idx = 0;
+        let mut ok = true;
+        for i in 0..3 {
+            for j in i..3 {
+                let val = scale
+                    * (b[0][i] * b[0][j]
+                        + b[1][i] * b[1][j]
+                        + poisson * (b[0][i] * b[1][j] + b[1][i] * b[0][j])
+                        + 2.0 * (1.0 - poisson) * b[2][i] * b[2][j]);
+                if !val.is_finite() {
+                    ok = false;
+                }
+                mt[idx] = val;
+                idx += 1;
+            }
+        }
+        if ok {
+            bending[nedge + SHELL_BEND_SIZE * t..nedge + SHELL_BEND_SIZE * t + 6].copy_from_slice(&mt);
+        }
+    }
+    bending
 }

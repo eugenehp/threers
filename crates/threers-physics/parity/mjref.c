@@ -6,6 +6,8 @@
 //     mjref scene.xml contacts steps out.txt
 //     mjref scene.xml inverse steps out.txt
 //     mjref scene.xml state steps out.txt
+//     mjref scene.xml light steps out.txt
+//     mjref scene.xml octree geom out.txt
 //
 // With `perturb`, every qpos is nudged by up to that much at the start
 // (quaternions renormalized): MuJoCo against itself, the scene's noise
@@ -21,6 +23,15 @@
 // The state form, for debugging, writes after each step's mj_forward one
 // line per quantity: "step name values...", for qpos, qvel, qacc,
 // qfrc_actuator, qfrc_passive, qfrc_constraint and actuator_force.
+//
+// The light form is the state form's qpos and qvel alone, for models whose
+// dense inertia matrix would take minutes to write.
+//
+// The octree form writes what the compiler built for a mesh or sdf geom's
+// mesh: "N i" lines, an octree node's box, children and corner distances;
+// "B i" lines, a node of the triangles' hierarchy (box, children, face);
+// "V i" and "F i" lines, the mesh's vertices and faces; and a "G" line,
+// the geom's box and bounding radius.
 //
 // The bodies form writes the compiled bodies, one line each: name, mass,
 // centre of mass in the body's frame, and principal moments (sorted).
@@ -105,6 +116,50 @@ int main(int argc, char** argv) {
     fclose(fp);
     return 0;
   }
+  if (argc == 5 && !strcmp(argv[2], "octree")) {
+    char error[1000] = "";
+    mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
+    if (!m) {
+      fprintf(stderr, "%s: %s\n", argv[1], error);
+      return 1;
+    }
+    FILE* f = fopen(argv[4], "w");
+    if (!f) {
+      perror(argv[4]);
+      return 1;
+    }
+    int g = atoi(argv[3]);
+    int mesh = m->geom_dataid[g];
+    int oa = m->mesh_octadr[mesh];
+    for (int i = 0; oa >= 0 && i < m->mesh_octnum[mesh]; i++) {
+      fprintf(f, "N %d", i);
+      for (int k = 0; k < 6; k++) fprintf(f, " %.17g", m->oct_aabb[6 * (oa + i) + k]);
+      for (int k = 0; k < 8; k++) fprintf(f, " %d", m->oct_child[8 * (oa + i) + k]);
+      for (int k = 0; k < 8; k++) fprintf(f, " %.17g", m->oct_coeff[8 * (oa + i) + k]);
+      fprintf(f, "\n");
+    }
+    int ba = m->mesh_bvhadr[mesh];
+    for (int i = 0; ba >= 0 && i < m->mesh_bvhnum[mesh]; i++) {
+      fprintf(f, "B %d", i);
+      for (int k = 0; k < 6; k++) fprintf(f, " %.17g", m->bvh_aabb[6 * (ba + i) + k]);
+      fprintf(f, " %d %d %d\n", m->bvh_child[2 * (ba + i)], m->bvh_child[2 * (ba + i) + 1],
+              m->bvh_nodeid[ba + i]);
+    }
+    for (int i = 0; i < m->mesh_vertnum[mesh]; i++) {
+      const float* v = m->mesh_vert + 3 * (m->mesh_vertadr[mesh] + i);
+      fprintf(f, "V %d %.9g %.9g %.9g\n", i, v[0], v[1], v[2]);
+    }
+    for (int i = 0; i < m->mesh_facenum[mesh]; i++) {
+      const int* fc = m->mesh_face + 3 * (m->mesh_faceadr[mesh] + i);
+      fprintf(f, "F %d %d %d %d\n", i, fc[0], fc[1], fc[2]);
+    }
+    fprintf(f, "G");
+    for (int k = 0; k < 6; k++) fprintf(f, " %.17g", m->geom_aabb[6 * g + k]);
+    fprintf(f, " %.17g\n", m->geom_rbound[g]);
+    fclose(f);
+    mj_deleteModel(m);
+    return 0;
+  }
   if (argc == 4 && !strcmp(argv[2], "bodies")) {
     char error[1000] = "";
     mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
@@ -147,7 +202,8 @@ int main(int argc, char** argv) {
     mj_deleteModel(m);
     return 0;
   }
-  if (argc == 5 && !strcmp(argv[2], "state")) {
+  if (argc == 5 && (!strcmp(argv[2], "state") || !strcmp(argv[2], "light"))) {
+    int light = !strcmp(argv[2], "light");
     char error[1000] = "";
     mjModel* m = mj_loadXML(argv[1], NULL, error, sizeof(error));
     if (!m) {
@@ -177,10 +233,33 @@ int main(int argc, char** argv) {
                                 d->sensordata};
       int sizes[10] = {(int)m->nq, (int)m->nv, (int)m->nv, (int)m->nv, (int)m->nv, (int)m->nv,
                        (int)m->nout, (int)m->na, (int)m->na, (int)m->nsensordata};
-      for (int q = 0; q < 10; q++) {
+      for (int q = 0; q < (light ? 2 : 10); q++) {
         fprintf(f, "%d %s", s, names[q]);
         for (int i = 0; i < sizes[q]; i++) fprintf(f, " %.17g", vals[q][i]);
         fprintf(f, "\n");
+      }
+      if (light) continue;
+      // the smooth dynamics' terms, and the lower triangle of the dense inertia matrix
+      const char* snames[9] = {"qfrc_bias", "qfrc_smooth", "xpos", "xquat", "xipos", "ximat",
+                               "cinert", "cdof", "geom_xmat"};
+      const mjtNum* svals[9] = {d->qfrc_bias, d->qfrc_smooth, d->xpos, d->xquat, d->xipos,
+                                d->ximat, d->cinert, d->cdof, d->geom_xmat};
+      int ssizes[9] = {(int)m->nv, (int)m->nv, 3 * (int)m->nbody, 4 * (int)m->nbody,
+                       3 * (int)m->nbody, 9 * (int)m->nbody, 10 * (int)m->nbody, 6 * (int)m->nv,
+                       9 * (int)m->ngeom};
+      for (int q = 0; q < 9; q++) {
+        fprintf(f, "%d %s", s, snames[q]);
+        for (int i = 0; i < ssizes[q]; i++) fprintf(f, " %.17g", svals[q][i]);
+        fprintf(f, "\n");
+      }
+      {
+        mjtNum* full = (mjtNum*)malloc(sizeof(mjtNum) * m->nv * m->nv);
+        mj_fullM(m, d, full);
+        fprintf(f, "%d qM", s);
+        for (int i = 0; i < m->nv; i++)
+          for (int j = 0; j <= i; j++) fprintf(f, " %.17g", full[i * m->nv + j]);
+        fprintf(f, "\n");
+        free(full);
       }
       fprintf(f, "%d niter %d %d %d %d\n", s, d->nisland, d->solver_niter[0], d->solver_niter[1],
               d->solver_niter[2]);
@@ -192,6 +271,11 @@ int main(int argc, char** argv) {
         for (int i = 0; i < d->nefc; i++) fprintf(f, " %.17g", evals[q][i]);
         fprintf(f, "\n");
       }
+      fprintf(f, "%d geom_xpos", s);
+      for (int i = 0; i < 3 * m->ngeom; i++) fprintf(f, " %.17g", d->geom_xpos[i]);
+      fprintf(f, "\n%d geom_xmat", s);
+      for (int i = 0; i < 9 * m->ngeom; i++) fprintf(f, " %.17g", d->geom_xmat[i]);
+      fprintf(f, "\n");
     }
     fclose(f);
     mj_deleteData(d);

@@ -66,6 +66,19 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Past one comment, if the parser stands at one.
+    fn skip_comment(&mut self) -> bool {
+        if !self.starts(b"<!--") {
+            return false;
+        }
+        self.pos += 4;
+        while self.pos < self.bytes.len() && !self.starts(b"-->") {
+            self.pos += 1;
+        }
+        self.pos = (self.pos + 3).min(self.bytes.len());
+        true
+    }
+
     fn starts(&self, prefix: &[u8]) -> bool {
         self.pos + prefix.len() <= self.bytes.len()
             && &self.bytes[self.pos..self.pos + prefix.len()] == prefix
@@ -73,16 +86,7 @@ impl<'a> Parser<'a> {
 
     fn element(&mut self) -> Result<Element, XmlError> {
         self.skip_ws();
-        if self.starts(b"<!--") {
-            // skip comment, fall through to next element
-            while self.pos + 2 < self.bytes.len()
-                && !(self.bytes[self.pos] == b'-'
-                    && self.bytes[self.pos + 1] == b'-'
-                    && self.bytes[self.pos + 2] == b'>')
-            {
-                self.pos += 1;
-            }
-            self.pos = (self.pos + 3).min(self.bytes.len());
+        while self.skip_comment() {
             self.skip_ws();
         }
         if self.pos >= self.bytes.len() || self.bytes[self.pos] != b'<' {
@@ -143,6 +147,10 @@ impl<'a> Parser<'a> {
         let mut text = String::new();
         loop {
             self.skip_ws();
+            // Any number of comments, also before the close tag.
+            if self.skip_comment() {
+                continue;
+            }
             if self.starts(b"</") {
                 // Close tag.
                 self.pos += 2;
@@ -177,5 +185,21 @@ impl Element {
 
     pub fn find_children(&self, name: &str) -> Vec<&Element> {
         self.children.iter().filter(|c| c.name == name).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn comments_anywhere_lose_nothing() {
+        let root = parse(
+            "<!-- a --><!-- b --><r><!-- c --> <!-- d --><x/><!-- e --><!-- f --><y>t<!-- g --></y><!-- h --></r>",
+        )
+        .unwrap();
+        let names: Vec<&str> = root.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["x", "y"]);
+        assert_eq!(root.children[1].text, "t");
     }
 }

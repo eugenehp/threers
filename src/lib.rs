@@ -58,6 +58,9 @@
 //! | `usd` | | Universal Scene Description — `.usda`, `.usdc`, `.usdz`, read and written | — |
 //! | `font` | | TrueType and OpenType fonts: tables, hinted outlines, shaping, rasterising (`threers::font`) | threers-font |
 //! | `native-codec` | | Pure-Rust video encoders, audio decoders and containers (wasm-safe) | threers-codec |
+//! | `occlusion` | | `Renderer::set_occlusion_culling`: meshes wholly behind large nearby ones are not drawn (implies `render`) | threers-cull |
+//! | `graph` | | `renderer::graph`: the renderer as one pass of a render graph, with passes of your own around it | threers-rendergraph |
+//! | `meshlet` | | `meshlet_lod::MeshletLod`: one mesh at a level of detail that varies across it | threers-meshlet |
 //! | `native-decode` | | Pure-Rust H.264, HEVC, VP9 and AV1 decoders (implies `native-codec`). Decodes on every core, and in hardware where there is some (VideoToolbox, NVDEC, VAAPI, loaded at run time); video on meshes and video export are the `threers-video` crate | threers-codec |
 //! | `metal` | | A second renderer on Metal directly, via the Objective-C runtime (macOS/iOS; implies `render`) | — |
 //! | `visionos` | | CompositorServices frame loop + ARKit world tracking, stereo and reverse-Z (implies `metal`) | — |
@@ -212,9 +215,6 @@ pub mod cameras;
 #[cfg(feature = "captions")]
 pub mod captions;
 pub mod compositing;
-pub mod geometry_nodes;
-/// ICC press profiles: soft proofs and gamut checks for print.
-pub mod icc;
 pub mod controls;
 pub mod core;
 pub mod curves;
@@ -222,39 +222,47 @@ pub mod exporters;
 pub mod extras;
 pub mod fur;
 pub mod fx;
+pub mod geometry_nodes;
+/// ICC press profiles: soft proofs and gamut checks for print.
+pub mod icc;
 pub use fur::{FurGroom, FurMaterial};
+pub mod deformable;
 pub mod geometries;
 pub mod grid_volume;
-pub mod probe_volume;
-pub mod ocio;
 pub mod helpers;
 pub mod kinematics;
 pub mod lights;
+pub mod liquid;
 pub mod loaders;
 #[cfg(feature = "render")]
 pub mod marks;
 pub mod materials;
 pub mod math;
-pub mod three_shim;
+#[cfg(feature = "meshlet")]
+pub mod meshlet_lod;
+#[cfg(feature = "virtual_texture")]
+pub mod virtual_texture;
+pub mod profiler;
+pub mod ocio;
 pub mod origami;
 pub mod particles;
 #[cfg(feature = "render")]
 pub mod postprocessing;
-#[cfg(feature = "splats")]
-pub mod splats;
 pub mod prelude;
+pub mod probe_volume;
 pub mod renderers;
 pub mod scene;
-pub mod deformable;
-pub mod liquid;
 pub mod sculpt;
-#[cfg(feature = "captions")]
-pub mod stage;
 pub mod sdf;
 #[cfg(feature = "softbody")]
 pub mod softbody;
+#[cfg(feature = "splats")]
+pub mod splats;
+#[cfg(feature = "captions")]
+pub mod stage;
 pub mod stats;
 pub mod textures;
+pub mod three_shim;
 pub mod utils;
 #[cfg(feature = "render")]
 pub mod volume;
@@ -441,8 +449,9 @@ pub use controls::{
 };
 pub use core::{
     Bone, BufferAttribute, BufferGeometry, Clock, InstancedMesh, Intersection, Layers,
-    LineSegments, Lod, LodLevel, Mesh, MorphAttributes, MorphTarget, Object3D, ObjectArena, ObjectId, ObjectKind,
-    Points, Raycaster, Skeleton, SkinnedMesh, Sprite, DEFAULT_INFER_QUADS_ANGLE,
+    LineSegments, Lod, LodLevel, Mesh, MorphAttributes, MorphTarget, Object3D, ObjectArena,
+    ObjectId, ObjectKind, Points, Raycaster, Skeleton, SkinnedMesh, Sprite,
+    DEFAULT_INFER_QUADS_ANGLE,
 };
 pub use curves::{
     parse_svg_subpaths, segments_to_path_data, CatmullRomCurve3, CubicBezierCurve,
@@ -463,8 +472,7 @@ pub use geometries::{
     Glyph, Hand, IcosahedronGeometry, Infill, KagomeBasket, KirigamiAssembly, KirigamiCell,
     KirigamiCoreLattice, KirigamiCrease, KirigamiCreaseKind, KirigamiExpandedMiura, KirigamiFace,
     KirigamiFaceKind, KirigamiMesh, KirigamiNet, KirigamiNetPanel, KirigamiPreset, LatheGeometry,
-    Lattice,
-    LatticeGeometry, LatticeKind, LatticeMetrics, LatticeStyle, OctahedronGeometry,
+    Lattice, LatticeGeometry, LatticeKind, LatticeMetrics, LatticeStyle, OctahedronGeometry,
     ParametricGeometry, PlaneGeometry, PolygonGeometry, PolyhedronGeometry, QuadGeometry, Region,
     RingGeometry, ScaleRich, ScaleRichAngles, ScaleRichLigament, ScaleRichNet, SeedLayout,
     SolidMaterial, Solver, SphereGeometry, Stiffness, Stochastic, Strength, Strut,
@@ -478,13 +486,13 @@ pub use helpers::{
 };
 pub use lights::{
     AmbientLight, AreaShape, DirectionalLight, HemisphereLight, Light, PointLight, RectAreaLight,
-    ShadowSettings, ShadowType, SpotLight,
+    ShadowSettings, ShadowType, SpotLight, VirtualShadow,
 };
 pub use loaders::{
     AlembicArchive, AlembicError, ColladaError, ColladaLoader, DracoError, DracoHeader, ExrError,
     ExrLoader, FbxError, FbxLoader, FbxScene, GcodeLoader, GcodeToolpath, GltfError, GltfImages,
-    GltfLoader, GltfScene, HdrError, HdrLoader, Ktx2, Ktx2Error, MeshoptError, ObjLoader, PlyLoader, PolyMesh, StlLoader,
-    TtfError, TtfFont, TtfGlyph, TtfGlyphs,
+    GltfLoader, GltfScene, HdrError, HdrLoader, Ktx2, Ktx2Error, MeshoptError, ObjLoader,
+    PlyLoader, PolyMesh, StlLoader, TtfError, TtfFont, TtfGlyph, TtfGlyphs,
 };
 pub use origami::{
     book_cardinal_cp, book_cardinal_stages, classic_bird_cp, classic_bird_stages, eagle_cp,
@@ -520,8 +528,8 @@ pub use postprocessing::{
 };
 #[cfg(all(feature = "render", not(target_arch = "wasm32")))]
 pub use renderer::headless::{
-    Antialias, GpuVendor, HeadlessBuilder, PixelFilter, HeadlessConfig, HeadlessRenderer, MappedFrame,
-    DEFAULT_ANTIALIAS_MEMORY,
+    Antialias, GpuVendor, HeadlessBuilder, HeadlessConfig, HeadlessRenderer, MappedFrame,
+    PixelFilter, DEFAULT_ANTIALIAS_MEMORY,
 };
 /// The `wgpu` this crate was built against, re-exported.
 ///

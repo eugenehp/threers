@@ -1,14 +1,15 @@
 //! Replication for threers games: snapshots, delta compression, reliable and
 //! unreliable channels over any transport, prediction and rollback.
 //!
-//! The crate is layers, each usable without the ones above it, none of which
-//! opens a socket or reads a clock:
+//! The crate is layers, each usable without the ones above it. None reads a
+//! clock, and only [`UdpTransport`] opens a socket:
 //!
 //! 1. [`BitWriter`] and [`BitReader`] — the wire format: bit-packed
 //!    integers, varints, quantised floats, smallest-three quaternions.
 //!    Reading is checked throughout and returns [`BitError`].
 //! 2. [`Transport`] — datagrams out and in. [`SimNetwork`] is one in memory
-//!    that loses, delays, repeats and reorders them from a seed.
+//!    that loses, delays, repeats and reorders them from a seed;
+//!    [`UdpTransport`] is a real socket.
 //! 3. [`Connection`], and [`Client`] and [`Server`] around it — a
 //!    handshake, timeouts, round-trip estimation, and two kinds of channel:
 //!    unreliable-sequenced and reliable-ordered, both of which fragment
@@ -46,6 +47,8 @@ mod replication;
 mod rtt;
 mod server;
 mod transport;
+#[cfg(not(target_arch = "wasm32"))]
+mod udp;
 mod unreliable;
 mod world;
 
@@ -72,4 +75,6 @@ pub use replication::{
 pub use rtt::RttEstimator;
 pub use server::{Server, ServerConfig, ServerEvent, ServerStats};
 pub use transport::{Addr, LinkConditions, SimEndpoint, SimNetwork, SimStats, Transport};
+#[cfg(not(target_arch = "wasm32"))]
+pub use udp::UdpTransport;
 pub use world::{EntityId, Snapshot, World};

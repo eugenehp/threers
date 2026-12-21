@@ -1,0 +1,23 @@
+<mujoco model="flex_sap_tie">
+  <!-- Two triangles of one flex whose boxes overlap by a billionth, swept
+       and pruned: in single precision one ends where the other begins, and
+       the pair still counts. -->
+  <option gravity="0 0 0"/>
+  <worldbody>
+    <body name="v0" pos="0 0 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+    <body name="v1" pos="1 0 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+    <body name="v2" pos="1 .3 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+    <body name="v3" pos="1.249999999 .1 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+    <body name="v4" pos="2.5 0 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+    <body name="v5" pos="2.5 .3 1"><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/><joint type="slide" axis="0 0 1"/>
+      <inertial pos="0 0 0" mass=".1" diaginertia=".001 .001 .001"/></body>
+  </worldbody>
+  <deformable>
+    <flex name="f" dim="2" radius=".125" body="v0 v1 v2 v3 v4 v5" element="0 1 2 3 4 5"><contact selfcollide="sap"/></flex>
+  </deformable>
+</mujoco>

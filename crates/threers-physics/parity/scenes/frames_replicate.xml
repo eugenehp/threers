@@ -1,0 +1,34 @@
+<mujoco model="frames_replicate">
+  <!-- Elements inside turned frames and nested replicates: geoms, joints and
+       a tendon copied with each copy, with a deadband spring between two
+       lengths. -->
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom type="plane" size="3 3 .1"/>
+    <frame pos="0 0 0.8" euler="0 12 33">
+      <replicate count="3" euler="0 0 71" offset="0.13 0.05 0.02" sep="-">
+        <frame pos="0.2 0 0" axisangle="1 2 3 40">
+          <body name="arm">
+            <joint name="h" axis="0.1 1 0.2" pos="0.01 0 0.02" damping="0.02"/>
+            <geom type="capsule" fromto="0 0 0 0.1 0.02 -0.05" size="0.012"/>
+            <frame euler="10 20 30" pos="0.1 0.02 -0.05">
+              <geom type="box" size="0.02 0.015 0.03" pos="0.02 0 0"/>
+              <body name="tip" pos="0.05 0 0">
+                <joint name="b" type="ball" damping="0.002"/>
+                <geom type="ellipsoid" size="0.03 0.02 0.015" pos="0.03 0 0"/>
+                <site name="end" pos="0.05 0.01 0"/>
+              </body>
+            </frame>
+          </body>
+          <site name="top" pos="0.05 0.05 0.1"/>
+        </frame>
+      </replicate>
+    </frame>
+  </worldbody>
+  <tendon>
+    <spatial name="t" springlength="0.1 0.14" stiffness="20" damping="0.1">
+      <site site="top"/>
+      <site site="end"/>
+    </spatial>
+  </tendon>
+</mujoco>

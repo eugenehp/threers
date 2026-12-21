@@ -885,6 +885,8 @@ fn layout_pipeline(
 
 struct CachedGpuMesh {
     version: u32,
+    /// The version its vertices were uploaded at (`BufferGeometry::swap_index`).
+    vertex_version: u32,
     /// The render that last drew it (`instance_frame`). An entry nothing has
     /// drawn for `cache_retention` renders is dropped, with its GPU buffers —
     /// a removed mesh's, typically, which otherwise sat on them for the life
@@ -896,6 +898,12 @@ struct CachedGpuMesh {
     /// no position attribute, which is the one case that must never be culled
     /// — there is nothing to test it against.
     sphere: Option<Sphere>,
+    /// The box round the same vertices: much the tighter for a floor or a
+    /// wall, when working out where a virtual shadow map is looked up.
+    bounds: Option<crate::math::Box3>,
+    /// The mesh as occlusion culling needs it, made when first asked for.
+    #[cfg(feature = "occlusion")]
+    occlusion: Option<std::sync::Arc<occlusion::OcclusionShape>>,
 }
 
 /// A bounding sphere for `geom` without mutating it.
@@ -913,21 +921,27 @@ fn local_bounding_sphere(geom: &BufferGeometry) -> Option<Sphere> {
     if geom.gpu_writable {
         return None;
     }
+    let b = local_bounding_box(geom)?;
+    let centre = (b.min + b.max) * 0.5;
+    let mut r2 = 0.0f32;
+    for p in geom.positions()? {
+        r2 = r2.max((p - centre).length_sq());
+    }
+    Some(Sphere::new(centre, r2.sqrt()))
+}
+
+/// The box round `geom`'s vertices, where they are known.
+fn local_bounding_box(geom: &BufferGeometry) -> Option<crate::math::Box3> {
+    if geom.gpu_writable {
+        return None;
+    }
     let mut lo = Vector3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY);
     let mut hi = Vector3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
     for p in geom.positions()? {
         lo = Vector3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
         hi = Vector3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
     }
-    if !lo.x.is_finite() {
-        return None;
-    }
-    let centre = (lo + hi) * 0.5;
-    let mut r2 = 0.0f32;
-    for p in geom.positions()? {
-        r2 = r2.max((p - centre).length_sq());
-    }
-    Some(Sphere::new(centre, r2.sqrt()))
+    lo.x.is_finite().then(|| crate::math::Box3::new(lo, hi))
 }
 
 /// Camera parameters forwarded into SSAO / SSR post-fx uniforms.
@@ -967,10 +981,13 @@ mod construct;
 mod cookies;
 mod frame;
 mod geometry;
+#[cfg(feature = "occlusion")]
+mod occlusion;
 mod postfx;
 mod replay;
 mod targets;
 mod textures;
+mod vsm;
 
 /// Everything the custom pipeline descriptor branches on. Anything left out of
 /// this is a material silently drawing with another material's pipeline.
@@ -1410,6 +1427,14 @@ pub struct Renderer {
     /// — this is the only way to see that it is working, and the only way a
     /// test can tell a correct frustum from one that never rejects anything.
     cull_stats: (usize, usize),
+    /// Uploads of an index alone, so far.
+    index_swaps: u64,
+    /// The occluders' depth, while `set_occlusion_culling` is on.
+    #[cfg(feature = "occlusion")]
+    occlusion: Option<threers_cull::OcclusionBuffer>,
+    /// How many meshes it found hidden, last render.
+    #[cfg(feature = "occlusion")]
+    occluded: usize,
     /// Draw identical opaque meshes as instances: see `set_auto_instancing`.
     auto_instancing: bool,
     /// Batches and the meshes in them, last render.
@@ -1600,6 +1625,8 @@ pub struct Renderer {
     /// has a storage buffer for it; `None` keeps the frame uniform's eight
     /// point and eight spot lights. See `clusters.rs`.
     light_clusters: Option<clusters::LightClusterGpu>,
+    /// Virtual shadow maps' pages. See `vsm.rs`.
+    vsm: vsm::VirtualShadows,
     /// What the last render did with its point and spot lights.
     light_stats: super::light_clusters::LightStats,
     /// The frame's point and spot lights in traversal order, kept between
@@ -2079,6 +2106,26 @@ struct ShadowPass {
     layer: u32,
     vp: [f32; 16],
     pos: [f32; 4],
+    /// The page of the pool to draw into (`vsm.rs`), or `None` for the layer.
+    page: Option<ShadowPage>,
+}
+
+/// A page of a virtual shadow map to draw.
+struct ShadowPage {
+    /// Its corner in the pool, texels.
+    at: [u32; 2],
+    /// The draws over it.
+    casters: Vec<u32>,
+}
+
+impl ShadowPage {
+    /// Hold a pass to the page.
+    fn set(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let [x, y] = self.at;
+        let side = super::virtual_shadow::PAGE_TEXELS;
+        pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
+        pass.set_scissor_rect(x, y, side, side);
+    }
 }
 
 /// Cube face `face` of a point light's shadow: world → clip.
@@ -3020,6 +3067,46 @@ impl Renderer {
 
     pub fn frustum_culling(&self) -> bool {
         self.frustum_culling
+    }
+
+    /// Leave out meshes that are wholly behind others. Off by default; needs
+    /// the `occlusion` feature.
+    ///
+    /// Each frame the largest opaque meshes near the camera, up to 32 and of at
+    /// most 1,024 triangles each, are drawn on the CPU into a small depth image,
+    /// and every other mesh's bounding box is tested against it. That pays
+    /// where walls, buildings or hills hide much of a scene that is costly to
+    /// draw. In an open scene it finds nothing and costs the test.
+    ///
+    /// The picture is the same, with one exception: something seen only
+    /// through a slit in a *single* mesh, narrower than 1/256 of the view, can
+    /// be missed. Shadows are unaffected, since a hidden mesh still casts.
+    ///
+    /// Tested are ordinary meshes and the members of automatic batches.
+    /// Skinned, morphed, displaced and instanced meshes, lines, points and
+    /// custom shaders are always drawn. Nothing is tested with
+    /// [`set_frustum_culling`](Self::set_frustum_culling) off.
+    #[cfg(feature = "occlusion")]
+    pub fn set_occlusion_culling(&mut self, on: bool) {
+        self.occlusion = if on {
+            threers_cull::OcclusionBuffer::new(occlusion::WIDTH, occlusion::HEIGHT).ok()
+        } else {
+            None
+        };
+        self.occluded = 0;
+    }
+
+    /// Whether [`set_occlusion_culling`](Self::set_occlusion_culling) is on.
+    #[cfg(feature = "occlusion")]
+    pub fn occlusion_culling(&self) -> bool {
+        self.occlusion.is_some()
+    }
+
+    /// How many meshes in view the most recent `render` call found hidden
+    /// behind others. [`cull_stats`](Self::cull_stats) counts them as culled.
+    #[cfg(feature = "occlusion")]
+    pub fn occluded(&self) -> usize {
+        self.occluded
     }
 
     /// Draw opaque meshes that share a geometry and a material as one

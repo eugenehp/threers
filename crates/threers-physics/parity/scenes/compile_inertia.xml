@@ -1,0 +1,40 @@
+<mujoco model="compile_inertia">
+  <!-- What the compiler does to bodies: an inertia balanced, masses and
+       inertias bounded from below, the whole scaled to a total, free
+       bodies aligned with their inertia, a height field weighed as its
+       box, geoms that only show discarded but for one a tuple names, and
+       numbers single precision cannot hold. -->
+  <compiler balanceinertia="true" boundmass="0.05" boundinertia="0.0002" settotalmass="3.14159265358979"
+            alignfree="true" discardvisual="true" autolimits="true"/>
+  <option timestep="0.002"/>
+  <asset>
+    <hfield name="lump" nrow="3" ncol="3" size="0.1 0.12 0.05 0.03" elevation="0 1 0 1 2 1 0 1 0"/>
+    <material name="paint" rgba="1 0 0 1"/>
+  </asset>
+  <worldbody>
+    <geom type="plane" size="2 2 0.1"/>
+    <body name="b1" pos="0.123456789012345 0 0.3" euler="10 20 30">
+      <freejoint/>
+      <inertial pos="0.01 0.02 0.03" mass="0.7654321098765" diaginertia="0.01 0.001 0.002"/>
+      <geom type="box" size="0.05 0.06 0.07"/>
+    </body>
+    <body name="b2" pos="0.5 0.1 0.4" euler="0 35 5">
+      <freejoint/>
+      <geom type="capsule" size="0.0312345678912 0.1" pos="0.02 0 0" euler="20 30 0"/>
+      <geom type="sphere" size="0.05" pos="0.1 0.03 0"/>
+      <geom name="badge" type="sphere" size="0.02" pos="0.2 0 0" contype="0" conaffinity="0" material="paint"/>
+      <geom type="box" size="0.02 0.02 0.04" pos="0 0.2 0" contype="0" conaffinity="0" group="3"/>
+    </body>
+    <body name="b3" pos="-0.4 0 0.6">
+      <joint axis="0.3333333333333 1 0.1" armature="0.001234567891234"/>
+      <geom type="sphere" size="0.012" pos="0.1 0 -0.05"/>
+      <body name="b4" pos="0.1 0 -0.1">
+        <joint type="slide" axis="0 0 1" range="-0.1 0.05"/>
+        <geom type="hfield" hfield="lump" contype="0" conaffinity="1"/>
+      </body>
+    </body>
+  </worldbody>
+  <custom>
+    <tuple name="kept"><element objtype="geom" objname="badge"/></tuple>
+  </custom>
+</mujoco>

@@ -8,6 +8,13 @@ Part of the [threers](../README.md) documentation.
 src/                 Rust library (scene graph, renderer, loaders, …)
   gpu.rs             Device acquisition + the limits a renderer needs asked for
   renderer/          wgpu pipelines, post-fx, headless offscreen
+    light_clusters.rs  Which lights reach which part of the view
+    virtual_shadow.rs  Which pages of a virtual shadow map a view needs, and which are stale
+    renderer/occlusion.rs  What hides what (`occlusion`), over threers-cull
+  meshlet_lod.rs     Level of detail across one mesh (`meshlet`), over threers-meshlet
+  virtual_texture.rs Virtual textures on the GPU (`virtual_texture`), over threers-vt
+  profiler.rs        CPU scopes and GPU pass times per frame, as a Chrome trace
+  renderer/graph.rs  The renderer as a render-graph pass (`graph`), over threers-rendergraph
     fullscreen.rs    Fullscreen passes: targets, ping-pong pairs, vertex stage
     readback.rs      Pixels off the device: row padding and half floats
     colorspace.rs    The sRGB transfer function in WGSL, for shaders
@@ -37,6 +44,10 @@ crates/
   threers-codec/     Pure-Rust media codecs: video encoders and decoders, audio, containers (`native-codec`, `native-decode`)
   threers-video/     Video on meshes and frame-sequence export, over threers-codec
   threers-meshlet/   Meshlets and a cluster LOD hierarchy (virtual geometry, CPU side)
+  threers-rendergraph/ Frames as passes: ordering, dropping unneeded passes, transient memory shared, per-pass GPU times
+  threers-vt/        Virtual texture bookkeeping: pages, atlas cache, page table, feedback, WGSL
+  threers-editor/    A level editor inside a threers-ecs game: gizmo, inspector, undo, save
+  threers-android-demo/ A threers-ecs game packaged as an Android app
   threers-cull/      Scene BVH, frustum and software occlusion culling, LOD selection, instancing batches
   threers-vfx/       Particle effects as module graphs: CPU simulation and a WGSL compute kernel
   threers-cook/      Cooked asset packs: content-addressed chunks, dependency graph, incremental cooks

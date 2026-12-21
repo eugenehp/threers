@@ -1,0 +1,28 @@
+<mujoco model="rod_sections">
+  <!-- Rods of round and of box section, some of which yield, and a ring,
+       whose curved hinges twist in pairs. -->
+  <option timestep="0.0005" integrator="Euler"/>
+  <worldbody>
+    <geom type="plane" size="4 4 .1"/>
+    <flexcomp name="a_r" type="grid" dim="1" count="9 1 1" spacing=".05 .05 .05" pos="0.3 0 .5" radius=".01" mass=".3">
+      <pin id="0 1"/>
+      <contact selfcollide="none"/>
+      <elasticity young="4e6" poisson=".3" damping=".01" yield=".002"/>
+    </flexcomp>
+    <flexcomp name="b_r" type="grid" dim="1" count="9 1 1" spacing=".05 .05 .05" pos="0.3 0.6 .5" mass=".3">
+      <pin id="0 1"/>
+      <contact selfcollide="none"/>
+      <elasticity young="2e6" poisson=".3" damping=".01" section="box" sectionsize=".015 .006"/>
+    </flexcomp>
+    <flexcomp name="c_r" type="grid" dim="1" count="9 1 1" spacing=".05 .05 .05" pos="0.3 1.2 .5" mass=".3">
+      <pin id="0 1"/>
+      <contact selfcollide="none"/>
+      <elasticity young="2e6" poisson=".3" damping=".01" section="box" sectionsize=".006 .015" yield=".002"/>
+    </flexcomp>
+    <flexcomp name="d_r" type="circle" dim="1" count="12 1 1" spacing=".05 .05 .05" pos="1 0 .25" euler="70 20 0" radius=".01" mass=".2">
+      <pin id="0"/>
+      <contact selfcollide="none"/>
+      <elasticity young="4e6" poisson=".3" damping=".01" yield=".003"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

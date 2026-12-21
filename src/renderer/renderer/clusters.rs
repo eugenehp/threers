@@ -18,8 +18,9 @@
 use super::*;
 use crate::renderer::light_clusters::{
     ClusterFrame, ClusterStats, LightClusterBuilder, LightClusterConfig, LightClusterError,
-    LightClustering, LightStats,
+    LightClustering, LightStats, HEADER_WORDS,
 };
+use crate::renderer::virtual_shadow::TABLE_BYTES;
 
 /// The light buffer and what fills it.
 pub(crate) struct LightClusterGpu {
@@ -29,26 +30,46 @@ pub(crate) struct LightClusterGpu {
     /// Whether the header in the buffer says "clustered": a frame that is
     /// not only has to write the zero header after one that was.
     live: bool,
+    /// Whether the virtual shadow maps' page table follows the lights
+    /// (`vsm.rs`), from `config.buffer_bytes()`.
+    shadow_table: bool,
 }
 
 impl LightClusterGpu {
     /// The buffer for `config`, zeroed — which reads as unclustered.
     pub(crate) fn new(device: &wgpu::Device, config: LightClusterConfig) -> Self {
         Self {
-            buffer: Self::buffer_for(device, &config),
+            buffer: Self::buffer_for(device, &config, false),
             config,
             builder: LightClusterBuilder::new(),
             live: false,
+            shadow_table: false,
         }
     }
 
-    fn buffer_for(device: &wgpu::Device, config: &LightClusterConfig) -> wgpu::Buffer {
+    fn buffer_for(
+        device: &wgpu::Device,
+        config: &LightClusterConfig,
+        shadow_table: bool,
+    ) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("threers light clusters"),
-            size: config.buffer_bytes(),
+            size: Self::size_for(config, shadow_table),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
+    }
+
+    fn size_for(config: &LightClusterConfig, shadow_table: bool) -> u64 {
+        let table = if shadow_table { TABLE_BYTES } else { 0 };
+        config.buffer_bytes() + table
+    }
+
+    /// Where the page table starts: in bytes, and in the cells the shader
+    /// counts from the end of the header.
+    pub(crate) fn shadow_table_at(&self) -> (u64, u32) {
+        let bytes = self.config.buffer_bytes();
+        (bytes, ((bytes - HEADER_WORDS as u64 * 4) / 16) as u32)
     }
 }
 
@@ -120,10 +141,13 @@ impl Renderer {
         if bytes > limit {
             return Err(LightClusterError::TooLarge { bytes, limit });
         }
-        let resized = bytes != lc.buffer.size();
+        // The page table goes if the lights leave it no room; the next frame
+        // that wants it asks again.
+        lc.shadow_table &= bytes + TABLE_BYTES <= limit;
+        let resized = LightClusterGpu::size_for(&config, lc.shadow_table) != lc.buffer.size();
         lc.config = config;
         if resized {
-            lc.buffer = LightClusterGpu::buffer_for(&self.device, &config);
+            lc.buffer = LightClusterGpu::buffer_for(&self.device, &config, lc.shadow_table);
             lc.live = false;
             self.rebuild_frame_bind_groups();
         }
@@ -243,7 +267,7 @@ impl Renderer {
             // The gather holds the lights to the settings the buffer was
             // sized for, so this fits; were it ever not to, the frame
             // uniform's eight are a picture and a write past the end is not.
-            if bytes.len() as u64 <= lc.buffer.size() {
+            if bytes.len() as u64 <= lc.config.buffer_bytes() {
                 self.queue.write_buffer(&lc.buffer, 0, bytes);
                 lc.live = true;
                 return Some(stats);
@@ -288,6 +312,19 @@ impl Renderer {
         if let Some(r) = &mut self.replay {
             r.lights = lights;
         }
+    }
+
+    /// Room after the lights for the virtual shadow maps' page table: a new
+    /// buffer the first time. Its header is zeros until this render's lights
+    /// are uploaded, as a new renderer's is.
+    pub(super) fn reserve_shadow_table(&mut self) {
+        let Some(lc) = self.light_clusters.as_mut().filter(|lc| !lc.shadow_table) else {
+            return;
+        };
+        lc.shadow_table = true;
+        lc.live = false;
+        lc.buffer = LightClusterGpu::buffer_for(&self.device, &lc.config, true);
+        self.rebuild_frame_bind_groups();
     }
 
     /// Both frame bind groups again, over the light buffer as it is now: the
@@ -437,13 +474,15 @@ mod tests {
                 readers.push(ep.name.as_str());
             }
         }
-        for name in ["fs_main", "fs_ss_glass"] {
+        // `fs_glass_shadow` is a colour pass for all its name: it draws the
+        // shadows on glass with the lit layout, and looks up pages for them.
+        for name in ["fs_main", "fs_ss_glass", "fs_glass_shadow"] {
             assert!(
                 readers.contains(&name),
                 "`{name}` no longer reads the light list: {readers:?}"
             );
         }
-        for name in ["fs_shadow_cut", "fs_shadow_point", "fs_glass_shadow"] {
+        for name in ["fs_shadow_cut", "fs_shadow_point"] {
             assert!(!readers.contains(&name), "`{name}` reads the light list");
         }
     }

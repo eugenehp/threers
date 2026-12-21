@@ -1,6 +1,6 @@
 # Releasing
 
-Seventeen crates publish to **crates.io**. Language packages publish to npm and
+Twenty-six crates publish to **crates.io**. Language packages publish to npm and
 PyPI (not crates.io). See also [`docs/bindings.md`](bindings.md).
 
 | Artifact | Version | Registry | On the index (2026-11-20) |
@@ -15,6 +15,11 @@ PyPI (not crates.io). See also [`docs/bindings.md`](bindings.md).
 | `threers-codec` | 0.1.4 | crates.io | 0.1.0 |
 | `threers-softbody` | 0.1.4 | crates.io | 0.1.0; the soft-body lattice and solver (`gpu` feature: WebGPU compute) |
 | `threers-splat-sort` | 0.1.4 | crates.io | 0.1.0; the SIMD radix sort for Gaussian splats |
+| `threers-cull` | 0.1.4 | crates.io | not yet: its first publish; culling and batching, on `threers-math` — `threers` depends on it, so publish it first |
+| `threers-meshlet` | 0.1.4 | crates.io | not yet: its first publish; meshlets and their levels of detail, on `threers-math` — `threers` depends on it, so publish it first |
+| `threers-rendergraph` | 0.1.4 | crates.io | not yet: its first publish; frames as passes over resources, run with memory shared and unneeded passes dropped, on `wgpu` — `threers` depends on it (`graph`), so publish it first |
+| `threers-vt` | 0.1.4 | crates.io | not yet: its first publish; virtual texture bookkeeping, with no dependencies — `threers` depends on it (`virtual_texture`), so publish it first |
+| `threers-nav`, `threers-net`, `threers-vfx`, `threers-animgraph`, `threers-cook` | 0.1.4 | crates.io | not yet: their first publish; each on `threers-math` or nothing |
 | `threers` | 0.1.4 | crates.io | 0.1.0 |
 | `threers-physics` | 0.1.4 | crates.io | 0.1.0 |
 | `threers-animation` | 0.1.4 | crates.io | 0.1.0 |
@@ -31,14 +36,15 @@ for the index, and says `publish = false`: `threers-ocean`,
 `threers-robot-arm`, `threers-physics-bench`, `threers-connectome`,
 `threers-mechanism-tour`, `threers-hop`, `threers-fluid-ios`, the three
 binding crates (published as language packages instead), `threers-ecs`
-(not on crates.io yet) and `threers-continuum` (held back: a cable under
+(not on crates.io yet) and `threers-editor` and `threers-android-demo`, which are on it, and `threers-continuum` (held back: a cable under
 steady tension does not yet hold the rod at a steady bend). All of them are workspace members, so
 `--all-targets` builds their tests and examples too.
 
 ## The order is not optional
 
 `threers` depends on `threers-math`, `threers-captions`, `threers-ui`,
-`threers-audio`, `threers-codec` and `threers-softbody` by **path and version** (all but the
+`threers-audio`, `threers-codec`, `threers-softbody`, `threers-cull`,
+`threers-meshlet`, `threers-rendergraph` and `threers-vt` by **path and version** (all but the
 math optionally), so those go up first, each after what it depends on itself.
 The crates on top — physics, animation, probe and video — depend on `threers`
 the same way:
@@ -112,7 +118,7 @@ cargo clippy --workspace --all-targets --all-features
 #     combination is exactly how `gpu` shipped needing `pollster` without
 #     depending on it: every check here passed, and `cargo add threers-physics
 #     --features gpu` would not have compiled.
-for f in render audio captions softbody mesh-bvh raytrace bvh-csg openscad manifold planet native-decode \
+for f in render audio captions softbody occlusion meshlet mesh-bvh raytrace bvh-csg openscad manifold planet native-decode \
          native-codec metal videotoolbox parallel async rlx rlx-geo nurbs brep \
          brep-csg brep-kernel step assembly-check learned-denoise; do
   cargo build -p threers --no-default-features --features "$f" --lib || break

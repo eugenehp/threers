@@ -58,6 +58,45 @@ pub struct ShadowSettings {
     /// where the camera roams kilometres from the origin and the area worth
     /// shadowing is the few hundred metres in front of it.
     pub fit_view: f32,
+    /// Draw a directional light's shadow as a virtual shadow map: as sharp as
+    /// the picture at any distance, drawn a page at a time where the view
+    /// looks, and kept while neither the light nor what stands there moves.
+    /// It takes the place of `cascades`, `fit_view` and `camera_size`, which
+    /// still say what a renderer that cannot do it draws
+    /// ([`Renderer::supports_virtual_shadows`](crate::Renderer::supports_virtual_shadows)).
+    pub virtual_map: Option<VirtualShadow>,
+}
+
+/// How a [virtual shadow map](ShadowSettings::virtual_map) is laid out.
+///
+/// The shadow is a stack of levels centred on what the camera sees, each of
+/// 4032² texels and twice as wide as the one before. A point is looked up in
+/// the level whose texels are nearest a pixel's size there.
+///
+/// The pages live in one map of `ShadowSettings::map_size` (at least 2048²):
+/// 1024 pages of 128² at 4096. A view that needs more than fit is drawn a
+/// level coarser.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VirtualShadow {
+    /// How many levels, 1 to 12. The last is `first_extent * 2^(levels - 1)`
+    /// wide, and nothing beyond it is shadowed: 1 km at the default 8.
+    pub levels: u32,
+    /// The width of the finest level, world units. 8 by default: with the
+    /// unit a metre, texels of 2 mm.
+    pub first_extent: f32,
+    /// Added to the level each point asks for: 1 is half the resolution and
+    /// about a quarter of the pages, -1 twice.
+    pub resolution_bias: f32,
+}
+
+impl Default for VirtualShadow {
+    fn default() -> Self {
+        Self {
+            levels: 8,
+            first_extent: 8.0,
+            resolution_bias: 0.0,
+        }
+    }
 }
 
 /// How shadow maps are filtered — three.js's `renderer.shadowMap.type`.
@@ -108,6 +147,7 @@ impl Default for ShadowSettings {
             light_size: 0.0,
             filter: None,
             fit_view: 0.0,
+            virtual_map: None,
         }
     }
 }

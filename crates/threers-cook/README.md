@@ -47,3 +47,7 @@ assert_eq!(pack.closure("greeting")?, ["name", "greeting"]);
 pack.verify()?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+## Example
+
+`cargo run -p threers-cook --example pack_directory -- <directory> <pack>` packs a directory, cooking only what changed since the last time.

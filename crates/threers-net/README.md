@@ -108,3 +108,7 @@ loss; the player's own through a `Predictor`, which applies input at once
 and replays unacknowledged inputs over each authoritative state. Everything
 that reads bytes from the network returns a typed error on malformed input
 and allocates nothing a packet's length does not justify.
+
+## Example
+
+`cargo run -p threers-net --example udp_replication` follows a moving ship over a real UDP socket, in one process or between two machines.

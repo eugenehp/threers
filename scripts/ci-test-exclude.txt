@@ -57,3 +57,5 @@ rgb_pack 3 min on llvmpipe
 postfx_kinds 3 min on llvmpipe
 glass_shadows 3 min on llvmpipe
 glass_render_order 3 min on llvmpipe
+auto_instancing 16 min on llvmpipe
+clustered_lights over 20 min on llvmpipe

@@ -1,0 +1,15 @@
+<mujoco model="flex_disc">
+  <!-- A cloth disc over a box: its self-collisions are swept along the
+       axis its root box picks, whose corners come up from the leaves
+       unrounded. -->
+  <option timestep=".001"/>
+  <worldbody>
+    <geom type="plane" size="1 1 .1"/>
+    <geom type="box" size=".05 .05 .1" pos="0 0 .1"/>
+    <flexcomp name="c" type="disc" count="6 6 1" dim="2" spacing=".08 .08 .08" pos="0 0 .23" radius=".01" mass="1">
+      <edge damping=".1"/>
+      <elasticity young="5e3" poisson=".2" damping=".01" thickness=".01" elastic2d="both"/>
+      <contact solref=".01 1" selfcollide="auto"/>
+    </flexcomp>
+  </worldbody>
+</mujoco>

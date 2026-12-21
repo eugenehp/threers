@@ -6,9 +6,18 @@ use super::math::*;
 use super::model::*;
 use super::Data;
 
-/// Bodies' world poses, then their inertial frames, geoms and sites
-/// (`mj_kinematics`).
+/// Bodies' world poses, then their inertial frames, geoms and sites, the
+/// sleeping trees changed from outside woken in between (`mj_kinematics`).
 pub fn kinematics(m: &Model, d: &mut Data) {
+    kinematics1(m, d);
+    if super::sleep::wake(m, d) {
+        super::sleep::update(m, d, false);
+    }
+    kinematics2(m, d);
+}
+
+/// Bodies' world poses (`mj_kinematics1`).
+fn kinematics1(m: &Model, d: &mut Data) {
     d.xpos[0] = [0.0; 3];
     d.xquat[0] = [1.0, 0.0, 0.0, 0.0];
     d.xmat[0] = quat_to_mat(d.xquat[0]);
@@ -74,40 +83,80 @@ pub fn kinematics(m: &Model, d: &mut Data) {
             }
         }
         quat_normalize(&mut xquat);
+        // A sleeping body that moved: its tree is marked to be woken.
+        if m.opt.sleep && b.jntnum > 0 && d.body_awake[i] == super::sleep::State::Asleep {
+            if xpos == d.xpos[i] && xquat == d.xquat[i] {
+                continue;
+            }
+            d.tree_awake[m.body_treeid[i].unwrap()] = true;
+        }
         d.xquat[i] = xquat;
         d.xpos[i] = xpos;
         d.xmat[i] = quat_to_mat(xquat);
     }
+}
+
+/// Bodies' inertial frames, geoms and sites (`mj_kinematics2`).
+fn kinematics2(m: &Model, d: &mut Data) {
     for i in 0..m.bodies.len() {
         let b = &m.bodies[i];
-        let (p, r) = local_to_global(d, i, b.ipos, b.iquat);
+        let (p, r) = local_to_global_same(d, i, b.ipos, b.iquat, m.body_sameframe[i]);
         d.xipos[i] = p;
         d.ximat[i] = r;
     }
     for (g, geom) in m.geoms.iter().enumerate() {
-        let (p, r) = local_to_global(d, geom.body, geom.pos, geom.quat);
+        let (p, r) =
+            local_to_global_same(d, geom.body, geom.pos, geom.quat, m.geom_sameframe[g]);
         d.geom_xpos[g] = p;
         d.geom_xmat[g] = r;
     }
     for (s, site) in m.sites.iter().enumerate() {
-        let (p, r) = local_to_global(d, site.body, site.pos, site.quat);
+        let (p, r) =
+            local_to_global_same(d, site.body, site.pos, site.quat, m.site_sameframe[s]);
         d.site_xpos[s] = p;
         d.site_xmat[s] = r;
     }
+}
+
+/// A frame on a body by its `mjtSameFrame` class (`local2GlobalQuat`):
+/// one that coincides with the body's frame or its inertial frame is
+/// copied from it, position, orientation or both.
+fn local_to_global_same(d: &Data, body: usize, pos: V3, quat: Q4, sameframe: u8) -> (V3, M3) {
+    use super::setconst::{
+        SAMEFRAME_BODY, SAMEFRAME_BODYROT, SAMEFRAME_INERTIA, SAMEFRAME_INERTIAROT,
+    };
+    let p = match sameframe {
+        SAMEFRAME_BODY => d.xpos[body],
+        SAMEFRAME_INERTIA => d.xipos[body],
+        _ => add(mat_vec(&d.xmat[body], pos), d.xpos[body]),
+    };
+    let r = match sameframe {
+        SAMEFRAME_BODY | SAMEFRAME_BODYROT => d.xmat[body],
+        SAMEFRAME_INERTIA | SAMEFRAME_INERTIAROT => d.ximat[body],
+        _ => quat_to_mat(quat_mul(d.xquat[body], quat)),
+    };
+    (p, r)
 }
 
 /// Cameras' frames (`mj_camlight`): on their bodies, then tracking or
 /// aimed by their mode; `fixed` leaves every one on its body (as
 /// `mj_setConst` does).
 pub fn camlight(m: &Model, d: &mut Data, fixed: bool) {
-    let filter = super::sleep::filtering(m, d);
     for (i, c) in m.cameras.iter().enumerate() {
         let (id, id1) = (c.body, c.target);
-        if filter
-            && d.body_awake[id] != super::sleep::State::Awake
-            && id1.is_none_or(|t| d.body_awake[t] != super::sleep::State::Awake)
-        {
-            continue;
+        // Left alone when its bodies cannot have moved; the centre of mass
+        // of a static body's subtree may have (`camLightSkip`).
+        if m.opt.sleep && d.body_awake[id] != super::sleep::State::Awake {
+            use super::sleep::State;
+            let skip = match c.mode {
+                2 => d.body_awake[id] == State::Asleep,
+                3 => id1.is_none_or(|t| d.body_awake[t] != State::Awake),
+                4 => id1.is_none_or(|t| d.body_awake[t] == State::Asleep),
+                _ => true,
+            };
+            if skip {
+                continue;
+            }
         }
         let (p, r) = local_to_global(d, id, c.pos, c.quat);
         d.cam_xpos[i] = p;
@@ -149,15 +198,29 @@ fn local_to_global(d: &Data, body: usize, pos: V3, quat: Q4) -> (V3, M3) {
 /// Subtree centres of mass, com-based inertias and motion axes (`mj_comPos`).
 pub fn com_pos(m: &Model, d: &mut Data) {
     let n = m.bodies.len();
+    // Sleeping bodies keep theirs; an awake or static parent takes a
+    // sleeping child's moment from it.
+    let filter = super::sleep::filtering(m, d);
+    let asleep: Vec<bool> =
+        (0..n).map(|i| filter && d.body_awake[i] == super::sleep::State::Asleep).collect();
     for i in 0..n {
-        d.subtree_com[i] = scl(d.xipos[i], m.bodies[i].mass);
+        if !asleep[i] {
+            d.subtree_com[i] = scl(d.xipos[i], m.bodies[i].mass);
+        }
     }
     for i in (1..n).rev() {
         let p = m.bodies[i].parent;
+        if asleep[p] {
+            continue;
+        }
         let c = d.subtree_com[i];
+        let c = if asleep[i] { scl(c, m.bodies[i].subtreemass) } else { c };
         d.subtree_com[p] = add(d.subtree_com[p], c);
     }
     for i in 0..n {
+        if asleep[i] {
+            continue;
+        }
         let sm = m.bodies[i].subtreemass;
         d.subtree_com[i] = if sm < MINVAL {
             d.xipos[i]
@@ -256,8 +319,10 @@ pub fn make_m(m: &Model, d: &mut Data) {
             if row[a] == 0.0 {
                 continue;
             }
-            for b in 0..nv {
+            // On M's lower triangle, the upper one its mirror.
+            for b in 0..=a {
                 d.m[a * nv + b] += ten.armature * row[a] * row[b];
+                d.m[b * nv + a] = d.m[a * nv + b];
             }
         }
     }
@@ -531,366 +596,29 @@ pub fn apply_ft(
 ) {
     let nv = m.nv;
     let (jp, jr) = jac(m, d, point, body);
+    let at = |j: &[f64], k: usize, v: V3| {
+        j[k] * v[0] + j[nv + k] * v[1] + j[2 * nv + k] * v[2]
+    };
     for k in 0..nv {
-        target[k] += (0..3)
-            .map(|r| jp[r * nv + k] * force[r] + jr[r * nv + k] * torque[r])
-            .sum::<f64>();
+        target[k] += at(&jp, k, force);
+        target[k] += at(&jr, k, torque);
     }
 }
 
-/// Tendon lengths and Jacobians (`mj_tendon`), spatial ones wrapping
-/// around spheres and cylinders.
-pub fn tendon(m: &Model, d: &mut Data) {
-    let nv = m.nv;
-    for (i, t) in m.tendons.iter().enumerate() {
-        let mut len = 0.0;
-        let mut jrow = vec![0.0; nv];
-        if !t.spatial {
-            for w in &t.wraps {
-                if let Wrap::Joint { dof, qposadr, coef } = *w {
-                    len += coef * d.qpos[qposadr];
-                    jrow[dof] += coef;
-                }
-            }
-        } else {
-            let mut divisor = 1.0;
-            let n = t.wraps.len();
-            let mut j = 0;
-            while j + 1 < n {
-                match (&t.wraps[j], &t.wraps[j + 1]) {
-                    (Wrap::Pulley(div), _) => {
-                        divisor = *div;
-                        j += 1;
-                        continue;
-                    }
-                    (_, Wrap::Pulley(_)) => {
-                        j += 1;
-                        continue;
-                    }
-                    _ => {}
-                }
-                let Wrap::Site(s0) = t.wraps[j] else {
-                    j += 1;
-                    continue;
-                };
-                let mut wpnt = vec![d.site_xpos[s0]];
-                let mut wbody = vec![m.sites[s0].body];
-                let mut wlen = -1.0;
-                let mut step = 1;
-                let mut s1 = None;
-                if let Wrap::Geom { geom, side } = t.wraps[j + 1] {
-                    step = 2;
-                    if let Some(Wrap::Site(s)) = t.wraps.get(j + 2) {
-                        s1 = Some(*s);
-                        let g = &m.geoms[geom];
-                        let cyl = g.ty == GeomType::Cylinder;
-                        if let Some((p, l)) = wrap(
-                            d.site_xpos[s0],
-                            d.site_xpos[*s],
-                            d.geom_xpos[geom],
-                            &d.geom_xmat[geom],
-                            g.size[0],
-                            cyl,
-                            side.map(|s| d.site_xpos[s]),
-                        ) {
-                            wlen = l;
-                            wpnt.push(p[0]);
-                            wpnt.push(p[1]);
-                            wbody.push(g.body);
-                            wbody.push(g.body);
-                        }
-                    }
-                } else if let Wrap::Site(s) = t.wraps[j + 1] {
-                    s1 = Some(s);
-                }
-                let Some(s1) = s1 else {
-                    j += step;
-                    continue;
-                };
-                wpnt.push(d.site_xpos[s1]);
-                wbody.push(m.sites[s1].body);
-                if wlen < 0.0 {
-                    len += norm(sub(wpnt[1], wpnt[0])) / divisor;
-                } else {
-                    len += (norm(sub(wpnt[1], wpnt[0])) + wlen + norm(sub(wpnt[3], wpnt[2])))
-                        / divisor;
-                }
-                for k in 0..wpnt.len() - 1 {
-                    if wbody[k] != wbody[k + 1] {
-                        let mut dif = sub(wpnt[k + 1], wpnt[k]);
-                        normalize(&mut dif);
-                        let (j1, _) = jac(m, d, wpnt[k], wbody[k]);
-                        let (j2, _) = jac(m, d, wpnt[k + 1], wbody[k + 1]);
-                        for c in 0..nv {
-                            let v: f64 = (0..3)
-                                .map(|r| (j2[r * nv + c] - j1[r * nv + c]) * dif[r])
-                                .sum();
-                            jrow[c] += v / divisor;
-                        }
-                    }
-                }
-                j += step;
-            }
-        }
-        d.ten_length[i] = len;
-        d.ten_j[i * nv..(i + 1) * nv].copy_from_slice(&jrow);
-    }
-}
+pub use super::tendon::tendon;
 
-/// MuJoCo's `mju_wrap`: the path from `x0` to `x1` around a sphere or a
-/// cylinder's axis, as its two tangent points and the arc's length.
-fn wrap(
-    x0: V3,
-    x1: V3,
-    xpos: V3,
-    xmat: &M3,
-    radius: f64,
-    cylinder: bool,
-    side: Option<V3>,
-) -> Option<([V3; 2], f64)> {
-    let p0 = mat_t_vec(xmat, sub(x0, xpos));
-    let p1 = mat_t_vec(xmat, sub(x1, xpos));
-    if norm(p0) < MINVAL || norm(p1) < MINVAL {
-        return None;
-    }
-    let (a0, a1) = if !cylinder {
-        let mut a0 = p0;
-        normalize(&mut a0);
-        let mut nrm = cross(p0, p1);
-        if normalize(&mut nrm) < MINVAL {
-            let mut i = 0;
-            if a0[1].abs() > a0[0].abs() && a0[1].abs() > a0[2].abs() {
-                i = 1;
-            }
-            if a0[2].abs() > a0[0].abs() && a0[2].abs() > a0[1].abs() {
-                i = 2;
-            }
-            let mut a1 = [1.0; 3];
-            a1[i] = 0.0;
-            nrm = cross(a0, a1);
-            normalize(&mut nrm);
+/// The dofs of an output's moment row (`moment_colind`): its ball or free
+/// joint's, its tendon's, else those with a moment (`compressMomentRow`).
+pub fn moment_cols(m: &Model, d: &Data, out: usize) -> Vec<usize> {
+    let a = m.actuators.iter().rfind(|a| a.outadr <= out).expect("an output's actuator");
+    match a.trn {
+        Trn::Joint(j) | Trn::JointInParent(j) => {
+            let jt = &m.joints[j];
+            (jt.dofadr..jt.dofadr + jt.ty.nv()).collect()
         }
-        let mut a1 = cross(nrm, a0);
-        normalize(&mut a1);
-        (a0, a1)
-    } else {
-        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-    };
-    let dd = [dot(p0, a0), dot(p0, a1), dot(p1, a0), dot(p1, a1)];
-    let mut s = [0.0; 3];
-    let mut sd = None;
-    if let Some(sp) = side {
-        s = mat_t_vec(xmat, sub(sp, xpos));
-        let mut v = [dot(s, a0), dot(s, a1)];
-        let n = (v[0] * v[0] + v[1] * v[1]).sqrt();
-        if n >= MINVAL {
-            v = [v[0] / n * radius, v[1] / n * radius];
-        } else {
-            v = [radius, 0.0];
-        }
-        sd = Some(v);
+        Trn::Tendon(t) => m.ten_cols[t].clone(),
+        _ => (0..m.nv).filter(|&k| d.actuator_moment[out * m.nv + k] != 0.0).collect(),
     }
-    let mut pnt = [0.0; 4];
-    let mut wlen = if side.is_some() && norm(s) < radius {
-        wrap_inside(&mut pnt, &dd, radius)
-    } else {
-        wrap_circle(&mut pnt, &dd, sd, radius)
-    };
-    if wlen < 0.0 {
-        return None;
-    }
-    let mut res = [[0.0; 3]; 2];
-    for i in 0..2 {
-        res[i] = add(scl(a0, pnt[2 * i]), scl(a1, pnt[2 * i + 1]));
-    }
-    if cylinder {
-        let l0 = ((p0[0] - res[0][0]).powi(2) + (p0[1] - res[0][1]).powi(2)).sqrt();
-        let l1 = ((p1[0] - res[1][0]).powi(2) + (p1[1] - res[1][1]).powi(2)).sqrt();
-        res[0][2] = p0[2] + (p1[2] - p0[2]) * l0 / (l0 + wlen + l1);
-        res[1][2] = p0[2] + (p1[2] - p0[2]) * (l0 + wlen) / (l0 + wlen + l1);
-        let h = (res[1][2] - res[0][2]).abs();
-        wlen = (wlen * wlen + h * h).sqrt();
-    }
-    Some((
-        [
-            add(mat_vec(xmat, res[0]), xpos),
-            add(mat_vec(xmat, res[1]), xpos),
-        ],
-        wlen,
-    ))
-}
-
-fn is_intersect(p1: [f64; 2], p2: [f64; 2], p3: [f64; 2], p4: [f64; 2]) -> bool {
-    let det = (p4[1] - p3[1]) * (p2[0] - p1[0]) - (p4[0] - p3[0]) * (p2[1] - p1[1]);
-    if det.abs() < MINVAL {
-        return false;
-    }
-    let a = ((p4[0] - p3[0]) * (p1[1] - p3[1]) - (p4[1] - p3[1]) * (p1[0] - p3[0])) / det;
-    let b = ((p2[0] - p1[0]) * (p1[1] - p3[1]) - (p2[1] - p1[1]) * (p1[0] - p3[0])) / det;
-    (0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b)
-}
-
-fn length_circle(p0: [f64; 2], p1: [f64; 2], ind: bool, radius: f64) -> f64 {
-    let n = |p: [f64; 2]| {
-        let l = (p[0] * p[0] + p[1] * p[1]).sqrt();
-        if l < MINVAL {
-            [1.0, 0.0]
-        } else {
-            [p[0] / l, p[1] / l]
-        }
-    };
-    let (a, b) = (n(p0), n(p1));
-    let mut angle = (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).acos();
-    let c = p0[1] * p1[0] - p0[0] * p1[1];
-    if (c > 0.0 && ind) || (c < 0.0 && !ind) {
-        angle = 2.0 * std::f64::consts::PI - angle;
-    }
-    radius * angle
-}
-
-fn wrap_circle(pnt: &mut [f64; 4], end: &[f64; 4], side: Option<[f64; 2]>, radius: f64) -> f64 {
-    let sqlen0 = end[0] * end[0] + end[1] * end[1];
-    let sqlen1 = end[2] * end[2] + end[3] * end[3];
-    let sqrad = radius * radius;
-    if sqlen0 < sqrad || sqlen1 < sqrad || radius < MINVAL {
-        return -1.0;
-    }
-    let dif = [end[2] - end[0], end[3] - end[1]];
-    let dd = dif[0] * dif[0] + dif[1] * dif[1];
-    if dd < MINVAL {
-        return -1.0;
-    }
-    let a = (-(dif[0] * end[0] + dif[1] * end[1]) / dd).clamp(0.0, 1.0);
-    let tmp = [a * dif[0] + end[0], a * dif[1] + end[1]];
-    if tmp[0] * tmp[0] + tmp[1] * tmp[1] > sqrad
-        && side.is_none_or(|s| s[0] * tmp[0] + s[1] * tmp[1] >= 0.0)
-    {
-        return -1.0;
-    }
-    let sqrt0 = (sqlen0 - sqrad).sqrt();
-    let sqrt1 = (sqlen1 - sqrad).sqrt();
-    let mut sol = [[[0.0; 2]; 2]; 2];
-    let mut good = [0.0; 2];
-    for i in 0..2 {
-        let sgn = if i == 0 { 1.0 } else { -1.0 };
-        sol[i][0] = [
-            (end[0] * sqrad + sgn * radius * end[1] * sqrt0) / sqlen0,
-            (end[1] * sqrad - sgn * radius * end[0] * sqrt0) / sqlen0,
-        ];
-        sol[i][1] = [
-            (end[2] * sqrad - sgn * radius * end[3] * sqrt1) / sqlen1,
-            (end[3] * sqrad + sgn * radius * end[2] * sqrt1) / sqlen1,
-        ];
-        good[i] = match side {
-            Some(s) => {
-                let mut t = [sol[i][0][0] + sol[i][1][0], sol[i][0][1] + sol[i][1][1]];
-                let l = (t[0] * t[0] + t[1] * t[1]).sqrt();
-                if l >= MINVAL {
-                    t = [t[0] / l, t[1] / l];
-                } else {
-                    t = [1.0, 0.0];
-                }
-                t[0] * s[0] + t[1] * s[1]
-            }
-            None => {
-                let t = [sol[i][0][0] - sol[i][1][0], sol[i][0][1] - sol[i][1][1]];
-                -(t[0] * t[0] + t[1] * t[1])
-            }
-        };
-        if is_intersect([end[0], end[1]], sol[i][0], [end[2], end[3]], sol[i][1]) {
-            good[i] = -10000.0;
-        }
-    }
-    let i = if good[0] > good[1] { 0 } else { 1 };
-    *pnt = [sol[i][0][0], sol[i][0][1], sol[i][1][0], sol[i][1][1]];
-    if is_intersect(
-        [end[0], end[1]],
-        [pnt[0], pnt[1]],
-        [end[2], end[3]],
-        [pnt[2], pnt[3]],
-    ) {
-        return -1.0;
-    }
-    length_circle(sol[i][0], sol[i][1], i == 1, radius)
-}
-
-fn wrap_inside(pnt: &mut [f64; 4], end: &[f64; 4], radius: f64) -> f64 {
-    let len0 = (end[0] * end[0] + end[1] * end[1]).sqrt();
-    let len1 = (end[2] * end[2] + end[3] * end[3]).sqrt();
-    let dif = [end[2] - end[0], end[3] - end[1]];
-    let dd = dif[0] * dif[0] + dif[1] * dif[1];
-    if len0 <= radius || len1 <= radius || radius < MINVAL || len0 < MINVAL || len1 < MINVAL {
-        return -1.0;
-    }
-    if dd > MINVAL {
-        let a = -(dif[0] * end[0] + dif[1] * end[1]) / dd;
-        if a > 0.0 && a < 1.0 {
-            let t = [end[0] + a * dif[0], end[1] + a * dif[1]];
-            if (t[0] * t[0] + t[1] * t[1]).sqrt() <= radius {
-                return -1.0;
-            }
-        }
-    }
-    let mut avg = [0.5 * (end[0] + end[2]), 0.5 * (end[1] + end[3])];
-    let l = (avg[0] * avg[0] + avg[1] * avg[1]).sqrt();
-    avg = if l >= MINVAL {
-        [avg[0] / l * radius, avg[1] / l * radius]
-    } else {
-        [radius, 0.0]
-    };
-    *pnt = [avg[0], avg[1], avg[0], avg[1]];
-    let a = radius / len0;
-    let b = radius / len1;
-    let cos_g = (len0 * len0 + len1 * len1 - dd) / (2.0 * len0 * len1);
-    if cos_g < -1.0 + MINVAL {
-        return -1.0;
-    } else if cos_g > 1.0 - MINVAL {
-        return 0.0;
-    }
-    let g = cos_g.acos();
-    let mut z = 1.0 - 1e-7;
-    let fz = |z: f64| (a * z).asin() + (b * z).asin() - 2.0 * z.asin() + g;
-    let mut fv = fz(z);
-    if fv > 0.0 {
-        return 0.0;
-    }
-    let mut iter = 0;
-    while iter < 20 && fv.abs() > 1e-6 {
-        let df = a / (1.0 - z * z * a * a).sqrt().max(MINVAL)
-            + b / (1.0 - z * z * b * b).sqrt().max(MINVAL)
-            - 2.0 / (1.0 - z * z).sqrt().max(MINVAL);
-        if df > -MINVAL {
-            return 0.0;
-        }
-        let z1 = z - fv / df;
-        if z1 > z {
-            return 0.0;
-        }
-        z = z1;
-        fv = fz(z);
-        if fv > 1e-6 {
-            return 0.0;
-        }
-        iter += 1;
-    }
-    if iter >= 20 {
-        return 0.0;
-    }
-    let (mut vec, ang) = if end[0] * end[3] - end[1] * end[2] > 0.0 {
-        ([end[0], end[1]], z.asin() - (a * z).asin())
-    } else {
-        ([end[2], end[3]], z.asin() - (b * z).asin())
-    };
-    let l = (vec[0] * vec[0] + vec[1] * vec[1]).sqrt();
-    if l >= MINVAL {
-        vec = [vec[0] / l, vec[1] / l];
-    }
-    let (s, c) = ang.sin_cos();
-    pnt[0] = radius * (c * vec[0] - s * vec[1]);
-    pnt[1] = radius * (s * vec[0] + c * vec[1]);
-    pnt[2] = pnt[0];
-    pnt[3] = pnt[1];
-    0.0
 }
 
 /// Actuator lengths and moment arms (`mj_transmission`).
@@ -916,8 +644,8 @@ pub fn transmission(m: &Model, d: &mut Data) {
             }
             Trn::So3Site { site, refsite } => {
                 let (sb, rb) = (m.sites[site].body, m.sites[refsite].body);
-                let q = quat_mul(m.sites[site].quat, d.xquat[sb]);
-                let rq = quat_mul(m.sites[refsite].quat, d.xquat[rb]);
+                let q = quat_mul(d.xquat[sb], m.sites[site].quat);
+                let rq = quat_mul(d.xquat[rb], m.sites[refsite].quat);
                 let vec = sub_quat(q, rq);
                 let (_, mut js) = jac(m, d, d.site_xpos[site], sb);
                 let (_, jref) = jac(m, d, d.site_xpos[refsite], rb);
@@ -1044,9 +772,8 @@ pub fn transmission(m: &Model, d: &mut Data) {
                         let wt = mat_vec(&d.site_xmat[site], [gear[0], gear[1], gear[2]]);
                         let wr = mat_vec(&d.site_xmat[site], [gear[3], gear[4], gear[5]]);
                         for k in 0..nv {
-                            row[k] = (0..3)
-                                .map(|r| jp[r * nv + k] * wt[r] + jr[r * nv + k] * wr[r])
-                                .sum();
+                            row[k] = (0..3).map(|r| jp[r * nv + k] * wt[r]).sum::<f64>()
+                                + (0..3).map(|r| jr[r * nv + k] * wr[r]).sum::<f64>();
                         }
                     }
                     Some(rs) => {
@@ -1095,9 +822,11 @@ pub fn transmission(m: &Model, d: &mut Data) {
                 let mut excluded = vec![0.0; nv];
                 let mut counter = 0usize;
                 for c in &d.contacts {
-                    let Some([b1, b2]) = c.bodies(m) else {
+                    // Not with a flex.
+                    if c.geom.contains(&usize::MAX) {
                         continue;
-                    };
+                    }
+                    let [b1, b2] = c.geom.map(|g| m.geoms[g].body);
                     if b1 != body && b2 != body {
                         continue;
                     }

@@ -53,6 +53,12 @@ impl Renderer {
         self.uploads_deferred
     }
 
+    /// How many times a geometry's index was uploaded without its vertices
+    /// ([`BufferGeometry::swap_index`]), since the renderer was made.
+    pub fn index_swaps(&self) -> u64 {
+        self.index_swaps
+    }
+
     /// Hand `geom`'s GPU buffers to the buffer pool: it has been replaced (a
     /// three.js layer rebuilding a geometry whose arrays changed), and the next
     /// upload of about its size will write into them instead of allocating.
@@ -179,26 +185,55 @@ impl Renderer {
             None => true,
         };
         if stale {
-            // A changed geometry's old buffers are the likeliest fit for its new ones.
-            if let Some(old) = self.geom_cache.remove(&key) {
-                old.mesh.recycle(&mut self.buffer_pool);
+            // Only the index is new: the vertices on the GPU are still right.
+            if let Some(e) = self.geom_cache.get_mut(&key)
+                && e.vertex_version == geom.vertex_version
+                && e.mesh.compact == (geom.compact_vertices && !geom.gpu_writable)
+                && e.mesh.index_buffer.is_some()
+            {
+                e.mesh
+                    .replace_index(&self.device, &self.queue, &mut self.buffer_pool, geom);
+                e.version = ver;
+                #[cfg(feature = "occlusion")]
+                {
+                    e.occlusion = None;
+                }
+                self.index_swaps += 1;
+            } else {
+                // A changed geometry's old buffers are the likeliest fit for its new ones.
+                if let Some(old) = self.geom_cache.remove(&key) {
+                    old.mesh.recycle(&mut self.buffer_pool);
+                }
+                let mesh = GpuMesh::upload_pooled(
+                    &self.device,
+                    Some(&self.queue),
+                    &mut self.buffer_pool,
+                    geom,
+                );
+                let sphere = local_bounding_sphere(geom);
+                self.geom_cache.insert(
+                    key,
+                    CachedGpuMesh {
+                        version: ver,
+                        vertex_version: geom.vertex_version,
+                        last_frame: now,
+                        mesh,
+                        sphere,
+                        bounds: local_bounding_box(geom),
+                        #[cfg(feature = "occlusion")]
+                        occlusion: None,
+                    },
+                );
             }
-            let mesh = GpuMesh::upload_pooled(
-                &self.device,
-                Some(&self.queue),
-                &mut self.buffer_pool,
+        }
+        #[cfg(feature = "occlusion")]
+        if self.occlusion.is_some()
+            && let Some(e) = self.geom_cache.get_mut(&key)
+            && e.occlusion.is_none()
+        {
+            e.occlusion = Some(std::sync::Arc::new(super::occlusion::OcclusionShape::of(
                 geom,
-            );
-            let sphere = local_bounding_sphere(geom);
-            self.geom_cache.insert(
-                key,
-                CachedGpuMesh {
-                    version: ver,
-                    last_frame: now,
-                    mesh,
-                    sphere,
-                },
-            );
+            )));
         }
         self.ensure_uv_sets(geom);
     }

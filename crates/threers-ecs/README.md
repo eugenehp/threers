@@ -86,6 +86,10 @@ Features:
 | `parallel` | rayon: parallel systems, `World::par_each`, tasks on its pool, and the solver's parallel narrow phase |
 | `web-threads` | `parallel` in a browser: a nightly build with atomics, and a page with COOP and COEP headers |
 | `tokio` | `Tasks::spawn_async` on a tokio runtime, natively |
+| `cook` | `Assets::load_pack` opens packs made by `threers-cook`: compressed, checked, and rebuilt only where a source changed |
+| `nav` | `nav`: agents that walk a navigation mesh baked from the scene, avoiding each other |
+| `particles` | `particles`: effects of `threers-vfx` as entities, drawn facing the camera |
+| `anim-graph` | `anim_graph`: blend trees, layers, events and root motion of `threers-animgraph` on scene nodes |
 | `video` | `Spawned::video(player)`: a video playing on a mesh, on game time; with `audio`, its soundtrack plays in step |
 
 ## Physics

@@ -55,3 +55,7 @@ Updates are cut at the instants things happen (an exit time reached, a fade
 ending), so the result does not depend on the frame rate, and clip events
 are reported exactly once per crossing however long the step. Graphs are
 checked when they are built; after that an update allocates nothing.
+
+## Example
+
+`cargo run -p threers-animgraph --example locomotion` takes a character from standing to a run and back, with root motion and footsteps.

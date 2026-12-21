@@ -474,7 +474,7 @@ for p in json.load(sys.stdin)["packages"]:
 
 # Each feature as a library on its own: `--all-features` and dev-dependencies
 # both hide a feature that forgot to declare a dependency.
-THREERS_FEATURES=(render audio captions softbody mesh-bvh raytrace bvh-csg openscad manifold
+THREERS_FEATURES=(render audio captions softbody occlusion meshlet graph virtual_texture mesh-bvh raytrace bvh-csg openscad manifold
   planet native-decode native-codec metal videotoolbox parallel async rlx rlx-geo nurbs brep
   brep-csg brep-kernel step assembly-check learned-denoise)
 PHYSICS_FEATURES=(parallel async gpu mechanism assembly openscad)

@@ -17,6 +17,9 @@
 //! 4. **[`build_batches`]** — the survivors grouped into instanced draws,
 //!    opaque ones front to back and transparent ones back to front.
 //!
+//! [`OcclusionBuffer`] is step 2 as a renderer runs it: occluders drawn small,
+//! and tests that hold at the renderer's own resolution.
+//!
 //! [`CULL_SHADER`] is steps 1 and 2's tests as a WGSL compute shader that
 //! writes indirect draw arguments, and [`cull_reference`] is the same
 //! computation here, to hold a GPU's output against.
@@ -31,6 +34,7 @@ mod depth;
 mod gpu;
 mod hzb;
 mod lod;
+mod occlusion;
 mod project;
 mod raster;
 
@@ -45,6 +49,7 @@ pub use gpu::{
 };
 pub use hzb::HzbPyramid;
 pub use lod::{LodCamera, LodChoice, LodError, LodTable};
+pub use occlusion::{Faces, OcclusionBuffer};
 pub use project::{project_box, project_sphere, Projection, ScreenBounds};
 
 /// The README's example, compiled and run as a test.
